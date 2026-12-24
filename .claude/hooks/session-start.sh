@@ -18,7 +18,8 @@
 #      export .beads/issues.jsonl, never the database: `bd bootstrap` builds it
 #      from the export (never `bd init`, which rewrites the instruction files),
 #      and the import catches a snapshotted container up with a newer export.
-#      Then bd's git hooks, which a clone does not carry either.
+#      Then the git hooks, which a clone carries but does not activate, and
+#      pact's runtime directory.
 #   4. The Ponytail Claude Code plugin. .claude/settings.json declares it
 #      (marketplace pinned to a tag, plugin enabled), but a declaration does not
 #      fetch anything: this installs it at user scope, outside the repository.
@@ -96,7 +97,12 @@ if [ -f .beads/issues.jsonl ]; then
   # BD_GIT_HOOK=1: no export back over the file the import is reading.
   BD_GIT_HOOK=1 bd import .beads/issues.jsonl 2>&1 | grep -v -e '^$' -e 'permissions 0755' | sed 's/^/[bd import] /' || true
 fi
-bd hooks install >/dev/null 2>&1 || log "bd hooks install failed; git hooks are not active"
+# --beads: git runs the hooks of .beads/hooks, where the project's commit-msg is.
+# The default target, .git/hooks, would leave that one out.
+bd hooks install --beads >/dev/null 2>&1 || log "bd hooks install failed; git hooks are not active"
+# pact's runtime directory, ignored by git; without it `pact doctor` calls a
+# fresh clone uninitialised.
+mkdir -p .pact/leases
 
 # 4. Ponytail, unless already installed and enabled.
 if claude plugin list --json 2>/dev/null | python3 -I -c '

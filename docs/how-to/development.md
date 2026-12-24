@@ -31,12 +31,14 @@ list of tasks and tools is in the [harness reference](../reference/harness.md).
     It runs `commits-check`, `fmt-check`, `lint`, `lint-scripts`, `test`,
     `openspec-check`, `build`, `check-docs` and `docs-build`. A green `mise run check` is a green CI run.
 
-4. Bootstrap the issue tracker database from the committed export, and install
-   its git hooks:
+4. Bootstrap the issue tracker database from the committed export, activate the
+   git hooks in `.beads/hooks/`, and create pact's local state:
 
     ```bash
     bd bootstrap
-    bd hooks install
+    bd hooks install --beads
+    pact init --no-commit
+    pact doctor
     ```
 
 5. If you use Claude Code, accept the Ponytail plugin when Claude Code offers it:
@@ -56,7 +58,8 @@ runs before the session's first command and:
 
 1. installs the pinned mise, checked against its sha256;
 2. runs `mise install` from `mise.lock` and puts mise's shims on `PATH`;
-3. builds the beads database from `.beads/issues.jsonl` and installs bd's git hooks;
+3. builds the beads database from `.beads/issues.jsonl`, activates the git hooks and
+   creates pact's local state;
 4. installs the Ponytail plugin at user scope, if it is not installed yet;
 5. hands the session `bd prime`'s workflow context and the result of a network
    probe.

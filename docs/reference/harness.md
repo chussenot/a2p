@@ -62,7 +62,8 @@ proposes updates weekly.
 
 ## Git hooks
 
-`.beads/hooks/` is the repository's hooks path. bd manages its hooks there;
+`.beads/hooks/` is the repository's hooks path, once `bd hooks install --beads` has set
+it; without `--beads`, `commit-msg` does not run. bd manages its hooks there;
 `commit-msg` is the project's own and refuses a message `cog` cannot parse.
 
 ## Commit types

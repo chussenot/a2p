@@ -85,7 +85,8 @@ When the work is merged:
 ```
 
 The spec deltas are merged into `openspec/specs/` and the change moves to
-`openspec/changes/archive/`.
+`openspec/changes/archive/`. For a new capability, replace the placeholder under
+`## Purpose` in its `spec.md`: `mise run openspec-check` fails until you do.
 
 ## 6. Audit a run
 
