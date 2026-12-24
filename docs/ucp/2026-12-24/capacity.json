@@ -1,0 +1,555 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chussenot.github.io/a2p/ucp/2026-12-24/capacity.json",
+  "name": "io.github.chussenot.platform.capacity",
+  "version": "2026-12-24",
+  "title": "Capacity",
+  "description": "The bodies of the requests and answers of the capability io.github.chussenot.platform.capacity. The kinds, and the parameters of each, are not listed here: GET /kinds gives them.",
+
+  "$defs": {
+    "create_request": {
+      "title": "Request a Capacity",
+      "description": "The body of POST /capacities.",
+      "type": "object",
+      "required": ["kind", "name", "parameters"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "$ref": "#/$defs/kind" },
+        "name": { "$ref": "#/$defs/name" },
+        "parameters": { "$ref": "#/$defs/parameters" }
+      },
+      "examples": [
+        { "kind": "namespace", "name": "team-a", "parameters": { "cpu_millicores": 500, "memory_mib": 512, "pods": 5 } }
+      ]
+    },
+
+    "change_request": {
+      "title": "Change a Capacity",
+      "description": "The body of PUT /capacities/{id}: every parameter, not only those that change.",
+      "type": "object",
+      "required": ["parameters"],
+      "additionalProperties": false,
+      "properties": {
+        "parameters": { "$ref": "#/$defs/parameters" }
+      },
+      "examples": [
+        { "parameters": { "cpu_millicores": 1000, "memory_mib": 512, "pods": 5 } }
+      ]
+    },
+
+    "release_request": {
+      "title": "Release a Capacity",
+      "description": "The body of POST /capacities/{id}/release, which can also be absent.",
+      "type": "object",
+      "additionalProperties": false,
+      "examples": [{}]
+    },
+
+    "kinds_answer": {
+      "title": "Kinds",
+      "description": "The answer of GET /kinds: the kinds the calling agent may request.",
+      "type": "object",
+      "required": ["ucp", "kinds"],
+      "additionalProperties": false,
+      "properties": {
+        "ucp": { "$ref": "#/$defs/ucp_success" },
+        "kinds": { "type": "array", "items": { "$ref": "#/$defs/kind_description" } }
+      },
+      "examples": [
+        {
+          "ucp": {
+            "version": "2026-08-25",
+            "status": "success",
+            "capabilities": { "io.github.chussenot.platform.capacity": [{ "version": "2026-12-24" }] }
+          },
+          "kinds": [
+            {
+              "kind": "namespace",
+              "description": "A Kubernetes namespace with a limit on what its pods may use.",
+              "provisioner": "terraform",
+              "parameters": [
+                {
+                  "name": "cpu_millicores",
+                  "type": "integer",
+                  "required": true,
+                  "minimum": 100,
+                  "maximum": 1000,
+                  "description": "CPU that the pods may request, in thousandths of a core."
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+
+    "capacities_answer": {
+      "title": "Capacities",
+      "description": "The answer of GET /capacities: the Capacities of the calling agent, without their phase.",
+      "type": "object",
+      "required": ["ucp", "capacities"],
+      "additionalProperties": false,
+      "properties": {
+        "ucp": { "$ref": "#/$defs/ucp_success" },
+        "capacities": { "type": "array", "items": { "$ref": "#/$defs/capacity_summary" } }
+      },
+      "examples": [
+        {
+          "ucp": {
+            "version": "2026-08-25",
+            "status": "success",
+            "capabilities": { "io.github.chussenot.platform.capacity": [{ "version": "2026-12-24" }] }
+          },
+          "capacities": [
+            {
+              "id": "namespace.team-a",
+              "kind": "namespace",
+              "name": "team-a",
+              "on_main": true,
+              "parameters": { "cpu_millicores": 500, "memory_mib": 512, "pods": 5 }
+            }
+          ]
+        }
+      ]
+    },
+
+    "capacity_answer": {
+      "title": "Capacity",
+      "description": "The answer of GET /capacities/{id}.",
+      "type": "object",
+      "required": ["ucp", "capacity"],
+      "additionalProperties": false,
+      "properties": {
+        "ucp": { "$ref": "#/$defs/ucp_success" },
+        "capacity": { "$ref": "#/$defs/capacity" }
+      },
+      "examples": [
+        {
+          "ucp": {
+            "version": "2026-08-25",
+            "status": "success",
+            "capabilities": { "io.github.chussenot.platform.capacity": [{ "version": "2026-12-24" }] }
+          },
+          "capacity": {
+            "id": "namespace.team-a",
+            "kind": "namespace",
+            "name": "team-a",
+            "owner": "alice",
+            "provisioner": "terraform",
+            "phase": "provisioning",
+            "reason": "executing",
+            "parameters": { "cpu_millicores": 500, "memory_mib": 512, "pods": 5 },
+            "conditions": [
+              { "type": "Accepted", "status": "True", "reason": "on_main", "message": "The file is on main.", "source": "gitlab" },
+              { "type": "Applied", "status": "False", "reason": "executing", "message": "pipeline 12 is running", "source": "gitlab" },
+              { "type": "Available", "status": "False", "reason": "executing", "message": "The namespace does not exist yet.", "source": "kubernetes" }
+            ],
+            "resources": [{ "kind": "Namespace", "name": "a2p-ns-team-a", "state": "absent" }],
+            "change": {
+              "number": 7,
+              "action": "create",
+              "state": "merged",
+              "plan": "passed",
+              "url": "http://gitlab.example/root/a2p/-/merge_requests/7",
+              "submitted_at": "2026-12-24T10:00:00Z",
+              "merged_at": "2026-12-24T10:05:00Z"
+            },
+            "observed_at": "2026-12-24T10:06:00Z"
+          }
+        }
+      ]
+    },
+
+    "receipt_answer": {
+      "title": "Receipt",
+      "description": "The answer 202 of POST /capacities, PUT /capacities/{id} and POST /capacities/{id}/release. A repeated request gets the same one.",
+      "type": "object",
+      "required": ["ucp", "receipt"],
+      "additionalProperties": false,
+      "properties": {
+        "ucp": { "$ref": "#/$defs/ucp_success" },
+        "receipt": { "$ref": "#/$defs/receipt" }
+      },
+      "examples": [
+        {
+          "ucp": {
+            "version": "2026-08-25",
+            "status": "success",
+            "capabilities": { "io.github.chussenot.platform.capacity": [{ "version": "2026-12-24" }] }
+          },
+          "receipt": {
+            "id": "namespace.team-a",
+            "action": "create",
+            "parameters": { "cpu_millicores": 500, "memory_mib": 512, "pods": 5 },
+            "change": {
+              "number": 7,
+              "url": "http://gitlab.example/root/a2p/-/merge_requests/7",
+              "submitted_at": "2026-12-24T10:00:00Z"
+            },
+            "message": "Submitted for review. Nothing is provisioned until the merge request is merged."
+          }
+        }
+      ]
+    },
+
+    "outcome": {
+      "title": "Business outcome",
+      "description": "The answer 200 to a request that was understood and cannot be satisfied.",
+      "type": "object",
+      "required": ["ucp", "messages"],
+      "additionalProperties": false,
+      "properties": {
+        "ucp": { "$ref": "#/$defs/ucp_error" },
+        "messages": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/message" } }
+      },
+      "if": {
+        "properties": { "messages": { "contains": { "properties": { "code": { "const": "capabilities_incompatible" } } } } }
+      },
+      "then": { "properties": { "ucp": { "properties": { "capabilities": { "maxProperties": 0 } } } } },
+      "else": { "properties": { "ucp": { "properties": { "capabilities": { "minProperties": 1 } } } } },
+      "examples": [
+        {
+          "ucp": {
+            "version": "2026-08-25",
+            "status": "error",
+            "capabilities": { "io.github.chussenot.platform.capacity": [{ "version": "2026-12-24" }] }
+          },
+          "messages": [
+            {
+              "type": "error",
+              "code": "invalid_parameters",
+              "path": "$.parameters.memory_mib",
+              "content": "memory_mib must be from 128 to 8192.",
+              "severity": "recoverable"
+            }
+          ]
+        },
+        {
+          "ucp": { "version": "2026-08-25", "status": "error", "capabilities": {} },
+          "messages": [
+            {
+              "type": "error",
+              "code": "capabilities_incompatible",
+              "content": "The profile does not declare io.github.chussenot.platform.capacity 2026-12-24.",
+              "severity": "unrecoverable"
+            }
+          ]
+        }
+      ]
+    },
+
+    "error": {
+      "title": "Protocol error",
+      "description": "The body of every answer whose status is 4xx or 5xx.",
+      "type": "object",
+      "required": ["code", "content"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_request",
+            "invalid_profile_url",
+            "unauthorized",
+            "forbidden",
+            "not_found",
+            "method_not_allowed",
+            "idempotency_key_reused",
+            "body_too_large",
+            "unsupported_media_type",
+            "profile_malformed",
+            "version_unsupported",
+            "profile_unreachable",
+            "internal_error",
+            "upstream_refused",
+            "upstream_unavailable",
+            "outcome_unknown"
+          ]
+        },
+        "content": { "type": "string", "minLength": 1 }
+      },
+      "examples": [
+        { "code": "outcome_unknown", "content": "GitLab did not answer. Retry with the same Idempotency-Key." }
+      ]
+    },
+
+    "ucp_success": {
+      "description": "The envelope of an answer that carries what was asked for.",
+      "allOf": [{ "$ref": "#/$defs/ucp" }],
+      "properties": {
+        "status": { "const": "success" },
+        "capabilities": { "required": ["io.github.chussenot.platform.capacity"] }
+      }
+    },
+
+    "ucp_error": {
+      "description": "The envelope of a business outcome. Its capabilities are empty when none is common.",
+      "allOf": [{ "$ref": "#/$defs/ucp" }],
+      "properties": {
+        "status": { "const": "error" }
+      }
+    },
+
+    "ucp": {
+      "description": "The metadata of UCP. Other members can appear, and are to be ignored.",
+      "type": "object",
+      "required": ["version", "status", "capabilities"],
+      "properties": {
+        "version": { "const": "2026-08-25" },
+        "status": { "enum": ["success", "error"] },
+        "capabilities": {
+          "description": "The negotiated capability.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "io.github.chussenot.platform.capacity": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["version"],
+                "properties": { "version": { "const": "2026-12-24" } }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "message": {
+      "description": "Why the request cannot be satisfied.",
+      "type": "object",
+      "required": ["type", "code", "content", "severity"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "error" },
+        "code": {
+          "enum": [
+            "not_found",
+            "invalid_parameters",
+            "limit_exceeded",
+            "name_unavailable",
+            "change_in_progress",
+            "no_change",
+            "already_released",
+            "too_many_changes",
+            "capabilities_incompatible"
+          ]
+        },
+        "path": { "description": "The JSONPath of the field of the request.", "type": "string", "pattern": "^\\$" },
+        "content": { "type": "string", "minLength": 1 },
+        "severity": {
+          "description": "recoverable: another request can succeed. unrecoverable: this Capacity cannot be used that way.",
+          "enum": ["recoverable", "unrecoverable"]
+        }
+      },
+      "if": {
+        "properties": {
+          "code": { "enum": ["invalid_parameters", "limit_exceeded", "no_change", "change_in_progress", "too_many_changes"] }
+        }
+      },
+      "then": { "properties": { "severity": { "const": "recoverable" } } },
+      "else": { "properties": { "severity": { "const": "unrecoverable" } } }
+    },
+
+    "id": {
+      "description": "The id of a Capacity: <kind>.<name>.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*\\.[a-z]([a-z0-9-]{0,38}[a-z0-9])?$"
+    },
+
+    "kind": {
+      "description": "One of the kinds that GET /kinds lists.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$"
+    },
+
+    "parameters": {
+      "description": "The parameters of the kind, by name, as GET /kinds describes them.",
+      "type": "object"
+    },
+
+    "provisioner": {
+      "description": "What provides the kind.",
+      "enum": ["terraform", "crossplane", "argocd"]
+    },
+
+    "action": { "enum": ["create", "change", "release"] },
+
+    "reason": {
+      "description": "A word for programs. More can be added.",
+      "type": "string",
+      "pattern": "^[a-z]+(_[a-z]+)*$"
+    },
+
+    "kind_description": {
+      "type": "object",
+      "required": ["kind", "description", "provisioner", "parameters"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "$ref": "#/$defs/kind" },
+        "description": { "type": "string", "minLength": 1 },
+        "provisioner": { "$ref": "#/$defs/provisioner" },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "type", "required", "description"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "type": { "description": "A type of JSON Schema.", "enum": ["integer", "string"] },
+              "required": { "type": "boolean" },
+              "minimum": { "description": "The least the calling agent can ask for: the value of an integer, the number of characters of a string.", "type": "integer" },
+              "maximum": { "description": "The most the calling agent can ask for, likewise.", "type": "integer" },
+              "description": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+
+    "capacity_summary": {
+      "type": "object",
+      "required": ["id", "kind", "name", "on_main", "parameters"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/kind" },
+        "name": { "$ref": "#/$defs/name" },
+        "on_main": { "description": "False while the creation is open.", "type": "boolean" },
+        "parameters": { "$ref": "#/$defs/parameters" }
+      }
+    },
+
+    "capacity": {
+      "type": "object",
+      "required": [
+        "id", "kind", "name", "owner", "provisioner", "phase", "reason",
+        "parameters", "conditions", "resources", "observed_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/kind" },
+        "name": { "$ref": "#/$defs/name" },
+        "owner": { "description": "The name of the agent that requested it.", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}$" },
+        "provisioner": { "$ref": "#/$defs/provisioner" },
+        "phase": {
+          "enum": [
+            "requested",
+            "rejected",
+            "provisioning",
+            "reconciling",
+            "ready",
+            "degraded",
+            "drifted",
+            "failed",
+            "releasing",
+            "released",
+            "unknown"
+          ]
+        },
+        "reason": { "$ref": "#/$defs/reason" },
+        "parameters": { "$ref": "#/$defs/parameters" },
+        "conditions": {
+          "description": "Accepted, Applied and Available, once each.",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "$ref": "#/$defs/condition" },
+          "allOf": [
+            { "contains": { "properties": { "type": { "const": "Accepted" } } } },
+            { "contains": { "properties": { "type": { "const": "Applied" } } } },
+            { "contains": { "properties": { "type": { "const": "Available" } } } }
+          ]
+        },
+        "resources": { "type": "array", "items": { "$ref": "#/$defs/resource" } },
+        "change": { "$ref": "#/$defs/change" },
+        "observed_at": { "type": "string", "format": "date-time" }
+      }
+    },
+
+    "condition": {
+      "type": "object",
+      "required": ["type", "status", "reason", "message", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["Accepted", "Applied", "Available"] },
+        "status": { "enum": ["True", "False", "Unknown"] },
+        "reason": { "$ref": "#/$defs/reason" },
+        "message": { "type": "string" },
+        "source": {
+          "description": "The system the fact was read from.",
+          "enum": ["gitlab", "argocd", "crossplane", "kubernetes"]
+        }
+      }
+    },
+
+    "resource": {
+      "description": "A live resource of the Capacity, compared with the desired parameters.",
+      "type": "object",
+      "required": ["kind", "name", "state"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "state": { "enum": ["matching", "different", "absent", "unknown"] }
+      }
+    },
+
+    "change": {
+      "description": "The latest merge request of the Capacity. Absent when GitLab has none.",
+      "type": "object",
+      "required": ["number", "action", "state", "plan", "url", "submitted_at"],
+      "additionalProperties": false,
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "action": { "$ref": "#/$defs/action" },
+        "state": { "enum": ["open", "merged", "closed"] },
+        "plan": { "enum": ["none", "running", "passed", "failed"] },
+        "mergeability": {
+          "description": "Present on an open change.",
+          "enum": ["mergeable", "needs_rebase", "conflict", "checking", "blocked"]
+        },
+        "url": { "type": "string", "format": "uri" },
+        "submitted_at": { "type": "string", "format": "date-time" },
+        "merged_at": { "type": "string", "format": "date-time" }
+      },
+      "if": { "properties": { "state": { "const": "open" } } },
+      "then": { "required": ["mergeability"] },
+      "else": { "properties": { "mergeability": false } },
+      "dependentSchemas": { "merged_at": { "properties": { "state": { "const": "merged" } } } }
+    },
+
+    "receipt": {
+      "type": "object",
+      "required": ["id", "action", "change", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "action": { "$ref": "#/$defs/action" },
+        "parameters": { "$ref": "#/$defs/parameters" },
+        "change": {
+          "type": "object",
+          "required": ["number", "url", "submitted_at"],
+          "additionalProperties": false,
+          "properties": {
+            "number": { "type": "integer", "minimum": 1 },
+            "url": { "type": "string", "format": "uri" },
+            "submitted_at": { "type": "string", "format": "date-time" }
+          }
+        },
+        "message": { "type": "string", "minLength": 1 }
+      },
+      "if": { "properties": { "action": { "const": "release" } } },
+      "then": { "properties": { "parameters": false } },
+      "else": { "required": ["parameters"] }
+    }
+  }
+}

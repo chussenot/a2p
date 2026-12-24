@@ -79,6 +79,9 @@ _.source = "scripts/agent-env.sh"
 # The documentation site's one dependency, pinned once. .github/workflows/docs.yml
 # installs the same version; a bump is both, in one commit.
 MKDOCS_MATERIAL = "mkdocs-material==9.8.3"
+# What scripts/ucp_test.sh validates the server's answers and the published schemas with.
+JSONSCHEMA = "jsonschema[format-nongpl]==4.26.0"
+OPENAPI_SPEC_VALIDATOR = "openapi-spec-validator==0.9.0"
 # No cgo: a static binary that runs on any Linux, and the build CI releases.
 CGO_ENABLED = "0"
 # No directory in the build cache key, so git worktrees share entries instead of
@@ -97,10 +100,10 @@ echo "dist/a2p ($version)"
 """
 
 [tasks.test]
-description = "Run the test suite with the race detector"
+description = "Run the test suite with the race detector, then check the answers of the server against the published schemas"
 # -race needs cgo, so it is switched back on for this task alone.
 env = { CGO_ENABLED = "1" }
-run = "go test -race -count=1 ./..."
+run = ["go test -race -count=1 ./...", "scripts/ucp_test.sh"]
 
 [tasks.fmt]
 description = "Format the Go code"
