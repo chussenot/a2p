@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Merge the pull request whose head is SHA, when it may be merged without the owner.
 # .github/workflows/automerge.yml runs this, from the default branch, each time a check
-# workflow ends and when a pull request is marked ready.
+# workflow ends, and when a pull request is marked ready (ready.yml ends).
 #
 #   scripts/automerge.sh SHA                       merge, or say why not and exit 0; an
 #                                                  error only if GitHub refuses the merge
