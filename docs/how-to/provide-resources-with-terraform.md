@@ -110,8 +110,7 @@ In this repository:
 2. Create its lock file with the commands of [Bump the provider](#bump-the-provider), on
    the new directory.
 3. Include the template once more in [`.gitlab-ci.yml`](../../.gitlab-ci.yml), with the
-   `image` the first include has. Keep the inputs on one line: `scripts/platform.sh up`
-   expects a single line starting with `image:` in this file.
+   `image` the first include has:
 
    ```yaml
      - local: /templates/terraform.yml
