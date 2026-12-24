@@ -40,8 +40,8 @@ flowchart LR
   chart[platform/cache] --> app
 ```
 
-`a2p-caches` has a directory of its own rather than `platform/apps/`, for the reason given in
-`add-capacity-crossplane`, and `allowEmpty`, so that the last cache can be released. The
+`a2p-caches` has a directory of its own rather than `platform/apps/`, and the same policy as
+`a2p-groups`, for the reasons given in `add-capacity-crossplane`, and also `allowEmpty`, so that the last cache can be released. The
 directory has a README, since git keeps no empty one and Argo CD reads only YAML and JSON there.
 
 ### The values are the parameters
@@ -64,6 +64,12 @@ needs more than it stores.
 The namespace is listed as a resource too: `matching` when `Active`, and what a release
 waits for.
 
+### A pod that does not start
+
+Argo CD calls a Deployment `Degraded` only once Kubernetes gave up a rollout. The chart sets
+`progressDeadlineSeconds` to 60, rather than 10 minutes by default. Kubernetes stops watching the
+deadline once a rollout succeeded: a pod that fails later leaves the cache `reconciling`.
+
 ### Access to the cache
 
 None. A password would have to be in git, or in a Secret that the server may not read and the
@@ -75,7 +81,8 @@ A later change can add credentials once there is a way to hand a secret to an ag
 
 As before, plus `scripts/e2e.sh argocd`: a request, the wait before the delivery, `ready`, a
 key written and read from another namespace, a change of memory seen in
-Redis, a Deployment changed by hand and put back, a pod made to fail, release.
+Redis, a Deployment changed by hand and put back, release; and a second cache whose namespace the
+test makes before the merge, with a quota that admits no pod, to see `degraded`.
 
 ## Risks / Trade-offs
 

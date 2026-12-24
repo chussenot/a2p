@@ -31,17 +31,18 @@ Each numbered section is one bead.
 - [ ] 5.2 Bearer authentication and the profile binding; tests prove that no upstream call precedes them and that no token is logged
 - [ ] 5.3 `docs/reference/cli.md` has the command and every configuration field; `mise run check-docs` passes
 
-## 6. Requests
+## 6. Reading Capacity
 
-- [ ] 6.1 `POST /capacities`, `PUT /capacities/{id}`, `POST /capacities/{id}/release` with the policy, ownership and the order of the checks; contract tests cover each scenario of `capacity-api` and `agent-access` that writes
-- [ ] 6.2 Replay, key reuse, unfinished requests, competing requests and the limit on open changes; contract tests cut the connection after the commit and after the merge request, and run two servers at once under `-race`
-- [ ] 6.3 The audit line; a test checks its fields for an accepted and a refused request
+- [ ] 6.1 `GET /kinds`, `GET /capacities`, `GET /capacities/{id}` with the evidence of Terraform; contract tests cover each scenario of `capacity-namespace` and the unavailable upstreams
+- [ ] 6.2 `scripts/ucp_test.sh` checks an answer of every read, and every outcome and error a read can have, against the published schemas
+- [ ] 6.3 `docs/reference/capacity-api.md`: operations, phases, codes, and what of UCP is verified or not
 
-## 7. Reading Capacity
+## 7. Requests
 
-- [ ] 7.1 `GET /kinds`, `GET /capacities`, `GET /capacities/{id}` with the evidence of Terraform; contract tests cover each scenario of `capacity-namespace` and the unavailable upstreams
-- [ ] 7.2 `scripts/ucp_test.sh` checks an answer of every operation, and every outcome and error, against the published schemas
-- [ ] 7.3 `docs/reference/capacity-api.md`: operations, phases, codes, and what of UCP is verified or not
+- [ ] 7.1 `POST /capacities`, `PUT /capacities/{id}`, `POST /capacities/{id}/release` with the policy, ownership and the order of the checks; contract tests cover each scenario of `capacity-api` and `agent-access` that writes
+- [ ] 7.2 Replay, key reuse, unfinished requests, competing requests and the limit on open changes; contract tests cut the connection after the commit and after the merge request, and run two servers at once under `-race`
+- [ ] 7.3 The audit line; a test checks its fields for an accepted and a refused request
+- [ ] 7.4 `scripts/ucp_test.sh` checks the receipts and every outcome and error of a write against the published schemas; `docs/reference/capacity-api.md` has them
 
 ## 8. Credentials and platform
 

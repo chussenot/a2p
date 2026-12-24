@@ -42,6 +42,6 @@ which stays the owner's act; making Argo CD read GitLab.
 ## Impact
 
 - Code: one adapter in `internal/server`, one entry in the registry of kinds.
-- Platform: `platform/a2p/access.yaml`, `platform/apps/a2p-groups.yaml`, `platform/a2p-groups/`.
+- Platform: `scripts/platform.sh` (`up` and `down`), `platform/a2p/access.yaml`, `platform/apps/a2p-groups.yaml`, `platform/a2p-groups/`.
   `platform/gitlab-groups/` does not change.
 - Documentation: the kind in the API reference, the owner's step in the how-to.

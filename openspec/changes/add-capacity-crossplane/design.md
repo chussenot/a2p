@@ -30,13 +30,18 @@ giving it that right would widen it for one message.
 
 `platform/a2p-groups/`, with its namespace and one file per group, no waves, and the
 Application `a2p-groups`. Without waves Argo CD applies every object and does not wait for
-their health. `scripts/platform.sh up` waits until this Application is synchronised, not until
-it is healthy. The namespace keeps the directory from being empty.
+their health. The namespace keeps the directory from being empty. The Application prunes and
+heals by itself, has `SkipDryRunOnMissingResource`, since the provider's kinds come later in a
+new cluster, and `retry` with `limit: 20`, 10 seconds to 1 minute apart, and `refresh: true`,
+so that a retry takes the owner's correction.
+
+`scripts/platform.sh up` does not wait for it. `down` deletes it before `gitlab-provider`, which
+has to be there to let the groups go.
 
 ### The evidence of the execution
 
-`A` is the last commit of `main` that touched the file, `C` the compared revision and `L`
-the last synchronised one of the parent Application. `contains(X, A)` is
+`A` is the last commit of `main` that touched the file and `C` the compared revision of the
+parent Application. `contains(X, A)` is
 `merge_base(X, A) == A`, asked of GitLab. First match wins:
 
 | Facts | Execution |
@@ -45,13 +50,16 @@ the last synchronised one of the parent Application. `contains(X, A)` is
 | condition `ComparisonError`: Argo CD then reports no revision at all | failed |
 | `C` empty or unknown to GitLab | cannot be known |
 | `C` does not contain `A` | waiting |
-| `L` contains `A` and its operation succeeded | succeeded |
-| the last operation `Failed` or `Error` on a revision that contains `A` | failed |
-| an operation running, or the Application `OutOfSync` | running |
-| the Application is `Synced` | succeeded |
+| the Capacity's own entry in `status.resources` is `Synced`, or, for a removal, there is none | succeeded |
+| the last operation is on a revision that contains `A`, and the Capacity's own entry in its result is `SyncFailed` | failed |
+| that operation `Succeeded`: the object was changed since | succeeded |
+| that operation `Failed` or `Error` | failed |
+| anything else | running |
 
-`Synced` alone is enough in the last row: when the checkout already had the object as
-desired, Argo CD has nothing to synchronise and `L` stays behind.
+The Capacity's own entry comes first because `operationState` belongs to the whole
+Application: the next operation, for another agent's Capacity, replaces it. Argo CD writes
+`status.resources` and `C` from the same comparison. While it retries, Argo CD reports the
+operation as `Running`; the entry already says `SyncFailed`.
 
 The message is that of the Capacity's own entry in `operationState.syncResult.resources`. The
 Application's other messages can name another agent's Capacity: they go to the log only.
@@ -97,6 +105,9 @@ release, and the same name again.
 
 ## Risks / Trade-offs
 
+- [An object that the API server refuses holds up every request of its kind, since Argo CD
+  first tries all objects without applying them] → the server renders one tested shape from
+  bounded values; if it happens, the owner removes the file.
 - [A forgotten `pull` looks like a stuck request] → the reason `awaiting_execution` and its
   message name the missing step.
 - [`operationState` belongs to the whole Application] → a failure counts only when the

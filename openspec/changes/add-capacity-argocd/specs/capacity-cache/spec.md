@@ -42,8 +42,12 @@ A cache SHALL be `ready` only when its Application has the desired source, value
 - **THEN** the phase is `reconciling`, not `ready`
 
 #### Scenario: Pod that does not start
-- **WHEN** Argo CD reports the Application `Degraded`
+- **WHEN** the first pod of a cache does not start within a minute and Argo CD reports the Application `Degraded`
 - **THEN** the phase is `degraded` with the reason `provider_error`
+
+#### Scenario: Pod that fails later
+- **WHEN** the pod of a cache that was `ready` stops working and Argo CD reports the Application `Progressing`
+- **THEN** the phase is `reconciling`
 
 #### Scenario: Resource changed by hand
 - **WHEN** someone changes the Redis Deployment

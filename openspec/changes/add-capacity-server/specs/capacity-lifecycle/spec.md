@@ -7,7 +7,7 @@ Defines what a Capacity is and the phases it goes through, so that every answer 
 ## ADDED Requirements
 
 ### Requirement: Identity of a Capacity
-A Capacity SHALL be identified by `<kind>.<name>`. The kind is one the server supports. The name SHALL match `^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$`. Every resource made for it SHALL carry a name that starts with the prefix of its kind, `a2p-<prefix>-`, so that it cannot collide with a resource written by hand or with another kind.
+A Capacity SHALL be identified by `<kind>.<name>`. The kind is one the server supports. The name SHALL match `^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$`. Every resource made for it, except inside a namespace of its own, SHALL have a name that starts with the prefix of its kind, `a2p-<prefix>-`, and the annotation `a2p.chussenot.github.io/owner`, so that it cannot collide with one written by hand or of another kind.
 
 #### Scenario: Valid identity
 - **WHEN** an agent requests the kind `namespace` with the name `team-a`

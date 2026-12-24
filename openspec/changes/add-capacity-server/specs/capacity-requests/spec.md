@@ -33,7 +33,7 @@ The server SHALL refuse a new change of a Capacity that has an open one with the
 
 #### Scenario: Two servers at the same time
 - **WHEN** two requests for the same Capacity both find no open change
-- **THEN** one branch is created, one request gets a receipt and the other the outcome of the scenario above
+- **THEN** one branch and one merge request are created, whichever server created the latter; the request that made the branch gets the receipt and the other the outcome of the scenario above
 
 #### Scenario: After a closed change
 - **WHEN** the previous merge request was closed and its branch still exists
@@ -66,7 +66,7 @@ An accepted write repeated with the same key, path and body bytes SHALL get the 
 - **THEN** the answer is 409 `idempotency_key_reused` and nothing is written
 
 ### Requirement: Interrupted writes are completed, not repeated
-When the outcome of a write to GitLab is not known, the answer SHALL be 503 `outcome_unknown`, which asks to retry with the same key. When the branch of a request exists without its merge request, the next write on that Capacity SHALL first create that merge request from what the commit records.
+When the outcome of a write to GitLab is not known, or the commit exists and its merge request does not, the answer SHALL be 503 `outcome_unknown`, which asks to retry with the same key. When the branch of a request exists without its merge request, the next write on that Capacity SHALL first create that merge request from what the commit records.
 
 #### Scenario: Cut off after the commit
 - **WHEN** the connection to GitLab fails after the branch was created and the agent retries with the same key

@@ -88,7 +88,7 @@ Under the endpoint its profile declares, the server SHALL offer: `GET /kinds`, `
 - **THEN** the outcome is `change_in_progress` while that creation is open and `not_found` once it is closed
 
 ### Requirement: Strict input
-A body SHALL be one JSON object of at most 64 KiB with the content type `application/json`. A field the operation does not define, a wrong type, a number that is not whole, and a value out of range SHALL be refused, and the message SHALL name the field with a JSONPath.
+A body SHALL be one JSON object of at most 64 KiB with the content type `application/json`; the empty body of a release needs none. A field the operation does not define, a wrong type, a number that is not whole, and a value out of range SHALL be refused, and the message SHALL name the field with a JSONPath.
 
 #### Scenario: Unknown field
 - **WHEN** a request has the parameter `cpu` instead of `cpu_millicores`

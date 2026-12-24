@@ -111,11 +111,14 @@ is still queued could create the resource. The merge requests are read before th
 merge between the two reads is then seen as an open change of a file on `main`, never as a
 release.
 
-`Accepted` is `True` for "On `main`: yes" (`on_main`), otherwise `False`
-(`not_on_main`). `Applied` is `True` when the execution succeeded (`executed`), `False` when
-it waits, runs, failed or was canceled (its reason), `Unknown` otherwise. `Available` is
-`True` in `ready`, `Unknown` when a resource could not be read, otherwise `False`, with the
-reason of the phase.
+`partially_applied` means that some resource matches: after a failed change it can be one that
+the change did not concern.
+
+`Accepted` is `True` for "On `main`: yes" (`on_main`), otherwise `False` (`not_on_main`).
+`Applied` is `True` when the execution succeeded (`executed`), `Unknown` when it is not known
+(`execution_unknown`), otherwise `False` with its reason. In rows 2 and 3 no execution is read,
+and `Applied` is `False` with the reason of the phase. `Available` is `True` in `ready`,
+`Unknown` when a resource could not be read, otherwise `False`, with the reason of the phase.
 
 ```mermaid
 stateDiagram-v2
@@ -186,12 +189,13 @@ sequenceDiagram
 ```
 
 - **Checks run in this order**, and the first that fails answers: token (401), `UCP-Agent`
-  (400), profile binding (403), negotiation, key (400), JSON and its fields (400 or
+  (400), profile binding (403), negotiation, key (400), JSON whose `kind` and `name` are
+  strings, the name well-formed, and whose `parameters` is an object (400 or
   `invalid_parameters`), unfinished request, replay. Then, for a creation: kind in the policy
-  (403, also for a kind that does not exist), the kind's ranges, the policy's limits, name.
-  For a change: ownership, kind in the policy, ranges, limits, no change. For a release:
-  ownership only. Last, for all: open change, then the limit on open changes. A replay thus
-  still gets its receipt after the policy was reduced.
+  (403, also for a kind that does not exist), names, types and ranges of the parameters, the
+  policy's limits, name is free. For a change: ownership, kind in the policy, parameters,
+  limits, no change. For a release: ownership only. Last, for all: open change, then the limit
+  on open changes. A replay thus still gets its receipt after the policy was reduced.
 - **A name is free** when no file is on `main`, no creation of it is open, none of its
   resources exists, and its last accepted revision, if there is one, was executed: the phase
   is then `released` or `rejected`, or there is none. A name released by one agent and given
@@ -207,9 +211,12 @@ sequenceDiagram
 - **Finding by digest**: `search=<digest>&in=description&author_username=<server>`, then an
   exact comparison of the parsed record. The same with the id for the changes of a Capacity.
   Every page is read.
+- **409 on the creation of a merge request**, for any request, means that the branch has one:
+  another server finished it. It is read, and the answer is the one its record gives. If two
+  open ones ever share both digests, the lowest number is replayed.
 - **An unfinished request** is a branch `a2p/<kind>/<name>/<n>` without a merge request, n
   being the next number. It is looked for before the replay: its merge request is created from
-  its commit's record (409 means that another did). The checks then go on, and find either
+  its commit's record. The checks then go on, and find either
   the same request or an open change. A branch whose commit has no valid record is somebody
   else's: 502 `upstream_refused`.
 - **The commit is refused with 400** when the branch exists, but also when the file appeared
@@ -219,8 +226,15 @@ sequenceDiagram
   which makes the key and the limit on open changes exact within one server. Between two
   servers only the guarantee per Capacity holds, by the branch. If two merge requests ever
   share a digest, the one with the same fingerprint is replayed.
-- **Ambiguous** is a network error or a 5xx on either write. Nothing is retried by the
-  server: the agent retries with its key, and the rule above finds what was done.
+- **Ambiguous** is a network error, a time limit or a 5xx on the commit, and any end without a
+  merge request once the commit exists. The answer is 503 `outcome_unknown`. Nothing is
+  retried by the server: the agent retries with its key, and the rule above finds what was
+  done. On a read, 404 is an absence where the design expects one, 429 is `upstream_unavailable`
+  and any other 4xx `upstream_refused`.
+- **No proxy** is used by any of the server's clients, whatever the environment says: the check
+  of special-use addresses would see the proxy's instead of the profile's.
+- **`change.url`** is `gitlab.url` of the configuration with the path GitLab gives: GitLab's own
+  address resolves only inside the cluster.
 
 ### Failure and recovery
 
@@ -352,7 +366,8 @@ HTTP is possible on loopback, while UCP asks for HTTPS everywhere: it is for dev
 The Go standard library has no JSON Schema, so the server checks a platform's profile by
 hand: a JSON object; `ucp.version` a date; `ucp.services`, `ucp.capabilities` when present and
 `ucp.payment_handlers` objects of arrays; each entry with a `version` that is a date; each
-capability with `spec` and `schema` strings.
+service with `transport` and `spec`, and `schema` when the transport is `rest`, `mcp` or
+`embedded`; each capability with `spec` and `schema`.
 
 ### Terraform reads one JSON file per Capacity
 
