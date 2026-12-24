@@ -4,9 +4,9 @@ Each numbered section is one bead.
 
 ## 1. Capacity model and phases (a2p-mjx.1)
 
-- [ ] 1.1 `internal/capacity`: ids, the registry of kinds with `namespace`, strict parameters and limits; table tests cover every invalid name, type and range (`go test ./internal/capacity`)
-- [ ] 1.2 The record of a request, its digests and its parsing; tests cover hostile text and a record that is not ours
-- [ ] 1.3 The phase and conditions as one pure function; a test has one case per row of the design's table and one per scenario of `capacity-lifecycle`
+- [x] 1.1 `internal/capacity`: ids, the registry of kinds with `namespace`, strict parameters and limits; table tests cover every invalid name, type and range (`go test ./internal/capacity`)
+- [x] 1.2 The record of a request, its digests and its parsing; tests cover hostile text and a record that is not ours
+- [x] 1.3 The phase and conditions as one pure function; a test has one case per row of the design's table and one per scenario of `capacity-lifecycle`
 
 ## 2. Terraform reads Capacity files (a2p-mjx.2)
 
@@ -15,9 +15,9 @@ Each numbered section is one bead.
 
 ## 3. GitLab and Kubernetes clients (a2p-mjx.3)
 
-- [ ] 3.1 `internal/gitlab`: the reads of the design and the two writes, with time limits, token read at each call, and errors sorted into not found, refused, unavailable and ambiguous; tests use a stand-in server
-- [ ] 3.2 `TestOnlyWrites` fails when the package gains another method than GET, or a third write
-- [ ] 3.3 `internal/kube`: `get` of one object; tests cover absent, refused and unavailable
+- [x] 3.1 `internal/gitlab`: the reads of the design and the two writes, with time limits, token read at each call, and errors sorted into not found, refused, unavailable and ambiguous; tests use a stand-in server
+- [x] 3.2 `TestOnlyWrites` fails when the package gains another method than GET, or a third write
+- [x] 3.3 `internal/kube`: `get` of one object; tests cover absent, refused and unavailable
 
 ## 4. UCP (a2p-mjx.4)
 
