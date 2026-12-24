@@ -120,6 +120,7 @@ To undo one, revert its merge commit on a new branch and open a pull request. Th
 
 ```bash
 git revert --no-commit -m 1 <merge commit>
+git restore --source=HEAD --staged --worktree .beads .pact   # keep the issues and logs
 git commit -m "revert: <what is undone>"
 ```
 
