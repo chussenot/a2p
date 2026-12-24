@@ -472,6 +472,8 @@ def limits_of_the_server(stage, number):
         ("read a Secret", "GET", "/api/v1/namespaces/terraform/secrets/tfstate-default-platform", None),
         ("list Secrets", "GET", "/api/v1/secrets", None),
         ("list namespaces", "GET", "/api/v1/namespaces", None),
+        ("synchronise an Application", "PATCH", "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/a2p", {"operation": {"sync": {}}}),
+        ("read a group written by hand", "GET", "/apis/groups.gitlab.m.crossplane.io/v1alpha1/namespaces/gitlab-groups/groups/platform", None),
     ]:
         kind = "application/merge-patch+json" if method == "PATCH" else "application/json"
         status = request(method, stage.config["kubernetes"]["url"] + path, {"Authorization": f"Bearer {token}", "Content-Type": kind},
