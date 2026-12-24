@@ -1,6 +1,6 @@
 ---
 title: a2p
-description: A new project: the development harness is in place, the product is not specified yet.
+description: An HTTP server through which agents request platform capacity, by merge request.
 audience: everyone
 ---
 
@@ -8,8 +8,11 @@ audience: everyone
 
 ## Status
 
-**Only the development harness exists. What a2p does is not specified yet:** the
-binary reports its version and nothing else.
+`a2p serve` is an HTTP server through which software agents discover, request, inspect, change
+and release [Capacity](docs/explanation/providing-resources.md). It provisions nothing itself: each
+request becomes a merge request in GitLab, which a person accepts, and the existing Terraform
+pipeline does the rest. Under construction: Terraform's namespaces first, then GitLab groups through
+Crossplane and caches through Argo CD ([`openspec/changes/`](openspec/changes/)).
 
 ## Documentation
 
@@ -19,9 +22,9 @@ The documentation is in [`docs/`](docs/index.md), sorted on the four
 | Section | Start with |
 |---|---|
 | [How-to guides](docs/how-to/index.md) | [Set up a development environment](docs/how-to/development.md), [Plan and track work](docs/how-to/track-work.md), [Cut a release](docs/how-to/release.md) |
-| [Reference](docs/reference/index.md) | [Command line](docs/reference/cli.md), [Development harness](docs/reference/harness.md) |
+| [Reference](docs/reference/index.md) | [Command line](docs/reference/cli.md), [Capacity API](docs/reference/capacity-api.md), [Development harness](docs/reference/harness.md) |
 | [Explanation](docs/explanation/index.md) | [Agent workflow](docs/explanation/agent-workflow.md), [Decisions](docs/explanation/decisions/index.md) |
-| [Tutorials](docs/tutorials/index.md) | None yet: the first comes with the first command |
+| [Tutorials](docs/tutorials/index.md) | None yet |
 
 ## Contributing
 

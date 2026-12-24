@@ -1,0 +1,363 @@
+package server
+
+import (
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/chussenot/a2p/internal/capacity"
+)
+
+func TestKinds(t *testing.T) {
+	w := newWorld(t)
+	maximum := func(agent string) any {
+		a := w.get(agent, "/v1/kinds")
+		w.want(a, 200, "")
+		k := a.body["kinds"].([]any)[0].(map[string]any)
+		if k["kind"] != "namespace" || k["provisioner"] != "terraform" || len(k["parameters"].([]any)) != 3 {
+			t.Errorf("%s", a.raw)
+		}
+		return k["parameters"].([]any)[0].(map[string]any)["maximum"]
+	}
+	if a, b := maximum("alice"), maximum("bob"); a != 1000.0 || b != 4000.0 {
+		t.Errorf("alice may have %v and bob %v", a, b)
+	}
+	w.server.config.Agents[0].Kinds = nil
+	if a := w.get("alice", "/v1/kinds"); len(a.body["kinds"].([]any)) != 0 {
+		t.Errorf("a kind that is not allowed is listed: %s", a.raw)
+	}
+	if w.gitlab.calls != 0 {
+		t.Error("the kinds were read from GitLab")
+	}
+}
+
+// The life of a Capacity, seen by its owner and by another agent.
+func TestLifecycle(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.get("alice", teamA), 200, "not_found")
+
+	a := w.create("alice", 1)
+	w.want(a, 202, "")
+	receipt := a.body["receipt"].(map[string]any)
+	if receipt["id"] != "namespace.team-a" || receipt["action"] != "create" || a.header.Get("Location") != teamA ||
+		!strings.Contains(receipt["message"].(string), "Nothing is provisioned") ||
+		!reflect.DeepEqual(receipt["parameters"], map[string]any{"cpu_millicores": 500.0, "memory_mib": 512.0, "pods": 5.0}) ||
+		!reflect.DeepEqual(receipt["change"], map[string]any{"number": 1.0, "url": w.gitlab.URL + "/root/a2p/-/merge_requests/1", "submitted_at": "2026-12-24T10:01:00Z"}) {
+		t.Errorf("receipt: %s", a.raw)
+	}
+	kube := w.kube.calls
+	w.wantPhase("requested awaiting_merge")
+	if w.kube.calls != kube {
+		t.Error("resources were looked for before anything was accepted")
+	}
+	got := w.get("alice", teamA).capacity()
+	if got["owner"] != "alice" || got["parameters"].(map[string]any)["pods"] != 5.0 || got["provisioner"] != "terraform" {
+		t.Errorf("requested: %v", got)
+	}
+	if c := got["change"].(map[string]any); c["state"] != "open" || c["mergeability"] != "mergeable" || c["plan"] != "passed" || c["merged_at"] != nil {
+		t.Errorf("open change: %v", c)
+	}
+	w.want(w.get("bob", teamA), 200, "not_found")
+
+	w.gitlab.edit(func() { w.gitlab.apply = "pending" })
+	w.gitlab.merge(1)
+	w.wantPhase("provisioning awaiting_execution")
+	w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "running" })
+	w.wantPhase("provisioning executing")
+	w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "success" })
+	w.wantPhase("drifted differs_from_main") // nothing exists, whatever the pipeline says
+	w.kube.provision("alice", "500m", "512Mi", "5")
+	w.wantPhase("ready observed")
+	got = w.get("alice", teamA).capacity()
+	if c := got["change"].(map[string]any); c["state"] != "merged" || c["merged_at"] != "2026-12-24T10:02:00Z" || c["mergeability"] != nil {
+		t.Errorf("merged change: %v", c)
+	}
+	sources := ""
+	for _, c := range got["conditions"].([]any) {
+		c := c.(map[string]any)
+		sources += fmt.Sprint(c["type"], c["status"], c["source"], " ")
+	}
+	if sources != "AcceptedTruegitlab AppliedTruegitlab AvailableTruekubernetes " {
+		t.Errorf("conditions: %s", sources)
+	}
+	w.want(w.get("bob", teamA), 200, "not_found")
+
+	w.want(w.change("alice", 2), 202, "")
+	w.wantPhase("ready observed")
+	got = w.get("alice", teamA).capacity()
+	if got["parameters"].(map[string]any)["cpu_millicores"] != 500.0 || got["change"].(map[string]any)["action"] != "change" {
+		t.Errorf("an open change is taken for the state of main: %v", got)
+	}
+	w.gitlab.edit(func() { w.gitlab.apply = "running" })
+	w.gitlab.merge(2)
+	w.wantPhase("provisioning executing")
+	w.gitlab.edit(func() { w.gitlab.pipelines[1].job = "success" })
+	w.kube.provision("alice", "1", "1Gi", "5") // as Kubernetes writes them
+	w.wantPhase("ready observed")
+
+	w.want(w.release("alice", 3), 202, "")
+	w.wantPhase("ready observed")
+	w.gitlab.edit(func() { w.gitlab.apply = "pending" })
+	w.gitlab.merge(3)
+	w.wantPhase("releasing awaiting_execution")
+	w.gitlab.edit(func() { w.gitlab.pipelines[2].job = "success" })
+	w.kube.edit(func() { w.kube.objects[namespacePath] = `{"status":{"phase":"Terminating"}}` })
+	w.wantPhase("releasing awaiting_provider")
+	w.kube.remove()
+	w.wantPhase("released resources_gone")
+	got = w.get("alice", teamA).capacity()
+	if got["parameters"].(map[string]any)["cpu_millicores"] != 1000.0 {
+		t.Errorf("released: %v", got)
+	}
+
+	w.want(w.create("bob", 4), 202, "")
+	if a := w.get("bob", teamA); a.phase() != "requested awaiting_merge" || a.capacity()["owner"] != "bob" {
+		t.Errorf("the next owner: %s", a.raw)
+	}
+	w.want(w.get("alice", teamA), 200, "not_found")
+}
+
+func TestRejected(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.gitlab.edit(func() { w.gitlab.requests[0].state = "closed" })
+	w.wantPhase("rejected closed_without_merge")
+	w.want(w.create("alice", 2), 202, "")
+	if _, ok := w.gitlab.branches["a2p/namespace/team-a/2"]; !ok || len(w.gitlab.branches) != 2 {
+		t.Errorf("branches: %v", w.gitlab.branches)
+	}
+	w.wantPhase("requested awaiting_merge")
+}
+
+// How a namespace that was ready can go wrong, and what is said of it.
+func TestEvidence(t *testing.T) {
+	object := func(path, content string) func(*world) {
+		return func(w *world) {
+			w.kube.edit(func() {
+				if delete(w.kube.objects, path); content != "" {
+					w.kube.objects[path] = content
+				}
+			})
+		}
+	}
+	job := func(status string) func(*world) {
+		return func(w *world) { w.gitlab.edit(func() { w.gitlab.pipelines[0].job = status }) }
+	}
+	later := func(statuses ...string) func(*world) {
+		return func(w *world) {
+			w.gitlab.edit(func() {
+				for _, status := range statuses {
+					w.gitlab.head++
+					w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{len(w.gitlab.pipelines) + 1, w.gitlab.head, status})
+				}
+			})
+		}
+	}
+	gone := func(w *world) { w.kube.remove() }
+	many := func(status string) []string {
+		return strings.Split(strings.TrimSuffix(strings.Repeat(status+",", 20), ","), ",")
+	}
+	for _, tt := range []struct {
+		name   string
+		do     []func(*world)
+		phase  string
+		states string // of the namespace, its quota and its limits
+	}{
+		{"quota raised by hand", []func(*world){object(quotaPath, `{"spec":{"hard":{"requests.cpu":"2","requests.memory":"512Mi","limits.memory":"512Mi","pods":"5"}}}`)}, "drifted differs_from_main", "matching different matching"},
+		{"quota with one more limit", []func(*world){object(quotaPath, `{"spec":{"hard":{"requests.cpu":"0.5","requests.memory":"512Mi","limits.memory":"512Mi","pods":"5","secrets":"1"}}}`)}, "drifted differs_from_main", "matching different matching"},
+		{"the same quantities", []func(*world){object(quotaPath, `{"spec":{"hard":{"requests.cpu":"0.5","requests.memory":"536870912","limits.memory":"0.5Gi","pods":"5"}}}`)}, "ready observed", "matching matching matching"},
+		{"namespace of another owner", []func(*world){object(namespacePath, `{"metadata":{"labels":{"app.kubernetes.io/managed-by":"terraform"},"annotations":{"a2p.chussenot.github.io/owner":"bob"}},"status":{"phase":"Active"}}`)}, "drifted differs_from_main", "different matching matching"},
+		{"namespace without the label", []func(*world){object(namespacePath, `{"metadata":{"annotations":{"a2p.chussenot.github.io/owner":"alice"}},"status":{"phase":"Active"}}`)}, "drifted differs_from_main", "different matching matching"},
+		{"limits deleted", []func(*world){object(limitsPath, "")}, "drifted differs_from_main", "matching matching absent"},
+		{"everything deleted", []func(*world){gone}, "drifted differs_from_main", "absent absent absent"},
+		{"apply stopped half way", []func(*world){job("failed"), object(quotaPath, ""), object(limitsPath, "")}, "failed partially_applied", "matching absent absent"},
+		{"apply failed", []func(*world){job("failed"), gone}, "failed execution_failed", "absent absent absent"},
+		{"apply canceled", []func(*world){job("canceled"), gone}, "failed execution_canceled", "absent absent absent"},
+		{"apply manual", []func(*world){job("manual"), gone}, "provisioning awaiting_execution", "absent absent absent"},
+		{"no pipeline", []func(*world){func(w *world) { w.gitlab.edit(func() { w.gitlab.pipelines = nil }) }, gone}, "provisioning awaiting_execution", "absent absent absent"},
+		{"later pipeline of another", []func(*world){later("failed", "pending"), gone}, "drifted differs_from_main", "absent absent absent"},
+		{"later pipeline without the job", []func(*world){job("running"), later("", ""), gone}, "provisioning executing", "absent absent absent"},
+		{"failed, then a later success", []func(*world){job("failed"), later("success", "running")}, "ready observed", "matching matching matching"},
+		{"the newest decides", []func(*world){job("failed"), later("running"), gone}, "provisioning executing", "absent absent absent"},
+		{"twenty failures", []func(*world){later(many("failed")...), gone}, "unknown execution_unknown", "absent absent absent"},
+		{"twenty failures, all matches", []func(*world){later(many("failed")...)}, "ready observed", "matching matching matching"},
+		{"Kubernetes is down", []func(*world){func(w *world) { w.kube.fail(500) }}, "unknown kubernetes_unavailable", "unknown unknown unknown"},
+		{"Kubernetes refuses", []func(*world){func(w *world) { w.kube.fail(403) }}, "unknown kubernetes_unavailable", "unknown unknown unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.ready()
+			for _, do := range tt.do {
+				do(w)
+			}
+			a := w.get("alice", teamA)
+			if a.phase() != tt.phase {
+				t.Fatalf("phase %q: %s", a.phase(), a.raw)
+			}
+			var states []string
+			for _, r := range a.capacity()["resources"].([]any) {
+				states = append(states, r.(map[string]any)["state"].(string))
+			}
+			if got := strings.Join(states, " "); got != tt.states {
+				t.Errorf("resources %q, want %q", got, tt.states)
+			}
+			if a.capacity()["parameters"].(map[string]any)["pods"] != 5.0 {
+				t.Error("the desired state is lost")
+			}
+		})
+	}
+}
+
+// Two commits that came back through one merge commit are not in the list of git.
+func TestHistoryHiddenByAMerge(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.want(w.release("alice", 2), 202, "")
+	w.gitlab.merge(2)
+	w.kube.remove()
+	w.wantPhase("released resources_gone")
+	w.gitlab.edit(func() { delete(w.gitlab.last, "terraform/platform/capacity/team-a.json") })
+	w.wantPhase("released resources_gone")
+	// The merge is squashed: the head of the branch is not on main.
+	w.gitlab.edit(func() {
+		w.gitlab.requests[1].squash, w.gitlab.requests[1].sha = w.gitlab.requests[1].sha, sha(99)
+	})
+	w.wantPhase("released resources_gone")
+	// An older commit is listed: the merged change is the later one.
+	w.gitlab.edit(func() {
+		w.gitlab.last["terraform/platform/capacity/team-a.json"] = 1
+		w.gitlab.pipelines[1].job = "pending"
+	})
+	w.wantPhase("releasing awaiting_execution")
+}
+
+func TestGitLabBuiltAgain(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.gitlab.edit(func() { w.gitlab.requests = nil })
+	w.wantPhase("ready observed")
+	if _, ok := w.get("alice", teamA).capacity()["change"]; ok {
+		t.Error("there is a change that nobody made")
+	}
+	// A commit of the former GitLab is unknown to this one.
+	w.want(w.change("alice", 2), 202, "")
+	w.gitlab.edit(func() {
+		w.gitlab.requests[0].state, w.gitlab.requests[0].sha = "merged", sha(99)
+	})
+	w.wantPhase("ready observed")
+}
+
+func TestChangeReport(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	for status, want := range map[string]string{
+		"mergeable": "mergeable", "need_rebase": "needs_rebase", "conflict": "conflict",
+		"unchecked": "checking", "checking": "checking", "ci_must_pass": "blocked", "draft_status": "blocked",
+	} {
+		w.gitlab.edit(func() { w.gitlab.requests[0].mergeStatus = status })
+		if c := w.get("alice", teamA).capacity()["change"].(map[string]any); c["mergeability"] != want {
+			t.Errorf("%s: %v", status, c["mergeability"])
+		}
+	}
+	for status, want := range map[string]string{
+		"": "none", "skipped": "none", "success": "passed", "failed": "failed", "canceled": "failed", "running": "running", "created": "running",
+	} {
+		w.gitlab.edit(func() { w.gitlab.requests[0].plan = status })
+		a := w.get("alice", teamA)
+		if c := a.capacity()["change"].(map[string]any); c["plan"] != want || a.phase() != "requested awaiting_merge" {
+			t.Errorf("%s: %v, %s", status, c["plan"], a.phase())
+		}
+	}
+	// A change that is refused leaves the Capacity as it was.
+	w = newWorld(t)
+	w.ready()
+	w.want(w.change("alice", 2), 202, "")
+	w.gitlab.edit(func() { w.gitlab.requests[1].state = "closed" })
+	got := w.get("alice", teamA)
+	if got.phase() != "ready observed" || got.capacity()["change"].(map[string]any)["state"] != "closed" || got.capacity()["parameters"].(map[string]any)["cpu_millicores"] != 500.0 {
+		t.Errorf("refused change: %s", got.raw)
+	}
+}
+
+func TestList(t *testing.T) {
+	w := newWorld(t)
+	if a := w.get("alice", capacities); a.status != 200 || len(a.body["capacities"].([]any)) != 0 {
+		t.Errorf("an empty list: %s", a.raw)
+	}
+	w.ready()
+	w.want(send(w.server, requestOf("alice", http.MethodPost, capacities, strings.Replace(createA, "team-a", "open", 1), key(2))), 202, "")
+	w.want(send(w.server, requestOf("bob", http.MethodPost, capacities, strings.Replace(createA, "team-a", "his", 1), key(3))), 202, "")
+	w.gitlab.merge(3)
+	w.gitlab.edit(func() {
+		w.gitlab.files["terraform/platform/capacity/broken.json"] = `{"owner": "alice"}`
+		w.gitlab.files["terraform/platform/capacity/Not_a_name.json"] = `{}`
+	})
+	kube := w.kube.calls
+	a := w.get("alice", capacities)
+	var list []string
+	for _, c := range a.body["capacities"].([]any) {
+		c := c.(map[string]any)
+		list = append(list, fmt.Sprint(c["id"], " ", c["on_main"], " ", len(c), " ", c["parameters"].(map[string]any)["pods"]))
+	}
+	if !reflect.DeepEqual(list, []string{"namespace.open false 5 5", "namespace.team-a true 5 5"}) {
+		t.Errorf("list: %q", list)
+	}
+	if w.kube.calls != kube {
+		t.Error("a list reads resources")
+	}
+	w.want(w.get("alice", capacities+"/namespace.broken"), 200, "not_found")
+}
+
+func TestReadFailures(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	for _, path := range []string{teamA, capacities} {
+		for status, want := range map[int]string{500: "upstream_unavailable", 429: "upstream_unavailable", cut: "upstream_unavailable", 401: "upstream_refused", 403: "upstream_refused"} {
+			w.gitlab.set(func(*http.Request) int { return status }, nil)
+			a := w.get("alice", path)
+			httpStatus := map[string]int{"upstream_unavailable": 503, "upstream_refused": 502}[want]
+			w.want(a, httpStatus, want)
+			if (a.header.Get("Retry-After") != "") != (httpStatus == 503) {
+				t.Errorf("%d: Retry-After %q", status, a.header.Get("Retry-After"))
+			}
+			w.gitlab.set(nil, nil)
+		}
+	}
+	// Each call can be the one that fails.
+	w.gitlab.edit(func() {
+		w.gitlab.head++
+		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{2, w.gitlab.head, "failed"})
+	})
+	for _, end := range []string{"/raw", "/repository/commits", "/pipelines", "/jobs", "/merge_requests/1", "/merge_base"} {
+		w.gitlab.set(on(http.MethodGet, end, 500), nil)
+		w.want(w.get("alice", teamA), 503, "upstream_unavailable")
+	}
+	for _, id := range []string{"other.team-a", "namespace.Team", "namespace", "namespace.a%2Fb"} {
+		w.want(w.get("alice", capacities+"/"+id), 200, "not_found")
+	}
+}
+
+func TestQuantity(t *testing.T) {
+	for _, tt := range []struct {
+		a, b string
+		same bool
+	}{
+		{"2000m", "2", true}, {"1024Mi", "1Gi", true}, {"1", "1000m", true}, {"1k", "1000", true}, {"1e3", "1k", true},
+		{"0.5Gi", "512Mi", true}, {"1M", "1Mi", false}, {"2", "3", false}, {"", "", false}, {"x", "x", false}, {"1.2.3", "1.2.3", false},
+		{"1e999", "1", false}, {"-1", "-1", false}, {"1000000000n", "1", true}, {"1E", "1e18", true},
+	} {
+		if got := sameQuantity(tt.a, tt.b); got != tt.same {
+			t.Errorf("%s and %s: %v", tt.a, tt.b, got)
+		}
+	}
+}
+
+func TestEveryKindIsObserved(t *testing.T) {
+	for _, k := range capacity.Kinds() {
+		if observers[k.Name].execution == nil || observers[k.Name].resources == nil {
+			t.Errorf("nothing observes %s", k.Name)
+		}
+	}
+}

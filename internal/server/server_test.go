@@ -3,7 +3,10 @@ package server
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -333,6 +336,35 @@ func TestListenFailure(t *testing.T) {
 	w.server.config.TLS = &TLS{w.path("absent"), w.path("absent")}
 	if err := w.server.Run(context.Background()); err == nil {
 		t.Error("there is no certificate, and the server says nothing")
+	}
+}
+
+func TestTLS(t *testing.T) {
+	w := newWorld(t)
+	pair := profiles.TLS.Certificates[0]
+	private, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, block := range map[string]*pem.Block{"cert": {Type: "CERTIFICATE", Bytes: pair.Certificate[0]}, "key": {Type: "PRIVATE KEY", Bytes: private}} {
+		if err := os.WriteFile(w.path(name), pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.server.config.TLS = &TLS{w.path("cert"), w.path("key")}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	address, _ := w.serving(ctx)
+	pool := x509.NewCertPool()
+	pool.AddCert(profiles.Certificate())
+	for highest, want := range map[uint16]bool{tls.VersionTLS12: false, tls.VersionTLS13: true} {
+		conn, err := tls.Dial("tcp", address, &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, MaxVersion: highest})
+		if (err == nil) != want {
+			t.Errorf("TLS %x: %v", highest, err)
+		}
+		if err == nil {
+			_ = conn.Close()
+		}
 	}
 }
 

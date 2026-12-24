@@ -19,9 +19,14 @@ All tasks and tools: `docs/reference/harness.md`.
 
 ## Architecture Overview
 
-What a2p does is not defined yet. Only the harness exists: `cmd/a2p` prints its
-version. Do not guess the product from its name: specify it first.
+`a2p serve` lets agents request Capacity: each request becomes a merge request in GitLab,
+and the server writes nothing else (ADR-0007). It keeps no state: every answer is read from
+GitLab and Kubernetes. Behaviour: `openspec/`; API: `docs/reference/capacity-api.md`.
 
+- `internal/capacity`: the model, without input or output. Kinds, records, the phase function.
+- `internal/gitlab`, `internal/kube` over `internal/upstream`: all the calls. `TestOnlyWrites`
+  fails on a third write.
+- `internal/ucp`: discovery and negotiation. `internal/server`: configuration, operations.
 - Decisions: `docs/explanation/decisions/` (an ADR is required for a change of
   language, a data model, or a new runtime dependency).
 

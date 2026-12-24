@@ -107,7 +107,7 @@ func begin(r request, action string, optional bool, names ...string) (*write, ma
 		request: r, action: action,
 		digest: capacity.RequestDigest(r.agent.Name, key), fingerprint: capacity.Fingerprint(r.Method, r.URL.Path, body),
 	}
-	if len(body) == 0 {
+	if len(body) == 0 && optional {
 		return w, nil, nil
 	}
 	object, err := fields(body, names...)

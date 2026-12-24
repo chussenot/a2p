@@ -1,0 +1,138 @@
+---
+title: Capacity API
+description: The operations, phases and codes of a2p serve, and which rules of UCP are verified.
+audience: users
+---
+
+# Capacity API
+
+How an agent requests, inspects, changes and releases Capacity through `a2p serve`. The server
+writes nothing but a branch and a merge request in GitLab
+([ADR-0007](../explanation/decisions/0007-git-only-writes.md)): a person decides, and Terraform
+provisions.
+
+The payloads are defined by [`capacity.json`](../ucp/2026-12-24/capacity.json) and
+[`rest.openapi.json`](../ucp/2026-12-24/rest.openapi.json), which have examples.
+
+## Every request
+
+The endpoint is the one that `GET /.well-known/ucp` announces: `<public_url>/v1`.
+
+| Header | Value |
+|---|---|
+| `Authorization` | `Bearer <token>` |
+| `UCP-Agent` | `profile="https://..."`, the profile registered for this agent. It must declare UCP `2026-08-25` and `io.github.chussenot.platform.capacity` `2026-12-24` |
+| `Idempotency-Key` | On a write: 22 to 255 printable ASCII characters, new for each request |
+| `Request-Id` | Optional: 1 to 128 letters, digits, `-`, `_` and `.`, returned and logged |
+
+## Operations
+
+| Operation | Does | Answer |
+|---|---|---|
+| `GET /kinds` | The kinds this agent may request, with its limits | 200 `kinds` |
+| `GET /capacities` | Its Capacities on `main` and its open creations, without a phase | 200 `capacities` |
+| `POST /capacities` | Requests one: `kind`, `name`, `parameters` | 202 `receipt` |
+| `GET /capacities/{id}` | One Capacity with its evidence | 200 `capacity` |
+| `PUT /capacities/{id}` | Changes one: all the `parameters` | 202 `receipt` |
+| `POST /capacities/{id}/release` | Releases one. The body is empty or `{}` | 202 `receipt` |
+
+The id is `<kind>.<name>`. A name has 1 to 40 lower-case letters, digits and hyphens, starts with
+a letter and does not end with a hyphen. Only the agent that requested a Capacity sees it.
+
+A receipt means that a merge request exists, and nothing more: read the Capacity to follow it.
+
+### Repeating a request
+
+Repeat a write with the same key and the same bytes whenever its answer is missing or is 503: it
+gets the receipt of the first time, and there is still one merge request. The same key with
+another request is refused with 409. A refusal does not use up its key.
+
+## Kinds
+
+| Kind | Provisioned by | Parameters | Release destroys |
+|---|---|---|---|
+| `namespace` | Terraform | `cpu_millicores` 100 to 4000, `memory_mib` 128 to 8192, `pods` 1 to 50 | The namespace `a2p-ns-<name>` and everything in it |
+
+## Phases
+
+Decided at each read from GitLab and from the live resources, never from memory.
+
+| Phase | Means |
+|---|---|
+| `requested` | The merge request of the creation is open |
+| `rejected` | It was closed without being merged |
+| `provisioning` | Merged, not applied yet: `awaiting_execution` or `executing` |
+| `reconciling` | Applied, and the provider has not reported success yet |
+| `ready` | Every resource was read, matches `main` and works |
+| `degraded` | Every resource matches, and the provider reports an error |
+| `drifted` | Applied, then changed or deleted outside git. Not repaired by the server |
+| `failed` | Execution failed or canceled. `partially_applied`: some resources match. `release_failed`: some are left |
+| `releasing` | The removal is merged, and something is left or not executed |
+| `released` | The removal was executed and nothing is left |
+| `unknown` | A system did not answer, or the execution is not known |
+
+`failed` is not final: the phase follows the evidence when the owner runs the job again. A change or
+a release that is not merged leaves the phase as it is: see `change`.
+
+Three conditions carry the evidence, each with its `source`: `Accepted` (the file is on `main`),
+`Applied` (`main` was executed) and `Available` (the resources work). `resources` lists each one as
+`matching`, `different`, `absent` or `unknown`. `change` is the latest merge request: its state,
+its `plan` (`none`, `running`, `passed` or `failed`) and, while it is open, its `mergeability`
+(`mergeable`, `needs_rebase`, `conflict`, `checking` or `blocked`).
+
+## Outcomes
+
+A request that was understood and cannot be satisfied is answered with **200**, as UCP asks:
+`ucp.status` is `error`, and `messages` says why. Test that field, not the HTTP status alone.
+
+| Code | Means |
+|---|---|
+| `invalid_parameters` | A field is unknown, missing, of another type or out of range. `path` names it |
+| `limit_exceeded` | Above this agent's limit |
+| `change_in_progress` | The Capacity has an open merge request |
+| `too_many_changes` | The agent has too many open merge requests |
+| `no_change` | The parameters are already those of `main` |
+| `name_unavailable` | In use, or its resources or its removal are not finished |
+| `already_released` | Nothing to change or release any more |
+| `not_found` | No such Capacity for this agent |
+| `capabilities_incompatible` | The profile does not declare the capability in this version |
+
+The first five can be corrected (`recoverable`); the others cannot (`unrecoverable`).
+
+## Errors
+
+An object with `code` and `content`.
+
+| Status | Code |
+|---|---|
+| 400 | `invalid_request`, `invalid_profile_url` |
+| 401 | `unauthorized` |
+| 403 | `forbidden`: the kind is not in the policy, or the profile is another agent's |
+| 404, 405 | `not_found`, `method_not_allowed` |
+| 409 | `idempotency_key_reused` |
+| 413, 415 | `body_too_large` (64 KiB), `unsupported_media_type` |
+| 422 | `profile_malformed`, `version_unsupported` |
+| 424 | `profile_unreachable` |
+| 500 | `internal_error` |
+| 502 | `upstream_refused`: GitLab refuses the server. The owner must act |
+| 503 | `upstream_unavailable`; `outcome_unknown`: the write may have happened. Repeat with the same key |
+
+## What of UCP is verified
+
+UCP `2026-08-25`, REST only. Capacity is not commerce, so the server declares no `dev.ucp.*`
+capability, no payment handler and no signature.
+
+| Verified by `mise run test` | How |
+|---|---|
+| The profile and every kind of answer | Against the official JSON schemas of the tag `v2026-08-25` and the published schemas |
+| The authority of the schema addresses | UCP's derivation algorithm |
+| Negotiation, `UCP-Agent`, resolution, caching | Tests of the package `internal/ucp` |
+
+Not verified, or known to differ:
+
+- The schema and specification addresses answer only once GitHub Pages is enabled for this
+  repository. GitHub Pages then sends `max-age=600` without `public`, which UCP requires.
+- Plain HTTP is possible on loopback, for development. UCP asks for HTTPS everywhere.
+- The authority of the schemas that an agent's profile declares is not checked, which UCP
+  recommends. They are never fetched.
+- MCP, A2A, embedded transports, signatures and webhooks are not implemented.
