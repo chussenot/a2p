@@ -135,14 +135,40 @@ have an answer it already holds: it recommends one option and asks for permissio
 take it. The owner asked for the opposite. An agent carries out its recommendation
 and reports it in one line, and a pull request lists those choices under "Decisions
 taken". The review of a decision moves from before the work to after it, where the
-owner reads a result instead of a proposal and overturns only what is wrong. That is
-safe because the work arrives as a pull request: nothing reaches `main` unread.
+owner reads a result instead of a proposal and overturns only what is wrong.
 
 What still waits is what an agent cannot decide, not what it would rather not: the
-purpose of the product, legal choices, what only the owner can do or grant, the merge
-into `main`, and anything that cannot be undone. Those are beads with the label
+purpose of the product, legal choices, what only the owner can do or grant, and
+anything that cannot be undone. Those are beads with the label
 `human`, so the owner has one queue (`bd human list`) instead of questions scattered
 over sessions, and the agent goes on with everything that does not depend on them.
+
+## Why a ready pull request is merged without the owner
+
+When only the owner merged, every piece of work ended in a wait, and the next one was
+stacked on an open pull request. The owner asked for the merge to follow the checks:
+[`automerge.yml`](../../.github/workflows/automerge.yml) merges a pull request once it
+is marked ready and every workflow of its head commit is green. What was a review
+before the merge is now one after it: the pull request lists the decisions taken, and
+the undo is a revert.
+
+That makes the checks the only gate, so the rule
+([`scripts/automerge.sh`](../../scripts/automerge.sh)) keeps away from the owner's
+absence what could empty it:
+
+- **A draft is never merged.** An agent marks its pull request ready when the work is
+  complete, not when a first push is green. The self-improvement skill never does:
+  [those changes](#how-the-project-improves-itself) stay with the owner.
+- **A change to `.github/` or to the rule itself is never merged**: it changes what
+  "green" means and what holds a token that can write.
+- **Only the owner's pull requests, from this repository's branches.** The repository
+  is public: a fork's pull request, or a bot's, is not merged, however green.
+- **The commit that was checked is the commit that is merged**, or nothing is.
+
+GitHub's own auto-merge would do the same with less: it needs "Allow auto-merge" and a
+protected `main` with required checks, two settings a session cannot change. A merge
+made by a workflow starts no workflow, so this one starts `ci` and `docs` on `main`
+itself after merging.
 
 ## Why the machine is measured
 

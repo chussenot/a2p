@@ -34,14 +34,17 @@ version. Do not guess the product from its name: specify it first.
   - what a2p is for, and legal choices such as the licence;
   - what only the owner can do or grant: secrets, paid services, GitHub or Claude
     settings a session is refused, wider access for yourself;
-  - merging into `main`;
+  - merging what GitHub does not merge by itself (below);
   - deleting or overwriting what you did not create, and anything that cannot be undone.
 
   Such a question never stops the rest: finish what does not depend on it, file it as a
   bead with the label `human` (`bd human list` is the owner's queue), and ask once, with
   your recommendation first.
-  Open a pull request as a draft and mark it ready yourself once CI is green, so that
-  the owner has one thing left to do: merge.
+- **Ready means merged.** Open a pull request as a draft and mark it ready yourself
+  when the work is complete: GitHub merges it once its checks are green
+  (`.github/workflows/automerge.yml`, the rule in `scripts/automerge.sh`). A draft is
+  never merged: that is how to hold one back. Never merge with the API yourself. A pull
+  request that changes `.github/` or the rule waits for the owner: say so, once.
 - **Specify before building.** Behaviour is specified with OpenSpec (`openspec/specs/`,
   changes in `openspec/changes/`, `/openspec-propose`). Work items are beads; the
   rule for `tasks.md` versus beads is in `docs/explanation/agent-workflow.md`.
@@ -72,7 +75,7 @@ version. Do not guess the product from its name: specify it first.
   asks for it (every 60 tool calls) and after every multi-agent run.
 - **Self-improvement.** When that diagnosis calls for it, run the `self-improve` skill
   without asking. The owner allows it to push `improve/*` branches and open draft pull
-  requests, and nothing more: only the owner merges.
+  requests, which it leaves as drafts: only the owner merges those.
 - **Commit `.beads/issues.jsonl`** with the work it describes: it is how issues reach
   the next clone and cloud session.
 

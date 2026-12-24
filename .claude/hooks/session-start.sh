@@ -190,7 +190,7 @@ setsid nohup scripts/resources.py sample >/dev/null 2>&1 3>&- </dev/null &
 
 log "done"
 
-context="[session-start] mise and every tool mise.toml pins (go, golangci-lint, bd, pact, recount, openspec, cog, shellcheck, uv, kind, kubectl) are on PATH through mise's shims; the beads database is bootstrapped from .beads/issues.jsonl; the ponytail plugin is installed. network: $network docker: $docker$kind disk: $disk \`mise run resources\` shows disk, memory, CPU and I/O.
+context="[session-start] mise and every tool mise.toml pins (go, golangci-lint, bd, pact, recount, openspec, cog, shellcheck, uv, kind, kubectl, jq) are on PATH through mise's shims; the beads database is bootstrapped from .beads/issues.jsonl; the ponytail plugin is installed. network: $network docker: $docker$kind disk: $disk \`mise run resources\` shows disk, memory, CPU and I/O.
 
 $prime"
 printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}\n' \

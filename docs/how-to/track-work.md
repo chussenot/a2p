@@ -112,7 +112,10 @@ bd human respond <id> "the answer"  # answer and close
 bd create --title="..." --description="..." --labels human   # an agent files one
 ```
 
-The choices an agent made are in each pull request, under "Decisions taken".
+The choices an agent made are in each pull request, under "Decisions taken". A pull
+request marked ready is merged by GitHub once its checks are green
+([why, and what is never merged that way](../explanation/agent-workflow.md#why-a-ready-pull-request-is-merged-without-the-owner));
+to undo one, revert its merge commit: `git revert -m 1 <merge commit>`.
 
 ## 7. Diagnose how the agents work
 
