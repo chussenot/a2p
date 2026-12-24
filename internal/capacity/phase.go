@@ -67,6 +67,9 @@ type Resource struct {
 	State   ResourceState `json:"state"`
 	Health  Health        `json:"-"`
 	Message string        `json:"-"`
+	// Owned is made by another resource of the Capacity, which answers for it as long as main
+	// wants the Capacity.
+	Owned bool `json:"-"`
 }
 
 // Facts are everything the phase depends on, read for one request.
@@ -111,9 +114,13 @@ func Decide(f Facts) (Status, bool) {
 }
 
 func decide(f Facts) (phase, reason, message string) {
-	exists, matching, unread := 0, 0, false
+	exists, matching, wanted, unread := 0, 0, 0, false
 	health, healthMessage := Working, ""
 	for _, r := range f.Resources {
+		if f.OnMain && r.Owned {
+			continue
+		}
+		wanted++
 		switch r.State {
 		case Unread:
 			unread = true
@@ -155,7 +162,7 @@ func decide(f Facts) (phase, reason, message string) {
 	switch {
 	case unread:
 		return Unknown, "kubernetes_unavailable", "Kubernetes did not answer."
-	case matching > 0 && matching == len(f.Resources):
+	case matching > 0 && matching == wanted:
 		switch health {
 		case Working:
 			return Ready, "observed", "Every resource matches and works."

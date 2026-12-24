@@ -96,8 +96,8 @@ person. Expect `requested`, `provisioning`, perhaps `reconciling`, then `ready`.
 | `drifted` | Somebody changed it outside git. The owner applies `main` again |
 | `unknown` | A system did not answer: read again later, and conclude nothing |
 
-A `gitlab-group` stays `provisioning`, with the reason `awaiting_execution`, until the owner has
-also brought the merge into the checkout that Argo CD reads: ask them if it lasts.
+A `gitlab-group` or a `cache` stays `provisioning`, with the reason `awaiting_execution`, until the
+owner has also brought the merge into the checkout that Argo CD reads: ask them if it lasts.
 
 Do not treat a phase as final, except `released` and `rejected`: a `failed` Capacity becomes
 `ready` once the owner has run the job again.

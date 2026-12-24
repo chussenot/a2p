@@ -23,6 +23,7 @@ type observer struct {
 var observers = map[string]observer{
 	"namespace":    {"gitlab", "kubernetes", terraformExecution, namespaceResources},
 	"gitlab-group": {"argocd", "crossplane", groupExecution, groupResources},
+	"cache":        {"argocd", "argocd", cacheExecution, cacheResources},
 }
 
 const (

@@ -100,7 +100,8 @@ has a commit GitHub lacks, and `scripts/gitlab.sh push` refuses until GitHub has
 
 1. Read the merge request and its plan, and merge it in
    [GitLab](run-platform.md#use-gitlab). The [pipeline](provide-resources-with-terraform.md#add-capacity)
-   of `main` applies a `namespace`. A `gitlab-group` waits for the next step.
+   of `main` applies a `namespace`. A `gitlab-group` and a `cache` wait
+   for the next step.
 
 2. Merge GitLab's `main` into a branch, which this also pushes to GitLab:
 
@@ -110,7 +111,7 @@ has a commit GitHub lacks, and `scripts/gitlab.sh push` refuses until GitHub has
    scripts/gitlab.sh pull
    ```
 
-   Argo CD reads this checkout and applies the groups within a minute.
+   Argo CD reads this checkout and applies the groups and the caches within a minute.
 
    Several requests can come back at once. If git reports a conflict, resolve it, commit, and
    run `pull` again.
@@ -148,7 +149,8 @@ Run `scripts/a2p.sh setup`, which revokes it. Then look, in GitLab, for commits 
 requests of `a2p-server-N` you do not expect, before you merge anything.
 
 **The Kubernetes token** can `get` by its name a namespace, a quota, a limit range, an
-Application of Argo CD or a group of Crossplane, and nothing else. `setup` does not end the previous one. To do so, remove its account:
+Application of Argo CD or a group of Crossplane, and nothing else. `setup` does not end the
+previous one. To do so, remove its account:
 
 ```bash
 kubectl -n a2p delete serviceaccount server

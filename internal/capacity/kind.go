@@ -97,7 +97,7 @@ type Kind struct {
 	parse     func(content []byte) (owner string, p Parameters, err error)
 }
 
-var kinds = []*Kind{namespace, gitlabGroup}
+var kinds = []*Kind{namespace, gitlabGroup, cache}
 
 // Kinds returns every kind, in a fixed order.
 func Kinds() []*Kind { return kinds }
@@ -351,5 +351,79 @@ var gitlabGroup = &Kind{
 		var g Group
 		err := decodeStrict(content, &g)
 		return g.Metadata.Annotations[OwnerAnnotation], Parameters{"description": g.Spec.ForProvider.Description}, err
+	},
+}
+
+// Application is Argo CD's object for a cache.
+type Application struct {
+	APIVersion string   `json:"apiVersion"`
+	Kind       string   `json:"kind"`
+	Metadata   Metadata `json:"metadata"`
+	Spec       struct {
+		Project     string            `json:"project"`
+		Source      ApplicationSource `json:"source"`
+		Destination struct {
+			Server string `json:"server"`
+		} `json:"destination"`
+		SyncPolicy struct {
+			Automated struct {
+				Prune    bool `json:"prune"`
+				SelfHeal bool `json:"selfHeal"`
+			} `json:"automated"`
+		} `json:"syncPolicy"`
+	} `json:"spec"`
+}
+
+// ApplicationSource is what an Application installs: here the chart of a cache.
+type ApplicationSource struct {
+	RepoURL        string `json:"repoURL"`
+	TargetRevision string `json:"targetRevision"`
+	Path           string `json:"path"`
+	Helm           struct {
+		ValuesObject cacheValues `json:"valuesObject"`
+	} `json:"helm"`
+}
+
+type cacheValues struct {
+	Name      string `json:"name"`
+	Owner     string `json:"owner"`
+	MemoryMiB int    `json:"memoryMiB"`
+}
+
+// CacheSource is what the Application of a cache must install.
+func CacheSource(name, owner string, p Parameters) ApplicationSource {
+	s := ApplicationSource{RepoURL: "git://checkout.argocd.svc/a2p", TargetRevision: "HEAD", Path: "platform/cache"}
+	memory, _ := p["memory_mib"].(int)
+	s.Helm.ValuesObject = cacheValues{name, owner, memory}
+	return s
+}
+
+var cache = &Kind{
+	Name:        "cache",
+	Prefix:      "cache",
+	Provisioner: "argocd",
+	Description: "An in-memory Redis at cache.a2p-cache-NAME.svc:6379, inside the cluster. " +
+		"It has no password and no network restriction, so every pod of the cluster can read and write it: not for secrets.",
+	Parameters: []Parameter{
+		{"memory_mib", "integer", true, 16, 256, "The most it keeps, in MiB, before it evicts the least recently used keys."},
+	},
+	Loss:      "the cache and everything it holds",
+	directory: "platform/a2p-caches",
+	render: func(name, owner string, p Parameters) any {
+		a := Application{APIVersion: "argoproj.io/v1alpha1", Kind: "Application"}
+		a.Metadata = Metadata{
+			Name: "a2p-cache-" + name, Namespace: "argocd", Annotations: map[string]string{OwnerAnnotation: owner},
+			// Argo CD removes what the Application installed before the Application itself.
+			Finalizers: []string{"resources-finalizer.argocd.argoproj.io"},
+		}
+		a.Spec.Project, a.Spec.Source = "default", CacheSource(name, owner, p)
+		a.Spec.Destination.Server = "https://kubernetes.default.svc"
+		a.Spec.SyncPolicy.Automated.Prune, a.Spec.SyncPolicy.Automated.SelfHeal = true, true
+		return a
+	},
+	parse: func(content []byte) (string, Parameters, error) {
+		var a Application
+		err := decodeStrict(content, &a)
+		return a.Metadata.Annotations[OwnerAnnotation], Parameters{"memory_mib": a.Spec.Source.Helm.ValuesObject.MemoryMiB}, err
 	},
 }

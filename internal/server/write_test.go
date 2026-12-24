@@ -536,4 +536,14 @@ func TestSamples(t *testing.T) {
 	w.argo(argo{compared: 2, own: "Synced"})
 	w.crossplane("Data team", 1, 1, "True", "True")
 	keep("capacity_answer", "gitlab-group-ready", w.group("ready observed").raw)
+
+	w = newCacheWorld(t)
+	keep("create_request", "cache", createCache)
+	keep("kinds_answer", "cache", w.get("alice", "/v1/kinds").raw)
+	keep("receipt_answer", "cache", w.send("alice", http.MethodPost, capacities, createCache, 1).raw)
+	w.gitlab.merge(1)
+	w.parent(2, "Synced")
+	keep("capacity_answer", "cache-drifted", w.cache("drifted differs_from_main").raw)
+	w.installed(installed{memory: 32, sync: "Synced", health: "Healthy"})
+	keep("capacity_answer", "cache-ready", w.cache("ready observed").raw)
 }
