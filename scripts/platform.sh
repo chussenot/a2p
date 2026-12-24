@@ -72,22 +72,24 @@ YAML
 # Serve every Crossplane package the manifests name from a registry on this machine, at
 # the address platform/gitlab-provider/imageconfig.yaml rewrites xpkg.crossplane.io to.
 serve_packages() {
-  local address ip package path
+  local address ip package path host
   address="$(awk '/rewriteImage:/ {r = 1} r && $1 == "prefix:" {sub(/\/$/, "", $2); print $2}' "$platform/gitlab-provider/imageconfig.yaml")"
   [ -n "$address" ] || { echo "no registry address in platform/gitlab-provider/imageconfig.yaml" >&2; return 1; }
   # On the cluster's network for the pods, on localhost for `docker push`.
   if [ "$(docker inspect "$name-registry" --format '{{.State.Running}}' 2>/dev/null)" != true ]; then
     docker rm --force "$name-registry" >/dev/null 2>&1 || true
     docker run --detach --restart=always --name "$name-registry" --network kind --memory 256m \
-      --publish 127.0.0.1:5001:5000 "$registry_image" >/dev/null
+      --publish 127.0.0.1::5000 "$registry_image" >/dev/null
   fi
   ip="$(docker inspect "$name-registry" --format '{{.NetworkSettings.Networks.kind.IPAddress}}')"
+  host="localhost:$(docker port "$name-registry" 5000/tcp | awk -F: 'NR == 1 {print $NF}')"
   while read -r package; do
     path="${package#xpkg.crossplane.io/}"
     docker image inspect "$package" >/dev/null 2>&1 || docker pull --quiet "$package" >/dev/null
     # Crossplane reads the package from the registry.
-    docker tag "$package" "localhost:5001/$path"
-    docker push --quiet "localhost:5001/$path" >/dev/null
+    docker tag "$package" "$host/$path"
+    docker push --quiet "$host/$path" >/dev/null
+    docker rmi "$host/$path" >/dev/null
     # The node runs the provider from the same image, under the rewritten name.
     if ! docker exec "$name-control-plane" crictl inspecti "$address/$path" >/dev/null 2>&1; then
       docker tag "$package" "$address/$path"
@@ -146,7 +148,7 @@ case "${1:-}" in
     wait_app platform
     if [ "${2:-}" = --no-wait ]; then
       # The provider's token needs GitLab, minutes away: the rest goes on in the background.
-      setsid nohup "$0" up >"$dir/up.log" 2>&1 </dev/null &
+      setsid nohup "$here/platform.sh" up --background >"$dir/up.log" 2>&1 </dev/null &
       echo "the applications are starting: scripts/platform.sh status (log: $dir/up.log)"
       exit 0
     fi
@@ -164,10 +166,19 @@ case "${1:-}" in
     k get groups.groups.gitlab.m.crossplane.io --all-namespaces 2>/dev/null || true
     ;;
   down)
+    # An `up --no-wait` still at work would put back what this removes.
+    pkill -f 'platform\.sh up --background' || true
     # Applications first, while Argo CD runs: it removes what they installed.
     if k get crd applications.argoproj.io >/dev/null 2>&1; then
-      # What Crossplane made in GitLab goes first, while the provider and GitLab answer.
-      k -n argocd delete application gitlab-groups gitlab-provider --ignore-not-found --timeout=120s
+      # The root one before all, on its own: it would create the others again.
+      if k -n argocd get application platform >/dev/null 2>&1; then
+        k -n argocd patch application platform --type merge --patch '{"metadata":{"finalizers":null}}' >/dev/null
+        k -n argocd delete application platform --timeout=120s
+      fi
+      # Then, one after the other, what needs the provider and GitLab to answer.
+      for app in gitlab-groups gitlab-provider; do
+        k -n argocd delete application "$app" --ignore-not-found --timeout=180s
+      done
       k -n argocd delete applications --all --timeout=120s
     fi
     k delete --ignore-not-found -k "$platform/argocd" --timeout=120s >/dev/null
