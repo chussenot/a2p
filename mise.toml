@@ -57,6 +57,9 @@ shellcheck = "0.12.0"
 # has no other reason to own a Python environment: `mise run docs-*` hands the
 # pinned theme to `uvx`, which resolves it once into a cache.
 uv = "0.13.17"
+# terraform, for terraform/: `mise run lint-scripts` checks it, and scripts/platform.sh
+# mirrors its providers into the image of the pipeline's jobs, which has this version.
+terraform = "1.17.3"
 # kind, a Kubernetes cluster in Docker containers, for work that needs a cluster
 # on the session's machine. Its version fixes the node image and what
 # scripts/kind.yaml may say: bump both together (docs/how-to/run-containers.md).
@@ -121,6 +124,7 @@ run = [
   "scripts/agent-diagnosis_test.sh",
   "scripts/agent-env_test.sh",
   "scripts/pins_test.sh",
+  "scripts/terraform_test.sh",
   "scripts/trim_test.sh",
   "scripts/resources_test.sh",
   "scripts/platform_test.sh",
@@ -160,11 +164,11 @@ description = "The kind cluster of this machine: mise run kind -- up | load IMAG
 run = "scripts/kind.sh"
 
 [tasks.platform]
-description = "Argo CD, Crossplane, GitLab and its groups in the kind cluster, from platform/: mise run platform -- up [--no-wait] | status | down"
+description = "Argo CD, Crossplane, GitLab, its groups and its runner in the kind cluster, from platform/: mise run platform -- up [--no-wait] | status | down"
 run = "scripts/platform.sh"
 
 [tasks.gitlab]
-description = "This repository in the cluster's GitLab, as the remote gitlab: mise run gitlab -- push | token | secret | groups | url"
+description = "This repository in the cluster's GitLab, as the remote gitlab: mise run gitlab -- push | pipeline | token | secret | groups | url"
 run = "scripts/gitlab.sh"
 
 [tasks.resources]

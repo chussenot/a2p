@@ -3,12 +3,13 @@
 #
 #   scripts/platform.sh up       start the cluster if needed, install Argo CD, let it install
 #                                what platform/apps/ lists (Crossplane, GitLab, Crossplane's
-#                                provider for GitLab, the GitLab groups), give the provider
-#                                its token, and wait until each is healthy: minutes for a
-#                                first start of GitLab
+#                                provider for GitLab, the GitLab groups, the runner that
+#                                applies terraform/), give the provider its token, and wait
+#                                until each is healthy: minutes for a first start of GitLab
 #   scripts/platform.sh up --no-wait   the same, the waiting left to a background process
 #   scripts/platform.sh status   the Applications, their pods and the GitLab groups
-#   scripts/platform.sh down     remove them from the cluster; the cluster stays
+#   scripts/platform.sh down     remove them, and what Terraform made, from the cluster;
+#                                the cluster stays
 #
 # Argo CD reads the local checkout, not GitHub: a pod has no outbound network in a
 # cloud session. `up` serves the main checkout read-only to the cluster's network
@@ -30,10 +31,27 @@ registry_image=ghcr.io/distribution/distribution:3.1.5
 # are skipped: their image is an expression, not a name.
 images() {
   find "$platform" -name '*.yaml' -not -path "$platform/argocd/*" -not -path "$platform/crossplane/*" \
-    -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ {print $2}' {} + | sort -u
+    -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ {print $2}
+      $1 == "helper_image" {gsub(/"/, "", $3); print $3}' {} + | sort -u
   kubectl kustomize "$platform/argocd" | awk '$1 == "image:" {print $2}' | sort -u
   awk '$1 == "repository:" && !r {r = $2} END {printf "%s:", r}' "$platform/crossplane/values.yaml"
   awk '$1 == "appVersion:" {print "v" $2}' "$platform/crossplane/Chart.yaml"
+}
+
+# The image of the Terraform jobs, which .gitlab-ci.yml names: terraform and the providers
+# terraform/platform pins. Built here, as a job cannot download them. The image's tag has
+# their versions (scripts/terraform_test.sh), so an image the node has is the right one.
+load_terraform_image() {
+  local image version context
+  image="$(awk '$1 == "image:" {print $2}' "$here/../.gitlab-ci.yml")"
+  if docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1; then return; fi
+  version="${image##*:}"
+  context="$(mktemp -d)"
+  terraform -chdir="$here/../terraform/platform" providers mirror -platform="linux_$(docker version --format '{{.Server.Arch}}')" "$context/providers" >/dev/null
+  docker build --quiet --build-arg "TERRAFORM_VERSION=${version%%-*}" --tag "$image" \
+    --file "$platform/terraform-image/Dockerfile" "$context" >/dev/null
+  rm -rf "$context"
+  "$here/kind.sh" load "$image"
 }
 
 # Serve the main checkout to the cluster as git://checkout.argocd.svc/a2p.
@@ -139,6 +157,7 @@ case "${1:-}" in
       docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1 || missing+=("$image")
     done
     if [ ${#missing[@]} -gt 0 ]; then "$here/kind.sh" load "${missing[@]}"; fi
+    load_terraform_image
     # Server-side: one of Argo CD's CRDs is too large for a client-side apply.
     k apply --server-side --force-conflicts -k "$platform/argocd" >/dev/null
     serve_checkout
@@ -163,6 +182,7 @@ case "${1:-}" in
     k get pods -n argocd
     k get pods -n crossplane-system
     k get pods -n gitlab
+    k get pods -n gitlab-runner
     k get groups.groups.gitlab.m.crossplane.io --all-namespaces 2>/dev/null || true
     ;;
   down)
@@ -175,8 +195,10 @@ case "${1:-}" in
         k -n argocd patch application platform --type merge --patch '{"metadata":{"finalizers":null}}' >/dev/null
         k -n argocd delete application platform --timeout=120s
       fi
+      # What Terraform made: no pipeline destroys it, and its state goes with the runner.
+      k delete namespaces --selector app.kubernetes.io/managed-by=terraform --timeout=120s
       # Then, one after the other, what needs the provider and GitLab to answer.
-      for app in gitlab-groups gitlab-provider; do
+      for app in gitlab-runner gitlab-groups gitlab-provider; do
         k -n argocd delete application "$app" --ignore-not-found --timeout=180s
       done
       k -n argocd delete applications --all --timeout=120s
@@ -191,7 +213,7 @@ case "${1:-}" in
     ;;
   images) images ;; # what `up` would load: for scripts/platform_test.sh
   *)
-    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

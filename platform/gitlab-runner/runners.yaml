@@ -1,0 +1,38 @@
+# The two runners GitLab knows, made by Crossplane, which writes the token of each to a
+# Secret. One process (deployment.yaml) serves both; they differ in who may use them and
+# in the service account their jobs run as (access.yaml).
+apiVersion: instance.gitlab.m.crossplane.io/v1alpha1
+kind: Runner
+metadata:
+  name: terraform-plan
+  namespace: gitlab-runner
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: default
+  writeConnectionSecretToRef:
+    name: runner-terraform-plan
+  forProvider:
+    description: Plans Terraform on any branch. Reads the cluster only.
+    tagList: [terraform-plan]
+    runUntagged: false
+    accessLevel: not_protected
+---
+# ref_protected: GitLab gives this runner jobs of protected branches only, such as main.
+# A branch that is not merged cannot apply, whatever its .gitlab-ci.yml says.
+apiVersion: instance.gitlab.m.crossplane.io/v1alpha1
+kind: Runner
+metadata:
+  name: terraform-apply
+  namespace: gitlab-runner
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: default
+  writeConnectionSecretToRef:
+    name: runner-terraform-apply
+  forProvider:
+    description: Applies Terraform from protected branches. Writes to the cluster.
+    tagList: [terraform-apply]
+    runUntagged: false
+    accessLevel: ref_protected

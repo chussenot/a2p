@@ -24,3 +24,8 @@ __pycache__/
 
 # Worker worktrees of a multi-agent run
 /.claude/worktrees/
+
+# Terraform: downloaded providers, and a state that must never be in git.
+.terraform/
+*.tfstate
+*.tfstate.*
