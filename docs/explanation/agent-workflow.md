@@ -145,7 +145,8 @@ next run should build in fewer agents at once. The figures are in
 
 Two things are done without asking, because they are safe at any moment: build cache
 entries unused for two hours are removed at each session start, and all worktrees
-share one copy of each compiled package. Everything else that frees space deletes
+share one copy of each compiled package (without `-trimpath`, the cache key contains the
+package's directory, so each worktree would store its own). Everything else that frees space deletes
 something somebody may want, so a hook asks Claude to judge it when little is left.
 
 ## What leaves the machine

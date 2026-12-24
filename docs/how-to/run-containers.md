@@ -29,11 +29,12 @@ kubectl get nodes
 ```
 
 `kubectl` talks to it at once: kind writes the context `kind-a2p` to
-`~/.kube/config`. Another name: `KIND_CLUSTER=test scripts/kind.sh up`.
+`~/.kube/config`. For another name, set `KIND_CLUSTER` for every `scripts/kind.sh`
+command: `KIND_CLUSTER=test scripts/kind.sh up` creates the context `kind-test`.
 
 The cluster is created from [`scripts/kind.yaml`](../../scripts/kind.yaml). Use it
 for any other cluster on a cloud machine: without its two settings, no cluster
-starts there ([why](../reference/harness.md#session-machine)).
+starts there ([what they do](../reference/harness.md#session-machine)).
 
 ## Load an image
 
@@ -58,7 +59,7 @@ scripts/kind.sh down
 ```
 
 This frees the node's disk and memory. The node image (1.3 GB) stays for the next
-`up`; `docker system prune --all` removes it.
+`up`; `docker system prune --all` removes it, with every other image no container uses.
 
 When the Docker daemon restarts, the cluster comes back by itself with its loaded
 images, and every pod restarts once.
