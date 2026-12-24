@@ -73,6 +73,9 @@ Go modules need `proxy.golang.org` and `sum.golang.org`, the docs build needs
 
 ## Bump a pinned tool
 
+`mise run outdated` lists the tools that have a newer release. A weekly workflow keeps an
+issue open with the same list.
+
 1. Change the version in `mise.toml`.
 2. Re-lock and install:
 
@@ -90,7 +93,8 @@ version that `mise.lock` does not record, instead of installing an unverified fi
 Three pins live outside `mise.toml` and move with it: the mise version itself
 (`MISE_VERSION` and its two checksums in the session hook, `MISE_VERSION` in each
 workflow), the Ponytail tag (the session hook and `.claude/settings.json`), and the
-documentation theme (`MKDOCS_MATERIAL` in `mise.toml`'s `[env]`).
+documentation theme (`MKDOCS_MATERIAL` in `mise.toml`'s `[env]`). `mise run lint-scripts`
+fails when the copies of the first two disagree.
 
 ## Add a Go dependency
 

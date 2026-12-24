@@ -18,12 +18,7 @@ branch_whitelist = ["main"]
 # A release commit is a green commit: the same gates as CI, before cog writes
 # the version commit and the tag. Nothing is pushed: pushing the tag is the
 # deliberate step that publishes (docs/how-to/release.md).
-pre_bump_hooks = [
-  "mise run fmt-check",
-  "mise run lint",
-  "mise run test",
-  "mise run build",
-]
+pre_bump_hooks = ["mise run check"]
 post_bump_hooks = []
 
 [changelog]

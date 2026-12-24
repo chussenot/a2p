@@ -16,13 +16,14 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `fmt-check` | Fails if a Go file is not `gofmt`-clean | `ci` |
 | `fmt` | Formats the Go code | |
 | `lint` | `go vet`, then `golangci-lint` ([`.golangci.yml`](../../.golangci.yml)) | `ci` |
-| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts | `ci` |
+| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts, and [`pins_test.sh`](../../scripts/pins_test.sh): the mise version and the Ponytail tag are the same everywhere they are written | `ci` |
 | `test` | `go test -race` on every package | `ci` |
 | `openspec-check` | `openspec validate --all --strict` | `ci` |
 | `build` | Builds `dist/a2p`, stamped with `git describe` | `ci` |
 | `check-docs` | Front matter, Diátaxis sections, `nav` against the files ([`scripts/check-docs.sh`](../../scripts/check-docs.sh)) | `docs` |
 | `docs-build` | Strict MkDocs build into `site/` | `docs` |
 | `docs-serve` | Local preview with live reload | |
+| `outdated` | Lists the pinned tools that have a newer release ([`scripts/outdated.sh`](../../scripts/outdated.sh)) | `tools` |
 | `commits-check` | `cog check` on the commits since `origin/main` | `ci` (pull requests) |
 
 ## Pinned tools
@@ -54,11 +55,12 @@ workflow), and the Ponytail plugin (its marketplace tag in
 | Workflow | Runs on | Jobs |
 |---|---|---|
 | [`ci.yml`](../../.github/workflows/ci.yml) | pull requests, pushes to `main` | `go`: fmt-check, lint, test, openspec-check, build, smoke test, binary as an artifact. `scripts`: shellcheck. `commits`: `cog check` on the pull request's commits |
-| [`docs.yml`](../../.github/workflows/docs.yml) | pull requests, pushes to `main` | `build`: check-docs, strict build. `deploy`: GitHub Pages, from `main` only |
+| [`docs.yml`](../../.github/workflows/docs.yml) | pull requests, pushes to `main` | `build`: check-docs, strict build. `deploy`: GitHub Pages, from `main` only, skipped with a warning while Pages is not enabled |
 | [`release.yml`](../../.github/workflows/release.yml) | tags `vX.Y.Z` and `vX.Y.Z-*` | `verify`: tag on `main`, changelog section exists. `build`: six targets, archives, `SHA256SUMS`. `publish`: provenance attestation (public repositories), GitHub release |
+| [`tools.yml`](../../.github/workflows/tools.yml) | Mondays, and on demand | `outdated`: keeps one issue open that lists the pinned tools with a newer release, and closes it when there are none |
 
 Actions are pinned to commit SHAs; Dependabot ([`.github/dependabot.yml`](../../.github/dependabot.yml))
-proposes updates weekly.
+proposes updates weekly. It does not read `mise.toml`: the `tools` workflow covers those pins.
 
 ## Git hooks
 

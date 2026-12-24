@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Print the pinned tools that have a newer release, one Markdown table row each, and
+# nothing when all are current: `mise run outdated`, and .github/workflows/tools.yml,
+# which keeps an issue open while there are any. Dependabot does not read mise.toml.
+#
+# Covers the tools of mise.toml and the three pins outside it: mise itself, the
+# Ponytail tag and the documentation theme. How to bump one:
+# docs/how-to/development.md, "Bump a pinned tool".
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+row() { # NAME PINNED LATEST
+  [ -n "$3" ] || { echo "outdated: no latest version found for $1" >&2; exit 1; }
+  [ "$2" = "$3" ] || printf '| %s | %s | %s |\n' "$1" "$2" "$3"
+}
+# The highest vX.Y.Z tag of a repository, asked of git: no API, no token.
+github_latest() {
+  local tags
+  tags="$(git ls-remote --tags --refs --sort=-v:refname "https://github.com/$1" 'v[0-9]*')"
+  grep -oE -m1 'refs/tags/v[0-9]+(\.[0-9]+)+$' <<<"$tags" | cut -dv -f2
+}
+
+mise outdated --bump --json | python3 -I -c '
+import json, sys
+for name, tool in sorted(json.load(sys.stdin).items()):
+    print("|", name, "|", tool["current"], "|", tool["latest"], "|")'
+row mise "$(grep -oE -m1 'min_version = "[^"]+' mise.toml | cut -d'"' -f2)" "$(github_latest jdx/mise)"
+row "Ponytail plugin" "$(grep -oE -m1 'ponytail#v[0-9.]+' .claude/hooks/session-start.sh | cut -dv -f2)" \
+  "$(github_latest DietrichGebert/ponytail)"
+row mkdocs-material "$(grep -oE -m1 'mkdocs-material==[0-9.]+' mise.toml | cut -d= -f3)" \
+  "$(curl -fsS https://pypi.org/pypi/mkdocs-material/json | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')"

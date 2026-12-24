@@ -28,7 +28,7 @@ a `fix` or a breaking change.
 cog bump --auto
 ```
 
-Cocogitto runs the gates (`fmt-check`, `lint`, `test`, `build`), writes the new
+Cocogitto runs every gate (`mise run check`), writes the new
 section of `CHANGELOG.md`, commits it as `chore(version): vX.Y.Z` and creates the tag
 `vX.Y.Z`. It pushes nothing. Read the new `CHANGELOG.md` section: it becomes the
 release notes.
@@ -41,6 +41,16 @@ pre-release (`cog bump --minor --pre rc.1`).
 
 ```bash
 git push origin main
+git push origin vX.Y.Z
+```
+
+If `main` is protected and refuses the first push, the version commit goes through a
+pull request:
+
+```bash
+git push origin main:release/vX.Y.Z   # then open its pull request
+# merge it with "Create a merge commit": a squash or a rebase leaves the tag off main
+git pull --ff-only
 git push origin vX.Y.Z
 ```
 

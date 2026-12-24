@@ -86,7 +86,7 @@ jobs:
           cat dist/SHA256SUMS
       - name: The linux/amd64 binary reports the tag
         run: |
-          got="$(tar -xzOf "dist/a2p_${TAG#v}_linux_amd64.tar.gz" "a2p_${TAG#v}_linux_amd64/a2p" > gct && chmod +x gct && ./gct version)"
+          got="$(tar -xzOf "dist/a2p_${TAG#v}_linux_amd64.tar.gz" "a2p_${TAG#v}_linux_amd64/a2p" > a2p-linux && chmod +x a2p-linux && ./a2p-linux version)"
           test "$got" = "a2p $TAG" || { echo "::error::binary reports '$got', expected 'a2p $TAG'"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
