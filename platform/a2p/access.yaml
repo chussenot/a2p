@@ -1,0 +1,36 @@
+# Who `a2p serve` is in Kubernetes. The server runs outside the cluster, with a token that
+# scripts/a2p.sh makes for this account.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: a2p
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: server
+  namespace: a2p
+---
+# It observes what was provisioned, and changes nothing (ADR-0007). A kind of Capacity made
+# of other resources needs its rule here: `get` only, as scripts/platform_test.sh checks.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: a2p-server
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, resourcequotas, limitranges]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: a2p-server
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: a2p-server
+subjects:
+  - kind: ServiceAccount
+    name: server
+    namespace: a2p

@@ -131,8 +131,10 @@ and the tags: 40 seconds the first time, under a second after. GitHub stays `ori
 is where this repository's pull requests are merged; nothing carries a merge there over to
 GitLab but the next `git fetch origin` and `scripts/gitlab.sh push`.
 
-It also sets the project to fast-forward merges, so that a merge made in GitLab adds no
-commit GitHub lacks. A push of `main` that changes `terraform/platform/`, the pipeline or
+It also sets the project to fast-forward merges without squashing, so that GitLab adds no
+commit of its own and the author of a request is kept. When GitLab's `main` has commits
+GitHub's lacks, `push` pushes nothing and says so: `scripts/gitlab.sh pull` and a pull request
+[bring them to GitHub](run-the-server.md#bring-accepted-requests-to-github). A push of `main` that changes `terraform/platform/`, the pipeline or
 its template [applies Terraform](provide-resources-with-terraform.md).
 
 From then on:
