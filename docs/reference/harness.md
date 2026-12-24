@@ -76,6 +76,17 @@ Declared in [`.claude/settings.json`](../../.claude/settings.json).
 | `SessionStart` | `bd prime` | Loads the beads context, outside the cloud |
 | `Stop` | [`agent-diagnosis.sh`](../../.claude/hooks/agent-diagnosis.sh) | Asks for the `agent-diagnosis` skill every 60 tool calls |
 
+## Self-improvement
+
+| Item | Value |
+|---|---|
+| Change proposed when | The same problem `key` is in 2 sessions or more (`RECURS`) |
+| Change judged when | 3 sessions or more ran with it on `main` (`ENOUGH`) |
+| Record of changes | [`.claude/improvements.json`](../../.claude/improvements.json): `key`, `problem`, `change`, `verdict` (empty until judged) |
+| Branches | `improve/<key>`, `improve/<key>-verdict` |
+
+The thresholds are in [`scripts/agent_report.py`](../../scripts/agent_report.py).
+
 ## Commit types
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/):

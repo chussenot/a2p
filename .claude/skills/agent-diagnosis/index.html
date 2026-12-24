@@ -31,6 +31,7 @@ h2{font-size:26px;margin-bottom:6px}.note{color:var(--mute);margin:0 0 18px;max-
 <div><h2>Failed tool calls per session</h2><p class="note">Share of calls that returned an error. A few are normal exploration.</p><div id="rate"></div></div>
 <div><h2>Friction that comes back</h2><p class="note">Sessions in which recount reported each kind, of all sessions diagnosed.</p><div id="kinds"></div></div>
 </div></section>
+<section class="band"><div class="in"><h2>Improvements tried</h2><p class="note">Sessions in which the problem came up, without the change and with it. Few sessions prove little.</p><div id="tried"></div></div></section>
 <section class="band"><div class="in two">
 <div><h2>Output tokens by model</h2><p class="note">All sessions diagnosed, subagents included.</p><div id="models"></div></div>
 <div><h2>Latest session, as recount saw it</h2><p class="note">Confidence is recount's own. Gaps between calls are not measured as idle or as work.</p><div id="findings"></div></div>
@@ -60,6 +61,9 @@ const show=all=>{
   const ks=Object.entries(kinds).sort((a,b)=>b[1]-a[1]);
   if(!ks.length)$('kinds').append(el('p','','No friction reported.'));
   for(const [k,n] of ks)bar($('kinds'),k.replaceAll('-',' '),`${n} of ${all.length}`,n/all.length);
+  const changes=new Map(all.flatMap(r=>r.improvements.map(i=>[i.key,i.change])));
+  if(!changes.size)$('tried').append(el('p','','None yet. A problem seen in two sessions gets a change, proposed as a pull request.'));
+  for(const [k,c] of changes){const has=r=>r.improvements.some(i=>i.key===k),hit=r=>r.diagnosis.actions.some(a=>a.key===k),w=all.filter(has),o=all.filter(r=>!has(r)),d=el('div','act'),q=el('div');d.append(el('b','',c),q);bar(q,'Without it',`${o.filter(hit).length} of ${o.length}`,o.length?o.filter(hit).length/o.length:0,true);bar(q,'With it',`${w.filter(hit).length} of ${w.length}`,w.filter(hit).length/w.length);$('tried').append(d)}
   const by={};for(const r of all)for(const [m,x] of Object.entries(r.models))by[m]=(by[m]||0)+x.output;
   const ms=Object.entries(by).sort((a,b)=>b[1]-a[1]);
   for(const [m,n] of ms)bar($('models'),m,num(n),n/ms[0][1]);

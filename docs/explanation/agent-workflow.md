@@ -93,6 +93,22 @@ The history is kept in a private Claude artifact and not in git, because this
 repository is public. It holds counts, durations, recount's summaries and the
 agent's conclusions, never the evidence, which quotes commands.
 
+## How the project improves itself
+
+A diagnosis nobody acts on changes nothing, and an agent that adds a rule after every
+mishap makes the instructions longer and no better. So the loop has three brakes:
+
+- **Counting starts it, not opinion.** `scripts/agent_report.py` asks for a change when
+  the same problem was diagnosed in two sessions, and for a verdict when three have run
+  with the change.
+- **Every change is judged.** Each session's record names the improvements on `main`, so
+  the problem's frequency without and with a change can be compared. A change that did
+  not help is removed. With so few sessions this is an indication, not proof.
+- **The owner merges.** The skill edits the instructions of the agents that follow it.
+  Merging without review would let one wrong conclusion, or a sentence planted in
+  something an agent read, steer every later session. For the same reason it may not
+  touch the gates, permissions, workflows or what judges it.
+
 ## What leaves the machine
 
 | Source | Sends | Default |

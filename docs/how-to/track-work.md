@@ -112,3 +112,11 @@ run it yourself, in Claude Code:
 It reads `recount friction`, judges the findings, and adds the session to a private
 Claude artifact, whose link it gives. `AGENT_DIAGNOSIS=off` in the environment
 switches the hook off.
+
+## 8. Review what the project improves by itself
+
+A problem diagnosed in two sessions makes Claude run the `self-improve` skill, which
+opens a draft pull request from an `improve/` branch. Review it as any other: merging
+it puts the change in force for the next sessions. After three of them, a second pull
+request keeps the change or removes it, on the figures. The changes tried are in
+[`.claude/improvements.json`](../../.claude/improvements.json).

@@ -95,6 +95,9 @@ version. Do not guess the product from its name: specify it first.
   commits both.
 - **Diagnose the agents regularly.** Run the `agent-diagnosis` skill when the Stop hook
   asks for it (every 60 tool calls) and after every multi-agent run.
+- **Self-improvement.** When that diagnosis calls for it, run the `self-improve` skill
+  without asking. The owner allows it to push `improve/*` branches and open draft pull
+  requests, and nothing more: only the owner merges.
 - **Commit `.beads/issues.jsonl`** with the work it describes: it is how issues reach
   the next clone and cloud session.
 
