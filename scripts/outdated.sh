@@ -4,7 +4,7 @@
 # which keeps an issue open while there are any. Dependabot does not read mise.toml.
 #
 # Covers the tools of mise.toml and the pins outside it: mise itself, the Ponytail
-# tag, the documentation theme, and Argo CD and Crossplane in platform/. How to bump one:
+# tag, the documentation theme, and Argo CD, Crossplane and GitLab in platform/. How to bump one:
 # docs/how-to/development.md, "Bump a pinned tool".
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,5 +32,11 @@ row "Ponytail plugin" "$(grep -oE -m1 'ponytail#v[0-9.]+' .claude/hooks/session-
 row "Argo CD" "$(grep -oE -m1 'argoproj/argocd:v[0-9.]+' platform/argocd/install.yaml | cut -dv -f2)" \
   "$(github_latest argoproj/argo-cd)"
 row Crossplane "$(awk '$1 == "appVersion:" {print $2}' platform/crossplane/Chart.yaml)" "$(github_latest crossplane/crossplane)"
+# The image's own registry: GitLab's mirror on GitHub is weeks behind.
+row GitLab "$(grep -oE -m1 'gitlab-ce:[0-9.]+' platform/gitlab/gitlab.yaml | cut -d: -f2)" \
+  "$(curl -fsS 'https://hub.docker.com/v2/repositories/gitlab/gitlab-ce/tags?page_size=100&ordering=last_updated' | python3 -I -c '
+import json, re, sys
+tags = [t["name"] for t in json.load(sys.stdin)["results"]]
+print(".".join(map(str, max(tuple(map(int, m.groups())) for t in tags if (m := re.fullmatch(r"(\d+)\.(\d+)\.(\d+)-ce\.0", t))))))')"
 row mkdocs-material "$(grep -oE -m1 'mkdocs-material==[0-9.]+' mise.toml | cut -d= -f3)" \
   "$(curl -fsS https://pypi.org/pypi/mkdocs-material/json | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')"

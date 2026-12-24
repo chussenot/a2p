@@ -21,6 +21,17 @@ for app in platform/root.yaml platform/apps/*.yaml; do
   grep -q 'repoURL: git://checkout.argocd.svc/a2p$' "$app" || fail "$app does not read the local checkout"
 done
 
+# Outside the two upstream directories, scripts/platform.sh loads the images the manifests
+# name: each must be pinned, and none may be pulled by the node.
+while read -r file; do
+  loose="$(awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ && ($2 !~ /:[^:\/]+$/ || $2 ~ /:latest$/) {print $2}' "$file")"
+  [ -z "$loose" ] || fail "$file names an image without a pinned tag: $loose"
+  [ "$(grep -cE '^ +(- )?image: [^ ]' "$file")" = "$(grep -c 'imagePullPolicy: IfNotPresent' "$file")" ] ||
+    fail "$file: a container has no imagePullPolicy: IfNotPresent"
+done < <(find platform -name '*.yaml' -not -path 'platform/argocd/*' -not -path 'platform/crossplane/*' -not -path '*/templates/*')
+# What `up` loads includes GitLab's image, taken from its manifest.
+grep -q '^gitlab/gitlab-ce:[0-9]' <<<"$(scripts/platform.sh images)" || fail "scripts/platform.sh images does not list GitLab's image"
+
 # The image scripts/platform.sh loads for Crossplane is built from these two values.
 grep -q '^appVersion: [0-9]' platform/crossplane/Chart.yaml || fail "no appVersion in the Crossplane chart"
 grep -q '^  repository: xpkg.crossplane.io/crossplane/crossplane$' platform/crossplane/values.yaml ||

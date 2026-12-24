@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Argo CD and Crossplane in the kind cluster, from the files in platform/.
+# Argo CD, Crossplane and GitLab in the kind cluster, from the files in platform/.
 #
-#   scripts/platform.sh up       start the cluster if needed, install Argo CD, and let it
-#                                install what platform/apps/ lists (Crossplane)
-#   scripts/platform.sh status   the Applications, and the pods of both
-#   scripts/platform.sh down     remove both from the cluster; the cluster stays
+#   scripts/platform.sh up       start the cluster if needed, install Argo CD, let it install
+#                                what platform/apps/ lists (Crossplane, GitLab), and wait
+#                                until each is healthy: minutes for a first start of GitLab
+#   scripts/platform.sh up --no-wait   the same, without waiting for the applications
+#   scripts/platform.sh status   the Applications and their pods
+#   scripts/platform.sh down     remove them from the cluster; the cluster stays
 #
 # Argo CD reads the local checkout, not GitHub: a pod has no outbound network in a
 # cloud session. `up` serves the main checkout read-only to the cluster's network
@@ -18,8 +20,12 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 platform="$here/../platform"
 k() { kubectl --context "kind-$name" "$@"; }
 
-# Every image the manifests name: Argo CD's from its manifests, Crossplane's from its chart.
+# Every image the manifests name: Argo CD's from its manifests, Crossplane's from its
+# chart, and those of the plain manifests of any other directory. A chart's templates
+# are skipped: their image is an expression, not a name.
 images() {
+  find "$platform" -name '*.yaml' -not -path "$platform/argocd/*" -not -path "$platform/crossplane/*" \
+    -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ {print $2}' {} + | sort -u
   kubectl kustomize "$platform/argocd" | awk '$1 == "image:" {print $2}' | sort -u
   awk '$1 == "repository:" && !r {r = $2} END {printf "%s:", r}' "$platform/crossplane/values.yaml"
   awk '$1 == "appVersion:" {print "v" $2}' "$platform/crossplane/Chart.yaml"
@@ -60,14 +66,14 @@ YAML
 
 # wait_app NAME: until Argo CD reports the Application synced and healthy.
 wait_app() {
-  for _ in $(seq 90); do
+  for _ in $(seq 900); do
     if [ "$(k -n argocd get application "$1" -o jsonpath='{.status.sync.status}/{.status.health.status}' 2>/dev/null)" = Synced/Healthy ]; then
       echo "application $1: synced and healthy"
       return
     fi
     sleep 2
   done
-  echo "application $1 is not synced and healthy after 3 minutes:" >&2
+  echo "application $1 is not synced and healthy after 30 minutes:" >&2
   k -n argocd get application "$1" -o jsonpath='{.status.sync.status}/{.status.health.status} {.status.conditions[*].message}{"\n"}' >&2
   return 1
 }
@@ -87,12 +93,17 @@ case "${1:-}" in
     k -n argocd rollout status statefulset/argocd-application-controller deployment/argocd-repo-server --timeout=180s
     k apply -f "$platform/root.yaml"
     wait_app platform
+    if [ "${2:-}" = --no-wait ]; then
+      echo "the applications are starting: scripts/platform.sh status"
+      exit 0
+    fi
     for app in "$platform"/apps/*.yaml; do wait_app "$(basename "$app" .yaml)"; done
     ;;
   status)
     k -n argocd get applications
     k get pods -n argocd
     k get pods -n crossplane-system
+    k get pods -n gitlab
     ;;
   down)
     # Applications first, while Argo CD runs: it removes what they installed.
@@ -106,8 +117,9 @@ case "${1:-}" in
     # The git daemon `up` started, and no other.
     pkill -f "git.daemon .*--base-path=$dir " || true
     ;;
+  images) images ;; # what `up` would load: for scripts/platform_test.sh
   *)
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

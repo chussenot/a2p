@@ -157,8 +157,12 @@ description = "The kind cluster of this machine: mise run kind -- up | load IMAG
 run = "scripts/kind.sh"
 
 [tasks.platform]
-description = "Argo CD and Crossplane in the kind cluster, from platform/: mise run platform -- up | status | down"
+description = "Argo CD, Crossplane and GitLab in the kind cluster, from platform/: mise run platform -- up [--no-wait] | status | down"
 run = "scripts/platform.sh"
+
+[tasks.gitlab]
+description = "This repository in the cluster's GitLab, as the remote gitlab: mise run gitlab -- push | token | url"
+run = "scripts/gitlab.sh"
 
 [tasks.resources]
 description = "Show the machine's disk allowance and what uses it, memory, CPU, I/O and Docker"
@@ -169,7 +173,7 @@ description = "Print what would free disk (old Go build cache entries, finished 
 run = "scripts/trim.sh"
 
 [tasks.outdated]
-description = "List the pinned tools that have a newer release (mise.toml, mise itself, the Ponytail tag, the documentation theme, Argo CD and Crossplane)"
+description = "List the pinned tools that have a newer release (mise.toml, mise itself, the Ponytail tag, the documentation theme, Argo CD, Crossplane and GitLab)"
 run = "scripts/outdated.sh"
 
 [tasks.check]
