@@ -70,7 +70,8 @@ and what runs in the kind cluster: Argo CD (`platform/argocd/install.yaml`), Cro
 | [`ci.yml`](../../.github/workflows/ci.yml) | pull requests, pushes to `main`, and on demand | `go`: fmt-check, lint, test, openspec-check, build, smoke test, binary as an artifact. `scripts`: lint-scripts. `commits`: `cog check` on the pull request's commits |
 | [`docs.yml`](../../.github/workflows/docs.yml) | pull requests, pushes to `main`, and on demand | `build`: check-docs, strict build. `deploy`: GitHub Pages, from `main` only, skipped with a warning while Pages is not enabled |
 | [`release.yml`](../../.github/workflows/release.yml) | tags `vX.Y.Z` and `vX.Y.Z-*` | `verify`: tag on `main`, changelog section exists. `build`: six targets, archives, `SHA256SUMS`. `publish`: provenance attestation (public repositories), GitHub release |
-| [`automerge.yml`](../../.github/workflows/automerge.yml) | the end of `ci` or `docs` on a pull request, a pull request marked ready | `automerge`: [`scripts/automerge.sh`](../../scripts/automerge.sh) merges the pull request with a merge commit, deletes its branch and starts `ci` and `docs` on `main`, when it is not a draft, targets `main`, was opened by the owner from a branch of this repository, is not on an `improve/*` branch, is green on every workflow, and changes nothing in `.github/`, the rule or `.claude/settings.json` |
+| [`automerge.yml`](../../.github/workflows/automerge.yml) | the end of `ci`, `docs` or `ready` on a pull request | `automerge`: [`scripts/automerge.sh`](../../scripts/automerge.sh) merges the pull request with a merge commit, deletes its branch and starts `ci` and `docs` on `main`, when it is not a draft, targets `main`, was opened by the owner from a branch of this repository, is not on an `improve/*` branch, is green on every workflow, and changes nothing in `.github/`, the rule or `.claude/settings.json` |
+| [`ready.yml`](../../.github/workflows/ready.yml) | a pull request marked ready | `ready`: does nothing; its end starts `automerge.yml`, for a pull request whose checks were already green |
 | [`tools.yml`](../../.github/workflows/tools.yml) | Mondays, and on demand | `outdated`: keeps one issue open that lists the pinned tools with a newer release, and closes it when there are none |
 
 Actions are pinned to commit SHAs; Dependabot ([`.github/dependabot.yml`](../../.github/dependabot.yml))
@@ -145,7 +146,7 @@ holds about 0.7 GB of memory):
 | A one-node kind cluster, at rest | 30 s to create | 0.6 GB | 2.5 GB with its image |
 | That cluster with Argo CD and Crossplane | 45 s more | 2.3 GB in all | 6.6 GB in all |
 | The same with GitLab | 70 s for its image, then 3 min for its first start | 5.6 GB in all | 17 GB in all |
-| The same with Crossplane's GitLab provider and four groups | 1 min 22 s more | Not measured; the package registry is limited to 256 MB | Not measured |
+| The same with Crossplane's GitLab provider and four groups | 1 min 22 s more | 6.7 GB in all; the provider 84 MB, the package registry 14 MB | Not measured |
 | The cold build next to the cluster alone | 20 s | | |
 
 The cluster alone, at rest, keeps a fifth of one core busy. Limiting each build to one

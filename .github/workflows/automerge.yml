@@ -3,31 +3,30 @@
 # merged this way: a draft, a fork, a pull request the owner did not open, a change to
 # .github/ or to the rule itself. Why: docs/explanation/agent-workflow.md.
 #
-# Both events run this file and the script as they are on the default branch, never as
-# a pull request has them, and nothing of a pull request is checked out.
+# The event runs this file and the script as they are on the default branch, never as a
+# pull request has them, and nothing of a pull request is checked out. ready.yml is the
+# workflow that ends when a pull request is marked ready.
 name: automerge
 
 on:
   workflow_run:
-    workflows: [ci, docs]
+    workflows: [ci, docs, ready]
     types: [completed]
-  pull_request_target:
-    types: [ready_for_review]
 
 permissions:
   contents: read
 
 # One at a time for a commit: the second finds the pull request merged.
 concurrency:
-  group: automerge-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}
+  group: automerge-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
   automerge:
     name: automerge
     if: >-
-      github.event_name == 'pull_request_target' ||
-      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write # merge, delete the merged branch
@@ -41,4 +40,4 @@ jobs:
       - run: scripts/automerge.sh "$SHA"
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
