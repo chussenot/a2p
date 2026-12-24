@@ -1,0 +1,91 @@
+---
+title: Agent workflow and harness
+description: What OpenSpec, beads, pact, recount, Ponytail, Cocogitto and mise are each for, where their responsibilities stop, and why the harness is built the way it is.
+audience: contributors
+---
+
+# Agent workflow and harness
+
+This project is built by coding agents as much as by people, often several at once
+and often in short-lived cloud containers. The harness gives each concern one tool
+and one source of truth, so that no two tools disagree about the same fact. The
+steps are in [Plan and track work](../how-to/track-work.md); the facts in the
+[harness reference](../reference/harness.md).
+
+## One question per tool
+
+| Tool | Answers | Source of truth | Does not |
+|---|---|---|---|
+| OpenSpec | What must the tool do, and what is changing? | `openspec/specs/`, `openspec/changes/` | track who works on what |
+| beads | What work is there, what blocks what, who has it? | `.beads/`, exported to `.beads/issues.jsonl` | describe behaviour |
+| pact | Who is touching which files right now, and what did agents ask each other? | `.pact/events.jsonl`, `.pact/messages.jsonl` | track tasks: it reads beads and never writes to it |
+| recount | Why did an agent do that? | agent session transcripts, joined to `.pact/events.jsonl` | store anything: no database, no network |
+| Ponytail | What is the smallest change that works? | the plugin's instructions, injected into each session | enforce anything: it is guidance |
+| Cocogitto | What changed since the last release, and what is the next version? | the conventional commits in git | decide what is worth releasing |
+| mise | Which tools, at which versions? | `mise.toml`, `mise.lock` | install anything not in the lockfile |
+
+### OpenSpec's `tasks.md` and beads
+
+They overlap on purpose, and the overlap has a rule. `tasks.md` is part of the
+change: it is reviewed with the proposal and says what the change consists of.
+beads holds the state of the work: claimed, blocked, done, by whom. Each top-level
+task gets one bead, and the bead id is written next to the task.
+
+When they disagree, `tasks.md` is right about scope and beads is right about status.
+A task added during implementation is added to both.
+
+## Why issues travel as a committed export
+
+beads stores issues in a local Dolt database. Its own sync pushes that database to
+`refs/dolt/data` on the git remote, a ref outside the branches. A cloud session is
+set up to push its working branch, and a ref outside the branches neither travels
+with a pull request nor gets reviewed in one.
+
+So `.beads/config.yaml` turns on `export.auto` and `export.git-add`: a write
+rewrites `.beads/issues.jsonl` and stages it, bd's pre-commit hook does it again
+before every commit, and the issues reach `main` in the same pull request as the
+work they describe. The session hook rebuilds the
+database from that file in every new container (`bd bootstrap`). The cost is that
+two branches editing the same issue conflict in the JSONL file like any other file.
+The `pact` repository uses the same arrangement.
+
+## Why one lockfile instead of per-environment pins
+
+A Claude Code cloud sandbox answers `api.github.com` for the session's own
+repository only, and mise's GitHub backends normally ask that API which file to
+download. The `pact` and `recount` repositories work around it with a
+`mise.cloud.toml` that repeats every pin as a direct URL and checksum, for the cloud
+only.
+
+`mise.lock` does the same job everywhere at once. It records, for each tool and each
+platform, the download URL and its sha256, and `locked = true` makes mise install
+from it and nothing else, so a locked install never asks the API anything. A cold
+install with mise's version mirror turned off was tested to work. There is one pin
+per tool, and it is checked on a laptop, in CI and in the cloud alike. It also
+locks OpenSpec's npm dependency tree, which a URL pin cannot.
+
+## Why Ponytail is pinned and installed by the hook
+
+`.claude/settings.json` declares the plugin's marketplace and enables the plugin.
+That is enough on a laptop, where Claude Code offers to install it. A declaration
+fetches nothing, though, and a cloud container starts without the plugin, so the
+session hook installs it at user scope, outside the repository.
+
+The marketplace is pinned to a tag. The plugin injects instructions into every
+session and reads every prompt, through `SessionStart` and `UserPromptSubmit`
+hooks, so a new version should arrive as a reviewed commit, not on its own.
+
+## Why commit messages are checked twice
+
+Cocogitto derives the version and the changelog from the commits, and silently
+leaves out one it cannot parse. The `commit-msg` hook refuses such a message while
+it is still cheap to fix; CI checks the pull request's commits again, for a clone
+without the hook.
+
+## What leaves the machine
+
+| Source | Sends | Default |
+|---|---|---|
+| bd | Anonymous usage metrics (command names, bd version, OS) to its maintainers | on; `bd metrics off` turns it off for the machine |
+| Ponytail | A per-turn task row to a webhook | off: no webhook is configured; the row is written to a local CSV only |
+| pact | OpenTelemetry export | off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set |
