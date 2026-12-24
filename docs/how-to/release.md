@@ -44,9 +44,15 @@ git push origin main
 git push origin vX.Y.Z
 ```
 
-If `main` is protected and refuses the first push, push the version commit on a branch
-and merge its pull request with a merge commit, never a squash or a rebase: the tag
-must stay on a commit that is on `main`. Then push the tag.
+If `main` is protected and refuses the first push, the version commit goes through a
+pull request:
+
+```bash
+git push origin main:release/vX.Y.Z   # then open its pull request
+# merge it with "Create a merge commit": a squash or a rebase leaves the tag off main
+git pull --ff-only
+git push origin vX.Y.Z
+```
 
 Push the tag on its own: GitHub starts no workflow for a push that creates more
 than three tags at once.

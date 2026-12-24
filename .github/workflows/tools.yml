@@ -1,0 +1,57 @@
+# Dependabot does not read mise.toml, so nothing else notices that a pinned tool has a
+# newer release. Once a week this keeps one issue open that lists them, and closes it
+# when there are none. Bumping stays a reviewed change: docs/how-to/development.md,
+# "Bump a pinned tool".
+name: tools
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools
+  cancel-in-progress: false
+
+env:
+  MISE_VERSION: "2026.12.10" # keep in step with min_version in mise.toml and the session hook
+  TITLE: Pinned tools have newer releases
+
+jobs:
+  outdated:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: ${{ env.MISE_VERSION }}
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rows="$(scripts/outdated.sh)"
+          issue="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')"
+          if [ -z "$rows" ]; then
+            echo "Every pinned tool is current."
+            if [ -n "$issue" ]; then gh issue close "$issue" --comment "Every pinned tool is current."; fi
+            exit 0
+          fi
+          {
+            echo "| Tool | Pinned | Latest |"
+            echo "|---|---|---|"
+            echo "$rows"
+            echo
+            echo "How to bump one: \`docs/how-to/development.md\`, \"Bump a pinned tool\". Written by \`.github/workflows/tools.yml\`, which closes this issue when every tool is current."
+          } > body.md
+          cat body.md
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --body-file body.md
+          else
+            gh issue create --title "$TITLE" --body-file body.md
+          fi

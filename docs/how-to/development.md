@@ -73,6 +73,9 @@ Go modules need `proxy.golang.org` and `sum.golang.org`, the docs build needs
 
 ## Bump a pinned tool
 
+`mise run outdated` lists the tools that have a newer release. A weekly workflow keeps an
+issue open with the same list.
+
 1. Change the version in `mise.toml`.
 2. Re-lock and install:
 

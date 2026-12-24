@@ -139,6 +139,10 @@ base="$(git merge-base origin/main HEAD)" || { echo "commits-check: no common an
 cog check --ignore-merge-commits "$base..HEAD"
 """
 
+[tasks.outdated]
+description = "List the pinned tools that have a newer release (mise.toml, mise itself, the Ponytail tag, the documentation theme)"
+run = "scripts/outdated.sh"
+
 [tasks.check]
 description = "Run the full CI gate locally, serially, as CI does"
 run = [
