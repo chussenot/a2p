@@ -3,8 +3,8 @@
 # nothing when all are current: `mise run outdated`, and .github/workflows/tools.yml,
 # which keeps an issue open while there are any. Dependabot does not read mise.toml.
 #
-# Covers the tools of mise.toml and the three pins outside it: mise itself, the
-# Ponytail tag and the documentation theme. How to bump one:
+# Covers the tools of mise.toml and the pins outside it: mise itself, the Ponytail
+# tag, the documentation theme, and Argo CD and Crossplane in platform/. How to bump one:
 # docs/how-to/development.md, "Bump a pinned tool".
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,5 +27,8 @@ for name, tool in sorted(json.load(sys.stdin).items()):
 row mise "$(grep -oE -m1 'min_version = "[^"]+' mise.toml | cut -d'"' -f2)" "$(github_latest jdx/mise)"
 row "Ponytail plugin" "$(grep -oE -m1 'ponytail#v[0-9.]+' .claude/hooks/session-start.sh | cut -dv -f2)" \
   "$(github_latest DietrichGebert/ponytail)"
+row "Argo CD" "$(grep -oE -m1 'argoproj/argocd:v[0-9.]+' platform/argocd/install.yaml | cut -dv -f2)" \
+  "$(github_latest argoproj/argo-cd)"
+row Crossplane "$(awk '$1 == "appVersion:" {print $2}' platform/crossplane/Chart.yaml)" "$(github_latest crossplane/crossplane)"
 row mkdocs-material "$(grep -oE -m1 'mkdocs-material==[0-9.]+' mise.toml | cut -d= -f3)" \
   "$(curl -fsS https://pypi.org/pypi/mkdocs-material/json | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')"

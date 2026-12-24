@@ -38,7 +38,7 @@ off by default: a session that needs no cluster would pay for one.
 
 `kubectl` talks to it at once: kind writes the context `kind-a2p` to
 `~/.kube/config`. For another name, set `KIND_CLUSTER` for every `scripts/kind.sh`
-command: `KIND_CLUSTER=test scripts/kind.sh up` creates the context `kind-test`.
+and `scripts/platform.sh` command: `KIND_CLUSTER=test scripts/kind.sh up` creates the context `kind-test`.
 
 The cluster is created from [`scripts/kind.yaml`](../../scripts/kind.yaml). Use it
 for any other cluster on a cloud machine: without its two settings, no cluster
@@ -70,4 +70,5 @@ This frees the node's disk and memory. The node image (1.3 GB) stays for the nex
 `up`; `docker system prune --all` removes it, with every other image no container uses.
 
 When the Docker daemon restarts, the cluster comes back by itself with its loaded
-images, and every pod restarts once.
+images, and every pod restarts once. After a restart of the machine, run
+`scripts/kind.sh up` (or `scripts/platform.sh up`), which waits until it answers.

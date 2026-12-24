@@ -1,5 +1,5 @@
 ---
-title: ADR-0001: Record architecture decisions
+title: "ADR-0001: Record architecture decisions"
 description: Decisions that are expensive to reverse are written down, one per file.
 audience: contributors
 ---

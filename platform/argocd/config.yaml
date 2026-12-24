@@ -1,0 +1,9 @@
+# The repository is the local checkout, so asking it for changes costs nothing:
+# Argo CD looks every 30 seconds instead of every 2 minutes.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
+data:
+  timeout.reconciliation: 30s
+  timeout.reconciliation.jitter: 0s

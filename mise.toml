@@ -121,6 +121,7 @@ run = [
   "scripts/pins_test.sh",
   "scripts/trim_test.sh",
   "scripts/resources_test.sh",
+  "scripts/platform_test.sh",
 ]
 
 [tasks."openspec-check"]
@@ -155,6 +156,10 @@ cog check --ignore-merge-commits "$base..HEAD"
 description = "The kind cluster of this machine: mise run kind -- up | load IMAGE... | down"
 run = "scripts/kind.sh"
 
+[tasks.platform]
+description = "Argo CD and Crossplane in the kind cluster, from platform/: mise run platform -- up | status | down"
+run = "scripts/platform.sh"
+
 [tasks.resources]
 description = "Show the machine's disk allowance and what uses it, memory, CPU, I/O and Docker"
 run = "scripts/resources.py"
@@ -164,7 +169,7 @@ description = "Print what would free disk (old Go build cache entries, finished 
 run = "scripts/trim.sh"
 
 [tasks.outdated]
-description = "List the pinned tools that have a newer release (mise.toml, mise itself, the Ponytail tag, the documentation theme)"
+description = "List the pinned tools that have a newer release (mise.toml, mise itself, the Ponytail tag, the documentation theme, Argo CD and Crossplane)"
 run = "scripts/outdated.sh"
 
 [tasks.check]

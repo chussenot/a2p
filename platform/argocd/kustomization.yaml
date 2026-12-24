@@ -1,0 +1,11 @@
+# Argo CD, applied by scripts/platform.sh. install.yaml is the release's own file,
+# unchanged: a bump replaces it (docs/how-to/run-platform.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: argocd
+resources:
+  - namespace.yaml
+  - install.yaml
+patches:
+  - path: pull-policy.yaml
+  - path: config.yaml
