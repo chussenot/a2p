@@ -1,0 +1,154 @@
+# The development environment, in one file: every tool a gate, a task or the
+# agent workflow calls, pinned, and every gate as a task. `mise install` then
+# `mise run check` is the whole local CI. Contributor guide:
+# docs/how-to/development.md.
+#
+# Pinned, never `latest`: a tool that moves under `latest` changes what a gate
+# accepts without a line of the repository changing. A bump is a commit, and
+# for the tools mise.cloud.toml also lists, a bump of its URL and checksum in
+# the same commit.
+#
+# mise.lock records, for each tool and each platform, the exact download URL
+# and its sha256; `locked` below makes mise install from it and nothing else.
+# That is also what makes a Claude Code cloud session work: its sandbox answers
+# api.github.com for this repository only, and a locked install never asks the
+# API anything. A bump is therefore: edit the pin here, `mise lock`, commit
+# both. Forgetting the second step fails `mise install` loudly instead of
+# silently installing an unverified file.
+#
+# mise.lock's format (v5, with the npm dependency graph under .mise/locks/)
+# needs this mise or newer.
+min_version = "2026.12.10"
+
+[settings]
+locked = true
+
+[tools]
+# Go, the language of the tool. go.mod's `go` line is the language floor the
+# module promises its users; this is the toolchain the gates run with, which
+# CI installs from this file too (.github/workflows/ci.yml, jdx/mise-action).
+go = "1.27.5"
+# golangci-lint v2, `mise run lint`. Configured in .golangci.yml.
+golangci-lint = "2.16.0"
+
+# Node, for OpenSpec (below) and for the hooks of the Ponytail Claude Code
+# plugin. The current LTS line.
+node = "26.15.1"
+# OpenSpec, the spec-driven workflow: openspec/specs/ holds what the tool does,
+# openspec/changes/ what is being changed. See docs/explanation/agent-workflow.md.
+"npm:@fission-ai/openspec" = "2.4.1"
+
+# bd (beads), the issue tracker AGENTS.md asks agents to use.
+"github:gastownhall/beads" = "1.4.0"
+# pact, the multi-agent coordination protocol (leases, messages, audit) whose
+# block lives in AGENTS.md.
+"github:chussenot/pact" = "0.25.0"
+# recount, the audit companion of pact: joins .pact/events.jsonl to the session
+# transcripts, to answer "why did this agent do that?".
+"github:chussenot/recount" = "0.9.0"
+
+# cocogitto: `cog check` is CI's conventional-commit gate, and `cog bump` cuts a
+# release and writes CHANGELOG.md (cog.toml). A commit cog cannot parse is
+# silently missing from the changelog, hence the gate.
+cocogitto = "7.0.0"
+# shellcheck, for `mise run lint-scripts`: .claude/hooks/session-start.sh runs
+# before every cloud session's first command, and a broken one breaks all of
+# them.
+shellcheck = "0.12.0"
+# uv, because the documentation site's toolchain is Python and this repository
+# has no other reason to own a Python environment: `mise run docs-*` hands the
+# pinned theme to `uvx`, which resolves it once into a cache.
+uv = "0.13.17"
+
+[env]
+# Machine-local settings (gitignored). A missing .env loads nothing.
+_.file = ".env"
+# The documentation site's one dependency, pinned once. .github/workflows/docs.yml
+# installs the same version; a bump is both, in one commit.
+MKDOCS_MATERIAL = "mkdocs-material==9.8.3"
+# No cgo: a static binary that runs on any Linux, and the build CI releases.
+CGO_ENABLED = "0"
+
+[tasks.build]
+description = "Build the a2p binary into dist/"
+# The version comes from git: the tag on a release commit, a describe string
+# elsewhere. The release workflow passes the tag explicitly.
+run = """
+version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+go build -trimpath -ldflags "-s -w -X main.version=${version}" -o dist/a2p ./cmd/a2p
+echo "dist/a2p ($version)"
+"""
+
+[tasks.test]
+description = "Run the test suite with the race detector"
+# -race needs cgo, so it is switched back on for this task alone.
+# COMPAT_REQUIRE_RECORDED: a compatibility case with no recording for the pin
+# fails instead of being skipped (openspec compat-fixtures, "Case without a
+# recording for the pinned version").
+env = { CGO_ENABLED = "1", COMPAT_REQUIRE_RECORDED = "1" }
+run = "go test -race -count=1 ./..."
+
+[tasks.fmt]
+description = "Format the Go code"
+run = "git ls-files -z --cached --others --exclude-standard -- '*.go' | xargs -0 -r gofmt -w"
+
+[tasks."fmt-check"]
+description = "Fail if any Go file is not gofmt-clean"
+run = """
+out="$(git ls-files -z --cached --others --exclude-standard -- "*.go" | xargs -0 -r gofmt -l)"
+if [ -n "$out" ]; then echo "not gofmt-clean:"; echo "$out"; exit 1; fi
+"""
+
+[tasks.lint]
+description = "go vet, then golangci-lint (.golangci.yml)"
+run = ["go vet ./...", "golangci-lint run ./..."]
+
+[tasks."lint-scripts"]
+description = "shellcheck scripts/, .claude/hooks/ and the commit-msg hook, at warning severity, then the self-tests of the hook and of scripts/release-notes.sh"
+run = [
+  "shellcheck --severity=warning scripts/*.sh .claude/hooks/*.sh .beads/hooks/commit-msg",
+  "scripts/commit-msg_test.sh",
+  "scripts/release-notes_test.sh",
+]
+
+[tasks."openspec-check"]
+description = "Validate every OpenSpec spec and open change, strictly (an over-long requirement fails)"
+env = { OPENSPEC_TELEMETRY = "0" }
+run = "openspec validate --all --strict"
+
+[tasks."check-docs"]
+description = "Fail on documentation drift: missing front matter, a page outside the four Diátaxis sections, nav and files disagreeing"
+run = "scripts/check-docs.sh"
+
+[tasks."docs-build"]
+description = "Build the documentation site exactly as CI does (strict: a dead link or stale anchor fails)"
+run = "uvx --with \"$MKDOCS_MATERIAL\" mkdocs build"
+
+[tasks."docs-serve"]
+description = "Serve the documentation site locally with live reload"
+run = "uvx --with \"$MKDOCS_MATERIAL\" mkdocs serve"
+
+[tasks."commits-check"]
+description = "Check that every commit since main is a conventional commit, as CI does on a pull request; skipped, saying so, without origin/main"
+run = """
+if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+  echo "commits-check: skipped, this clone has no origin/main to compare with (git fetch origin main)"
+  exit 0
+fi
+base="$(git merge-base origin/main HEAD)" || { echo "commits-check: no common ancestor with origin/main (shallow clone?)"; exit 1; }
+cog check --ignore-merge-commits "$base..HEAD"
+"""
+
+[tasks.check]
+description = "Run the full CI gate locally, serially, as CI does"
+run = [
+  "mise run commits-check",
+  "mise run fmt-check",
+  "mise run lint",
+  "mise run lint-scripts",
+  "mise run test",
+  "mise run openspec-check",
+  "mise run build",
+  "mise run check-docs",
+  "mise run docs-build",
+]
