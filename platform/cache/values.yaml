@@ -1,0 +1,7 @@
+# The namespace is a2p-cache-<name>. Each Application of platform/a2p-caches/ gives these three.
+name: null
+owner: null
+# The most the cache keeps, before it evicts the least recently used keys.
+memoryMiB: null
+# Argo CD's own, which the node already has: scripts/platform_test.sh compares them.
+image: public.ecr.aws/docker/library/redis:8.10.1-alpine

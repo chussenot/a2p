@@ -22,7 +22,8 @@ its node, installs Argo CD, serves Crossplane's packages from a registry contain
 ([why](../explanation/decisions/0004-crossplane-packages.md)), gives the GitLab provider
 its token once GitLab answers, builds the image of the
 [Terraform jobs](provide-resources-with-terraform.md) if the node lacks it, and waits until
-every Application is synced and healthy.
+every Application is synced and healthy, except `a2p-caches`, which holds what agents
+requested in [`platform/a2p-caches/`](../../platform/a2p-caches/).
 Argo CD and Crossplane take about 45 seconds the first time, once the cluster runs;
 GitLab takes about 3 minutes more for its first start, after 70 seconds to pull and
 load its image in a new session. Adding the GitLab provider and the four groups to a
@@ -87,9 +88,10 @@ it does for [GitLab](../../platform/gitlab/gitlab.yaml): pin each to a tag and g
 container `imagePullPolicy: IfNotPresent`, which `scripts/platform_test.sh` checks.
 
 For a Helm chart, model the Application on
-[`crossplane.yaml`](../../platform/apps/crossplane.yaml). `up` does not find the images
-of a chart: load them yourself, again after the cluster is recreated, with
-`scripts/kind.sh load IMAGE...`.
+[`crossplane.yaml`](../../platform/apps/crossplane.yaml). `up` finds the
+image of a chart only where a file outside `templates/` has it on an `image:` line, as
+[`platform/cache/values.yaml`](../../platform/cache/values.yaml) does: load any other
+yourself, again after the cluster is recreated, with `scripts/kind.sh load IMAGE...`.
 
 ## Use GitLab
 
@@ -216,6 +218,8 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
   [Provide resources with Terraform](provide-resources-with-terraform.md#bump-terraform).
 - **The registry.** Change `registry_image` in `scripts/platform.sh`, and remove the
   running container, which `up` would otherwise keep: `docker rm --force a2p-registry`.
+- **Redis**, for the caches of agents. It is Argo CD's: when `scripts/platform_test.sh` says so
+  after a bump of Argo CD, change `image:` in `platform/cache/values.yaml`.
 
 Then run `scripts/platform_test.sh`, which says what a new release needs in
 `platform/argocd/pull-policy.yaml`, commit, and run `scripts/platform.sh up`.
@@ -227,9 +231,8 @@ scripts/platform.sh down      # Argo CD, Crossplane, GitLab and its data, Terraf
 ```
 
 The namespaces labelled `app.kubernetes.io/managed-by=terraform` go first, with everything
-in them: no pipeline destroys them. Then the runner and the groups go, while the provider
-and GitLab still answer. An `up --no-wait`
-still at work in the background is stopped.
+in them: no pipeline destroys them. Then the caches agents requested, the runner and the
+groups go, while the provider and GitLab still answer. An `up --no-wait` still at work in the background is stopped.
 
 Removing everything took 2 min 36 s, and the next `up` 7 min 23 s while other checks ran
 on the machine. That GitLab is new and empty: run `scripts/gitlab.sh push` to have the

@@ -30,7 +30,8 @@ while read -r file; do
     fail "$file: a container has no imagePullPolicy: IfNotPresent"
 done < <(find platform -name '*.yaml' -not -path 'platform/argocd/*' -not -path 'platform/crossplane/*' -not -path '*/templates/*')
 # What `up` loads includes GitLab's image, taken from its manifest.
-grep -q '^gitlab/gitlab-ce:[0-9]' <<<"$(scripts/platform.sh images)" || fail "scripts/platform.sh images does not list GitLab's image"
+images="$(scripts/platform.sh images)"
+grep -q '^gitlab/gitlab-ce:[0-9]' <<<"$images" || fail "scripts/platform.sh images does not list GitLab's image"
 
 # Crossplane's packages: pinned, and fetched from the registry on this machine, which
 # Crossplane talks HTTP to only at a private address.
@@ -54,4 +55,26 @@ awk 'function check() {if (parent && !wave) {bad = 1}; parent = wave = 0}
 grep -q '^appVersion: [0-9]' platform/crossplane/Chart.yaml || fail "no appVersion in the Crossplane chart"
 grep -q '^  repository: xpkg.crossplane.io/crossplane/crossplane$' platform/crossplane/values.yaml ||
   fail "the Crossplane image repository changed: check images() in scripts/platform.sh"
+
+# A cache, with the least and the most memory an agent may request.
+argocd_redis="$(awk '$1 == "image:" && $2 ~ /\/redis:/ {print $2}' platform/argocd/install.yaml)"
+for memory in "16 56" "256 416"; do
+  read -r asked limit <<<"$memory"
+  cache="$(helm template a2p-cache-demo platform/cache --set "name=demo,owner=alice,memoryMiB=$asked")" ||
+    fail "platform/cache does not render"
+  # The value after an argument, on the next line of the list.
+  [ "$(awk '$2 == "--maxmemory" {getline; print $2}' <<<"$cache")" = "${asked}mb" ] || fail "a cache of $asked MiB has another maxmemory"
+  [ "$(awk '$1 == "limits:" {getline; print $1, $2}' <<<"$cache")" = "memory: ${limit}Mi" ] || fail "a cache of $asked MiB is not limited to $limit MiB"
+  [ "$(grep -c '^  name: a2p-cache-demo$' <<<"$cache")/$(grep -c '^  namespace: a2p-cache-demo$' <<<"$cache")" = 1/2 ] ||
+    fail "a cache is not all in the namespace a2p-cache-NAME"
+  grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$cache" || fail "the namespace of a cache does not name its owner"
+  [ "$(awk '$1 == "image:" {print $2}' <<<"$cache")" = "$argocd_redis" ] ||
+    fail "the image in platform/cache/values.yaml is not Argo CD's Redis, $argocd_redis"
+  grep -q 'imagePullPolicy: IfNotPresent' <<<"$cache" || fail "a cache has no imagePullPolicy: IfNotPresent"
+done
+[ "$(grep -c '/redis:' <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list Redis once"
+# An agent's request that fails must not hold `up`.
+waited="$(scripts/platform.sh waited)"
+grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
+if grep -qx a2p-caches <<<"$waited"; then fail "scripts/platform.sh up waits for a2p-caches"; fi
 echo "platform_test: ok"
