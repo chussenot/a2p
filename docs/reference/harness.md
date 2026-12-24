@@ -84,7 +84,7 @@ Declared in [`.claude/settings.json`](../../.claude/settings.json).
 | `SessionStart` | [`session-start.sh`](../../.claude/hooks/session-start.sh) | Provisions a cloud session, starts Docker and the resource sampler, trims the build cache; nothing elsewhere |
 | `SessionStart` | `bd prime` | Loads the beads context, outside the cloud |
 | `Stop` | [`agent-diagnosis.sh`](../../.claude/hooks/agent-diagnosis.sh) | Asks for the `agent-diagnosis` skill every 60 tool calls |
-| `Stop` | `scripts/resources.py guard` | Asks Claude to free resources under 8 GB of disk or 1.5 GB of memory, once per drop |
+| `Stop` | `scripts/resources.py guard` | Asks Claude to free resources when less than 8 GB of disk or 1.5 GB of memory is left: once per session for each, and again only after it recovered |
 
 ## Worktrees
 
@@ -143,22 +143,38 @@ compiler (`-p=1`) did not make three parallel builds finish sooner.
 | Command | Does |
 |---|---|
 | `scripts/resources.py` | Prints what is used now and what uses the disk (`mise run resources`) |
-| `scripts/resources.py sample` | Appends one sample every 10 seconds to `/tmp/a2p-resources-<uid>/samples.jsonl`; a second sampler exits |
+| `scripts/resources.py sample [--interval N]` | Appends one sample every `N` seconds (default 10) to `samples.jsonl`; a second sampler exits |
 | `scripts/resources.py summary [--since T] [--until T]` | Prints the figures of a period as JSON; `null` without samples |
 | `scripts/resources.py guard` | The `Stop` hook |
 
-The samples stay on the machine. A summary has:
+It reads `/proc`: outside Linux, `summary` prints `null` and the others do nothing. The
+samples stay on the machine, in `$A2P_RESOURCES_DIR` (default
+`/tmp/a2p-resources-<uid>`). A summary has:
 
 | Key | Meaning |
 |---|---|
+| `samples` | Number of samples in the period |
 | `mem_peak`, `mem_total` | Most memory in use, and the machine's, in bytes |
 | `disk_min_avail`, `disk_written_net` | Least disk left, and how much the period filled, in bytes |
 | `cpu_busy`, `cpu_busy_peak` | Share of the cores at work, mean and highest sample |
-| `cpu_tasks`, `cpu_tasks_peak`, `cores` | Tasks running or waiting for a core, mean and highest sample |
+| `cores` | Number of cores |
+| `cpu_tasks`, `cpu_tasks_peak` | Tasks running or waiting for a core, mean and highest sample |
 | `cpu_over_secs` | Seconds with more than twice as many such tasks as cores |
-| `io_wait`, `io_wait_peak`, `mem_wait_peak` | Share of the time some task was stalled on the disk, or on memory |
+| `io_wait`, `io_wait_peak`, `mem_wait_peak` | Share of the time some task was stalled on the disk (mean and highest sample), or on memory (highest) |
 | `read`, `written` | Bytes read from and written to the disk |
-| `worktrees_peak` | Most agent worktrees open at once |
+| `worktrees_peak` | Most agent worktrees present at once |
+
+[`scripts/trim.sh`](../../scripts/trim.sh) (`mise run trim -- <options>`) removes the Go
+build cache entries unused for 120 minutes, and the worktrees that are unlocked, on a
+branch merged into the shared branch, without uncommitted or untracked files, and
+untouched for 6 hours. It always keeps the main checkout and the current worktree.
+
+| Option | Does |
+|---|---|
+| `--apply` | Removes; without it, `trim.sh` only prints what it would do |
+| `--cache-only` | Leaves the worktrees alone |
+| `--hours N` | Keeps a worktree touched in the last `N` hours (default 6) |
+| `--branch NAME` | The shared branch (default: the main checkout's) |
 
 [`scripts/kind.yaml`](../../scripts/kind.yaml) holds the two settings without which no
 cluster starts on this machine: the kubelet's `failCgroupV1: false`, because the
@@ -166,9 +182,8 @@ machine runs cgroup v1, and containerd's `restrict_oom_score_adj`, because a con
 there may not lower its `oom_score_adj`. Both change nothing on a machine that needs
 neither. A cluster's node has no outbound network.
 
-`mise.toml` adds `-trimpath` to `GOFLAGS`. Without it the build cache key of a package
-contains its directory, so each worktree stores its own copy of the module's packages.
-A `go` run outside mise does not get the flag.
+`mise.toml` adds `-trimpath` to `GOFLAGS`, which lets worktrees share build cache
+entries. A `go` run outside mise does not get the flag.
 
 ## Commit types
 

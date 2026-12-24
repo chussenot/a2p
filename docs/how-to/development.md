@@ -72,7 +72,8 @@ nothing outside the cloud (`CLAUDE_CODE_REMOTE` is not `true` on a laptop).
 
 If the probe reports a blocked host, add it to the environment's allowed domains:
 Go modules need `proxy.golang.org` and `sum.golang.org`, the docs build needs
-`pypi.org` and `files.pythonhosted.org`.
+`pypi.org` and `files.pythonhosted.org`. The probe does not test `dl.k8s.io`, which
+`mise install` needs for `kubectl`.
 
 ## Bump a pinned tool
 
@@ -89,6 +90,8 @@ issue open with the same list.
 
 3. Run `mise run check`, then commit `mise.toml`, `mise.lock` and anything under
    `.mise/locks/` together, as `build: bump <tool> to <version>`.
+
+Bump `kubectl` with `kind`: it keeps the Kubernetes minor version of kind's node image.
 
 `locked = true` in `mise.toml` makes step 2 mandatory: `mise install` refuses a
 version that `mise.lock` does not record, instead of installing an unverified file.
