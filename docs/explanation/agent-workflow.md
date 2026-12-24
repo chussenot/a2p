@@ -73,7 +73,8 @@ session hook installs it at user scope, outside the repository.
 
 The marketplace is pinned to a tag. The plugin injects instructions into every
 session and reads every prompt, through `SessionStart` and `UserPromptSubmit`
-hooks, so a new version should arrive as a reviewed commit, not on its own.
+hooks, so a new version should arrive as a commit that can be read and reverted, not on
+its own.
 
 ## Why commit messages are checked twice
 
@@ -123,7 +124,9 @@ mishap makes the instructions longer and no better. So the loop has three brakes
 - **Every change is judged.** Each session's record names the improvements on `main`, so
   the problem's frequency without and with a change can be compared. A change that did
   not help is removed. With so few sessions this is an indication, not proof.
-- **The owner merges.** The skill edits the instructions of the agents that follow it.
+- **The owner decides the merge.** The skill leaves its pull request a draft, which
+  GitHub [never merges by itself](#why-a-ready-pull-request-is-merged-without-the-owner),
+  because the skill edits the instructions of the agents that follow it.
   Merging without review would let one wrong conclusion, or a sentence planted in
   something an agent read, steer every later session. For the same reason it may not
   touch the gates, permissions, workflows or what judges it.
@@ -138,8 +141,9 @@ taken". The review of a decision moves from before the work to after it, where t
 owner reads a result instead of a proposal and overturns only what is wrong.
 
 What still waits is what an agent cannot decide, not what it would rather not: the
-purpose of the product, legal choices, what only the owner can do or grant, and
-anything that cannot be undone. Those are beads with the label
+purpose of the product, legal choices, what only the owner can do or grant, the pull
+requests [GitHub does not merge by itself](#why-a-ready-pull-request-is-merged-without-the-owner),
+and anything that cannot be undone. Those are beads with the label
 `human`, so the owner has one queue (`bd human list`) instead of questions scattered
 over sessions, and the agent goes on with everything that does not depend on them.
 
@@ -148,19 +152,21 @@ over sessions, and the agent goes on with everything that does not depend on the
 When only the owner merged, every piece of work ended in a wait, and the next one was
 stacked on an open pull request. The owner asked for the merge to follow the checks:
 [`automerge.yml`](../../.github/workflows/automerge.yml) merges a pull request once it
-is marked ready and every workflow of its head commit is green. What was a review
+is not a draft and every workflow of its head commit is green. What was a review
 before the merge is now one after it: the pull request lists the decisions taken, and
 the undo is a revert.
 
 That makes the checks the only gate, so the rule
-([`scripts/automerge.sh`](../../scripts/automerge.sh)) keeps away from the owner's
-absence what could empty it:
+([`scripts/automerge.sh`](../../scripts/automerge.sh)) leaves some pull requests to the
+owner:
 
 - **A draft is never merged.** An agent marks its pull request ready when the work is
   complete, not when a first push is green. The self-improvement skill never does:
   [those changes](#how-the-project-improves-itself) stay with the owner.
-- **A change to `.github/` or to the rule itself is never merged**: it changes what
-  "green" means and what holds a token that can write.
+- **A change to `.github/` or to the rule itself is never merged**: it changes which
+  checks run and what holds a token that can write. The rule does not cover the content
+  of the checks: the tasks CI runs are in `mise.toml` and `scripts/`, and a change there
+  is merged like any other.
 - **Only the owner's pull requests, from this repository's branches.** The repository
   is public: a fork's pull request, or a bot's, is not merged, however green.
 - **The commit that was checked is the commit that is merged**, or nothing is.
