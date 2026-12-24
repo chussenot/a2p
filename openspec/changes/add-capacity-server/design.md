@@ -418,6 +418,9 @@ served on loopback with a certificate the server trusts through `SSL_CERT_FILE`.
 - [Every read costs about eight upstream calls] → acceptable for tens of agents; the profile
   is the only thing cached.
 - [The owner is a bottleneck by design] → the receipt says so; `requested` is explicit.
+- [GitLab can make two merge requests of one branch when two servers ask at the same instant] →
+  they are one change for the server, and to merge one merges both. If the second made is the one
+  that answered 201, a later replay gives the number of the first.
 - [An unmerged request blocks its Capacity] → only the owner can close it; the outcome names
   the merge request.
 - [A malformed file on `main` stops the plan of all of Terraform] → the server cannot write

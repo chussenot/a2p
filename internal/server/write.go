@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,33 +46,42 @@ func (w *write) id() string { return capacity.ID(w.kind.Name, w.name) }
 // audited logs who asked for what, and what became of it.
 func (s *Server) audited(r request, action string, subject *string, f func() (*change, bool, error)) (answer, error) {
 	c, replayed, err := f()
-	id := *subject
-	if len(id) > 100 {
-		id = id[:100] + "..." // it was not validated yet
-	}
-	attributes := []any{"action", action, "capacity", id}
-	var business *outcome
-	var protocol *ucp.Error
-	outcome := "submitted"
-	switch {
-	case errors.As(err, &business):
-		outcome = business.code
-	case errors.As(err, &protocol):
-		outcome = protocol.Code
-	case errors.Is(err, upstream.ErrUnavailable):
-		outcome = "upstream_unavailable"
-	case err != nil:
-		outcome = "upstream_refused"
-	case replayed:
-		outcome = "replayed"
-	}
-	attributes = append(attributes, "outcome", outcome)
+	id := shortened(*subject)
 	if err != nil {
-		r.log.Info("write", attributes...)
+		r.log.Info("write", "action", action, "capacity", id, "outcome", codeOf(err))
 		return answer{}, err
 	}
-	r.log.Info("write", append(attributes, "merge_request", c.Number)...)
+	outcome := "submitted"
+	if replayed {
+		outcome = "replayed"
+	}
+	r.log.Info("write", "action", action, "capacity", id, "outcome", outcome, "merge_request", c.Number)
 	return s.receipt(c), nil
+}
+
+// codeOf is the code the agent gets for an error.
+func codeOf(err error) string {
+	var business *outcome
+	var protocol *ucp.Error
+	switch {
+	case errors.Is(err, ucp.ErrIncompatible):
+		return "capabilities_incompatible"
+	case errors.As(err, &business):
+		return business.code
+	case errors.As(err, &protocol):
+		return protocol.Code
+	case errors.Is(err, upstream.ErrUnavailable):
+		return "upstream_unavailable"
+	}
+	return "upstream_refused"
+}
+
+// shortened limits in a log line what was not validated yet.
+func shortened(id string) string {
+	if len(id) > 100 {
+		return id[:100] + "..."
+	}
+	return id
 }
 
 // receipt holds only what never changes, so that a replay gets the same bytes.
@@ -218,8 +228,7 @@ func (s *Server) attempt(ctx context.Context, w *write) (*change, bool, error) {
 	if c, err := s.replay(ctx, w); c != nil || err != nil {
 		return c, true, err
 	}
-	if finished {
-		n++
+	if finished { // its change is open now
 		if t.changes, err = s.changesOf(ctx, w.id()); err != nil {
 			return nil, false, err
 		}
@@ -237,21 +246,53 @@ func (s *Server) attempt(ctx context.Context, w *write) (*change, bool, error) {
 // finish creates the merge request of a branch that has none, for a request that was cut off.
 func (s *Server) finish(ctx context.Context, w *write, n int) (bool, error) {
 	branch := capacity.Branch(w.kind.Name, w.name, n)
-	message, ok, err := s.gitlab.BranchMessage(ctx, branch)
+	difference, ok, err := s.gitlab.Difference(ctx, branch)
 	if err != nil || !ok {
 		return false, err
 	}
-	record, ok := capacity.ParseCommitMessage(message)
-	if !ok || record.Capacity != w.id() {
-		w.log.Error("a branch of a2p has a commit that is not", "branch", branch)
+	record, ok, err := s.recorded(ctx, w, branch, difference)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		w.log.Error("a branch of a2p has something else than a request", "branch", branch)
 		return false, errForeign
 	}
-	_, err = s.gitlab.CreateMergeRequest(ctx, branch, record.Title(), record.Description())
-	if err != nil && !errors.Is(err, upstream.ErrConflict) { // a conflict: another server was faster
+	m, err := s.gitlab.CreateMergeRequest(ctx, branch, record.Title(), record.Description())
+	switch {
+	case errors.Is(err, upstream.ErrConflict): // another server was faster
+	case err != nil:
 		w.log.Warn("upstream", "error", err.Error())
 		return false, errOutcome
+	default:
+		// The agent of the record, who may not be the one of this request.
+		w.call.log.Info("write", "agent", record.Agent, "action", record.Action, "capacity", record.Capacity,
+			"outcome", "completed", "merge_request", m.Number)
 	}
 	return true, nil
+}
+
+// recorded returns the record of a branch that has exactly the commit it describes. The
+// server gives its name to the merge request, so a message is not enough.
+func (s *Server) recorded(ctx context.Context, w *write, branch string, d gitlab.Difference) (capacity.Record, bool, error) {
+	if len(d.Commits) != 1 || len(d.Files) != 1 {
+		return capacity.Record{}, false, nil
+	}
+	record, ok := capacity.ParseCommitMessage(d.Commits[0].Message)
+	file, path := d.Files[0], w.kind.Path(w.name)
+	if !ok || record.Capacity != w.id() || file.NewPath != path || file.OldPath != path ||
+		file.New != (record.Action == capacity.Create) || file.Deleted != (record.Action == capacity.Release) {
+		return record, false, nil
+	}
+	if file.Deleted {
+		return record, true, nil
+	}
+	want, err := w.kind.Render(w.name, record.Agent, record.Parameters)
+	if err != nil {
+		return record, false, err
+	}
+	content, ok, err := s.gitlab.FileOf(ctx, branch, path)
+	return record, ok && bytes.Equal(content, want), err
 }
 
 // replay finds the change this request already became. A request in progress elsewhere can
@@ -358,7 +399,7 @@ func (s *Server) checkName(ctx context.Context, w *write, t *target) error {
 	}
 	for _, resource := range f.Resources {
 		if resource.State == capacity.Unread {
-			return upstream.ErrUnavailable
+			return resource.Err
 		}
 	}
 	if !capacity.NameIsFree(f) {
@@ -403,8 +444,8 @@ func (s *Server) record(ctx context.Context, w *write, n int) (*change, error) {
 	w.log.Warn("upstream", "error", err.Error())
 	if errors.Is(err, upstream.ErrConflict) {
 		// Another server found the branch first and finished the request.
-		if c, err := s.replay(ctx, w); c != nil || errors.Is(err, errKeyReused) {
-			return c, err
+		if c, _ := s.replay(ctx, w); c != nil {
+			return c, nil
 		}
 	}
 	return nil, errOutcome

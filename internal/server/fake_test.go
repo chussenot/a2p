@@ -73,6 +73,9 @@ type fakeRequest struct {
 
 type fakeCommit struct {
 	branch, message, author, action, path, content string
+
+	email                  string
+	moreCommits, moreFiles []any
 }
 
 type fakePipeline struct {
@@ -187,14 +190,20 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 		return 200, []any{}
 	case path == "/repository/commits/main":
 		return 200, map[string]any{"id": sha(g.head)}
-	case strings.HasPrefix(path, "/repository/commits/"):
-		c, ok := g.branches[strings.TrimPrefix(path, "/repository/commits/")]
-		if !ok {
+	case path == "/repository/compare":
+		c, ok := g.branches[q.Get("to")]
+		if !ok || q.Get("from") != "main" {
 			return 404, nil
 		}
-		return 200, map[string]any{"message": c.message}
+		file := map[string]any{"old_path": c.path, "new_path": c.path, "new_file": c.action == "create", "deleted_file": c.action == "delete"}
+		commit := map[string]any{"message": c.message}
+		return 200, map[string]any{"commits": append([]any{commit}, c.moreCommits...), "diffs": append([]any{file}, c.moreFiles...)}
 	case strings.HasPrefix(path, "/repository/files/"):
-		content, ok := g.files[strings.TrimSuffix(strings.TrimPrefix(path, "/repository/files/"), "/raw")]
+		name := strings.TrimSuffix(strings.TrimPrefix(path, "/repository/files/"), "/raw")
+		content, ok := g.files[name]
+		if c, branch := g.branches[q.Get("ref")]; branch {
+			content, ok = c.content, c.path == name
+		}
 		if !ok {
 			return 404, nil
 		}
@@ -267,6 +276,7 @@ func (g *fakeGitLab) commit(body []byte) (int, any) {
 		StartBranch   string `json:"start_branch"`
 		CommitMessage string `json:"commit_message"`
 		AuthorName    string `json:"author_name"`
+		AuthorEmail   string `json:"author_email"`
 		Actions       []struct {
 			Action, Content string
 			FilePath        string `json:"file_path"`
@@ -281,7 +291,9 @@ func (g *fakeGitLab) commit(body []byte) (int, any) {
 	if _, exists := g.branches[c.Branch]; exists || there != (a.Action != "create") {
 		return 400, nil
 	}
-	g.branches[c.Branch] = fakeCommit{c.Branch, c.CommitMessage, c.AuthorName, a.Action, a.FilePath, a.Content}
+	g.branches[c.Branch] = fakeCommit{
+		branch: c.Branch, message: c.CommitMessage, author: c.AuthorName, email: c.AuthorEmail, action: a.Action, path: a.FilePath, content: a.Content,
+	}
 	return 201, map[string]any{"id": "x"}
 }
 

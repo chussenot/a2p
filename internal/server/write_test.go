@@ -31,7 +31,7 @@ func TestWhatIsWritten(t *testing.T) {
 	}
 	w.want(w.change("alice", 2), 202, "")
 	commit := w.gitlab.branches["a2p/namespace/team-a/2"]
-	if commit.author != "alice" || commit.action != "update" || !strings.HasPrefix(commit.message, "chore(capacity): change namespace team-a\n") ||
+	if commit.author != "alice" || commit.email != "alice@a2p.invalid" || commit.action != "update" || !strings.HasPrefix(commit.message, "chore(capacity): change namespace team-a\n") ||
 		!strings.Contains(commit.message, "\nA2P-Agent: alice\n") || !strings.Contains(commit.content, `"cpu_millicores": 1000`) {
 		t.Errorf("commit: %+v", commit)
 	}
@@ -180,10 +180,10 @@ func TestName(t *testing.T) {
 	w.kube.remove()
 	w.want(w.create("bob", 3), 200, "name_unavailable") // the removal is not executed
 	w.gitlab.edit(func() { w.gitlab.pipelines[1].job = "success" })
-	for _, status := range []int{500, 403} {
-		w.kube.fail(status)
-		w.want(w.create("bob", 3), 503, "upstream_unavailable")
-	}
+	w.kube.fail(500)
+	w.want(w.create("bob", 3), 503, "upstream_unavailable")
+	w.kube.fail(401) // to repeat the request would not help
+	w.want(w.create("bob", 3), 502, "upstream_refused")
 	w.wantWrites(4)
 	w.kube.fail(0)
 	w.want(w.create("bob", 3), 202, "")
@@ -245,11 +245,100 @@ func TestForeignMergeRequest(t *testing.T) {
 }
 
 // A foreign commit on the branch that comes next.
+// The server puts its name on a branch only when it has exactly the commit of the record.
 func TestForeignBranch(t *testing.T) {
-	w := newWorld(t)
-	w.gitlab.branches["a2p/namespace/team-a/1"] = fakeCommit{message: "hello"}
-	w.want(w.create("alice", 1), 502, "upstream_refused")
-	w.wantWrites(0)
+	const branch = "a2p/namespace/team-a/1"
+	for name, edit := range map[string]func(*fakeCommit){
+		"no record":              func(c *fakeCommit) { c.message = "hello" },
+		"another Capacity":       func(c *fakeCommit) { c.message = strings.ReplaceAll(c.message, "team-a", "team-b") },
+		"another file":           func(c *fakeCommit) { c.path = ".gitlab-ci.yml" },
+		"another file too":       func(c *fakeCommit) { c.moreFiles = []any{map[string]any{"new_path": ".gitlab-ci.yml"}} },
+		"a commit before":        func(c *fakeCommit) { c.moreCommits = []any{map[string]any{"message": "hello"}} },
+		"another action":         func(c *fakeCommit) { c.action = "update" },
+		"a removal":              func(c *fakeCommit) { c.action = "delete" },
+		"other parameters":       func(c *fakeCommit) { c.content = strings.Replace(c.content, "500", "4000", 1) },
+		"another owner in it":    func(c *fakeCommit) { c.content = strings.Replace(c.content, "alice", "bob", 1) },
+		"nothing that is ours":   func(c *fakeCommit) { *c = fakeCommit{} },
+		"the request, unchanged": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.gitlab.set(on(http.MethodPost, "/merge_requests", cut), nil)
+			w.want(w.create("alice", 1), 503, "outcome_unknown")
+			w.gitlab.set(nil, nil)
+			if edit == nil {
+				w.want(w.create("bob", 2), 200, "name_unavailable")
+				w.wantWrites(2)
+				return
+			}
+			c := w.gitlab.branches[branch]
+			edit(&c)
+			w.gitlab.branches[branch] = c
+			w.want(w.create("bob", 2), 502, "upstream_refused")
+			w.wantWrites(1)
+		})
+	}
+	t.Run("a release that was cut off", func(t *testing.T) {
+		w := newWorld(t)
+		w.ready()
+		w.gitlab.set(on(http.MethodPost, "/merge_requests", cut), nil)
+		w.want(w.release("alice", 2), 503, "outcome_unknown")
+		w.gitlab.set(nil, nil)
+		const branch = "a2p/namespace/team-a/2"
+		ours := w.gitlab.branches[branch]
+		other := ours
+		other.path = "terraform/platform/capacity/team-b.json"
+		w.gitlab.branches[branch] = other
+		w.want(w.release("alice", 2), 502, "upstream_refused")
+		w.wantWrites(3)
+		w.gitlab.branches[branch] = ours
+		w.want(w.release("alice", 2), 202, "")
+		w.wantWrites(4)
+	})
+}
+
+// The owner can reopen an old merge request, which then says where the Capacity is.
+func TestReopened(t *testing.T) {
+	state := func(w *world, number int, state string) {
+		w.gitlab.edit(func() { w.gitlab.requests[number-1].state = state })
+	}
+	t.Run("a creation", func(t *testing.T) {
+		w := newWorld(t)
+		w.want(w.create("alice", 1), 202, "")
+		state(w, 1, "closed")
+		w.want(w.send("bob", http.MethodPost, capacities, strings.Replace(createA, "500", "700", 1), 2), 202, "")
+		state(w, 2, "closed")
+		w.want(w.get("alice", teamA), 200, "not_found")
+		state(w, 1, "opened")
+		w.wantPhase("requested awaiting_merge")
+		if c := w.get("alice", teamA).capacity(); c["parameters"].(map[string]any)["cpu_millicores"] != 500.0 || c["change"].(map[string]any)["number"] != 1.0 {
+			t.Errorf("another agent's request is shown: %v", c)
+		}
+		w.want(w.create("bob", 3), 200, "name_unavailable")
+		w.want(w.create("alice", 4), 200, "change_in_progress")
+		w.want(w.get("bob", teamA), 200, "not_found")
+		w.gitlab.merge(1)
+		w.kube.provision("alice", "500m", "512Mi", "5")
+		w.wantPhase("ready observed")
+		state(w, 2, "opened") // which can no longer be merged, and is not Alice's concern
+		if a := w.get("alice", teamA); a.capacity()["change"].(map[string]any)["number"] != 1.0 {
+			t.Errorf("another agent's merge request is shown: %s", a.raw)
+		}
+		w.want(w.change("alice", 5), 202, "")
+	})
+	t.Run("a change", func(t *testing.T) {
+		w := newWorld(t)
+		w.ready()
+		w.want(w.change("alice", 2), 202, "")
+		state(w, 2, "closed")
+		w.want(w.release("alice", 3), 202, "")
+		state(w, 3, "closed")
+		state(w, 2, "opened")
+		w.want(w.release("alice", 4), 200, "change_in_progress")
+		if a := w.get("alice", teamA); a.capacity()["change"].(map[string]any)["number"] != 2.0 {
+			t.Errorf("the open change is not shown: %s", a.raw)
+		}
+	})
 }
 
 func TestInterruptedWrites(t *testing.T) {
@@ -409,6 +498,42 @@ func TestTwoServers(t *testing.T) {
 	}
 }
 
+// GitLab makes two merge requests of a branch when two servers ask at the same instant, and
+// can answer both with 409. They are one change.
+func TestTwins(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.set(nil, func(r *http.Request) int {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/merge_requests") {
+			return 0
+		}
+		w.gitlab.edit(func() {
+			twin := *w.gitlab.requests[0]
+			twin.number = 2
+			w.gitlab.requests = append(w.gitlab.requests, &twin)
+		})
+		return 409
+	})
+	first := w.create("alice", 1)
+	w.want(first, 202, "")
+	w.gitlab.set(nil, nil)
+	number := func() any { return w.get("alice", teamA).capacity()["change"].(map[string]any)["number"] }
+	if a := w.create("alice", 1); a.raw != first.raw || number() != 1.0 {
+		t.Errorf("the receipt is %s, then %s, and the change %v", first.raw, a.raw, number())
+	}
+	*w.server.config.Agents[0].MaxOpenChanges = 2 // there is one
+	w.want(w.send("alice", http.MethodPost, capacities, with("b", small), 2), 202, "")
+	w.gitlab.edit(func() { w.gitlab.requests[0].state = "closed" })
+	if w.wantPhase("requested awaiting_merge"); number() != 2.0 {
+		t.Errorf("the open one is not shown: %v", number())
+	}
+	w.gitlab.edit(func() { w.gitlab.apply = "pending" })
+	w.gitlab.merge(2)
+	w.wantPhase("provisioning awaiting_execution")
+	if number() != 2.0 {
+		t.Errorf("the merged one is not shown: %v", number())
+	}
+}
+
 func TestAudit(t *testing.T) {
 	w := newWorld(t)
 	w.want(w.create("alice", 1), 202, "")
@@ -418,6 +543,17 @@ func TestAudit(t *testing.T) {
 	w.want(w.release("bob", 4), 200, "not_found")
 	w.gitlab.set(on(http.MethodPost, "/repository/commits", cut), nil)
 	w.want(w.send("bob", http.MethodPost, capacities, with("c", small), 5), 503, "outcome_unknown")
+	w.gitlab.set(on(http.MethodPost, "/merge_requests", cut), nil)
+	w.want(w.send("alice", http.MethodPost, capacities, with("d", small), 6), 503, "outcome_unknown")
+	w.gitlab.set(nil, nil)
+	w.want(w.send("bob", http.MethodPost, capacities, with("d", small), 7), 200, "name_unavailable")
+	// Refused before the operation starts.
+	stolen := requestOf("alice", http.MethodPut, teamA, bigger, key(8))
+	stolen.Header.Set("UCP-Agent", fmt.Sprintf(`profile="%s/bob"`, profiles.URL))
+	w.want(send(w.server, stolen), 403, "forbidden")
+	w.want(w.create("old", 9), 200, "capabilities_incompatible")
+	w.want(w.release("nobody", 10), 401, "unauthorized")
+	w.want(w.get("nobody", teamA), 401, "unauthorized") // not a write
 	want := []string{
 		"alice create namespace.team-a submitted 1",
 		"alice create namespace.team-a replayed 1",
@@ -425,6 +561,12 @@ func TestAudit(t *testing.T) {
 		"alice create " + strings.Repeat("x", 100) + "... forbidden <nil>",
 		"bob release namespace.team-a not_found <nil>",
 		"bob create namespace.c outcome_unknown <nil>",
+		"alice create namespace.d outcome_unknown <nil>",
+		"alice create namespace.d completed 2",
+		"bob create namespace.d name_unavailable <nil>",
+		"alice change namespace.team-a forbidden <nil>",
+		"old create  capabilities_incompatible <nil>",
+		" release namespace.team-a unauthorized <nil>",
 	}
 	lines := w.logs.lines(t, "write")
 	if len(lines) != len(want) {

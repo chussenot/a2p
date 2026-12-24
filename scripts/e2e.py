@@ -510,7 +510,7 @@ def terraform(stage):
     number = answer["receipt"]["change"]["number"]
     say(f"    {first.strip()}")
     one = (before[0] + 1, before[1] + 1)
-    until("one branch and one merge request", lambda w: w == one, stage.writes, 30)  # GitLab lists a branch a little late
+    until("one branch and one merge request", lambda w: w == one, stage.writes, 120)  # GitLab lists a branch late, once after 29 s
     request_of = stage.api("GET", f"projects/{stage.project['id']}/merge_requests/{number}")
     commit = stage.api("GET", f"projects/{stage.project['id']}/repository/commits/{urllib.parse.quote(request_of['source_branch'], safe='')}")
     check("the merge request is the server's, the commit alice's", request_of["author"]["username"] == stage.config["gitlab"]["username"]
@@ -678,7 +678,7 @@ def argocd(stage):
 
     def redis(name, *command):
         """A command to a cache from a pod of another namespace, by the address agents are given."""
-        return kubectl("exec", "-n", "argocd", "deployment/argocd-redis", "--", "redis-cli", "-h", f"cache.a2p-cache-{name}.svc", *command)
+        return kubectl("exec", "-n", "argocd", "deployment/argocd-redis", "--", "timeout", "10", "redis-cli", "-h", f"cache.a2p-cache-{name}.svc", *command)
 
     def others():
         """Every Application but those of this scenario, with what defines it."""

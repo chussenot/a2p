@@ -395,3 +395,42 @@ func TestSecrets(t *testing.T) {
 		t.Errorf("the failed call is not logged: %v", lines)
 	}
 }
+
+// The limits of the specification, in requirement "Bounded work", "Graceful stop" and "Health
+// and readiness".
+func TestLimits(t *testing.T) {
+	s := newWorld(t).server
+	h := s.httpServer()
+	for name, limit := range map[string][2]time.Duration{
+		"header":    {h.ReadHeaderTimeout, 5 * time.Second},
+		"request":   {h.ReadTimeout, 15 * time.Second},
+		"answer":    {h.WriteTimeout, 60 * time.Second},
+		"idle":      {h.IdleTimeout, 120 * time.Second},
+		"work":      {s.requestLimit, 45 * time.Second},
+		"stop":      {s.stopLimit, 50 * time.Second},
+		"readiness": {readyFor, 5 * time.Second},
+	} {
+		if limit[0] != limit[1] {
+			t.Errorf("%s: %v, want %v", name, limit[0], limit[1])
+		}
+	}
+}
+
+// Only a server that listens on loopback fetches a profile from it.
+func TestProfileOnAPrivateAddress(t *testing.T) {
+	w := newWorld(t)
+	w.config = strings.Replace(w.config, `"127.0.0.1:0"`, `"0.0.0.0:0","tls":{"certificate_file":"x","key_file":"y"}`, 1)
+	w.server = w.start()
+	w.want(w.get("alice", capacities), 424, "profile_unreachable")
+}
+
+func TestSilenceAndRefusalOfKubernetes(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	for status, message := range map[int]string{500: "Kubernetes did not answer.", 401: "Kubernetes refused the server's request."} {
+		w.kube.fail(status)
+		if a := w.get("alice", teamA); a.phase() != "unknown kubernetes_unavailable" || !strings.Contains(a.raw, message) {
+			t.Errorf("%d: %s", status, a.raw)
+		}
+	}
+}

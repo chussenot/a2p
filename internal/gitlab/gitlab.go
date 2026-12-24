@@ -56,7 +56,12 @@ func (p *Project) Ping(ctx context.Context) error {
 
 // File returns a file of main, and false when there is none.
 func (p *Project) File(ctx context.Context, path string) ([]byte, bool, error) {
-	content, _, err := p.client.Get(ctx, p.path+"/repository/files/"+url.PathEscape(path)+"/raw", url.Values{"ref": {mainBranch}})
+	return p.FileOf(ctx, mainBranch, path)
+}
+
+// FileOf returns a file of a branch, and false when there is none.
+func (p *Project) FileOf(ctx context.Context, branch, path string) ([]byte, bool, error) {
+	content, _, err := p.client.Get(ctx, p.path+"/repository/files/"+url.PathEscape(path)+"/raw", url.Values{"ref": {branch}})
 	if errors.Is(err, upstream.ErrNotFound) {
 		return nil, false, nil
 	}
@@ -193,15 +198,27 @@ func (p *Project) MergeRequest(ctx context.Context, number int) (MergeRequest, e
 	return m, err
 }
 
-// BranchMessage returns the message of the last commit of a branch, and false when there is
-// no such branch.
-func (p *Project) BranchMessage(ctx context.Context, branch string) (string, bool, error) {
-	var commit struct{ Message string }
-	_, err := p.get(ctx, "/repository/commits/"+url.PathEscape(branch), nil, &commit)
+// Difference is what a branch adds to main.
+type Difference struct {
+	Commits []struct {
+		Message string `json:"message"`
+	} `json:"commits"`
+	Files []struct {
+		OldPath string `json:"old_path"`
+		NewPath string `json:"new_path"`
+		New     bool   `json:"new_file"`
+		Deleted bool   `json:"deleted_file"`
+	} `json:"diffs"`
+}
+
+// Difference returns false when there is no such branch.
+func (p *Project) Difference(ctx context.Context, branch string) (Difference, bool, error) {
+	var d Difference
+	_, err := p.get(ctx, "/repository/compare", url.Values{"from": {mainBranch}, "to": {branch}}, &d)
 	if errors.Is(err, upstream.ErrNotFound) {
-		return "", false, nil
+		return d, false, nil
 	}
-	return commit.Message, err == nil, err
+	return d, err == nil, err
 }
 
 // Pipeline is a pipeline of main.
