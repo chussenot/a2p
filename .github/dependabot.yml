@@ -1,0 +1,18 @@
+# Weekly update pull requests for the pinned action SHAs and, once there are
+# any, Go module dependencies. The tools in mise.toml are bumped by hand
+# (docs/how-to/development.md, "Bump a pinned tool"): Dependabot does not
+# read mise.toml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build

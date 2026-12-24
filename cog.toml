@@ -1,0 +1,36 @@
+# Cocogitto: conventional commits, version bumps and CHANGELOG.md.
+# How to cut a release: docs/how-to/release.md. Commit types and tags:
+# docs/reference/harness.md.
+
+# Go module versions must be `vX.Y.Z` for `go install ...@vX.Y.Z` to resolve
+# them, so tags carry the `v` prefix.
+tag_prefix = "v"
+
+# The whole history is conventional from the first commit; the first bump reads
+# it all. Later bumps start from the previous tag.
+from_latest_tag = false
+ignore_merge_commits = true
+ignore_fixup_commits = true
+
+# Releases are cut from main only.
+branch_whitelist = ["main"]
+
+# A release commit is a green commit: the same gates as CI, before cog writes
+# the version commit and the tag. Nothing is pushed: pushing the tag is the
+# deliberate step that publishes (docs/how-to/release.md).
+pre_bump_hooks = [
+  "mise run fmt-check",
+  "mise run lint",
+  "mise run test",
+  "mise run build",
+]
+post_bump_hooks = []
+
+[changelog]
+path = "CHANGELOG.md"
+# The release section, without the Co-Authored-By names (changelog.tera).
+template = "changelog.tera"
+remote = "github.com"
+owner = "chussenot"
+repository = "a2p"
+authors = []
