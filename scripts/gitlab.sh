@@ -121,20 +121,22 @@ case "${1:-}" in
     token
     # No pipeline but .gitlab-ci.yml's. Fast-forward merges, so that GitLab adds no commit
     # of its own, and no squashing, which would replace the author of an agent's request.
-    api projects/root%2Fa2p >/dev/null 2>&1 ||
+    # GitLab redirects the former path of a renamed project: that is not root/a2p.
+    api projects/root%2Fa2p 2>/dev/null | jq -e '.path_with_namespace == "root/a2p"' >/dev/null 2>&1 ||
       api projects --data name=a2p --data visibility=private --data auto_devops_enabled=false >/dev/null
     api projects/root%2Fa2p --request PUT --data merge_method=ff --data squash_option=never >/dev/null
     remote
     refs=()
-    if git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
+    main="${GITLAB_MAIN:-refs/remotes/origin/main}" # another commit: for scripts/e2e.sh
+    if git rev-parse -q --verify "$main" >/dev/null; then
       theirs="$(gitlab_main)"
-      if [ -n "$theirs" ] && ! git merge-base --is-ancestor "$theirs" refs/remotes/origin/main; then
+      if [ -n "$theirs" ] && ! git merge-base --is-ancestor "$theirs" "$main"; then
         echo "GitLab's main has commits GitHub's main lacks; nothing was pushed:" >&2
-        git --no-pager log --oneline -20 "refs/remotes/origin/main..$theirs" >&2
+        git --no-pager log --oneline -20 "$main..$theirs" >&2
         echo "bring them to GitHub with 'scripts/gitlab.sh pull' and a pull request; if that is done, 'git fetch origin'" >&2
         exit 1
       fi
-      refs+=(refs/remotes/origin/main:refs/heads/main)
+      refs+=("$main:refs/heads/main")
     fi
     branch="$(git branch --show-current)"
     if [ -n "$branch" ] && [ "$branch" != main ]; then refs+=("refs/heads/$branch:refs/heads/$branch"); fi

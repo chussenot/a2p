@@ -186,6 +186,10 @@ run = 'exec dist/a2p serve --config "${A2P_SERVE_DIR:-${XDG_CONFIG_HOME:-$HOME/.
 description = "Show the machine's disk allowance and what uses it, memory, CPU, I/O and Docker"
 run = "scripts/resources.py"
 
+[tasks.e2e]
+description = "Prove a2p serve on the kind cluster: mise run e2e terraform"
+run = "scripts/e2e.sh"
+
 [tasks.trim]
 description = "Print what would free disk (old Go build cache entries, finished git worktrees); mise run trim -- --apply does it"
 run = "scripts/trim.sh"
