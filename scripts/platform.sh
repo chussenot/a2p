@@ -25,6 +25,18 @@ platform="$here/../platform"
 k() { kubectl --context "kind-$name" "$@"; }
 # The registry Crossplane's packages are served from: a container on this machine.
 registry_image=ghcr.io/distribution/distribution:3.1.5
+# The Applications that hold what agents requested. `up` does not wait for them: a request
+# that fails is not the platform's failure. `down` removes them while the platform still runs.
+requested=(a2p-caches)
+
+# The Applications of platform/apps/ that `up` waits for.
+waited() {
+  local app
+  for app in "$platform"/apps/*.yaml; do
+    app="$(basename "$app" .yaml)"
+    [[ " ${requested[*]} " == *" $app "* ]] || echo "$app"
+  done
+}
 
 # Every image the manifests name: Argo CD's from its manifests, Crossplane's from its
 # chart, and those of the plain manifests of any other directory. A chart's templates
@@ -32,8 +44,8 @@ registry_image=ghcr.io/distribution/distribution:3.1.5
 images() {
   find "$platform" -name '*.yaml' -not -path "$platform/argocd/*" -not -path "$platform/crossplane/*" \
     -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ {print $2}
-      $1 == "helper_image" {gsub(/"/, "", $3); print $3}' {} + | sort -u
-  kubectl kustomize "$platform/argocd" | awk '$1 == "image:" {print $2}' | sort -u
+      $1 == "helper_image" {gsub(/"/, "", $3); print $3}' {} +
+  kubectl kustomize "$platform/argocd" | awk '$1 == "image:" {print $2}'
   awk '$1 == "repository:" && !r {r = $2} END {printf "%s:", r}' "$platform/crossplane/values.yaml"
   awk '$1 == "appVersion:" {print "v" $2}' "$platform/crossplane/Chart.yaml"
 }
@@ -153,7 +165,7 @@ case "${1:-}" in
     "$here/kind.sh" up
     # Only the images the node lacks: these tags never change, and a load takes seconds.
     missing=()
-    for image in $(images); do
+    for image in $(images | sort -u); do
       docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1 || missing+=("$image")
     done
     if [ ${#missing[@]} -gt 0 ]; then "$here/kind.sh" load "${missing[@]}"; fi
@@ -175,7 +187,7 @@ case "${1:-}" in
     wait_app crossplane
     wait_app gitlab
     "$here/gitlab.sh" secret
-    for app in "$platform"/apps/*.yaml; do wait_app "$(basename "$app" .yaml)"; done
+    for app in $(waited); do wait_app "$app"; done
     ;;
   status)
     k -n argocd get applications
@@ -198,7 +210,7 @@ case "${1:-}" in
       # What Terraform made: no pipeline destroys it, and its state goes with the runner.
       k delete namespaces --selector app.kubernetes.io/managed-by=terraform --timeout=120s
       # Then, one after the other, what needs the provider and GitLab to answer.
-      for app in gitlab-runner gitlab-groups gitlab-provider; do
+      for app in "${requested[@]}" gitlab-runner gitlab-groups gitlab-provider; do
         k -n argocd delete application "$app" --ignore-not-found --timeout=180s
       done
       k -n argocd delete applications --all --timeout=120s
@@ -211,7 +223,8 @@ case "${1:-}" in
     pkill -f "git.daemon .*--base-path=$dir " || true
     docker rm --force "$name-registry" >/dev/null 2>&1 || true
     ;;
-  images) images ;; # what `up` would load: for scripts/platform_test.sh
+  images) images | sort -u ;; # what `up` would load: for scripts/platform_test.sh
+  waited) waited ;;           # what `up` waits for: for scripts/platform_test.sh
   *)
     sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
