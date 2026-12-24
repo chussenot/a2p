@@ -28,6 +28,14 @@
 #      one event run in parallel and bd does not exist until step 2 is done.
 #   6. A probe of the hosts the work depends on, handed to the session as
 #      context, so a blocked host is known before a task needs it.
+#   7. The Docker daemon, when the image ships one: nothing starts it in a cloud
+#      container. Never fatal: a session without Docker does everything else.
+#      Then the kind cluster, only if the environment sets A2P_KIND=up
+#      (scripts/kind.sh up): created, or started again after a restart.
+#   8. The disk: trim the Go build cache entries unused for 120 minutes, which
+#      running builds do not need, and report the free space (scripts/trim.sh).
+#   9. The resource sampler (scripts/resources.py): disk, memory, CPU and I/O
+#      every 10 seconds, for `mise run resources` and the agent diagnosis.
 set -euo pipefail
 
 if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then
@@ -123,20 +131,61 @@ prime="$(bd prime 2>/dev/null || true)"
 # 6. The network. The environment's egress policy decides which hosts answer;
 #    each host below is one the work depends on.
 blocked=""
-for h in github.com proxy.golang.org sum.golang.org dl.google.com nodejs.org registry.npmjs.org pypi.org files.pythonhosted.org; do
+for h in github.com proxy.golang.org sum.golang.org dl.google.com dl.k8s.io nodejs.org registry.npmjs.org pypi.org files.pythonhosted.org; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 "https://$h/" 2>/dev/null || true)
   case "$code" in 000 | "") blocked="$blocked $h" ;; esac
 done
 if [ -n "$blocked" ]; then
-  network="blocked by the egress policy:$blocked. Go modules need proxy.golang.org and sum.golang.org, the docs build pypi.org and files.pythonhosted.org, the pinned tools github.com, dl.google.com, nodejs.org and registry.npmjs.org; the environment's allowed domains are the fix (docs/how-to/development.md, Cloud sessions)."
+  network="blocked by the egress policy:$blocked. Go modules need proxy.golang.org and sum.golang.org, the docs build pypi.org and files.pythonhosted.org, the pinned tools github.com, dl.google.com, dl.k8s.io, nodejs.org and registry.npmjs.org; the environment's allowed domains are the fix (docs/how-to/development.md, Cloud sessions)."
 else
   network="every host the work depends on answers (GitHub releases, Go module proxy, npm, PyPI)."
 fi
 log "network: $network"
 
+# 7. The Docker daemon. It must trust the session's proxy CA to pull images.
+if ! command -v dockerd >/dev/null 2>&1; then
+  docker="not installed in this image."
+else
+  if ! docker info >/dev/null 2>&1; then
+    log "starting dockerd (log: /tmp/dockerd.log)"
+    ca=/root/.ccr/ca-bundle.crt
+    if [ -f "$ca" ]; then export SSL_CERT_FILE="$ca"; fi
+    # setsid and closed fds: the daemon must outlive the hook, and must not
+    # hold the hook's stdout open.
+    setsid nohup dockerd >/tmp/dockerd.log 2>&1 3>&- </dev/null &
+    for _ in $(seq 30); do
+      if docker info >/dev/null 2>&1; then break; fi
+      sleep 1
+    done
+  fi
+  if docker info >/dev/null 2>&1; then
+    docker="the daemon is running. A process inside a container has no outbound network unless it is given the session proxy and CA (/root/.ccr/README.md); limits and kind: docs/how-to/run-containers.md."
+  else
+    docker="dockerd did not start; see /tmp/dockerd.log."
+  fi
+fi
+log "docker: $docker"
+
+kind=""
+if [ "${A2P_KIND:-}" = up ]; then
+  if out="$(timeout 600 scripts/kind.sh up 2>&1)"; then
+    kind=" kind: the cluster a2p is ready (kubectl context kind-a2p); a pod's image must be loaded first (scripts/kind.sh load IMAGE)."
+  else
+    kind=" kind: the cluster did not start: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
+  fi
+  log "$kind"
+fi
+
+# 8. The disk. Never fatal.
+disk="$(scripts/trim.sh --apply --cache-only 2>&1 | tr '\n' ' ')" || disk="trim failed: $disk"
+log "disk: $disk"
+
+# 9. The resource sampler; a second one exits at once. Same care with the fds.
+setsid nohup scripts/resources.py sample >/dev/null 2>&1 3>&- </dev/null &
+
 log "done"
 
-context="[session-start] mise and every tool mise.toml pins (go, golangci-lint, bd, pact, recount, openspec, cog, shellcheck, uv) are on PATH through mise's shims; the beads database is bootstrapped from .beads/issues.jsonl; the ponytail plugin is installed. network: $network
+context="[session-start] mise and every tool mise.toml pins (go, golangci-lint, bd, pact, recount, openspec, cog, shellcheck, uv, kind, kubectl) are on PATH through mise's shims; the beads database is bootstrapped from .beads/issues.jsonl; the ponytail plugin is installed. network: $network docker: $docker$kind disk: $disk \`mise run resources\` shows disk, memory, CPU and I/O.
 
 $prime"
 printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}\n' \

@@ -18,12 +18,17 @@ this repository is public.
    evidence. If the ledger has events, also run
    `pact audit --json | recount testify --repo .` and
    `pact audit --check topology --expect worktrees`. `recount explain --repo . --event-id
-   <id>` gives the transcript behind one event.
+   <id>` gives the transcript behind one event. `scripts/resources.py summary` gives
+   what the machine went through (bytes; `cpu_over_secs` is the time with more than
+   twice as many tasks as cores).
 3. **Judge.** For each finding, open the transcript lines it cites and decide whether
    it is a real problem. recount's `POSSIBLE` is a question, not a fact; a failed
    `ls` is not friction. Look for what cost turns: repeated failures with one cause,
    retries, rereads after a compaction, lease waits, missing tools or permissions,
-   corrections by the user.
+   corrections by the user. The machine is a cause too: minutes short of cores while
+   several worktrees were open (`machine-cores`: fewer agents building at once),
+   memory at the peak above 80% (`machine-memory`), under 8 GB of disk left
+   (`machine-disk`), or work waiting for the disk more than 20% of the time.
 4. **Write** `diagnosis.json` in the scratchpad:
 
    ```json

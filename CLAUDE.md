@@ -45,6 +45,10 @@ version. Do not guess the product from its name: specify it first.
 - **One worktree per writing agent.** Spawn a subagent that edits files with
   `isolation: "worktree"`, and commit first: it starts from the last commit. Its work
   is merged from the main checkout (`docs/how-to/track-work.md`, section 9).
+- **One machine for every agent.** 4 cores, 16 GB without swap, a disk allowance.
+  `mise run resources` before a fleet or a cluster; builds are no faster in parallel;
+  run Go through mise; give containers `--memory`; `scripts/kind.sh` for the cluster
+  (`docs/how-to/manage-resources.md`, `docs/how-to/run-containers.md`).
 - **Diagnose the agents regularly.** Run the `agent-diagnosis` skill when the Stop hook
   asks for it (every 60 tool calls) and after every multi-agent run.
 - **Self-improvement.** When that diagnosis calls for it, run the `self-improve` skill

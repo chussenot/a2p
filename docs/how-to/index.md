@@ -8,5 +8,7 @@ audience: contributors
 
 - [Set up a development environment](development.md)
 - [Plan and track work](track-work.md)
+- [Watch and free the machine's resources](manage-resources.md)
+- [Run containers and a Kubernetes cluster](run-containers.md)
 - [Write documentation](write-documentation.md)
 - [Cut a release](release.md)

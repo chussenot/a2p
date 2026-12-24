@@ -31,6 +31,10 @@ h2{font-size:26px;margin-bottom:6px}.note{color:var(--mute);margin:0 0 18px;max-
 <div><h2>Failed tool calls per session</h2><p class="note">Share of calls that returned an error. A few are normal exploration.</p><div id="rate"></div></div>
 <div><h2>Friction that comes back</h2><p class="note">Sessions in which recount reported each kind, of all sessions diagnosed.</p><div id="kinds"></div></div>
 </div></section>
+<section class="band"><div class="in two">
+<div><h2>The machine, latest session</h2><p class="note">One machine for every agent, build and container. It has no swap: memory that runs out kills a process.</p><div id="machine"></div></div>
+<div><h2>Time short of cores per session</h2><p class="note">Minutes in which more than twice as many tasks as cores wanted to run: agents slowing each other down.</p><div id="cores"></div></div>
+</div></section>
 <section class="band"><div class="in"><h2>Improvements tried</h2><p class="note">Sessions in which the problem came up, without the change and with it. Few sessions prove little.</p><div id="tried"></div></div></section>
 <section class="band"><div class="in two">
 <div><h2>Output tokens by model</h2><p class="note">All sessions diagnosed, subagents included.</p><div id="models"></div></div>
@@ -61,6 +65,15 @@ const show=all=>{
   const ks=Object.entries(kinds).sort((a,b)=>b[1]-a[1]);
   if(!ks.length)$('kinds').append(el('p','','No friction reported.'));
   for(const [k,n] of ks)bar($('kinds'),k.replaceAll('-',' '),`${n} of ${all.length}`,n/all.length);
+  const m=s.machine,gb=n=>(n/2**30).toFixed(1)+' GB',over=r=>r.machine.cpu_over_secs/60;
+  if(!m)$('machine').append(el('p','','Not measured in this session.'));
+  else{bar($('machine'),'Memory in use at the peak',`${gb(m.mem_peak)} of ${gb(m.mem_total)}`,m.mem_peak/m.mem_total,m.mem_peak/m.mem_total>.8);
+    bar($('machine'),'Cores busy, on average',pct(m.cpu_busy,1),m.cpu_busy);
+    bar($('machine'),'Time some work waited for the disk',pct(m.io_wait,1),m.io_wait,m.io_wait>.2);
+    bar($('machine'),'Disk left at the lowest point',`${gb(m.disk_min_avail)}, ${gb(Math.max(0,m.disk_written_net))} filled`,Math.max(0,m.disk_written_net)/(m.disk_min_avail+Math.max(0,m.disk_written_net)),m.disk_min_avail<8*2**30)}
+  const measured=recent.filter(r=>r.machine),most=Math.max(10,...measured.map(over));
+  if(!measured.length)$('cores').append(el('p','','No session measured yet.'));
+  for(const r of measured)bar($('cores'),day(r.start),`${Math.round(over(r))} min, up to ${r.machine.worktrees_peak} worktree${r.machine.worktrees_peak===1?'':'s'}`,over(r)/most,true);
   const changes=new Map(all.flatMap(r=>r.improvements.map(i=>[i.key,i.change])));
   if(!changes.size)$('tried').append(el('p','','None yet. A problem seen in two sessions gets a change, proposed as a pull request.'));
   for(const [k,c] of changes){const has=r=>r.improvements.some(i=>i.key===k),hit=r=>r.diagnosis.actions.some(a=>a.key===k),w=all.filter(has),o=all.filter(r=>!has(r)),d=el('div','act'),q=el('div');d.append(el('b','',c),q);bar(q,'Without it',`${o.filter(hit).length} of ${o.length}`,o.length?o.filter(hit).length/o.length:0,true);bar(q,'With it',`${w.filter(hit).length} of ${w.length}`,w.filter(hit).length/w.length);$('tried').append(d)}

@@ -23,6 +23,9 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `check-docs` | Front matter, Diátaxis sections, `nav` against the files ([`scripts/check-docs.sh`](../../scripts/check-docs.sh)) | `docs` |
 | `docs-build` | Strict MkDocs build into `site/` | `docs` |
 | `docs-serve` | Local preview with live reload | |
+| `kind` | `mise run kind -- up \| load IMAGE... \| down`: the kind cluster ([`scripts/kind.sh`](../../scripts/kind.sh)) | |
+| `resources` | Disk allowance and what uses it, memory, CPU, I/O, Docker ([`scripts/resources.py`](../../scripts/resources.py)) | |
+| `trim` | Prints what would free disk; `mise run trim -- --apply` frees it ([`scripts/trim.sh`](../../scripts/trim.sh)) | |
 | `outdated` | Lists the pinned tools that have a newer release ([`scripts/outdated.sh`](../../scripts/outdated.sh)) | `tools` |
 | `commits-check` | `cog check` on the commits since `origin/main` | `ci` (pull requests) |
 
@@ -44,6 +47,8 @@ tree is locked under `.mise/locks/`.
 | Cocogitto (`cog`) | Conventional-commit check, version bump, `CHANGELOG.md` |
 | shellcheck | The `lint-scripts` task |
 | uv | Runs MkDocs with the pinned `mkdocs-material` (`MKDOCS_MATERIAL`) |
+| kind | A Kubernetes cluster in a Docker container: [`scripts/kind.sh`](../../scripts/kind.sh) |
+| kubectl | Talks to that cluster; same minor version as kind's node image |
 
 Pinned outside `mise.toml`: mise itself (`MISE_VERSION` in
 [`.claude/hooks/session-start.sh`](../../.claude/hooks/session-start.sh) and in each
@@ -77,9 +82,10 @@ Declared in [`.claude/settings.json`](../../.claude/settings.json).
 
 | Event | Runs | Does |
 |---|---|---|
-| `SessionStart` | [`session-start.sh`](../../.claude/hooks/session-start.sh) | Provisions a cloud session; nothing elsewhere |
+| `SessionStart` | [`session-start.sh`](../../.claude/hooks/session-start.sh) | Provisions a cloud session, starts Docker and the resource sampler, trims the build cache; nothing elsewhere |
 | `SessionStart` | `bd prime` | Loads the beads context, outside the cloud |
 | `Stop` | [`agent-diagnosis.sh`](../../.claude/hooks/agent-diagnosis.sh) | Asks for the `agent-diagnosis` skill every 60 tool calls |
+| `Stop` | `scripts/resources.py guard` | Asks Claude to free resources when less than 8 GB of disk or 1.5 GB of memory is left: once per session for each, and again only after it recovered |
 
 ## Worktrees
 
@@ -105,6 +111,80 @@ for the tools run through its shims.
 | Branches | `improve/<key>`, `improve/<key>-verdict` |
 
 The thresholds are in [`scripts/agent_report.py`](../../scripts/agent_report.py).
+
+## Session machine
+
+A Claude Code cloud session runs on one machine, shared by every agent, build and
+container. Measured on 24 December 2026; `mise run resources` gives today's figures.
+
+| Resource | Figure | Consequence |
+|---|---|---|
+| Disk | About 57 GB to write in a new session. The filesystem is 252 GB, but the session has an allowance | `df`'s `Avail` is the figure. At 0, writes fail with `no space left on device` |
+| Memory | 15.7 GB, no swap | When it runs out, the kernel kills a process |
+| CPU | 4 cores | One cold Go build uses all four |
+| cgroups | Version 1 | No per-agent limits; Kubernetes needs a setting to accept it |
+| Docker | Installed, not started by the image | The session hook starts it |
+
+What the work costs there (memory and disk are what the work adds; the session itself
+holds about 0.7 GB of memory):
+
+| Work | Time | Memory | Disk |
+|---|---|---|---|
+| Cold build of Go's standard library, alone | 16 to 20 s | 0.5 GB | 0.2 GB |
+| The same in 3 agents at once | 48 to 53 s each | 1 GB | 0.5 GB |
+| The same in 6 agents at once | 101 s each | 2 GB | 1.1 GB |
+| A one-node kind cluster, at rest | 30 s to create | 0.6 GB | 2.5 GB with its image |
+| The same build next to that cluster | 20 s | | |
+
+The cluster at rest keeps a fifth of one core busy. Limiting each build to one
+compiler (`-p=1`) did not make three parallel builds finish sooner.
+
+[`scripts/resources.py`](../../scripts/resources.py):
+
+| Command | Does |
+|---|---|
+| `scripts/resources.py` | Prints what is used now and what uses the disk (`mise run resources`) |
+| `scripts/resources.py sample [--interval N]` | Appends one sample every `N` seconds (default 10) to `samples.jsonl`; a second sampler exits |
+| `scripts/resources.py summary [--since T] [--until T]` | Prints the figures of a period as JSON; `null` without samples |
+| `scripts/resources.py guard` | The `Stop` hook |
+
+It reads `/proc`: outside Linux, `summary` prints `null` and the others do nothing. The
+samples stay on the machine, in `$A2P_RESOURCES_DIR` (default
+`/tmp/a2p-resources-<uid>`). A summary has:
+
+| Key | Meaning |
+|---|---|
+| `samples` | Number of samples in the period |
+| `mem_peak`, `mem_total` | Most memory in use, and the machine's, in bytes |
+| `disk_min_avail`, `disk_written_net` | Least disk left, and how much the period filled, in bytes |
+| `cpu_busy`, `cpu_busy_peak` | Share of the cores at work, mean and highest sample |
+| `cores` | Number of cores |
+| `cpu_tasks`, `cpu_tasks_peak` | Tasks running or waiting for a core, mean and highest sample |
+| `cpu_over_secs` | Seconds with more than twice as many such tasks as cores |
+| `io_wait`, `io_wait_peak`, `mem_wait_peak` | Share of the time some task was stalled on the disk (mean and highest sample), or on memory (highest) |
+| `read`, `written` | Bytes read from and written to the disk |
+| `worktrees_peak` | Most agent worktrees present at once |
+
+[`scripts/trim.sh`](../../scripts/trim.sh) (`mise run trim -- <options>`) removes the Go
+build cache entries unused for 120 minutes, and the worktrees that are unlocked, on a
+branch merged into the shared branch, without uncommitted or untracked files, and
+untouched for 6 hours. It always keeps the main checkout and the current worktree.
+
+| Option | Does |
+|---|---|
+| `--apply` | Removes; without it, `trim.sh` only prints what it would do |
+| `--cache-only` | Leaves the worktrees alone |
+| `--hours N` | Keeps a worktree touched in the last `N` hours (default 6) |
+| `--branch NAME` | The shared branch (default: the main checkout's) |
+
+[`scripts/kind.yaml`](../../scripts/kind.yaml) holds the two settings without which no
+cluster starts on this machine: the kubelet's `failCgroupV1: false`, because the
+machine runs cgroup v1, and containerd's `restrict_oom_score_adj`, because a container
+there may not lower its `oom_score_adj`. Both change nothing on a machine that needs
+neither. A cluster's node has no outbound network.
+
+`mise.toml` adds `-trimpath` to `GOFLAGS`, which lets worktrees share build cache
+entries. A `go` run outside mise does not get the flag.
 
 ## Commit types
 
@@ -151,5 +231,5 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.claude/` | Claude Code settings, the session hook, agents and skills |
 | `.agents/skills/` | Agent skills shared by Claude Code and Codex (beads, OpenSpec) |
 | `.codex/` | Codex hooks and configuration written by `bd init` |
-| `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, self-tests |
+| `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster, self-tests |
 | `AGENTS.md`, `CLAUDE.md` | Agent instructions; the beads and pact blocks are tool-managed |
