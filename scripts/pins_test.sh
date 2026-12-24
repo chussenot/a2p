@@ -16,7 +16,9 @@ same() {
     [ "$got" = "$want" ] || { echo "pins_test: $what is $got in $file and $want in $1" >&2; exit 1; }
   done
 }
+# Every workflow that installs mise; automerge.yml does not, and runs no pinned tool but jq.
+mapfile -t with_mise < <(grep -l 'jdx/mise-action' .github/workflows/*.yml)
 same "mise version" '(min_version|MISE_VERSION)[:= ]+"[0-9.]+"' \
-  mise.toml .claude/hooks/session-start.sh .github/workflows/*.yml
+  mise.toml .claude/hooks/session-start.sh "${with_mise[@]}"
 same "Ponytail tag" '(ponytail#|"ref": ")v[0-9.]+' .claude/hooks/session-start.sh .claude/settings.json
 echo "pins_test: ok"

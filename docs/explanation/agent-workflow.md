@@ -73,7 +73,8 @@ session hook installs it at user scope, outside the repository.
 
 The marketplace is pinned to a tag. The plugin injects instructions into every
 session and reads every prompt, through `SessionStart` and `UserPromptSubmit`
-hooks, so a new version should arrive as a reviewed commit, not on its own.
+hooks, so a new version should arrive as a commit that can be read and reverted, not on
+its own.
 
 ## Why commit messages are checked twice
 
@@ -123,7 +124,9 @@ mishap makes the instructions longer and no better. So the loop has three brakes
 - **Every change is judged.** Each session's record names the improvements on `main`, so
   the problem's frequency without and with a change can be compared. A change that did
   not help is removed. With so few sessions this is an indication, not proof.
-- **The owner merges.** The skill edits the instructions of the agents that follow it.
+- **The owner decides the merge.** The skill leaves its pull request a draft, which
+  GitHub [never merges by itself](#why-a-ready-pull-request-is-merged-without-the-owner),
+  because the skill edits the instructions of the agents that follow it.
   Merging without review would let one wrong conclusion, or a sentence planted in
   something an agent read, steer every later session. For the same reason it may not
   touch the gates, permissions, workflows or what judges it.
@@ -135,14 +138,47 @@ have an answer it already holds: it recommends one option and asks for permissio
 take it. The owner asked for the opposite. An agent carries out its recommendation
 and reports it in one line, and a pull request lists those choices under "Decisions
 taken". The review of a decision moves from before the work to after it, where the
-owner reads a result instead of a proposal and overturns only what is wrong. That is
-safe because the work arrives as a pull request: nothing reaches `main` unread.
+owner reads a result instead of a proposal and overturns only what is wrong.
 
 What still waits is what an agent cannot decide, not what it would rather not: the
-purpose of the product, legal choices, what only the owner can do or grant, the merge
-into `main`, and anything that cannot be undone. Those are beads with the label
+purpose of the product, legal choices, what only the owner can do or grant, the pull
+requests [GitHub does not merge by itself](#why-a-ready-pull-request-is-merged-without-the-owner),
+and anything that cannot be undone. Those are beads with the label
 `human`, so the owner has one queue (`bd human list`) instead of questions scattered
 over sessions, and the agent goes on with everything that does not depend on them.
+
+## Why a ready pull request is merged without the owner
+
+When only the owner merged, every piece of work ended in a wait, and the next one was
+stacked on an open pull request. The owner asked for the merge to follow the checks:
+[`automerge.yml`](../../.github/workflows/automerge.yml) merges a pull request once it
+is not a draft and every workflow of its head commit is green. What was a review
+before the merge is now one after it: the pull request lists the decisions taken, and
+the undo is a revert.
+
+That makes the checks the only gate, so the rule
+([`scripts/automerge.sh`](../../scripts/automerge.sh)) leaves some pull requests to the
+owner:
+
+- **A draft is never merged.** An agent marks its pull request ready when the work is
+  complete, not when a first push is green. The self-improvement skill never does, and
+  the rule refuses its `improve/*` branches anyway:
+  [those changes](#how-the-project-improves-itself) stay with the owner.
+- **A change to `.github/`, to the rule itself or to `.claude/settings.json` is never
+  merged**, a moved or removed file included: they decide which checks run, what holds
+  a token that can write, and what an agent may do unasked. The rule does not cover the
+  content of the checks: the tasks CI runs are in `mise.toml` and `scripts/`, which most
+  work touches, and a change there is merged like any other.
+- **The checks ran on the pull request's commit, not on its merge with a newer `main`**:
+  the run of `ci` on `main` that follows each merge is what tells.
+- **Only the owner's pull requests, from this repository's branches.** The repository
+  is public: a fork's pull request, or a bot's, is not merged, however green.
+- **The commit that was checked is the commit that is merged**, or nothing is.
+
+GitHub's own auto-merge would do the same with less: it needs "Allow auto-merge" and a
+protected `main` with required checks, two settings a session cannot change. A merge
+made by a workflow starts no workflow, so this one starts `ci` and `docs` on `main`
+itself after merging.
 
 ## Why the machine is measured
 

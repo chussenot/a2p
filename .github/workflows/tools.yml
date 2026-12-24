@@ -1,6 +1,6 @@
 # Dependabot does not read mise.toml, so nothing else notices that a pinned tool has a
 # newer release. Once a week this keeps one issue open that lists them, and closes it
-# when there are none. Bumping stays a reviewed change: docs/how-to/development.md,
+# when there are none. Bumping stays a change someone makes: docs/how-to/development.md,
 # "Bump a pinned tool".
 name: tools
 

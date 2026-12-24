@@ -63,6 +63,8 @@ uv = "0.13.17"
 kind = "0.33.0"
 # kubectl, of the minor version of kind's node image (Kubernetes 1.37).
 kubectl = "1.37.4"
+# The merge rule's JSON (scripts/automerge.sh). The workflow uses the runner's own jq.
+jq = "1.8.2"
 
 [env]
 # Machine-local settings (gitignored). A missing .env loads nothing.
@@ -122,6 +124,7 @@ run = [
   "scripts/trim_test.sh",
   "scripts/resources_test.sh",
   "scripts/platform_test.sh",
+  "scripts/automerge_test.sh",
 ]
 
 [tasks."openspec-check"]

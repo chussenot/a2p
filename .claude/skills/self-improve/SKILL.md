@@ -6,7 +6,8 @@ description: Turn a recurring agent problem into a tested change to this project
 # Self-improve
 
 Input: the `improve:` and `evaluate:` lines `scripts/agent_report.py` printed. With
-none, there is nothing to do. The owner merges; you never do.
+none, there is nothing to do. The owner merges; you never do, and you never mark the
+pull request ready: a ready one is merged without the owner when its checks are green.
 
 ## Limits
 
