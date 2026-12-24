@@ -41,7 +41,9 @@ In this order, stopping when there is enough:
    ([exact rules](../reference/harness.md#session-machine)). It is safe while builds
    run.
 2. `scripts/kind.sh down` if the cluster is not needed: 1.2 GB of disk and 0.6 GB of
-   memory.
+   memory for the cluster alone,
+   [several times that](../reference/harness.md#session-machine) with Argo CD,
+   Crossplane and GitLab. It deletes GitLab's data.
 3. `docker system prune` removes stopped containers and untagged images; with
    `--all`, every image no container uses. Add `--volumes` only for data you created.
 4. Delete what you built: `dist/`, `site/`, your files in the scratch directory.
@@ -63,8 +65,8 @@ fresh.
   shims are on `PATH`, as in a cloud session), so that worktrees share build cache
   entries.
 - **Start the cluster once**, from the main checkout, before the agents need it. It
-  costs [little at rest](../reference/harness.md#session-machine), and nothing is
-  gained by one per agent.
+  costs [little at rest](../reference/harness.md#session-machine) without GitLab, and
+  nothing is gained by one per agent.
 - **Give every container a memory limit**
   ([Run a container](run-containers.md#run-a-container)).
 
@@ -72,7 +74,7 @@ fresh.
 
 A [`Stop` hook](../reference/harness.md#claude-code-hooks) asks when little disk or
 memory is left. Follow [section 2](#2-free-disk); for memory, stop a container, the
-cluster or a parallel build. Then tell the user what was freed and what is left.
+cluster, [the platform in it](run-platform.md#remove) or a parallel build. Then tell the user what was freed and what is left.
 
 ## 5. Read a session afterwards
 

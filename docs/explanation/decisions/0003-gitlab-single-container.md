@@ -20,9 +20,8 @@ has no outbound network ([ADR-0002](0002-local-platform.md)).
 - **GitLab's all-in-one image, as one Deployment.** `gitlab/gitlab-ce` holds every
   service (PostgreSQL, Redis, Gitaly, Puma, Sidekiq, nginx). It is one image to load
   into the node and one pod to watch.
-- **Set for low memory**, with the settings GitLab documents for a memory-constrained
-  machine: one Puma process, a small Sidekiq, no monitoring stack, no agent server,
-  no container registry.
+- **Set for low memory**, after the settings GitLab documents for a memory-constrained
+  machine: one Puma process, a small Sidekiq, no monitoring stack, no agent server.
 - **Community Edition.** It is under the MIT licence. The Enterprise Edition without
   a licence key gives the same features under other terms, which is a legal choice
   for the owner.
@@ -40,7 +39,8 @@ has no outbound network ([ADR-0002](0002-local-platform.md)).
   installation would use. It starts about fifteen pods from as many images and asks
   for more memory than this machine can give next to the builds; GitLab does not
   recommend it for a small machine either. To move to it, replace `platform/gitlab/`
-  with the chart, as `platform/crossplane/` holds Crossplane's.
+  with the chart
+  ([what a chart needs](../../how-to/run-platform.md#add-an-application)).
 - **GitLab outside the cluster**, as a Docker container on the host. Argo CD would
   not install it, and nothing in the cluster could reach it by a Service name.
 - **Waiting for GitLab at session start.** A first start takes minutes, so

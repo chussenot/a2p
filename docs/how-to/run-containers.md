@@ -34,7 +34,8 @@ after a restart of the machine, `up` starts it again with its loaded images.
 To have every cloud session start with the cluster, add the variable `A2P_KIND=up`
 to the environment of the session (claude.ai, the environment's settings). The
 session hook then runs `scripts/kind.sh up` and tells the session the result. It is
-off by default: a session that needs no cluster would pay for one.
+off by default: a session that needs no cluster would pay for one. To have Argo CD,
+Crossplane and GitLab in it too, see [Run the platform](run-platform.md#start).
 
 `kubectl` talks to it at once: kind writes the context `kind-a2p` to
 `~/.kube/config`. For another name, set `KIND_CLUSTER` for every `scripts/kind.sh`
@@ -66,8 +67,9 @@ give images a version tag, or set `imagePullPolicy: IfNotPresent`.
 scripts/kind.sh down
 ```
 
-This frees the node's disk and memory. The node image (1.3 GB) stays for the next
-`up`; `docker system prune --all` removes it, with every other image no container uses.
+This frees the node's disk and memory, and deletes the data of what ran in it. The node
+image (1.3 GB) stays for the next `up`; `docker system prune --all` removes it, with
+every other image no container uses.
 
 When the Docker daemon restarts, the cluster comes back by itself with its loaded
 images, and every pod restarts once. After a restart of the machine, run
