@@ -161,12 +161,16 @@ That makes the checks the only gate, so the rule
 owner:
 
 - **A draft is never merged.** An agent marks its pull request ready when the work is
-  complete, not when a first push is green. The self-improvement skill never does:
+  complete, not when a first push is green. The self-improvement skill never does, and
+  the rule refuses its `improve/*` branches anyway:
   [those changes](#how-the-project-improves-itself) stay with the owner.
-- **A change to `.github/` or to the rule itself is never merged**: it changes which
-  checks run and what holds a token that can write. The rule does not cover the content
-  of the checks: the tasks CI runs are in `mise.toml` and `scripts/`, and a change there
-  is merged like any other.
+- **A change to `.github/`, to the rule itself or to `.claude/settings.json` is never
+  merged**, a moved or removed file included: they decide which checks run, what holds
+  a token that can write, and what an agent may do unasked. The rule does not cover the
+  content of the checks: the tasks CI runs are in `mise.toml` and `scripts/`, which most
+  work touches, and a change there is merged like any other.
+- **The checks ran on the pull request's commit, not on its merge with a newer `main`**:
+  the run of `ci` on `main` that follows each merge is what tells.
 - **Only the owner's pull requests, from this repository's branches.** The repository
   is public: a fork's pull request, or a bot's, is not merged, however green.
 - **The commit that was checked is the commit that is merged**, or nothing is.

@@ -12,7 +12,9 @@ cat >"$tmp/gh" <<'GH'
 case "$*" in
   *"-X PUT"* | *"-X DELETE"* | *"-X POST"*) echo "$*" >>"$FIX/writes" ;;
   *"/commits/"*"/pulls"*) cat "$FIX/pulls.json" ;;
-  *"/files"*) cat "$FIX/files.txt" ;;
+  *"/files"*) # with the script's own --jq expression, so that the test covers it
+    while [ $# -gt 1 ] && [ "$1" != --jq ]; do shift; done
+    jq -r "$2" "$FIX/files.json" ;;
   *"/actions/runs"*) cat "$FIX/runs.json" ;;
   *) echo "gh stand-in: unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -26,12 +28,13 @@ good_pr='[{"number":7,"state":"open","draft":false,"user":{"login":"owner"},
 good_runs='{"workflow_runs":[{"name":"ci","event":"pull_request","status":"completed","conclusion":"success"},
   {"name":"docs","event":"pull_request","status":"completed","conclusion":"success"}]}'
 
-# check NAME EXPECTED PR_FILTER RUNS_FILTER FILES: EXPECTED is a part of the output; the
+plain='[{"filename":"docs/a.md"}]'
+# check NAME EXPECTED PR_FILTER RUNS_FILTER FILES_JSON: EXPECTED is a part of the output; the
 # pull request is merged only when it is "merged #7".
 check() {
   jq "$3" <<<"$good_pr" >"$tmp/pulls.json"
   jq "$4" <<<"$good_runs" >"$tmp/runs.json"
-  printf '%s\n' "$5" >"$tmp/files.txt"
+  printf '%s\n' "$5" >"$tmp/files.json"
   : >"$tmp/writes"
   local out
   out="$(scripts/automerge.sh abc)" || { echo "automerge_test: $1: exit $?" >&2; exit 1; }
@@ -45,17 +48,21 @@ check() {
   fi
 }
 
-check "ready and green" "merged #7" . . "docs/a.md"
-check "a draft" "is a draft" '.[0].draft = true' . "docs/a.md"
-check "from a fork" "another repository" '.[0].head.repo.full_name = "x/repo"' . "docs/a.md"
-check "not the owner's" "not opened by the owner" '.[0].user.login = "dependabot[bot]"' . "docs/a.md"
-check "another base" "not for the default branch" '.[0].base.ref = "next"' . "docs/a.md"
-check "a newer head" "no open pull request" '.[0].head.sha = "def"' . "docs/a.md"
-check "closed" "no open pull request" '.[0].state = "closed"' . "docs/a.md"
-check "a workflow changed" "only the owner merges" . . ".github/workflows/ci.yml"
-check "the rule changed" "only the owner merges" . . "scripts/automerge.sh"
-check "ci failed" "not green: ci" . '.workflow_runs[0].conclusion = "failure"' "docs/a.md"
-check "docs still running" "not green: docs" . '.workflow_runs[1].status = "in_progress" | .workflow_runs[1].conclusion = null' "docs/a.md"
-check "ci has not run" "ci has not run" . '.workflow_runs |= map(select(.name != "ci"))' "docs/a.md"
-AUTOMERGE_DRY_RUN=1 check "dry run" "would merge #7" . . "docs/a.md"
+check "ready and green" "merged #7" . . "$plain"
+check "a draft" "is a draft" '.[0].draft = true' . "$plain"
+check "from a fork" "another repository" '.[0].head.repo.full_name = "x/repo"' . "$plain"
+check "not the owner's" "not opened by the owner" '.[0].user.login = "dependabot[bot]"' . "$plain"
+check "another base" "not for the default branch" '.[0].base.ref = "next"' . "$plain"
+check "a newer head" "no open pull request" '.[0].head.sha = "def"' . "$plain"
+check "closed" "no open pull request" '.[0].state = "closed"' . "$plain"
+check "a workflow changed" "only the owner merges" . . '[{"filename":".github/workflows/ci.yml"}]'
+check "the rule changed" "only the owner merges" . . '[{"filename":"scripts/automerge.sh"}]'
+check "a workflow moved away" "only the owner merges" . . '[{"filename":"old/ci.yml","previous_filename":".github/workflows/ci.yml"}]'
+check "the permissions changed" "only the owner merges" . . '[{"filename":".claude/settings.json"}]'
+check "a self-improvement" "self-improvement change" '.[0].head.ref = "improve/x"' . "$plain"
+check "too many files" "too many files" . . "$(jq -n '[range(3000) | {filename: "f\(.)"}]')"
+check "ci failed" "not green: ci" . '.workflow_runs[0].conclusion = "failure"' "$plain"
+check "docs still running" "not green: docs" . '.workflow_runs[1].status = "in_progress" | .workflow_runs[1].conclusion = null' "$plain"
+check "ci has not run" "ci has not run" . '.workflow_runs |= map(select(.name != "ci"))' "$plain"
+AUTOMERGE_DRY_RUN=1 check "dry run" "would merge #7" . . "$plain"
 echo "automerge_test: ok"

@@ -44,7 +44,8 @@ version. Do not guess the product from its name: specify it first.
   when the work is complete: GitHub merges it once its checks are green
   (`.github/workflows/automerge.yml`, the rule in `scripts/automerge.sh`). A draft is
   never merged: that is how to hold one back. Never merge with the API yourself. A pull
-  request that changes `.github/` or the rule waits for the owner: say so, once.
+  request that changes `.github/`, the rule or `.claude/settings.json` waits for the
+  owner: say so, once.
 - **Specify before building.** Behaviour is specified with OpenSpec (`openspec/specs/`,
   changes in `openspec/changes/`, `/openspec-propose`). Work items are beads; the
   rule for `tasks.md` versus beads is in `docs/explanation/agent-workflow.md`.
