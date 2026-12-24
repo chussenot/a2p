@@ -129,12 +129,12 @@ prime="$(bd prime 2>/dev/null || true)"
 # 6. The network. The environment's egress policy decides which hosts answer;
 #    each host below is one the work depends on.
 blocked=""
-for h in github.com proxy.golang.org sum.golang.org dl.google.com nodejs.org registry.npmjs.org pypi.org files.pythonhosted.org; do
+for h in github.com proxy.golang.org sum.golang.org dl.google.com dl.k8s.io nodejs.org registry.npmjs.org pypi.org files.pythonhosted.org; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 "https://$h/" 2>/dev/null || true)
   case "$code" in 000 | "") blocked="$blocked $h" ;; esac
 done
 if [ -n "$blocked" ]; then
-  network="blocked by the egress policy:$blocked. Go modules need proxy.golang.org and sum.golang.org, the docs build pypi.org and files.pythonhosted.org, the pinned tools github.com, dl.google.com, nodejs.org and registry.npmjs.org; the environment's allowed domains are the fix (docs/how-to/development.md, Cloud sessions)."
+  network="blocked by the egress policy:$blocked. Go modules need proxy.golang.org and sum.golang.org, the docs build pypi.org and files.pythonhosted.org, the pinned tools github.com, dl.google.com, dl.k8s.io, nodejs.org and registry.npmjs.org; the environment's allowed domains are the fix (docs/how-to/development.md, Cloud sessions)."
 else
   network="every host the work depends on answers (GitHub releases, Go module proxy, npm, PyPI)."
 fi

@@ -216,7 +216,7 @@ def consumers() -> list[tuple[int, str, str]]:
     places = [
         (go_env("GOCACHE", f"{home}/.cache/go-build"), "Go build cache", "mise run trim -- --apply"),
         (go_env("GOMODCACHE", f"{home}/go/pkg/mod"), "Go module cache", "go clean -modcache, when nothing builds"),
-        ("/var/lib/docker", "Docker images, containers and volumes", "docker system prune; kind delete cluster"),
+        ("/var/lib/docker", "Docker images, containers and volumes", "scripts/kind.sh down; docker system prune"),
         (f"{home}/.local/share/mise", "pinned tools", "needed"),
         (f"{home}/.cache", "other caches (mise, uv, linters)", "uv cache clean; mise cache clear"),
         (os.path.join(ROOT, ".claude", "worktrees"), "agents' worktrees", "mise run trim -- --apply"),

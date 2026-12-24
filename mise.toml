@@ -59,7 +59,7 @@ shellcheck = "0.12.0"
 uv = "0.13.17"
 # kind, a Kubernetes cluster in Docker containers, for work that needs a cluster
 # on the session's machine. Its version fixes the node image and what
-# scripts/kind-cloud.yaml may say: bump both together (docs/how-to/run-containers.md).
+# scripts/kind.yaml may say: bump both together (docs/how-to/run-containers.md).
 kind = "0.33.0"
 # kubectl, of the minor version of kind's node image (Kubernetes 1.37).
 kubectl = "1.37.4"
