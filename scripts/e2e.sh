@@ -18,6 +18,11 @@ case "${1:-}" in
   *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
+if [ -n "$(git status --porcelain -- cmd internal go.mod scripts terraform platform templates .gitlab-ci.yml)" ]; then
+  echo "commit first: the binary and the project of the run must be the same commit" >&2
+  exit 1
+fi
+
 # UCP's official tests, at a commit: they have no release.
 conformance=c30531e47498c2c2ffc34b084e659d80e102add0
 export CONFORMANCE="${XDG_CACHE_HOME:-$HOME/.cache}/a2p/ucp-conformance-$conformance"

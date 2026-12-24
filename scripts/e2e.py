@@ -131,10 +131,15 @@ class Owner:
         self.api("PUT", f"{self.path}/merge_requests/{number}", {"state_event": "close"})
         say(f"    the owner closed merge request {number}")
 
-    def wait_for_main(self):
-        """Until no pipeline of main is at work. Returns the status of the last one."""
+    def wait_for_main(self, pushed=False):
+        """Until no pipeline of main is at work. Returns the status of the last one.
+
+        pushed: main was just pushed, and its pipeline may not exist yet.
+        """
         def last():
             pipelines = self.api("GET", f"{self.path}/pipelines?ref=main&per_page=20")
+            if pushed and not pipelines:
+                return "not created"
             busy = [p for p in pipelines if p["status"] not in ("success", "failed", "canceled", "skipped", "manual")]
             return (busy or pipelines or [{"status": "none"}])[0]["status"]
         return until("the pipelines of main end", lambda s: s in ("success", "failed", "canceled", "skipped", "manual", "none"), last, 600)[-1]
@@ -197,15 +202,22 @@ class Stage:
         Owner(self.api, first["id"]).wait_for_main()
         rename(self.api, PROJECT, ASIDE)
         self.renamed = True
+        try:
+            self.prepare()
+        except BaseException:
+            self.__exit__(*sys.exc_info())
+            raise
+        return self
+
+    def prepare(self):
         # The commit under test is the main of the new project.
         run("scripts/gitlab.sh", "push", env=os.environ | {"GITLAB_MAIN": "HEAD"})
         self.project = self.api("GET", f"projects/root%2F{PROJECT}")
         self.owner = Owner(self.api, self.project["id"])
         say(f"project root/{PROJECT} is now {self.project['id']}, main at {run('git', 'rev-parse', '--short', 'HEAD')}; the first one is aside")
-        check("main of the new project is applied", self.owner.wait_for_main() == "success")
+        check("main of the new project is applied", self.owner.wait_for_main(pushed=True) == "success")
         self.configure()
         self.start()
-        return self
 
     def configure(self):
         run("scripts/a2p.sh", "setup", env=os.environ | {"A2P_SERVE_DIR": str(self.dir)})
