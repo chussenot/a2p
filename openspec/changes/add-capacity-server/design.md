@@ -417,6 +417,11 @@ served on loopback with a certificate the server trusts through `SSL_CERT_FILE`.
 
 - [Every read costs about eight upstream calls] → acceptable for tens of agents; the profile
   is the only thing cached.
+- [GitLab allows an account 30 searches a minute, and every read is one] → an end-to-end run
+  got 429 while one agent waited. `scripts/a2p.sh setup` puts the server's account on GitLab's
+  allowlist, which needs an administrator. Without one, as on gitlab.com, the server would need
+  an index of the merge requests in memory, kept current by `updated_after`: not built, since it
+  can be stale and the server has no other state.
 - [The owner is a bottleneck by design] → the receipt says so; `requested` is explicit.
 - [GitLab can make two merge requests of one branch when two servers ask at the same instant] →
   they are one change for the server, and to merge one merges both. If the second made is the one

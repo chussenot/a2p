@@ -35,6 +35,12 @@ To use another directory, set `A2P_SERVE_DIR` for both `setup` and `mise run ser
 server's account has one GitLab token at a time: a `setup` in a second directory, for the same
 project, revokes the token of the first.
 
+It also adds the account to GitLab's setting `search_rate_limit_allowlist`, and leaves the
+others there. The server searches the merge requests for each call it answers, and GitLab
+otherwise allows an account 30 searches a minute, for all your agents together. With a GitLab
+whose settings you cannot change, expect `upstream_unavailable` above that, and `429` in the
+server's log.
+
 In `config.json`, replace the `profile` of `alice`: `https://alice.example/ucp-profile.json`
 is a placeholder. It must be the `https` address of the agent's own UCP profile, which the
 server fetches; until then, every request of `alice` is refused.

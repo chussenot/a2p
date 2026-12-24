@@ -32,7 +32,7 @@ Terraform SHALL make the namespace `a2p-ns-<name>`, labelled `app.kubernetes.io/
 - **THEN** its quota has `requests.cpu` 500m, `requests.memory` and `limits.memory` 512Mi, and `pods` 5
 
 ### Requirement: Execution of a namespace
-The condition `Applied` SHALL come from the jobs that apply `terraform/platform` in the pipelines of `main` whose commit contains the last commit of `main` that touched the Capacity's file. It SHALL be `True` when one of them succeeded. Otherwise it SHALL follow a job that runs, else one that waits, else the newest that ended: an apply that is not over hides no failure and is hidden by none. Without such a job the reason SHALL be `awaiting_execution`, and after 20 jobs without success `Applied` is `Unknown`.
+The condition `Applied` SHALL come from the jobs that apply `terraform/platform` in the pipelines of `main` whose commit contains the last commit of `main` that touched the Capacity's file. It SHALL be `True` when one succeeded, else follow one that runs, else one that waits, else the newest that ended. Without such a job the reason SHALL be `awaiting_execution`, and after 20 without success `Applied` is `Unknown`.
 
 #### Scenario: Pipeline waiting for the runner
 - **WHEN** the job is created, pending or waiting for another apply

@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -388,7 +389,11 @@ class Stage:
             Owner(self.api, project["id"]).wait_for_main()
             name = f"a2p-e2e-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
             rename(self.api, PROJECT, name)
-            for account in self.api("GET", f"projects/{project['id']}/service_accounts"):
+            accounts = self.api("GET", f"projects/{project['id']}/service_accounts")
+            names = {account["username"] for account in accounts}
+            allowed = self.api("GET", "application/settings")["search_rate_limit_allowlist"] or []
+            self.api("PUT", "application/settings", {"search_rate_limit_allowlist": [name for name in allowed if name not in names]})
+            for account in accounts:
                 for token in self.api("GET", f"personal_access_tokens?state=active&user_id={account['id']}"):
                     self.api("DELETE", f"personal_access_tokens/{token['id']}")
             say(f"the project of the run is root/{name}, its tokens are revoked")
@@ -537,6 +542,11 @@ def terraform(stage):
     quota = get("resourcequota", "capacity", "a2p-ns-e2e-a")["spec"]["hard"]
     check(f"the quota on the cluster is {quota}", quota == {"requests.cpu": "500m", "requests.memory": "512Mi", "limits.memory": "512Mi", "pods": "5"})
     check("the namespace names its owner", get("namespace", "a2p-ns-e2e-a")["metadata"]["annotations"][OWNER] == "alice")
+    start = time.monotonic()
+    with ThreadPoolExecutor(4) as pool:  # GitLab allows an account 30 searches a minute, and each read is one
+        answers = list(pool.map(lambda _: stage.call("alice", "GET", f"/capacities/{a}")[0], range(40)))
+    took = time.monotonic() - start
+    check(f"40 reads in {took:.0f} s are all answered", set(answers) == {200} and took < 60, answers)
 
     say("--- change, and two requests that an owner decides otherwise")
     change = stage.submit("alice", "PUT", f"/capacities/{a}", {"parameters": {"cpu_millicores": 1000, "memory_mib": 1024, "pods": 6}})
