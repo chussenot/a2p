@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/upstream"
 )
@@ -61,6 +62,35 @@ func TestOnlyWrites(t *testing.T) {
 	})
 	if err != nil || !slices.Equal(posts, []string{"gitlab", "gitlab"}) {
 		t.Errorf("the writes are in %v, want two in gitlab (%v)", posts, err)
+	}
+}
+
+// GitLab can say for a moment that a branch it just made does not exist.
+func TestMergeRequestOfANewBranch(t *testing.T) {
+	calls, refusals, status := 0, 1, http.StatusBadRequest
+	p := project(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls++; calls <= refusals {
+			w.WriteHeader(status)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(w, `{"iid":3}`)
+	})
+	if m, err := p.CreateMergeRequest(context.Background(), "b", "t", "d"); err != nil || m.Number != 3 || calls != 2 {
+		t.Errorf("%v, %v after %d calls", m.Number, err, calls)
+	}
+	calls, refusals = 0, 99
+	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	defer cancel()
+	if _, err := p.CreateMergeRequest(ctx, "b", "t", "d"); !errors.Is(err, upstream.ErrInvalid) || calls != 2 {
+		t.Errorf("%v after %d calls", err, calls)
+	}
+	// What may have been carried out is never repeated.
+	for _, status = range []int{http.StatusInternalServerError, http.StatusConflict, http.StatusForbidden} {
+		calls = 0
+		if _, err := p.CreateMergeRequest(context.Background(), "b", "t", "d"); err == nil || calls != 1 {
+			t.Errorf("%d: %v after %d calls", status, err, calls)
+		}
 	}
 }
 

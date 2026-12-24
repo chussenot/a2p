@@ -278,14 +278,27 @@ func (p *Project) CreateCommit(ctx context.Context, c Commit) error {
 
 // CreateMergeRequest asks to merge a branch into main. ErrConflict means that the branch
 // has an open one.
+//
+// GitLab looks a branch up in a list it caches, which can miss one that was just created: it
+// then says for a moment that the branch does not exist. That is a refusal, so nothing was
+// made and the call is repeated, for about 8 seconds.
 func (p *Project) CreateMergeRequest(ctx context.Context, branch, title, description string) (MergeRequest, error) {
 	var m MergeRequest
-	answer, err := p.client.Post(ctx, p.path+"/merge_requests", map[string]any{
-		"source_branch": branch, "target_branch": mainBranch, "title": title, "description": description,
-		"remove_source_branch": true,
-	})
-	if err != nil {
-		return m, err
+	for pause := 500 * time.Millisecond; ; pause *= 2 {
+		answer, err := p.client.Post(ctx, p.path+"/merge_requests", map[string]any{
+			"source_branch": branch, "target_branch": mainBranch, "title": title, "description": description,
+			"remove_source_branch": true,
+		})
+		if err == nil {
+			return m, upstream.Decode(p.path+"/merge_requests", answer, &m)
+		}
+		if !errors.Is(err, upstream.ErrInvalid) || pause > 4*time.Second {
+			return m, err
+		}
+		select {
+		case <-ctx.Done():
+			return m, err
+		case <-time.After(pause):
+		}
 	}
-	return m, upstream.Decode(p.path+"/merge_requests", answer, &m)
 }

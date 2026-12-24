@@ -246,7 +246,9 @@ sequenceDiagram
 - **Ambiguous** is a network error, a time limit or a 5xx on the commit, and any end without a
   merge request once the commit exists. The answer is 503 `outcome_unknown`. Nothing is
   retried by the server: the agent retries with its key, and the rule above finds what was
-  done. On a read, 404 is an absence where the design expects one, 429 is `upstream_unavailable`
+  done. One exception: a 400 on the merge request, which GitLab gives for a moment when its
+  cached list of branches is older than the branch (seen once in some 60 requests, 83 ms after the
+  commit). It says that nothing was made, so the server asks again. On a read, 404 is an absence where the design expects one, 429 is `upstream_unavailable`
   and any other 4xx `upstream_refused`.
 - **No proxy** is used by any of the server's clients, whatever the environment says: the check
   of special-use addresses would see the proxy's instead of the profile's.

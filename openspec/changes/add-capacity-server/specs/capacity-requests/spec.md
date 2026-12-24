@@ -80,6 +80,10 @@ When the outcome of a write to GitLab is not known, or the commit exists and its
 - **WHEN** the connection to GitLab fails after the branch was created and the agent retries with the same key
 - **THEN** the merge request is created for the existing branch, the answer is the receipt, and there is one branch and one merge request
 
+#### Scenario: GitLab does not see its new branch yet
+- **WHEN** GitLab refuses the merge request with 400 because its list of branches is older than the branch
+- **THEN** the server asks again for about 8 seconds, which repeats nothing since GitLab made nothing, and answers 503 `outcome_unknown` only after that
+
 #### Scenario: Limit reached meanwhile
 - **WHEN** the agent's other requests reached the limit on open changes before it retries
 - **THEN** the unfinished merge request is still created and the answer is its receipt
