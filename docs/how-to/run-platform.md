@@ -18,16 +18,22 @@ scripts/platform.sh status
 ```
 
 `up` starts the [kind cluster](run-containers.md) if needed, loads the images into
-its node, installs Argo CD, and waits until every Application is synced and healthy.
+its node, installs Argo CD, serves Crossplane's packages from a registry container
+([why](../explanation/decisions/0004-crossplane-packages.md)), gives the GitLab provider
+its token once GitLab answers, and waits until every Application is synced and healthy.
 Argo CD and Crossplane take about 45 seconds the first time, once the cluster runs;
 GitLab takes about 3 minutes more for its first start, after 70 seconds to pull and
-load its image in a new session. When everything runs, `up` takes 6 seconds. Run it
-again after a restart of the machine. Memory and disk used:
+load its image in a new session. Adding the GitLab provider and the four groups to a
+platform that already ran took 1 min 22 s. Run `up` again after a restart of
+the machine. Memory and disk used:
 [Session machine](../reference/harness.md#session-machine).
 
 ```bash
 scripts/platform.sh up --no-wait    # returns once Argo CD runs; the applications start after
 ```
+
+The waiting and the token are then left to an `up` in the background, whose log is
+`${TMPDIR:-/tmp}/a2p-checkout-<uid>/up.log`. If the provider has no token, look there.
 
 The host pulls the images from Docker Hub, `quay.io`, `ghcr.io`, `public.ecr.aws` and
 `xpkg.crossplane.io`: the environment's network policy must allow them.
@@ -42,12 +48,13 @@ is recreated.
 
 ## Change what runs
 
-1. Edit a file under `platform/apps/`, `platform/crossplane/` or `platform/gitlab/`.
+1. Edit a file under `platform/`, except `platform/argocd/` and `platform/root.yaml`
+   (below). For a group, see [Add or remove a GitLab group](manage-gitlab-groups.md).
 2. Commit it on the branch checked out in the main checkout.
 
-Argo CD sees the commit within a minute and applies it. If it names a new image, run
-`scripts/platform.sh up`, which loads it. Nothing is pushed: Argo CD reads the checkout
-itself. It does not see:
+Argo CD sees the commit within a minute and applies it. If it names a new image or
+Crossplane package, run `scripts/platform.sh up`, which loads it. Nothing is pushed:
+Argo CD reads the checkout itself. It does not see:
 
 - a change that is not committed;
 - a commit in another worktree, until its branch is merged into the main checkout's;
@@ -134,6 +141,16 @@ curl --noproxy '*' -H "PRIVATE-TOKEN: $(cat ~/.config/a2p/gitlab-token)" "$(scri
 which needs no port-forward. A new cluster has an empty GitLab: run
 `scripts/gitlab.sh push` again, once `scripts/platform.sh status` shows GitLab `Healthy`.
 
+## Renew the GitLab token
+
+Crossplane's provider uses the token of `~/.config/a2p/gitlab-token`, copied into the
+Secret `crossplane-system/gitlab-token`. After 30 days it expires; make a new one and update the
+Secret with:
+
+```bash
+scripts/gitlab.sh secret      # or: mise run gitlab -- secret
+```
+
 ## Look at Argo CD
 
 ```bash
@@ -175,6 +192,11 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
   curl -fsSL https://charts.crossplane.io/stable/crossplane-X.Y.Z.tgz | tar -xz -C platform
   ```
 
+- **Crossplane's provider for GitLab.** Change the tag of `package:` in
+  `platform/gitlab-provider/provider.yaml`.
+- **The registry.** Change `registry_image` in `scripts/platform.sh`, and remove the
+  running container, which `up` would otherwise keep: `docker rm --force a2p-registry`.
+
 Then run `scripts/platform_test.sh`, which says what a new release needs in
 `platform/argocd/pull-policy.yaml`, commit, and run `scripts/platform.sh up`.
 
@@ -184,11 +206,15 @@ Then run `scripts/platform_test.sh`, which says what a new release needs in
 scripts/platform.sh down      # Argo CD, Crossplane, GitLab and its data; the cluster stays
 ```
 
+It also removes the registry container. `scripts/kind.sh down` alone does not: run
+`scripts/platform.sh down` first, or `docker rm --force a2p-registry` after.
+
 ## What does not work in a cloud session
 
-Crossplane cannot install a provider, a function or a configuration: it downloads
-them itself, and a pod has no outbound network. Its own APIs work (for example a
-`CompositeResourceDefinition`); a `Composition` needs a function.
+Crossplane cannot download a package: a pod has no outbound network. It installs only
+those `scripts/platform.sh up` serves, which are the ones a `package:` line under
+`platform/` names, pinned as `xpkg.crossplane.io/NAME:vX.Y.Z`. No function is installed,
+so a `Composition`, which needs one, does not work yet.
 
 GitLab cannot reach the internet either: no import from a URL, no mirroring, no
 outgoing webhook or e-mail. It has no runner, so a pipeline stays pending, and no

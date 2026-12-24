@@ -16,7 +16,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `fmt-check` | Fails if a Go file is not `gofmt`-clean | `ci` |
 | `fmt` | Formats the Go code | |
 | `lint` | `go vet`, then `golangci-lint` ([`.golangci.yml`](../../.golangci.yml)) | `ci` |
-| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts, [`platform_test.sh`](../../scripts/platform_test.sh): the manifests of `platform/` build, no container always pulls its image, and every Application points at the local checkout, and [`pins_test.sh`](../../scripts/pins_test.sh): the mise version and the Ponytail tag are the same everywhere they are written | `ci` |
+| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts, [`platform_test.sh`](../../scripts/platform_test.sh): the manifests of `platform/` build, no container always pulls its image, every Application points at the local checkout, Crossplane packages are pinned and served from a service address, and every GitLab group can be removed without waiting for GitLab, and [`pins_test.sh`](../../scripts/pins_test.sh): the mise version and the Ponytail tag are the same everywhere they are written | `ci` |
 | `test` | `go test -race` on every package | `ci` |
 | `openspec-check` | `openspec validate --all --strict` | `ci` |
 | `build` | Builds `dist/a2p`, stamped with `git describe` | `ci` |
@@ -24,8 +24,8 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `docs-build` | Strict MkDocs build into `site/` | `docs` |
 | `docs-serve` | Local preview with live reload | |
 | `kind` | `mise run kind -- up \| load IMAGE... \| down`: the kind cluster ([`scripts/kind.sh`](../../scripts/kind.sh)) | |
-| `platform` | `mise run platform -- up [--no-wait] \| status \| down`: Argo CD, Crossplane and GitLab in the kind cluster ([`scripts/platform.sh`](../../scripts/platform.sh)) | |
-| `gitlab` | `mise run gitlab -- push \| token \| url`: this repository in the cluster's GitLab, as the remote `gitlab` ([`scripts/gitlab.sh`](../../scripts/gitlab.sh)) | |
+| `platform` | `mise run platform -- up [--no-wait] \| status \| down`: Argo CD, Crossplane, GitLab and its groups in the kind cluster ([`scripts/platform.sh`](../../scripts/platform.sh)) | |
+| `gitlab` | `mise run gitlab -- push \| token \| secret \| groups \| url`: this repository in the cluster's GitLab, as the remote `gitlab`; `secret` gives Crossplane's provider its token, `groups` lists GitLab's groups except those being removed ([`scripts/gitlab.sh`](../../scripts/gitlab.sh)) | |
 | `resources` | Disk allowance and what uses it, memory, CPU, I/O, Docker ([`scripts/resources.py`](../../scripts/resources.py)) | |
 | `trim` | Prints what would free disk; `mise run trim -- --apply` frees it ([`scripts/trim.sh`](../../scripts/trim.sh)) | |
 | `outdated` | Lists what is pinned, in `mise.toml` or outside it, and has a newer release ([`scripts/outdated.sh`](../../scripts/outdated.sh)) | `tools` |
@@ -58,7 +58,10 @@ Pinned outside `mise.toml`: mise itself (`MISE_VERSION` in
 workflow that installs mise), the Ponytail plugin (its marketplace tag in
 [`.claude/settings.json`](../../.claude/settings.json) and in the session hook),
 and what runs in the kind cluster: Argo CD (`platform/argocd/install.yaml`), Crossplane
-(`platform/crossplane/Chart.yaml`) and GitLab (the image of `platform/gitlab/gitlab.yaml`).
+(`platform/crossplane/Chart.yaml`), its provider for GitLab
+(`platform/gitlab-provider/provider.yaml`), GitLab (the image of
+`platform/gitlab/gitlab.yaml`), and next to the cluster the package registry
+(`registry_image` in `scripts/platform.sh`).
 
 ## CI workflows
 
@@ -88,7 +91,7 @@ Declared in [`.claude/settings.json`](../../.claude/settings.json).
 
 | Event | Runs | Does |
 |---|---|---|
-| `SessionStart` | [`session-start.sh`](../../.claude/hooks/session-start.sh) | Provisions a cloud session, starts Docker and the resource sampler, trims the build cache; with `A2P_KIND=up` in the environment, also starts the kind cluster, and with `A2P_KIND=platform`, Argo CD in it, which starts Crossplane and GitLab without the session waiting for them; nothing elsewhere |
+| `SessionStart` | [`session-start.sh`](../../.claude/hooks/session-start.sh) | Provisions a cloud session, starts Docker and the resource sampler, trims the build cache; with `A2P_KIND=up` in the environment, also starts the kind cluster, and with `A2P_KIND=platform`, Argo CD in it, which starts Crossplane, GitLab and its groups without the session waiting for them; nothing elsewhere |
 | `SessionStart` | `bd prime` | Loads the beads context, outside the cloud |
 | `Stop` | [`agent-diagnosis.sh`](../../.claude/hooks/agent-diagnosis.sh) | Asks for the `agent-diagnosis` skill every 60 tool calls |
 | `Stop` | `scripts/resources.py guard` | Asks Claude to free resources when less than 8 GB of disk or 1.5 GB of memory is left: once per session for each, and again only after it recovered |
@@ -142,6 +145,7 @@ holds about 0.7 GB of memory):
 | A one-node kind cluster, at rest | 30 s to create | 0.6 GB | 2.5 GB with its image |
 | That cluster with Argo CD and Crossplane | 45 s more | 2.3 GB in all | 6.6 GB in all |
 | The same with GitLab | 70 s for its image, then 3 min for its first start | 5.6 GB in all | 17 GB in all |
+| The same with Crossplane's GitLab provider and four groups | 1 min 22 s more | Not measured; the package registry is limited to 256 MB | Not measured |
 | The cold build next to the cluster alone | 20 s | | |
 
 The cluster alone, at rest, keeps a fifth of one core busy. Limiting each build to one
@@ -239,6 +243,6 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.claude/` | Claude Code settings, the session hook, agents and skills |
 | `.agents/skills/` | Agent skills shared by Claude Code and Codex (beads, OpenSpec) |
 | `.codex/` | Codex hooks and configuration written by `bd init` |
-| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`) |
-| `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, the push to its GitLab, self-tests |
+| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`) |
+| `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, the push to its GitLab and the provider's token, self-tests |
 | `AGENTS.md`, `CLAUDE.md` | Agent instructions; the beads and pact blocks are tool-managed |
