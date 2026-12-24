@@ -75,7 +75,9 @@ nothing outside the cloud (`CLAUDE_CODE_REMOTE` is not `true` on a laptop).
 
 If the probe reports a blocked host, add it to the environment's allowed domains:
 Go modules need `proxy.golang.org` and `sum.golang.org`, the docs build needs
-`pypi.org` and `files.pythonhosted.org`, and `mise install` needs `dl.k8s.io` for `kubectl`.
+`pypi.org` and `files.pythonhosted.org`, and `mise install` needs `dl.k8s.io` for `kubectl` and
+`releases.hashicorp.com` for `terraform`. `mise run lint-scripts` downloads Terraform's
+provider, which also needs `registry.terraform.io`.
 
 ## Bump a pinned tool
 
@@ -94,6 +96,8 @@ issue open with the same list.
    `.mise/locks/` together, as `build: bump <tool> to <version>`.
 
 Bump `kubectl` with `kind`: it keeps the Kubernetes minor version of kind's node image.
+`terraform` is also in the image of the GitLab pipeline's jobs:
+[bump both](provide-resources-with-terraform.md#bump-terraform).
 
 `locked = true` in `mise.toml` makes step 2 mandatory: `mise install` refuses a
 version that `mise.lock` does not record, instead of installing an unverified file.
@@ -104,9 +108,10 @@ workflow that installs mise), the Ponytail tag (the session hook and `.claude/se
 documentation theme (`MKDOCS_MATERIAL` in `mise.toml`'s `[env]`). `mise run lint-scripts`
 fails when the copies of the first two disagree.
 
-`mise run outdated` also lists Argo CD, Crossplane, its provider for GitLab, GitLab, and the
-registry image of the cluster:
-[bump them there](run-platform.md#bump-argo-cd-crossplane-or-gitlab).
+`mise run outdated` also lists Argo CD, Crossplane, its provider for GitLab, GitLab, its
+runner, and the registry image of the cluster:
+[bump them there](run-platform.md#bump-argo-cd-crossplane-or-gitlab). For Terraform's
+Kubernetes provider, see [Bump the provider](provide-resources-with-terraform.md#bump-the-provider).
 
 ## Add a Go dependency
 

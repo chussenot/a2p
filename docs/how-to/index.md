@@ -12,5 +12,6 @@ audience: contributors
 - [Run containers and a Kubernetes cluster](run-containers.md)
 - [Run Argo CD, Crossplane and GitLab in the cluster](run-platform.md)
 - [Add or remove a GitLab group](manage-gitlab-groups.md)
+- [Provide resources with Terraform](provide-resources-with-terraform.md)
 - [Write documentation](write-documentation.md)
 - [Cut a release](release.md)
