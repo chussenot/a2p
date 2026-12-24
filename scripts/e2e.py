@@ -447,7 +447,8 @@ def terraform(stage):
     check("alice requests a namespace: 202 and a receipt", status == 202, first)
     number = answer["receipt"]["change"]["number"]
     say(f"    {first.strip()}")
-    check("one branch and one merge request", stage.writes() == (before[0] + 1, before[1] + 1), stage.writes())
+    one = (before[0] + 1, before[1] + 1)
+    until("one branch and one merge request", lambda w: w == one, stage.writes, 30)  # GitLab lists a branch a little late
     request_of = stage.api("GET", f"projects/{stage.project['id']}/merge_requests/{number}")
     commit = stage.api("GET", f"projects/{stage.project['id']}/repository/commits/{urllib.parse.quote(request_of['source_branch'], safe='')}")
     check("the merge request is the server's, the commit alice's", request_of["author"]["username"] == stage.config["gitlab"]["username"]
@@ -463,7 +464,7 @@ def terraform(stage):
     check("a second request for it is refused", stage.outcome("alice", "POST", "/capacities", body("e2e-a")) == "change_in_progress")
     check("another agent does not see it", stage.outcome("bob", "GET", f"/capacities/{a}") == "not_found")
     check("another agent cannot have its name", stage.outcome("bob", "POST", "/capacities", body("e2e-a")) == "name_unavailable")
-    check("there is still one merge request", stage.writes() == (before[0] + 1, before[1] + 1), stage.writes())
+    check("there is still one merge request", stage.writes() == one, stage.writes())
     limits_of_the_server(stage, number)
 
     say("--- merge, provisioning, ready")
