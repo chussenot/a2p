@@ -46,7 +46,7 @@ Each numbered section is one bead.
 
 ## 8. Credentials and platform
 
-- [ ] 8.1 `scripts/gitlab.sh pull`, and `push` that explains a GitLab ahead of GitHub; a test with two local repositories covers both scenarios of "Accepted requests return to GitHub"
+- [ ] 8.1 `scripts/gitlab.sh pull`, and `push` that explains a GitLab ahead of GitHub; `push` also forbids squashing in the project, which would lose the agent's authorship; a test with two local repositories covers both scenarios of "Accepted requests return to GitHub"
 - [ ] 8.2 `platform/a2p/` with the read-only identity and its Application; `scripts/platform_test.sh` fails if a verb other than `get`, or Secrets, is granted
 - [ ] 8.3 `scripts/a2p.sh setup` makes the GitLab account, its fine-grained token, the Kubernetes token, the certificate and an example configuration, and can be run again without touching an existing configuration; `mise run serve` starts the server with them
 - [ ] 8.4 `docs/how-to/run-the-server.md`; the documented commands start a server whose `/readyz` answers 200; it has the owner's round trip to GitHub

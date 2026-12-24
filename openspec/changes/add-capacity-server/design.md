@@ -158,9 +158,9 @@ The accepted revision is the last commit of `main` that touched the Capacity's f
 made it, for a creation, a change and a removal alike. GitLab lists it with
 `repository/commits?path=…&ref_name=main`, but git leaves out of such a list what a merge made
 invisible: a file created and removed on one side of a merge has no commit at all. So the
-latest merged merge request of the Capacity counts too, by its `sha`, which is on `main` since
-merges are fast-forwards. Of the two, the accepted revision is the listed commit if it contains
-that `sha`, and that `sha` otherwise.
+latest merged merge request of the Capacity counts too, by its `squash_commit_sha` if it has
+one and its `sha` otherwise: with fast-forward merges that commit is on `main`. Of the two, the
+accepted revision is the listed commit if it contains the other, and the other if not.
 
 For Terraform the execution is read from the apply jobs of the pipelines of `main`
 whose commit contains the accepted one, `merge_base(pipeline, accepted)` being the accepted
