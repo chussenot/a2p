@@ -9,7 +9,7 @@ and completes the set: one kind per provisioning mechanism.
 ## What Changes
 
 - A third kind, `cache`: a Redis instance of its own namespace, one Argo CD Application per
-  Capacity.
+  Capacity, in `platform/a2p-caches/`, which an Application `a2p-caches` applies.
 - A small chart, `platform/cache/`, which every one of these Applications installs.
 - The server's identity in Kubernetes already may `get` Applications: nothing is added.
 
@@ -28,7 +28,8 @@ None.
 In: the kind end to end on kind, including failure and release.
 
 Out: persistence, replicas, passwords, access from outside the cluster, other software, a
-version chosen by the agent.
+version chosen by the agent. Nor access control: any pod of the cluster can reach a cache,
+which the kind's description tells the agent.
 
 ## Dependencies
 
@@ -37,5 +38,5 @@ version chosen by the agent.
 ## Impact
 
 - Code: one adapter, one entry in the registry of kinds.
-- Platform: `platform/cache/`; `platform/apps/` receives one JSON file per requested cache.
+- Platform: `platform/cache/`, `platform/a2p-caches/`, `platform/apps/a2p-caches.yaml`.
 - Documentation: the kind in the API reference.

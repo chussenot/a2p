@@ -18,7 +18,7 @@ The kind `gitlab-group` SHALL have one required parameter, `description`, a text
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.description`
 
 ### Requirement: File of a group
-The desired state SHALL be `platform/gitlab-groups/a2p-<name>.json`, one Crossplane `Group` object named `a2p-group-<name>`, with the owner as the annotation `a2p.chussenot.github.io/owner`. It SHALL let Crossplane go once GitLab has scheduled the removal, like the groups written by hand.
+The desired state SHALL be `platform/a2p-groups/<name>.json`, one Crossplane `Group` object named `a2p-group-<name>` in the namespace `a2p-groups`, with the owner as the annotation `a2p.chussenot.github.io/owner`. It SHALL let Crossplane go once GitLab has scheduled the removal, like the groups written by hand.
 
 #### Scenario: Beside the groups written by hand
 - **WHEN** a group is requested, changed and released

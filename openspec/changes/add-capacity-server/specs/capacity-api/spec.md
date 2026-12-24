@@ -36,7 +36,7 @@ Under the endpoint its profile declares, the server SHALL offer: `GET /kinds`, `
 - **THEN** the outcome is `name_unavailable` and nothing is written
 
 #### Scenario: Name whose resources still exist
-- **WHEN** the file is not on `main` and a resource of that name still exists, for example because a release was not executed yet
+- **WHEN** the file is not on `main` and a resource of that name still exists, or the release was not executed yet
 - **THEN** the outcome is `name_unavailable` and nothing is written
 
 #### Scenario: Resources cannot be read
@@ -80,11 +80,11 @@ Under the endpoint its profile declares, the server SHALL offer: `GET /kinds`, `
 - **THEN** the answer is 202 with a receipt whose action is `release`
 
 #### Scenario: Already released
-- **WHEN** the owner changes or releases a Capacity whose file was on `main` and has been removed
+- **WHEN** the owner changes or releases a Capacity whose file is not on `main` and whose latest merge request is not a creation that is open or closed
 - **THEN** the outcome is `already_released` and nothing is written
 
 #### Scenario: Never on main
-- **WHEN** an agent changes or releases a Capacity whose creation it requested and which was never merged
+- **WHEN** an agent changes or releases a Capacity whose file is not on `main` and whose latest merge request is its own creation, not merged
 - **THEN** the outcome is `change_in_progress` while that creation is open and `not_found` once it is closed
 
 ### Requirement: Strict input
@@ -114,7 +114,7 @@ When the request was understood and cannot be satisfied, the answer SHALL be 200
 - **THEN** the severity is `recoverable`; for the others it is `unrecoverable`
 
 ### Requirement: Protocol errors
-Any other failure SHALL use its HTTP status with a JSON object that has a `code` and a `content`: 400 `invalid_request` or `invalid_profile_url`, 401 `unauthorized`, 403 `forbidden`, 409 `idempotency_key_reused`, 500 `internal_error`, 502 `upstream_refused`, 503 `upstream_unavailable` or `outcome_unknown`. No answer SHALL contain a credential or the body of an upstream error.
+Any other failure SHALL use its HTTP status with a JSON object that has a `code` and a `content`: 400 `invalid_request`, 401 `unauthorized`, 403 `forbidden`, 409 `idempotency_key_reused`, 500 `internal_error`, 502 `upstream_refused`, 503 `upstream_unavailable` or `outcome_unknown`, those of `ucp-discovery`, and those the design gives for 404, 405, 413 and 415. No answer SHALL contain a credential or the body of an upstream error.
 
 #### Scenario: GitLab does not answer a read
 - **WHEN** GitLab cannot be reached, times out or answers with a 5xx during a read

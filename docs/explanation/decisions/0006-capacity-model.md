@@ -41,7 +41,7 @@ Hiding this behind one "done" would be wrong for at least two of them.
 | The object is there, its provider still works | `reconciling`, or `degraded` on an error | Crossplane, or Argo CD |
 | The live resources match and work | `ready` | Kubernetes |
 | They no longer match | `drifted` | Kubernetes |
-| The removal was merged | `releasing`, then `released` | GitLab's `main`, then Kubernetes |
+| The removal was merged | `releasing`, then `released` once executed and gone | GitLab's `main`, the executing system, Kubernetes |
 | An authority did not answer | `unknown` | |
 
 - **`ready` needs the live resources.** A merged request or a green pipeline does not give it.

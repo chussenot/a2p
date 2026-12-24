@@ -11,8 +11,10 @@ through the step that Terraform does not have: the main checkout, which Argo CD 
 
 - A second kind, `gitlab-group`: a private group at the top level of the cluster's GitLab.
 - The server observes the delivery of `main` to Argo CD, and Crossplane's object.
+- `platform/a2p-groups/`, applied by an Application of its own, `a2p-groups`, so that a
+  request that fails holds up neither the groups written by hand nor the platform's start.
 - The server's identity in Kubernetes may also `get` the Applications in `argocd` and the
-  groups in `gitlab-groups`.
+  groups in the namespace `a2p-groups`.
 
 ## Capabilities
 
@@ -40,6 +42,6 @@ which stays the owner's act; making Argo CD read GitLab.
 ## Impact
 
 - Code: one adapter in `internal/server`, one entry in the registry of kinds.
-- Platform: `platform/a2p/access.yaml`. `platform/gitlab-groups/` receives one JSON file per
-  requested group, beside the YAML written by hand.
+- Platform: `platform/a2p/access.yaml`, `platform/apps/a2p-groups.yaml`, `platform/a2p-groups/`.
+  `platform/gitlab-groups/` does not change.
 - Documentation: the kind in the API reference, the owner's step in the how-to.

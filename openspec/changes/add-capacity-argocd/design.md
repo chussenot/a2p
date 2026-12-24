@@ -5,15 +5,17 @@
 See proposal.md. The shared design is in `add-capacity-server`, the delivery through the
 checkout in `add-capacity-crossplane`. Observed on the platform:
 
-- The Application `platform` applies every file of `platform/apps/` and prunes what
-  disappears. An Application with the finalizer removes its resources before it goes.
-- `scripts/platform.sh` waits for the Applications in `platform/apps/*.yaml`: a `.json` file
-  is applied by Argo CD and not waited for, which suits a Capacity.
+- An Application with the finalizer removes its resources before it goes.
+- Argo CD does not judge the health of an Application that another one applies, so a broken
+  cache leaves `a2p-caches` healthy.
+- An Application whose directory becomes empty is not pruned automatically unless its policy
+  has `allowEmpty`.
 - The node runs `redis:8.10.1-alpine` for Argo CD. `scripts/platform.sh images` finds an
   `image:` in any YAML of `platform/` that is not a template, so the chart's values are enough
   to have it loaded in a new node.
 - `status.sync.comparedTo.source` is the source that the reported status is about.
-- kind's network plugin, kindnet, enforces NetworkPolicy; the end-to-end test proves it.
+- A NetworkPolicy has no effect on this machine: kind's network plugin needs a kernel with
+  `CONFIG_NFT_QUEUE`, and this one has none. Tested: a refused pod still got its answer.
 
 ## Goals / Non-Goals
 
@@ -32,11 +34,15 @@ evidence the lifecycle needs, and one file, which the requests need.
 
 ```mermaid
 flowchart LR
-  file["platform/apps/a2p-cache-x.json"] --> root[Application platform]
+  file["platform/a2p-caches/x.json"] --> root[Application a2p-caches]
   root -- execution --> app[Application a2p-cache-x]
-  app -- reconciliation --> ns[Namespace, Redis, Service, policy]
+  app -- reconciliation --> ns[Namespace, Redis, Service]
   chart[platform/cache] --> app
 ```
+
+`a2p-caches` has a directory of its own rather than `platform/apps/`, for the reason given in
+`add-capacity-crossplane`, and `allowEmpty`, so that the last cache can be released. The
+directory has a README, since git keeps no empty one and Argo CD reads only YAML and JSON there.
 
 ### The values are the parameters
 
@@ -60,19 +66,20 @@ waits for.
 
 ### Access to the cache
 
-Without a password, since a password would have to be in git or in a Secret the server may not
-read. The policy admits namespaces by a label, which only somebody who may edit a namespace
-can set: today the owner.
+None. A password would have to be in git, or in a Secret that the server may not read and the
+agent could not get. A NetworkPolicy would look like protection and give none here. So the
+kind says that a cache is open to the cluster, and the owner accepts each request knowing it.
+A later change can add credentials once there is a way to hand a secret to an agent.
 
 ### Testing
 
 As before, plus `scripts/e2e.sh argocd`: a request, the wait before the delivery, `ready`, a
-key written and read from an admitted pod and refused from another, a change of memory seen in
+key written and read from another namespace, a change of memory seen in
 Redis, a Deployment changed by hand and put back, a pod made to fail, release.
 
 ## Risks / Trade-offs
 
-- [Any Application could be written in `platform/apps/`] → the server renders this one shape
+- [Any Application could be written in `platform/a2p-caches/`] → the server renders this one shape
   only, the parameters are one bounded number, and the owner reads the merge request.
 - [A cache uses memory of the node] → 256 MiB at most each, and the owner accepts each one.
 - [Argo CD bumps its Redis image, and the chart keeps the old one] → both are loaded in the

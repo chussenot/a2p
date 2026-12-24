@@ -36,7 +36,7 @@ The service and the capability SHALL declare their `schema` and `spec` under `ht
 - **THEN** the server works and is tested against the files of the repository, and the documentation says that the addresses do not answer yet
 
 ### Requirement: The platform advertises its profile
-Every operation on Capacity SHALL require a `UCP-Agent` header that is an RFC 8941 dictionary with a string member `profile`. When it is missing, malformed or not an `https` address, the answer SHALL be 400 `invalid_profile_url`.
+Every operation on Capacity SHALL require a `UCP-Agent` header that is an RFC 8941 dictionary with a string member `profile`. When it is missing, malformed, not an `https` address, or its host does not resolve, the answer SHALL be 400 `invalid_profile_url`.
 
 #### Scenario: Missing header
 - **WHEN** an authenticated agent sends no `UCP-Agent`
@@ -50,7 +50,7 @@ The server SHALL fetch the agent's profile over HTTPS, without following redirec
 - **THEN** the answer is 424 `profile_unreachable`
 
 #### Scenario: Profile that is not one
-- **WHEN** the document is not JSON, or lacks `ucp.version`, `ucp.services` or `ucp.payment_handlers`
+- **WHEN** the document is not JSON, or fails one of the checks listed in the design, such as a capability without `schema`
 - **THEN** the answer is 422 `profile_malformed`
 
 #### Scenario: Cached profile
@@ -76,7 +76,7 @@ The server SHALL compare exact versions. When the platform's `ucp.version` is no
 - **THEN** the answer is 200 with the status `error`, empty `capabilities` and the code `capabilities_incompatible`
 
 ### Requirement: Envelope
-Every answer with the status 200 or 202 to an operation on Capacity SHALL have a member `ucp` with the version `2026-08-25`, the status `success` or `error`, and the negotiated capability with its version.
+Every answer with the status 200 or 202 to an operation on Capacity SHALL have a member `ucp` with the version `2026-08-25`, the status `success` or `error`, and the negotiated capability with its version, or no capability when none is common.
 
 #### Scenario: Accepted request
 - **WHEN** a request is accepted

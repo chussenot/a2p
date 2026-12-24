@@ -32,11 +32,19 @@ Terraform SHALL make the namespace `a2p-ns-<name>`, labelled `app.kubernetes.io/
 - **THEN** its quota has `requests.cpu` 500m, `requests.memory` and `limits.memory` 512Mi, and `pods` 5
 
 ### Requirement: Execution of a namespace
-The condition `Applied` SHALL come from the job that applies `terraform/platform`, in the newest pipeline of `main` that has one. It says something about a Capacity only when the commit of that pipeline contains the last commit of `main` that touched the Capacity's file. Until then the reason SHALL be `awaiting_execution`.
+The condition `Applied` SHALL come from the jobs that apply `terraform/platform` in the pipelines of `main` whose commit contains the last commit of `main` that touched the Capacity's file. It SHALL be `True` when one of them succeeded, and otherwise follow the newest. Without such a job the reason SHALL be `awaiting_execution`.
 
 #### Scenario: Pipeline waiting for the runner
-- **WHEN** the job is created, pending or running
+- **WHEN** the job is created, pending or waiting for another apply
+- **THEN** the phase is `provisioning` with the reason `awaiting_execution`
+
+#### Scenario: Pipeline running
+- **WHEN** the job runs and the resources do not match
 - **THEN** the phase is `provisioning` with the reason `executing`
+
+#### Scenario: Later pipeline of another Capacity
+- **WHEN** the Capacity was applied, and a later pipeline for another one is pending or failed
+- **THEN** `Applied` stays `True`
 
 #### Scenario: Pipeline canceled
 - **WHEN** the owner cancels the job before the resources exist

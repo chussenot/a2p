@@ -51,14 +51,18 @@ Every write SHALL carry an `Idempotency-Key` of 22 to 255 printable ASCII charac
 - **THEN** the two requests are independent
 
 ### Requirement: Replay
-A write repeated with the same key and the same request SHALL get the same status and the same body as the first time, and SHALL write nothing, for as long as GitLab keeps the merge request. The receipt SHALL hold only facts that do not change; the current state is read from the Capacity.
+An accepted write repeated with the same key, path and body bytes SHALL get the same status and the same body as the first time, and SHALL write nothing, for as long as GitLab keeps the merge request. The receipt SHALL hold only facts that do not change; the current state is read from the Capacity.
 
 #### Scenario: Repeated request
 - **WHEN** an agent repeats a request, before or after the merge request was merged or closed
 - **THEN** the answer is 202 with an identical body, and there is still one merge request
 
+#### Scenario: Request that was refused
+- **WHEN** a request had an outcome that wrote nothing, and is repeated with the same key
+- **THEN** it is evaluated again: a refusal does not use up its key
+
 #### Scenario: Key reused for another request
-- **WHEN** a key is used again with another operation, Capacity or parameters
+- **WHEN** the key of an accepted request is used again with another operation, Capacity or body
 - **THEN** the answer is 409 `idempotency_key_reused` and nothing is written
 
 ### Requirement: Interrupted writes are completed, not repeated
@@ -67,6 +71,14 @@ When the outcome of a write to GitLab is not known, the answer SHALL be 503 `out
 #### Scenario: Cut off after the commit
 - **WHEN** the connection to GitLab fails after the branch was created and the agent retries with the same key
 - **THEN** the merge request is created for the existing branch, the answer is the receipt, and there is one branch and one merge request
+
+#### Scenario: Limit reached meanwhile
+- **WHEN** the agent's other requests reached the limit on open changes before it retries
+- **THEN** the unfinished merge request is still created and the answer is its receipt
+
+#### Scenario: File changed between the check and the commit
+- **WHEN** the owner merges a request between the server's check and its commit, and GitLab refuses the commit
+- **THEN** the checks are run once more and their outcome is the answer
 
 #### Scenario: Another request finds the unfinished one
 - **WHEN** another key asks for a change of the same Capacity in that state
@@ -79,12 +91,16 @@ An agent SHALL have at most as many open merge requests as its policy allows, 5 
 - **WHEN** an agent with 5 open merge requests sends another request
 - **THEN** the outcome is `too_many_changes` and nothing is written
 
+#### Scenario: Two requests at the limit
+- **WHEN** an agent with 4 open merge requests sends two requests at the same time to one server
+- **THEN** one is accepted and the other has the outcome `too_many_changes`
+
 ### Requirement: Traceable commits
 Each commit SHALL have a conventional subject that names the action, the kind and the name, the agent as its author, and trailers with the Capacity, the action, the agent and the two digests. The merge request SHALL carry the same record in its description, and SHALL ask GitLab to delete the branch once merged.
 
 #### Scenario: Author of a change
 - **WHEN** the owner reads the history of a Capacity's file on `main`
-- **THEN** each commit names the agent that asked for it, and the server's account as the committer
+- **THEN** each commit names the agent as its author, and its committer is the server's account, or the owner when GitLab rebased it
 
 ### Requirement: The server trusts only its own records
 The server SHALL read requests only from merge requests whose author is its own GitLab account and whose record is well-formed. It SHALL ignore the others.
@@ -92,3 +108,14 @@ The server SHALL read requests only from merge requests whose author is its own 
 #### Scenario: Merge request written by someone else
 - **WHEN** another account opens a merge request whose description imitates a record
 - **THEN** the server does not take it into account
+
+### Requirement: Accepted requests return to GitHub
+The owner SHALL have one command that merges GitLab's `main` into the checked-out branch and sends that branch to GitLab, from where the usual pull request brings it to GitHub. The command that sends GitHub's `main` to GitLab SHALL refuse, and name the first one, when GitLab has commits GitHub lacks.
+
+#### Scenario: Both sides moved
+- **WHEN** a request was merged in GitLab and a pull request on GitHub, and the owner runs the command and merges its result on GitHub
+- **THEN** GitHub's `main` contains both, and sending it to GitLab is a fast-forward
+
+#### Scenario: Nothing new
+- **WHEN** the command is run twice
+- **THEN** the second run changes nothing

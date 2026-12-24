@@ -4,7 +4,7 @@ Each numbered section is one bead.
 
 ## 1. The chart of a cache
 
-- [ ] 1.1 `platform/cache/`: namespace, Redis, Service and policy as the spec says; `scripts/platform_test.sh` renders it with the smallest and largest memory and compares its image with Argo CD's
+- [ ] 1.1 `platform/cache/`: namespace, Redis and Service as the spec says; `platform/a2p-caches/` and its Application; `scripts/platform_test.sh` renders it with the smallest and largest memory and compares its image with Argo CD's
 
 ## 2. The kind `cache`
 

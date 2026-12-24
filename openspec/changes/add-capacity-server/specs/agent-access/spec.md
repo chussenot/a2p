@@ -25,7 +25,7 @@ The configuration SHALL bind each agent to the address of its UCP profile. A req
 - **THEN** the answer is 403 and that profile is not fetched
 
 ### Requirement: Policy per agent
-An agent SHALL be able to request only the kinds its policy names, within the limits of the policy and of the kind, whichever is lower. An agent without a kind in its policy SHALL get 403 `forbidden` for it. A value above a limit SHALL have the outcome `limit_exceeded`, with the limit.
+An agent SHALL be able to request only the kinds its policy names, within the limits of the policy. For any other kind, existing or not, the answer SHALL be 403 `forbidden`. A value outside the range of the kind SHALL have the outcome `invalid_parameters`, and one above the limit of the policy `limit_exceeded`, with the limit.
 
 #### Scenario: Kind not allowed
 - **WHEN** an agent requests a kind that its policy does not name
@@ -56,6 +56,10 @@ The server's GitLab account SHALL be a member of the one project with the role D
 #### Scenario: The server's token is used to merge or approve
 - **WHEN** the server's token is used to merge, approve, update or close a merge request, to delete a branch, or to commit to `main`
 - **THEN** GitLab answers 403
+
+#### Scenario: Stolen token
+- **WHEN** a reader asks what the token allows beyond the server's own use
+- **THEN** the documentation says that it can commit to unprotected branches and thereby run a job on the plan runner, which can read but not write
 
 ### Requirement: Kubernetes limits the server
 The server's identity in Kubernetes SHALL have the verb `get` only, on the kinds of resource it observes, and no access to Secrets.

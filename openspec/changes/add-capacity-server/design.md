@@ -85,23 +85,29 @@ The server gathers facts, then calls one function without input or output. First
 | 2 | no | the latest change is a `create` and open | `requested`, `awaiting_merge` |
 | 3 | no | the latest change is a `create` and closed | `rejected`, `closed_without_merge` |
 | 4 | no | a resource could not be read | `unknown`, `<source>_unavailable` |
-| 5 | no | no resource exists | `released`, `resources_gone` |
-| 6 | no | a resource exists, execution failed or canceled | `failed`, `release_failed` |
-| 7 | no | a resource exists, execution waiting | `releasing`, `awaiting_execution` |
-| 8 | no | a resource exists | `releasing`, `executing` |
-| 9 | yes | a resource could not be read | `unknown`, `<source>_unavailable` |
-| 10 | yes | all match and work | `ready`, `observed` |
-| 11 | yes | all match, the provider reports an error | `degraded`, `provider_error` |
-| 12 | yes | all match | `reconciling`, `awaiting_provider` |
-| 13 | yes | execution waiting | `provisioning`, `awaiting_execution` |
-| 14 | yes | execution running | `provisioning`, `executing` |
-| 15 | yes | execution failed or canceled, some match | `failed`, `partially_applied` |
-| 16 | yes | execution failed or canceled | `failed`, `execution_failed` or `execution_canceled` |
-| 17 | yes | execution succeeded | `drifted`, `differs_from_main` |
-| 18 | yes | execution cannot be known | `unknown`, `execution_unknown` |
+| 5 | no | no resource exists, execution succeeded | `released`, `resources_gone` |
+| 6 | no | no resource exists | `releasing`, reason of the execution |
+| 7 | no | a resource exists, execution failed or canceled | `failed`, `release_failed` |
+| 8 | no | a resource exists, execution succeeded | `releasing`, `awaiting_provider` |
+| 9 | no | a resource exists | `releasing`, reason of the execution |
+| 10 | yes | a resource could not be read | `unknown`, `<source>_unavailable` |
+| 11 | yes | all match and work | `ready`, `observed` |
+| 12 | yes | all match, the provider reports an error | `degraded`, `provider_error` |
+| 13 | yes | all match | `reconciling`, `awaiting_provider` |
+| 14 | yes | execution waiting | `provisioning`, `awaiting_execution` |
+| 15 | yes | execution running | `provisioning`, `executing` |
+| 16 | yes | execution failed, some match | `failed`, `partially_applied` |
+| 17 | yes | execution failed or canceled | `failed`, `execution_failed` or `execution_canceled` |
+| 18 | yes | execution succeeded | `drifted`, `differs_from_main` |
+| 19 | yes | execution cannot be known | `unknown`, `execution_unknown` |
 
-Rows 4 to 8 are reached only when something of the Capacity was merged and its file is gone,
-through a release or by the owner's hand. The merge requests are read before the file: a
+The execution has one state: waiting (`awaiting_execution`), running (`executing`), succeeded
+(`executed`), failed (`execution_failed`), canceled (`execution_canceled`) or not known
+(`execution_unknown`).
+
+Rows 4 to 9 are reached only when something of the Capacity was merged and its file is gone,
+through a release or by the owner's hand. Row 6 is not `released`, because an execution that
+is still queued could create the resource. The merge requests are read before the file: a
 merge between the two reads is then seen as an open change of a file on `main`, never as a
 release.
 
@@ -140,11 +146,21 @@ stateDiagram-v2
 The accepted revision is the last commit of `main` that touched the Capacity's file
 (`repository/commits?path=…&ref_name=main`), whoever made it. It exists for a creation, a
 change and a removal, and survives the rebase that changes the ids of a merge request's
-commits. For Terraform the execution is read from the newest pipeline of `main`: if
-`merge_base(pipeline, accepted)` is the accepted commit, its apply job tells; if not, the
-execution waits. The newest is the right one because each apply covers all of `main`. A push
-that does not touch Terraform makes no apply job, so the newest pipeline *with that job* is
-meant.
+commits. For Terraform the execution is read from the apply jobs of the pipelines of `main`
+whose commit contains the accepted one, `merge_base(pipeline, accepted)` being the accepted
+commit. It succeeded when one of them did, since each apply covers all of `main`; otherwise
+its state is that of the newest. A later pipeline for somebody else's request thus does not
+bring back an execution that ended. The walk goes from the newest pipeline to the first
+success, or to the first that does not contain the commit, 20 at most. A push that does not
+touch Terraform has no apply job and is passed over.
+
+| Status of the job | Execution | | Status of the merge request's pipeline | Plan |
+|---|---|---|---|---|
+| no such job, `created`, `waiting_for_resource`, `preparing`, `pending`, `scheduled`, `manual` | waiting | | none, `skipped` | `none` |
+| `running`, `canceling` | running | | any other that has not ended | `running` |
+| `success` | succeeded | | `success` | `passed` |
+| `failed` | failed | | `failed`, `canceled` | `failed` |
+| `canceled`, `skipped` | canceled | | | |
 
 ### Requesting, step by step
 
@@ -162,7 +178,7 @@ sequenceDiagram
   S->>G: commit on the new branch a2p/kind/name/n
   S->>G: merge request
   S-->>A: 202, receipt
-  O->>G: reads the plan, merges
+  O->>G: reads the plan, rebases if needed, merges
   A->>S: GET /capacities/id
   S->>G: file, last commit, change, execution
   S->>S: Kubernetes: resources, then the phase
@@ -170,28 +186,39 @@ sequenceDiagram
 ```
 
 - **Checks run in this order**, and the first that fails answers: token (401), `UCP-Agent`
-  (400), profile binding (403), negotiation, key (400), body and the kind's own ranges,
-  replay. Then, for a creation: kind in the policy (403), the policy's limits, name. For a
-  change: ownership, kind in the policy, limits, no change. For a release: ownership only.
-  Last, for all: open change, then the limit on open changes. A replay thus still gets its
-  receipt after the policy was reduced.
-- **A name is free** when it is not on `main`, no other agent has an open creation of it, and
-  none of its resources exists. The last one matters: a name released by one agent and
-  requested by another before the removal was executed would hand over the namespace with
-  what is in it. Once absent, nothing creates the resource again before the new merge.
+  (400), profile binding (403), negotiation, key (400), JSON and its fields (400 or
+  `invalid_parameters`), unfinished request, replay. Then, for a creation: kind in the policy
+  (403, also for a kind that does not exist), the kind's ranges, the policy's limits, name.
+  For a change: ownership, kind in the policy, ranges, limits, no change. For a release:
+  ownership only. Last, for all: open change, then the limit on open changes. A replay thus
+  still gets its receipt after the policy was reduced.
+- **A name is free** when no file is on `main`, no creation of it is open, none of its
+  resources exists, and its last accepted revision, if there is one, was executed: the phase
+  is then `released` or `rejected`, or there is none. A name released by one agent and given
+  to another earlier would hand over the namespace with what is in it.
 - **Digests.** Request: SHA-256 of `agent`, a zero byte, and the key. Fingerprint: SHA-256
-  of the canonical JSON of action, id and parameters. Both in lower-case hexadecimal.
+  of the method, the path and the raw bytes of the body, separated by zero bytes. UCP compares
+  raw bytes too, so the same JSON written differently is another request. Both in lower-case
+  hexadecimal.
 - **The record** is one JSON object: `capacity`, `kind`, `name`, `action`, `agent`,
-  `parameters` (absent for a release), `request`, `fingerprint`. It is the body of the
-  commit after the trailers' fields, and a fenced block of the merge request.
+  `parameters` (absent for a release), `request`, `fingerprint`. The merge request has it in a
+  fenced block, the commit in one line of its body. The commit also has the trailers
+  `A2P-Capacity`, `A2P-Action`, `A2P-Agent`, `A2P-Request` and `A2P-Fingerprint`.
 - **Finding by digest**: `search=<digest>&in=description&author_username=<server>`, then an
   exact comparison of the parsed record. The same with the id for the changes of a Capacity.
   Every page is read.
-- **The branch is taken**: read its commit's record, create its merge request (409 means
-  that another did), then replay if it is the same request or answer `change_in_progress`.
-  A branch whose commit has no valid record is somebody else's: 502 `upstream_refused`.
-- **A process-wide lock** around the writes makes the limit on open changes exact within
-  one server; the branch protects against another server.
+- **An unfinished request** is a branch `a2p/<kind>/<name>/<n>` without a merge request, n
+  being the next number. It is looked for before the replay: its merge request is created from
+  its commit's record (409 means that another did). The checks then go on, and find either
+  the same request or an open change. A branch whose commit has no valid record is somebody
+  else's: 502 `upstream_refused`.
+- **The commit is refused with 400** when the branch exists, but also when the file appeared
+  or disappeared since the check. The checks are run once more, from the unfinished request
+  on, and answer; if they find nothing, the answer is 502.
+- **A process-wide lock** goes from the search for an unfinished request to the merge request,
+  which makes the key and the limit on open changes exact within one server. Between two
+  servers only the guarantee per Capacity holds, by the branch. If two merge requests ever
+  share a digest, the one with the same fingerprint is replayed.
 - **Ambiguous** is a network error or a 5xx on either write. Nothing is retried by the
   server: the agent retries with its key, and the rule above finds what was done.
 
@@ -202,15 +229,26 @@ flowchart TD
   W{Write to GitLab} -->|commit unknown| R1[503 outcome_unknown]
   W -->|merge request unknown| R1
   R1 --> Retry[Agent retries with the same key]
-  Retry --> F{Digest in a merge request?}
+  F{Digest in a merge request?}
   F -->|yes| Receipt[Receipt]
-  F -->|no| B{Branch exists?}
-  B -->|yes, same request| MR[Create its merge request] --> Receipt
-  B -->|no| W
+  Retry --> B{Branch without merge request?}
+  B -->|yes| MR[Create its merge request] --> F
+  B -->|no| F
+  F -->|no| W
 ```
 
 After the merge every recovery belongs to the owner: run the job again, fix `main`, or merge
 a new request. The server reports the result, whoever caused it.
+
+### The way back to GitHub
+
+This repository is developed on GitHub, and its `main` goes to GitLab with
+`scripts/gitlab.sh push`. Accepted requests are born in GitLab, so without a way back the two
+diverge at the first pull request, and a new session, whose GitLab starts empty, loses them.
+The owner closes the loop with `scripts/gitlab.sh pull`: it merges GitLab's `main` into the
+checked-out branch, by fast-forward when possible, and pushes that branch to GitLab. The
+branch goes to GitHub by the usual pull request, whose merge commit keeps the commits, and
+`push` is then a fast-forward again. `push` says so when GitLab is ahead.
 
 ### Contracts
 
@@ -236,15 +274,46 @@ Paths are relative to the endpoint `<public_url>/v1`. The schemas are
  "capacity": {"id": "namespace.team-a", "kind": "namespace", "name": "team-a", "owner": "alice",
    "provisioner": "terraform", "phase": "provisioning", "reason": "executing",
    "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5},
-   "conditions": [{"type": "Applied", "status": "False", "reason": "executing",
-                   "message": "pipeline 12 is running", "source": "gitlab"}],
+   "conditions": [
+     {"type": "Accepted", "status": "True", "reason": "on_main", "message": "…", "source": "gitlab"},
+     {"type": "Applied", "status": "False", "reason": "executing", "message": "pipeline 12 is running", "source": "gitlab"},
+     {"type": "Available", "status": "False", "reason": "executing", "message": "…", "source": "kubernetes"}],
    "resources": [{"kind": "Namespace", "name": "a2p-ns-team-a", "state": "absent"}],
    "change": {"number": 7, "action": "create", "state": "merged", "plan": "passed", "url": "…",
               "submitted_at": "…", "merged_at": "…"},
    "observed_at": "…"}}
 ```
 
-A resource's `state` is `matching`, `different`, `absent` or `unknown`. `mergeability` is
+`GET /kinds` has `kinds`, `GET /capacities` has `capacities`:
+
+```json
+{"kind": "namespace", "description": "…", "provisioner": "terraform",
+ "parameters": [{"name": "cpu_millicores", "type": "integer", "required": true,
+                 "minimum": 100, "maximum": 1000, "description": "…"}]}
+```
+
+```json
+{"id": "namespace.team-a", "kind": "namespace", "name": "team-a", "on_main": true,
+ "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}}
+```
+
+The configuration. Optional: `tls` on loopback, `log_level` (`info`), `max_open_changes` (5),
+and each `max` (then the kind's own). `max` applies to numbers.
+
+```json
+{"listen": "127.0.0.1:8443", "public_url": "https://127.0.0.1:8443",
+ "tls": {"certificate_file": "…", "key_file": "…"},
+ "gitlab": {"url": "http://…", "project_id": 1, "username": "a2p-server", "token_file": "…"},
+ "kubernetes": {"url": "https://…", "ca_file": "…", "token_file": "…"},
+ "log_level": "info",
+ "agents": [{"name": "alice", "token_sha256": "…", "profile": "https://…",
+             "max_open_changes": 5,
+             "kinds": {"namespace": {"max": {"cpu_millicores": 1000}}}}]}
+```
+
+An agent's name matches `^[a-z][a-z0-9-]{0,38}$`. Codes of the HTTP errors that UCP does not
+name: 404 `not_found`, 405 `method_not_allowed`, 413 `body_too_large`, 415
+`unsupported_media_type`. A resource's `state` is `matching`, `different`, `absent` or `unknown`. `mergeability` is
 present on an open change: `mergeable`, `needs_rebase`, `conflict`, `checking` or `blocked`.
 
 Both outcomes and errors follow UCP's REST binding: an understood request that cannot be
@@ -259,10 +328,14 @@ agent that speaks UCP expects it, and a client can test one field for every oper
   the committer is the server.
 - **The server's GitLab token is fine-grained** (ADR-0007), 30 days, made with its account by
   `scripts/a2p.sh setup`, which also makes a Kubernetes token for the service account
-  `a2p/server` (24 hours), a certificate and an example configuration under
-  `~/.config/a2p/serve/`. Running it again rotates them.
+  `a2p/server`, 30 days too, a certificate and an example configuration under
+  `~/.config/a2p/serve/`. Running it again rotates the two tokens and leaves an existing
+  certificate and configuration as they are.
 - **`create commits` also lets the token commit to another unprotected branch.** GitLab has
-  no finer permission. The code never does, and nothing is applied from such a branch.
+  no finer permission. The code never does, and nothing is applied from such a branch. But
+  whoever steals the token could change `.gitlab-ci.yml` there and open a merge request: the
+  job runs on the plan runner, which reads the cluster except Secrets, and the Terraform
+  state. ADR-0005 accepted this for every branch, and ADR-0007 for this token.
 
 ### UCP
 
@@ -272,8 +345,14 @@ their own namespace. `chussenot.github.io` is a registrable domain under the pub
 of agents are registered beforehand, which UCP recommends and which removes the risk of being
 made to fetch arbitrary addresses. The capability's own version is `2026-12-24`.
 
-One deviation is known: GitHub Pages serves files with `max-age=600` and no `public`, while
-UCP requires `public` on published schemas. The reference page says so.
+Two deviations are known, and the reference page says so. GitHub Pages serves files with
+`max-age=600` and no `public`, while UCP requires `public` on published schemas. And plain
+HTTP is possible on loopback, while UCP asks for HTTPS everywhere: it is for development.
+
+The Go standard library has no JSON Schema, so the server checks a platform's profile by
+hand: a JSON object; `ucp.version` a date; `ucp.services`, `ucp.capabilities` when present and
+`ucp.payment_handlers` objects of arrays; each entry with a `version` that is a date; each
+capability with `spec` and `schema` strings.
 
 ### Terraform reads one JSON file per Capacity
 
@@ -289,13 +368,18 @@ with other keys.
 | Unit | the phase table, ids, limits, records, `UCP-Agent` | table tests |
 | Contract | operations, errors, retries, only two writes | `httptest` stand-ins for GitLab and Kubernetes; not proof of integration |
 | Schema | the profile and each answer | the answers of the contract tests, checked by `jsonschema` against UCP's official schemas of the tag `v2026-08-25` (copied to test data) and ours |
-| UCP | discovery | the `core` tests of the official conformance suite, at a pinned commit, in the end-to-end run |
+| UCP | discovery | the `core` tests of the official conformance suite, at a pinned commit, in the end-to-end run, with `allow_unreachable_urls` for `https://chussenot.github.io/a2p/` until it is published: that rule stays unverified |
 | End to end | everything, on kind | `scripts/e2e.sh terraform`: the binary, the cluster's GitLab, real pipelines |
 
 `scripts/e2e.sh` acts as the owner with the administrator's token. It works on a project of
 its own: it renames `root/a2p`, creates it again from the commit under test, and at the end
 puts the first one back and keeps the other under a dated name. History is neither rewritten
-nor polluted. It is not part of `mise run check`, which has no cluster.
+nor polluted. The cluster, Terraform's state and the runners are shared all the same: the
+first apply of a commit without somebody's Capacity would destroy it. The run therefore
+refuses to start when GitLab's `main`, the served checkout or the cluster has any, and ends,
+whatever happened, with a pipeline of the first project's `main`, which removes what a broken
+run left. It is not part of `mise run check`, which has no cluster. The agent's profile is
+served on loopback with a certificate the server trusts through `SSL_CERT_FILE`.
 
 ## Risks / Trade-offs
 
@@ -305,7 +389,8 @@ nor polluted. It is not part of `mise run check`, which has no cluster.
 - [An unmerged request blocks its Capacity] → only the owner can close it; the outcome names
   the merge request.
 - [A malformed file on `main` stops the plan of all of Terraform] → the server cannot write
-  one; the merge request's plan shows it if somebody else does.
+  one; the merge request's plan shows it if somebody else does. The server logs such a file,
+  leaves it out of the lists, and knows no owner for it, so its Capacity is `not_found`.
 - [GitLab's fine-grained tokens are recent] → the end-to-end test asserts the refusals, so a
   change of behaviour fails it.
 - [Merging a release destroys what is in the namespace] → the merge request's title and text

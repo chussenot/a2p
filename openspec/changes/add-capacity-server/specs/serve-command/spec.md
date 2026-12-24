@@ -18,7 +18,7 @@ The process behind `a2p serve`: how it is configured, how it reports its health 
 - **THEN** it prints the version and exits with 0, as before
 
 ### Requirement: Configuration
-The configuration SHALL be one JSON file with the listening address, the public address, the certificate, GitLab, Kubernetes, the agents and the log level. An unknown field, a missing one, an unknown kind or parameter in a policy, a repeated agent, token or profile, or a token written in the file SHALL prevent the start.
+The configuration SHALL be one JSON file with the fields of the design's example. An unknown field, a missing one that the design does not call optional, an unknown kind or parameter in a policy, a repeated agent, token or profile, a digest that is not 64 hexadecimal digits, or a malformed agent name SHALL prevent the start.
 
 #### Scenario: Typing error in a policy
 - **WHEN** a policy limits `cpu_milicores`

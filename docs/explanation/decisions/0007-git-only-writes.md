@@ -24,7 +24,7 @@ path would need all of them again.
   merging, approving, updating a merge request, deleting a branch and committing to `main` are
   answered with 403, and another project with 404. In Kubernetes it may `get`, and no Secret.
 - **One file per Capacity**, with a name derived from it, so that two requests never touch
-  the same lines, and each file has one author at a time.
+  the same lines. What agents request is applied apart from what is written by hand.
 - **GitLab is the memory.** The commit and the merge request carry a record of the request: the
   Capacity, the action, the parameters, the agent and a digest of its `Idempotency-Key`. A
   repeated request finds its merge request by the digest and gets the same receipt.
@@ -51,6 +51,12 @@ path would need all of them again.
   limit: the server says "submitted", never "provisioned", in its first answer.
 - A closed merge request leaves its branch: the server may not delete it. The owner can.
 - The token can also commit to another branch that is not protected, since GitLab has no finer
-  permission. Nothing is applied from such a branch.
+  permission. Nothing is applied from such a branch, but a thief of the token could change its
+  `.gitlab-ci.yml` and open a merge request: that runs a job on the plan runner, which reads the
+  cluster except Secrets, and the Terraform state, and writes nothing.
+  [ADR-0005](0005-terraform-gitlab-ci.md) accepted this for every branch. Keeping the pipeline's
+  file in a project the token cannot reach would close it, at the price of a second repository.
+- Accepted requests are commits GitHub lacks. The owner brings them back through a pull request
+  with `scripts/gitlab.sh pull`; until then `scripts/gitlab.sh push` refuses.
 - Whoever may edit a merge request's description can change its record. That is the owner.
 - The records are readable by whoever reads the project. They hold no secret.

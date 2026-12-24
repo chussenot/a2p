@@ -5,12 +5,12 @@ Each numbered section is one bead.
 ## 1. Delivery through the checkout
 
 - [ ] 1.1 The execution evidence from a parent Application, one function with the design's table; one test case per row and per scenario of `checkout-delivery`
-- [ ] 1.2 `scripts/gitlab.sh pull` for the owner, and its line in `docs/how-to/run-platform.md`; run twice, the second time it changes nothing
+- [ ] 1.2 `platform/apps/a2p-groups.yaml` and `platform/a2p-groups/namespace.yaml`; `scripts/platform.sh up` waits for its synchronisation only, and `scripts/platform_test.sh` refuses a sync wave in the directory
 
 ## 2. The kind `gitlab-group`
 
 - [ ] 2.1 The kind in the registry, its file and its evidence; contract tests cover each scenario of `capacity-gitlab-group`, and `scripts/ucp_test.sh` its answers
-- [ ] 2.2 `get` on Applications in `argocd` and on groups in `gitlab-groups` for the server; `scripts/platform_test.sh` still finds no other verb
+- [ ] 2.2 `get` on Applications in `argocd` and on groups in `a2p-groups` for the server; `scripts/platform_test.sh` still finds no other verb
 - [ ] 2.3 The kind in `docs/reference/capacity-api.md` and the schemas, and the step of the owner in `docs/how-to/request-capacity.md`; `mise run check-docs` and `docs-build` pass
 
 ## 3. End to end with Crossplane

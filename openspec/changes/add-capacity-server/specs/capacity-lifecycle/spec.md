@@ -36,7 +36,7 @@ Every inspected Capacity SHALL report three conditions, `Accepted`, `Applied` an
 - **THEN** `Available` is `Unknown` with the reason `kubernetes_unavailable`, the phase is `unknown`, and the desired state is still reported
 
 ### Requirement: Phases of a Capacity
-The server SHALL report exactly one phase, computed from the evidence at the time of the read: `requested`, `rejected`, `provisioning`, `reconciling`, `ready`, `degraded`, `drifted`, `failed`, `releasing`, `released` or `unknown`. The phase SHALL come with a reason. The rules of this specification SHALL be applied in the order given in the design's phase table.
+The server SHALL report exactly one phase, from the evidence at the time of the read: `requested`, `rejected`, `provisioning`, `reconciling`, `ready`, `degraded`, `drifted`, `failed`, `releasing`, `released` or `unknown`. The phase SHALL come with a reason. The rules of this specification SHALL be applied in the order given in the design's phase table.
 
 #### Scenario: Requested
 - **WHEN** the file is not on `main` and the latest merge request, which creates it, is open
@@ -51,7 +51,7 @@ The server SHALL report exactly one phase, computed from the evidence at the tim
 - **THEN** the outcome is `not_found`
 
 ### Requirement: Merged is not provisioned
-Between the merge and the end of the execution, the phase SHALL be `provisioning`, with a reason that says what is awaited: `awaiting_execution` when the executing system has not started on the accepted revision, `executing` when it has.
+Between the merge and the end of the execution, while the resources do not match, the phase SHALL be `provisioning`, with a reason that says what is awaited: `awaiting_execution` when the executing system has not started on a revision that contains the accepted one, `executing` when it has.
 
 #### Scenario: Merged, no pipeline yet
 - **WHEN** the file is on `main`, no resource matches it, and the executing system has not seen that revision
@@ -88,7 +88,7 @@ When the provider's object matches the desired parameters and its provider has n
 - **THEN** the phase is `degraded` and `Available` is `False` with the provider's message
 
 ### Requirement: Failure after the merge
-When the execution of a revision that contains the accepted one ended without success and the resources do not match, the phase SHALL be `failed`. The reason SHALL be `execution_failed`, `execution_canceled`, or `partially_applied` when some of the resources match. `failed` is not final: the phase SHALL change as soon as the evidence does.
+When the execution of a revision that contains the accepted one ended without success and the resources do not match, the phase SHALL be `failed`. The reason SHALL be `execution_canceled`, `execution_failed`, or `partially_applied` when it failed and some of the resources match. `failed` is not final: the phase SHALL change as soon as the evidence does.
 
 #### Scenario: Partial execution
 - **WHEN** the execution failed, one resource of the Capacity matches and another is absent
@@ -99,7 +99,7 @@ When the execution of a revision that contains the accepted one ended without su
 - **THEN** the phase becomes `ready` without any action by the agent or the server
 
 ### Requirement: Drift is reported, not repaired
-When the last execution that contains the accepted revision succeeded and a resource differs from the desired parameters or is absent, the phase SHALL be `drifted`. The server SHALL NOT correct it.
+When an execution that contains the accepted revision succeeded and a resource differs from the desired parameters or is absent, the phase SHALL be `drifted`. The server SHALL NOT correct it.
 
 #### Scenario: Resource changed by hand
 - **WHEN** a resource of a Capacity that was `ready` is changed outside git
@@ -110,7 +110,7 @@ When the last execution that contains the accepted revision succeeded and a reso
 - **THEN** the phase is `drifted` and the resource is listed as `absent`
 
 ### Requirement: Release ends when the resources are gone
-Once the file has been removed from `main`, the phase SHALL be `releasing` while a resource of the Capacity exists, `failed` with the reason `release_failed` when the execution ended without success and a resource remains, and `released` only when none exists. A release that is not merged SHALL NOT change the phase.
+Once the file has been removed from `main`, the phase SHALL be `released` only when no resource of the Capacity exists and an execution that contains the removal succeeded. Before that it SHALL be `releasing`, or `failed` with the reason `release_failed` when the execution ended without success and a resource remains. A release that is not merged SHALL NOT change the phase.
 
 #### Scenario: Release requested
 - **WHEN** a Capacity is `ready` and the merge request that removes its file is open
@@ -120,8 +120,16 @@ Once the file has been removed from `main`, the phase SHALL be `releasing` while
 - **WHEN** the file is gone from `main` and a resource exists
 - **THEN** the phase is `releasing`
 
+#### Scenario: Creation still queued
+- **WHEN** a creation and its release are both merged, neither was executed, and no resource exists
+- **THEN** the phase is `releasing` with the reason `awaiting_execution`, and the name is not free
+
+#### Scenario: Provider still removing
+- **WHEN** the execution succeeded and a resource is still terminating
+- **THEN** the phase is `releasing` with the reason `awaiting_provider`
+
 #### Scenario: Released
-- **WHEN** the file is gone from `main` and no resource exists
+- **WHEN** the file is gone from `main`, the removal was executed and no resource exists
 - **THEN** the phase is `released`
 
 #### Scenario: Requested again after a release
@@ -138,6 +146,10 @@ An inspected Capacity SHALL report its latest change: its number, action, addres
 #### Scenario: Change refused by the owner
 - **WHEN** the merge request that changes a `ready` Capacity is closed without being merged
 - **THEN** the change is `closed`, the phase is `ready` and the parameters are those of `main`
+
+#### Scenario: No change known
+- **WHEN** the file is on `main` and GitLab has no merge request for it, for example because GitLab was built again
+- **THEN** the change is absent and the phase is decided as usual
 
 #### Scenario: Conflict with main
 - **WHEN** GitLab reports that the merge request conflicts with `main` or is behind it
