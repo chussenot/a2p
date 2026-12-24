@@ -72,7 +72,8 @@ This applies `main`. Until an apply has succeeded, every plan fails at `terrafor
    ```
 
 7. Merge the same commits on GitHub, with a pull request from the same branch. Until then
-   GitLab's `main` is ahead of GitHub's, and `scripts/gitlab.sh push` may be refused for `main`.
+   GitLab's `main` is ahead of GitHub's, and `scripts/gitlab.sh push` refuses. If the branch is
+   gone, [bring the commits back](run-the-server.md#bring-accepted-requests-to-github).
 
 If you merge on GitHub only, nothing is applied until GitLab has the new `main`:
 `git fetch origin`, then `scripts/gitlab.sh push`.

@@ -5,13 +5,18 @@
 #                             and keep it in ~/.config/a2p/gitlab-token, outside the repository
 #   scripts/gitlab.sh push    the same, then create the project root/a2p if it is missing,
 #                             point the remote `gitlab` at it, and push main, the current
-#                             branch and the tags
+#                             branch and the tags; refused while GitLab's main has commits
+#                             GitHub's lacks
+#   scripts/gitlab.sh pull    bring what was merged in GitLab back: merge its main into the
+#                             checked-out branch, and push that branch to GitLab. A pull
+#                             request then takes it to GitHub
 #   scripts/gitlab.sh secret  the same token as the Secret crossplane-system/gitlab-token,
 #                             which Crossplane's provider for GitLab reads
 #   scripts/gitlab.sh pipeline   the last pipeline of root/a2p, its jobs and the end of
 #                             their logs (BRANCH=name: the last one of that branch)
 #   scripts/gitlab.sh groups  the groups GitLab has, those being removed left out
 #   scripts/gitlab.sh url     the address of GitLab from this machine
+#   scripts/gitlab.sh api PATH [curl options]   a call to GitLab's API with the kept token
 #
 # The token never goes into git, a remote's URL or a command line: git and curl read it
 # from the file. A new cluster has a new GitLab: run `push` again.
@@ -55,9 +60,33 @@ token() {
   echo "token: a new one, valid 30 days, in $store"
 }
 
+# The remote `gitlab`, at today's address.
+remote() {
+  git remote get-url gitlab >/dev/null 2>&1 || git remote add gitlab "$url/root/a2p.git"
+  git remote set-url gitlab "$url/root/a2p.git"
+  # For this address only: no proxy, and the user and token read from the file at each use.
+  git config "http.$url.proxy" ""
+  git config --replace-all "credential.$url.helper" \
+    "!f() { echo username=root; echo \"password=\$(cat '$store')\"; }; f"
+}
+
+# The commit GitLab's main is at, fetched; nothing for an empty project.
+gitlab_main() {
+  local commit
+  # `set -e` does not reach a function called in $(...).
+  commit="$(git ls-remote gitlab refs/heads/main | cut -f1)" || return
+  [ -z "$commit" ] || git fetch --quiet gitlab main || return
+  echo "$commit"
+}
+
 case "${1:-}" in
   url)
     address
+    ;;
+  api)
+    url="$(address)"
+    shift
+    api "$@"
     ;;
   token)
     url="$(address)"
@@ -90,27 +119,45 @@ case "${1:-}" in
   push)
     url="$(address)"
     token
-    # No pipeline but .gitlab-ci.yml's. Fast-forward merges: a merge commit made here would
-    # not be on GitHub, and the next push of main would be refused.
+    # No pipeline but .gitlab-ci.yml's. Fast-forward merges, so that GitLab adds no commit
+    # of its own, and no squashing, which would replace the author of an agent's request.
     api projects/root%2Fa2p >/dev/null 2>&1 ||
       api projects --data name=a2p --data visibility=private --data auto_devops_enabled=false >/dev/null
-    api projects/root%2Fa2p --request PUT --data merge_method=ff >/dev/null
-    git remote get-url gitlab >/dev/null 2>&1 || git remote add gitlab "$url/root/a2p.git"
-    git remote set-url gitlab "$url/root/a2p.git"
-    # For this address only: no proxy, and the user and token read from the file at each use.
-    git config "http.$url.proxy" ""
-    git config --replace-all "credential.$url.helper" \
-      "!f() { echo username=root; echo \"password=\$(cat '$store')\"; }; f"
+    api projects/root%2Fa2p --request PUT --data merge_method=ff --data squash_option=never >/dev/null
+    remote
     refs=()
-    if git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then refs+=(refs/remotes/origin/main:refs/heads/main); fi
+    if git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
+      theirs="$(gitlab_main)"
+      if [ -n "$theirs" ] && ! git merge-base --is-ancestor "$theirs" refs/remotes/origin/main; then
+        echo "GitLab's main has commits GitHub's main lacks; nothing was pushed:" >&2
+        git --no-pager log --oneline -20 "refs/remotes/origin/main..$theirs" >&2
+        echo "bring them to GitHub with 'scripts/gitlab.sh pull' and a pull request; if that is done, 'git fetch origin'" >&2
+        exit 1
+      fi
+      refs+=(refs/remotes/origin/main:refs/heads/main)
+    fi
     branch="$(git branch --show-current)"
     if [ -n "$branch" ] && [ "$branch" != main ]; then refs+=("refs/heads/$branch:refs/heads/$branch"); fi
     # push.negotiate, set on a cloud machine, fails against an empty repository.
     git -c push.negotiate=false push --tags gitlab "${refs[@]}"
     echo "pushed to $url/root/a2p (remote: gitlab)"
     ;;
+  pull)
+    branch="$(git branch --show-current)"
+    case "$branch" in
+      "" | main) echo "check out a branch other than main: a pull request takes it to GitHub" >&2; exit 1 ;;
+    esac
+    url="$(address)"
+    token
+    remote
+    theirs="$(gitlab_main)"
+    [ -n "$theirs" ] || { echo "GitLab has no main: scripts/gitlab.sh push" >&2; exit 1; }
+    git merge --ff --no-edit -m "Merge GitLab's main into $branch" "$theirs"
+    git push gitlab "refs/heads/$branch:refs/heads/$branch"
+    echo "$branch has GitLab's main, here and in GitLab: open its pull request on GitHub"
+    ;;
   *)
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
