@@ -146,7 +146,7 @@ holds about 0.7 GB of memory):
 | A one-node kind cluster, at rest | 30 s to create | 0.6 GB | 2.5 GB with its image |
 | That cluster with Argo CD and Crossplane | 45 s more | 2.3 GB in all | 6.6 GB in all |
 | The same with GitLab | 70 s for its image, then 3 min for its first start | 5.6 GB in all | 17 GB in all |
-| The same with Crossplane's GitLab provider and four groups | 1 min 22 s more | Not measured; the package registry is limited to 256 MB | Not measured |
+| The same with Crossplane's GitLab provider and four groups | 1 min 22 s more | 6.7 GB in all; the provider 84 MB, the package registry 14 MB | Not measured |
 | The cold build next to the cluster alone | 20 s | | |
 
 The cluster alone, at rest, keeps a fifth of one core busy. Limiting each build to one
