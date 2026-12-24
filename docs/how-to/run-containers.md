@@ -28,6 +28,14 @@ scripts/kind.sh up        # cluster `a2p`, ready in about 30 s (70 s the first t
 kubectl get nodes
 ```
 
+`mise run kind -- up` is the same command. If the cluster exists and is stopped, as
+after a restart of the machine, `up` starts it again with its loaded images.
+
+To have every cloud session start with the cluster, add the variable `A2P_KIND=up`
+to the environment of the session (claude.ai, the environment's settings). The
+session hook then runs `scripts/kind.sh up` and tells the session the result. It is
+off by default: a session that needs no cluster would pay for one.
+
 `kubectl` talks to it at once: kind writes the context `kind-a2p` to
 `~/.kube/config`. For another name, set `KIND_CLUSTER` for every `scripts/kind.sh`
 command: `KIND_CLUSTER=test scripts/kind.sh up` creates the context `kind-test`.

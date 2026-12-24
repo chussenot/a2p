@@ -23,6 +23,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `check-docs` | Front matter, Diátaxis sections, `nav` against the files ([`scripts/check-docs.sh`](../../scripts/check-docs.sh)) | `docs` |
 | `docs-build` | Strict MkDocs build into `site/` | `docs` |
 | `docs-serve` | Local preview with live reload | |
+| `kind` | `mise run kind -- up \| load IMAGE... \| down`: the kind cluster ([`scripts/kind.sh`](../../scripts/kind.sh)) | |
 | `resources` | Disk allowance and what uses it, memory, CPU, I/O, Docker ([`scripts/resources.py`](../../scripts/resources.py)) | |
 | `trim` | Prints what would free disk; `mise run trim -- --apply` frees it ([`scripts/trim.sh`](../../scripts/trim.sh)) | |
 | `outdated` | Lists the pinned tools that have a newer release ([`scripts/outdated.sh`](../../scripts/outdated.sh)) | `tools` |

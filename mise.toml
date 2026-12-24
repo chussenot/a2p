@@ -151,6 +151,10 @@ base="$(git merge-base origin/main HEAD)" || { echo "commits-check: no common an
 cog check --ignore-merge-commits "$base..HEAD"
 """
 
+[tasks.kind]
+description = "The kind cluster of this machine: mise run kind -- up | load IMAGE... | down"
+run = "scripts/kind.sh"
+
 [tasks.resources]
 description = "Show the machine's disk allowance and what uses it, memory, CPU, I/O and Docker"
 run = "scripts/resources.py"

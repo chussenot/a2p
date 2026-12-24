@@ -30,6 +30,8 @@
 #      context, so a blocked host is known before a task needs it.
 #   7. The Docker daemon, when the image ships one: nothing starts it in a cloud
 #      container. Never fatal: a session without Docker does everything else.
+#      Then the kind cluster, only if the environment sets A2P_KIND=up
+#      (scripts/kind.sh up): created, or started again after a restart.
 #   8. The disk: trim the Go build cache entries unused for 120 minutes, which
 #      running builds do not need, and report the free space (scripts/trim.sh).
 #   9. The resource sampler (scripts/resources.py): disk, memory, CPU and I/O
@@ -164,6 +166,16 @@ else
 fi
 log "docker: $docker"
 
+kind=""
+if [ "${A2P_KIND:-}" = up ]; then
+  if out="$(timeout 600 scripts/kind.sh up 2>&1)"; then
+    kind=" kind: the cluster a2p is ready (kubectl context kind-a2p); a pod's image must be loaded first (scripts/kind.sh load IMAGE)."
+  else
+    kind=" kind: the cluster did not start: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
+  fi
+  log "$kind"
+fi
+
 # 8. The disk. Never fatal.
 disk="$(scripts/trim.sh --apply --cache-only 2>&1 | tr '\n' ' ')" || disk="trim failed: $disk"
 log "disk: $disk"
@@ -173,7 +185,7 @@ setsid nohup scripts/resources.py sample >/dev/null 2>&1 3>&- </dev/null &
 
 log "done"
 
-context="[session-start] mise and every tool mise.toml pins (go, golangci-lint, bd, pact, recount, openspec, cog, shellcheck, uv, kind, kubectl) are on PATH through mise's shims; the beads database is bootstrapped from .beads/issues.jsonl; the ponytail plugin is installed. network: $network docker: $docker disk: $disk \`mise run resources\` shows disk, memory, CPU and I/O.
+context="[session-start] mise and every tool mise.toml pins (go, golangci-lint, bd, pact, recount, openspec, cog, shellcheck, uv, kind, kubectl) are on PATH through mise's shims; the beads database is bootstrapped from .beads/issues.jsonl; the ponytail plugin is installed. network: $network docker: $docker$kind disk: $disk \`mise run resources\` shows disk, memory, CPU and I/O.
 
 $prime"
 printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}\n' \
