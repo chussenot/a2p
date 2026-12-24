@@ -1,0 +1,73 @@
+package main
+
+import (
+	"bytes"
+	"runtime/debug"
+	"strings"
+	"testing"
+)
+
+func TestRun(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantCode   int
+		wantStdout string
+		wantStderr string
+	}{
+		{name: "version", args: []string{"version"}, wantCode: 0, wantStdout: "a2p "},
+		{name: "--version", args: []string{"--version"}, wantCode: 0, wantStdout: "a2p "},
+		{name: "help", args: []string{"--help"}, wantCode: 0, wantStdout: "Usage:"},
+		{name: "no arguments", args: nil, wantCode: 2, wantStderr: "Usage:"},
+		{name: "unknown command", args: []string{"frobnicate"}, wantCode: 2, wantStderr: `unknown command "frobnicate"`},
+		{name: "too many arguments", args: []string{"version", "extra"}, wantCode: 2, wantStderr: "Usage:"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if got := run(tt.args, &stdout, &stderr); got != tt.wantCode {
+				t.Errorf("exit code = %d, want %d", got, tt.wantCode)
+			}
+			if !strings.Contains(stdout.String(), tt.wantStdout) {
+				t.Errorf("stdout = %q, want it to contain %q", stdout.String(), tt.wantStdout)
+			}
+			if !strings.Contains(stderr.String(), tt.wantStderr) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.wantStderr)
+			}
+			if tt.wantStdout == "" && stdout.Len() != 0 {
+				t.Errorf("stdout = %q, want it empty", stdout.String())
+			}
+			if tt.wantStderr == "" && stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want it empty", stderr.String())
+			}
+		})
+	}
+}
+
+func TestResolveVersion(t *testing.T) {
+	withModule := func(v string) func() (*debug.BuildInfo, bool) {
+		return func() (*debug.BuildInfo, bool) {
+			return &debug.BuildInfo{Main: debug.Module{Version: v}}, true
+		}
+	}
+	noBuildInfo := func() (*debug.BuildInfo, bool) { return nil, false }
+
+	tests := []struct {
+		name      string
+		linked    string
+		buildInfo func() (*debug.BuildInfo, bool)
+		want      string
+	}{
+		{name: "link-time version wins", linked: "v1.2.3", buildInfo: withModule("v9.9.9"), want: "v1.2.3"},
+		{name: "go install module version", buildInfo: withModule("v0.4.0"), want: "v0.4.0"},
+		{name: "local build reports devel", buildInfo: withModule("(devel)"), want: "dev"},
+		{name: "no build info", buildInfo: noBuildInfo, want: "dev"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveVersion(tt.linked, tt.buildInfo); got != tt.want {
+				t.Errorf("resolveVersion() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

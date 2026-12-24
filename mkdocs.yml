@@ -1,0 +1,85 @@
+# The documentation site. Source: docs/, sorted on the four Diátaxis axes (see
+# .claude/agents/docs-curator.md). Built by `mise run docs-build`, gated on pull
+# requests and published to GitHub Pages by .github/workflows/docs.yml.
+site_name: a2p
+site_description: a2p documentation.
+site_url: https://chussenot.github.io/a2p/
+repo_url: https://github.com/chussenot/a2p
+repo_name: chussenot/a2p
+edit_uri: edit/main/docs/
+
+docs_dir: docs
+site_dir: site
+
+# Fail the build on any warning: an unresolvable link, a nav entry naming a
+# missing page. scripts/check-docs.sh covers the other direction (a page on
+# disk that never reached nav), which MkDocs only reports at INFO.
+strict: true
+validation:
+  links:
+    anchors: warn
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.tracking
+    - navigation.top
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+markdown_extensions:
+  - toc:
+      permalink: true
+      title: On this page
+  - tables
+  - fenced_code
+  - admonition
+  - attr_list
+  - footnotes
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+
+# GitHub-compatible heading anchors, and links that leave docs/ pointed at the
+# repository on GitHub: the pages are written to be read on GitHub too.
+hooks:
+  - scripts/mkdocs_hooks.py
+
+# Every page under docs/ appears here exactly once; scripts/check-docs.sh
+# fails otherwise. Each section opens with its index.md.
+nav:
+  - Home: index.md
+  - Tutorials:
+      - tutorials/index.md
+  - How-to guides:
+      - how-to/index.md
+      - Set up a development environment: how-to/development.md
+      - Plan and track work: how-to/track-work.md
+      - Write documentation: how-to/write-documentation.md
+      - Cut a release: how-to/release.md
+  - Reference:
+      - reference/index.md
+      - Command line: reference/cli.md
+      - Development harness: reference/harness.md
+  - Explanation:
+      - explanation/index.md
+      - Agent workflow and harness: explanation/agent-workflow.md
+      - Decisions:
+          - explanation/decisions/index.md
+          - explanation/decisions/0001-record-architecture-decisions.md

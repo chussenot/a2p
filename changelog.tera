@@ -1,0 +1,7 @@
+{# Cocogitto changelog for a release. The commit footers are left out on purpose:
+   Co-Authored-By trailers name the model, and the changelog must not. #}
+## [{{ version.tag }}](https://github.com/chussenot/a2p/releases/tag/{{ version.tag }}) - {{ commits[0].date | truncate(length=10, end="") }}
+{% for type, group in commits | sort(attribute="type_order") | group_by(attribute="type") %}
+#### {{ type }}
+{% for c in group %}- {% if c.scope %}(**{{ c.scope }}**) {% endif %}{{ c.summary }} - ([{{ c.id | truncate(length=7, end="") }}](https://github.com/chussenot/a2p/commit/{{ c.id }})) - {{ c.signature }}
+{% endfor %}{% endfor %}

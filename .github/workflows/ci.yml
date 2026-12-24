@@ -1,0 +1,76 @@
+# The CI gate: the same tasks as `mise run check`, from the same pinned tools
+# (mise.toml, installed from mise.lock), so a green local check and a green CI
+# run mean the same thing. Reference: docs/reference/harness.md.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MISE_VERSION: "2026.12.10" # keep in step with min_version in mise.toml and the session hook
+
+jobs:
+  go:
+    name: format, lint, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # `git describe` stamps the binary's version
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: ${{ env.MISE_VERSION }}
+      - run: mise run fmt-check
+      - run: mise run lint
+      - run: mise run test
+      - run: mise run openspec-check
+      - run: mise run build
+      - name: Smoke-test the binary
+        run: ./dist/a2p version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: a2p-linux-amd64
+          path: dist/a2p
+          retention-days: 14
+          if-no-files-found: error
+
+  scripts:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: ${{ env.MISE_VERSION }}
+      - run: mise run lint-scripts
+
+  commits:
+    # Every commit of a pull request must be conventional: Cocogitto derives the
+    # next version and the changelog from them, and silently leaves out a commit
+    # it cannot parse.
+    name: conventional commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: cocogitto
+      - name: cog check
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: cog check --ignore-merge-commits "${BASE}..HEAD"

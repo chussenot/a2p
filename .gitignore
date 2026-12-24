@@ -1,0 +1,26 @@
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+
+# Everything pact or an agent writes under .pact/ is local runtime state,
+# EXCEPT the files below, which are history or graph and belong in git.
+.pact/*
+!.pact/events.jsonl
+!.pact/messages.jsonl
+!.pact/plan.json
+
+# Build outputs: the binary (`mise run build`) and the documentation site
+# (`mise run docs-build`).
+/dist/
+/site/
+# `mkdocs build` imports scripts/mkdocs_hooks.py, which leaves bytecode behind.
+__pycache__/
+
+# Machine-local environment, loaded by mise (`_.file` in mise.toml).
+.env
+
+# Worker worktrees of a multi-agent run
+/.claude/worktrees/
