@@ -55,7 +55,7 @@ tree is locked under `.mise/locks/`.
 
 Pinned outside `mise.toml`: mise itself (`MISE_VERSION` in
 [`.claude/hooks/session-start.sh`](../../.claude/hooks/session-start.sh) and in each
-workflow), the Ponytail plugin (its marketplace tag in
+workflow that installs mise), the Ponytail plugin (its marketplace tag in
 [`.claude/settings.json`](../../.claude/settings.json) and in the session hook),
 and what runs in the kind cluster: Argo CD (`platform/argocd/install.yaml`), Crossplane
 (`platform/crossplane/Chart.yaml`) and GitLab (the image of `platform/gitlab/gitlab.yaml`).
@@ -64,10 +64,10 @@ and what runs in the kind cluster: Argo CD (`platform/argocd/install.yaml`), Cro
 
 | Workflow | Runs on | Jobs |
 |---|---|---|
-| [`ci.yml`](../../.github/workflows/ci.yml) | pull requests, pushes to `main` | `go`: fmt-check, lint, test, openspec-check, build, smoke test, binary as an artifact. `scripts`: shellcheck. `commits`: `cog check` on the pull request's commits |
-| [`docs.yml`](../../.github/workflows/docs.yml) | pull requests, pushes to `main` | `build`: check-docs, strict build. `deploy`: GitHub Pages, from `main` only, skipped with a warning while Pages is not enabled |
+| [`ci.yml`](../../.github/workflows/ci.yml) | pull requests, pushes to `main`, and on demand | `go`: fmt-check, lint, test, openspec-check, build, smoke test, binary as an artifact. `scripts`: lint-scripts. `commits`: `cog check` on the pull request's commits |
+| [`docs.yml`](../../.github/workflows/docs.yml) | pull requests, pushes to `main`, and on demand | `build`: check-docs, strict build. `deploy`: GitHub Pages, from `main` only, skipped with a warning while Pages is not enabled |
 | [`release.yml`](../../.github/workflows/release.yml) | tags `vX.Y.Z` and `vX.Y.Z-*` | `verify`: tag on `main`, changelog section exists. `build`: six targets, archives, `SHA256SUMS`. `publish`: provenance attestation (public repositories), GitHub release |
-| [`automerge.yml`](../../.github/workflows/automerge.yml) | the end of `ci` or `docs` on a pull request, a pull request marked ready | `automerge`: [`scripts/automerge.sh`](../../scripts/automerge.sh) merges the pull request with a merge commit, deletes its branch and starts `ci` and `docs` on `main`, when it is ready, the owner's, from this repository, green on every workflow, and changes neither `.github/` nor the rule |
+| [`automerge.yml`](../../.github/workflows/automerge.yml) | the end of `ci` or `docs` on a pull request, a pull request marked ready | `automerge`: [`scripts/automerge.sh`](../../scripts/automerge.sh) merges the pull request with a merge commit, deletes its branch and starts `ci` and `docs` on `main`, when it is not a draft, targets `main`, was opened by the owner from a branch of this repository, is green on every workflow, and changes neither `.github/` nor the rule |
 | [`tools.yml`](../../.github/workflows/tools.yml) | Mondays, and on demand | `outdated`: keeps one issue open that lists the pinned tools with a newer release, and closes it when there are none |
 
 Actions are pinned to commit SHAs; Dependabot ([`.github/dependabot.yml`](../../.github/dependabot.yml))

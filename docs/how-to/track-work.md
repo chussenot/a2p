@@ -113,9 +113,16 @@ bd create --title="..." --description="..." --labels human   # an agent files on
 ```
 
 The choices an agent made are in each pull request, under "Decisions taken". A pull
-request marked ready is merged by GitHub once its checks are green
-([why, and what is never merged that way](../explanation/agent-workflow.md#why-a-ready-pull-request-is-merged-without-the-owner));
-to undo one, revert its merge commit: `git revert -m 1 <merge commit>`.
+request that is not a draft is merged by GitHub once its checks are green
+([why, and what is never merged that way](../explanation/agent-workflow.md#why-a-ready-pull-request-is-merged-without-the-owner)).
+To undo one, revert its merge commit on a new branch and open a pull request. The
+`commit-msg` hook refuses git's default revert message, so write your own:
+
+```bash
+git revert --no-commit -m 1 <merge commit>
+git restore --source=HEAD --staged --worktree .beads .pact   # keep the issues and logs
+git commit -m "revert: <what is undone>"
+```
 
 ## 7. Diagnose how the agents work
 
@@ -133,8 +140,9 @@ switches the hook off.
 ## 8. Review what the project improves by itself
 
 A problem diagnosed in two sessions makes Claude run the `self-improve` skill, which
-opens a draft pull request from an `improve/` branch. Review it as any other: merging
-it puts the change in force for the next sessions. After three of them, a second pull
+opens a draft pull request from an `improve/` branch and leaves it a draft: it waits
+for you. Review it, then mark it ready; once merged, the change is in force for the
+next sessions. After three of them, a second pull
 request keeps the change or removes it, on the figures. The changes tried are in
 [`.claude/improvements.json`](../../.claude/improvements.json).
 

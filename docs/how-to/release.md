@@ -49,10 +49,15 @@ pull request:
 
 ```bash
 git push origin main:release/vX.Y.Z   # then open its pull request
-# merge it with "Create a merge commit": a squash or a rebase leaves the tag off main
+# once it is merged:
 git pull --ff-only
 git push origin vX.Y.Z
 ```
+
+GitHub merges that pull request by itself, with a merge commit, once its checks are
+green ([what it leaves to you](../explanation/agent-workflow.md#why-a-ready-pull-request-is-merged-without-the-owner)).
+If you merge it by hand, choose "Create a merge commit": a squash or a rebase leaves the
+tag off `main`.
 
 Push the tag on its own: GitHub starts no workflow for a push that creates more
 than three tags at once.
