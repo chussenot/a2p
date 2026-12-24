@@ -52,6 +52,12 @@ another request is refused with 409. A refusal does not use up its key.
 | Kind | Provisioned by | Parameters | Release destroys |
 |---|---|---|---|
 | `namespace` | Terraform | `cpu_millicores` 100 to 4000, `memory_mib` 128 to 8192, `pods` 1 to 50 | The namespace `a2p-ns-<name>` and everything in it |
+| `gitlab-group` | Crossplane | `description`, 1 to 200 characters: letters, digits, spaces and `,.()'_-` | The private group `a2p-group-<name>` and its projects, once GitLab's own delay has passed |
+
+Argo CD applies a `gitlab-group` from the main checkout, not from GitLab. Once the merge request
+is merged, the phase stays `provisioning` with the reason `awaiting_execution` until the owner
+runs `scripts/gitlab.sh pull`. After `released`, GitLab keeps the group, renamed, until the date
+of its own removal; the name can be requested again at once.
 
 ## Phases
 

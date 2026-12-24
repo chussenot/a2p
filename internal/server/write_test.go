@@ -526,4 +526,14 @@ func TestSamples(t *testing.T) {
 	failure(w.get("alice", teamA), 502, "upstream_refused")
 	w.server.gitlab = nil
 	failure(w.get("alice", teamA), 500, "internal_error")
+
+	w = newGroupWorld(t)
+	keep("create_request", "gitlab-group", createGroup)
+	keep("kinds_answer", "gitlab-group", w.get("alice", "/v1/kinds").raw)
+	keep("receipt_answer", "gitlab-group", w.send("alice", http.MethodPost, capacities, createGroup, 1).raw)
+	w.gitlab.merge(1)
+	keep("capacity_answer", "gitlab-group-unknown", w.get("alice", data).raw)
+	w.argo(argo{compared: 2, own: "Synced"})
+	w.crossplane("Data team", 1, 1, "True", "True")
+	keep("capacity_answer", "gitlab-group-ready", w.group("ready observed").raw)
 }

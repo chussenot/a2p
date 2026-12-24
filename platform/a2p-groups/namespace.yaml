@@ -1,0 +1,7 @@
+# `a2p serve` writes in this directory, through merge requests: one file per group,
+# <name>.json, a Crossplane object. Do not edit them by hand; platform/gitlab-groups/ is for
+# the groups written by hand. No sync wave here: one refused group would hold up the others.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: a2p-groups

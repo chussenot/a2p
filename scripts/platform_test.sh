@@ -91,5 +91,11 @@ done
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -qx a2p-caches <<<"$waited"; then fail "scripts/platform.sh up waits for a2p-caches"; fi
+if grep -xE 'a2p-(caches|groups)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+# `down` lets the requested groups go while their provider still runs.
+grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
+  fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches; then
+  fail "a sync wave among the requests: one that fails would hold up the others"
+fi
 echo "platform_test: ok"
