@@ -32,4 +32,6 @@ specified in `openspec/` before it is built, and work is tracked with beads. Sta
 
 ## Licence
 
-Not yet chosen.
+[MIT](LICENSE). The files copied from other projects keep their own licence: Argo CD in
+`platform/argocd/install.yaml` and Crossplane in `platform/crossplane/`, both under
+Apache 2.0.

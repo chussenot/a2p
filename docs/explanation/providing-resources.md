@@ -1,10 +1,14 @@
 ---
-title: Three ways to provide resources
-description: When a resource belongs to Argo CD, to Crossplane or to Terraform, and why it has only one of them as its owner.
+title: Three ways to provide capacity
+description: What capacity means here, when a resource belongs to Argo CD, to Crossplane or to Terraform, and why it has only one of them as its owner.
 audience: contributors
 ---
 
-# Three ways to provide resources
+# Three ways to provide capacity
+
+**Capacity** is any resource the platform can create for whoever needs it: a namespace
+with a quota, a GitLab group, an application. It does not mean cluster nodes. The same
+three tools create all of it, and each kind of capacity uses one of them:
 
 | | Argo CD | Crossplane | Terraform |
 |---|---|---|---|

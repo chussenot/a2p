@@ -76,6 +76,7 @@ nav:
       - Run Argo CD, Crossplane and GitLab in the cluster: how-to/run-platform.md
       - Add or remove a GitLab group: how-to/manage-gitlab-groups.md
       - Provide resources with Terraform: how-to/provide-resources-with-terraform.md
+      - Configure the GitHub repository: how-to/configure-github.md
       - Write documentation: how-to/write-documentation.md
       - Cut a release: how-to/release.md
   - Reference:
@@ -85,7 +86,7 @@ nav:
   - Explanation:
       - explanation/index.md
       - Agent workflow and harness: explanation/agent-workflow.md
-      - Three ways to provide resources: explanation/providing-resources.md
+      - Three ways to provide capacity: explanation/providing-resources.md
       - Decisions:
           - explanation/decisions/index.md
           - explanation/decisions/0001-record-architecture-decisions.md

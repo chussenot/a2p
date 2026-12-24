@@ -175,8 +175,9 @@ owner:
   is public: a fork's pull request, or a bot's, is not merged, however green.
 - **The commit that was checked is the commit that is merged**, or nothing is.
 
-GitHub's own auto-merge would do the same with less: it needs "Allow auto-merge" and a
-protected `main` with required checks, two settings a session cannot change. A merge
+GitHub's own auto-merge would only do part of this: it does not look at what a pull
+request changes, and it needs [settings](../how-to/configure-github.md) a session cannot
+change. A merge
 made by a workflow starts no workflow, so this one starts `ci` and `docs` on `main`
 itself after merging.
 
