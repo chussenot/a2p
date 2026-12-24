@@ -77,6 +77,12 @@ This applies `main`. Until an apply has succeeded, every plan fails at `terrafor
 If you merge on GitHub only, nothing is applied until GitLab has the new `main`:
 `git fetch origin`, then `scripts/gitlab.sh push`.
 
+The files of [`terraform/platform/capacity/`](../../terraform/platform/capacity/) are
+namespaces that agents requested, one JSON file each: `NAME.json` makes `a2p-ns-NAME`, with
+its owner as an annotation. `a2p serve` writes them in merge requests, which you read and
+merge like your own; do not edit them by hand. A malformed file fails every plan, which
+names it.
+
 ## Change or remove capacity
 
 Edit or delete the entry and merge it the same way. Deleting or renaming an entry destroys
