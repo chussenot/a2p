@@ -1,5 +1,6 @@
 """The scenarios of scripts/e2e.sh, which starts this file. Standard library only."""
 
+import contextlib
 import hashlib
 import http.server
 import json
@@ -24,6 +25,9 @@ from pathlib import Path
 CONTEXT = "kind-" + os.environ.get("KIND_CLUSTER", "a2p")
 PROJECT, ASIDE = "a2p", "a2p-before-e2e"
 DIRECTORIES = ("terraform/platform/capacity", "platform/a2p-groups", "platform/a2p-caches")
+GROUPS = "groups.groups.gitlab.m.crossplane.io"
+# What Argo CD reads: a link to the main checkout, which scripts/platform.sh made.
+SERVED = Path(f"{os.environ.get('TMPDIR', '/tmp')}/a2p-checkout-{os.getuid()}/a2p")
 OWNER = "a2p.chussenot.github.io/owner"
 APPLY = "apply terraform/platform"
 START = time.monotonic()
@@ -155,6 +159,28 @@ class Owner:
         say("    the owner ran the apply again")
 
 
+@contextlib.contextmanager
+def refusing(resource, operation, expression):
+    """While it lasts, a rule of the cluster refuses the objects for which expression is true."""
+    group, _, plural = resource.rpartition("/")
+    probe = f"object.metadata.name == 'a2p-e2e-probe' || ({expression})"
+    rules = [{"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE"], "resources": ["configmaps"]},
+             {"apiGroups": [group], "apiVersions": ["*"], "operations": [operation], "resources": [plural]}]
+    kubectl("apply", "-f", "-", input=json.dumps({"apiVersion": "v1", "kind": "List", "items": [
+        {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicy", "metadata": {"name": "a2p-e2e"},
+         "spec": {"failurePolicy": "Fail", "matchConstraints": {"resourceRules": rules},
+                  "validations": [{"expression": f"!({probe})", "message": "refused by the end-to-end test"}]}},
+        {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicyBinding", "metadata": {"name": "a2p-e2e"},
+         "spec": {"policyName": "a2p-e2e", "validationActions": ["Deny"]}}]}))
+    try:
+        until("the rule of the cluster works", bool, lambda: "refused by the end-to-end test" in subprocess.run(
+            ["kubectl", "--context", CONTEXT, "create", "configmap", "a2p-e2e-probe", "--dry-run=server"],
+            capture_output=True, text=True).stderr, 60)
+        yield
+    finally:
+        kubectl("delete", "validatingadmissionpolicybinding,validatingadmissionpolicy", "a2p-e2e", "--ignore-not-found")
+
+
 def existing(api):
     """Every Capacity there is: on GitLab's main, in the served checkout and in the cluster."""
     found = []
@@ -162,15 +188,26 @@ def existing(api):
         status, text, _ = api.status("GET", f"projects/root%2F{PROJECT}/repository/tree?ref=main&per_page=100&path={directory}")
         if status == 200:
             found += [f"GitLab: {f['path']}" for f in json.loads(text) if f["name"].endswith(".json")]
-    main = Path(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+    main = main_checkout()
     for checkout in {main, Path.cwd()}:
         found += [f"{checkout}: {f}" for f in run("git", "-C", str(checkout), "ls-tree", "--name-only", "HEAD", *(d + "/" for d in DIRECTORIES)).splitlines()
                   if f.endswith(".json")]
-    kinds = "namespaces,applications.argoproj.io,groups.groups.gitlab.m.crossplane.io"
+    kinds = f"namespaces,applications.argoproj.io,{GROUPS}"
     for name in kubectl("get", kinds, "-A", "-o", "name").splitlines():
         if re.search(r"/a2p-(ns|cache|group)-", name):
             found.append(f"the cluster: {name}")
     return found
+
+
+def main_checkout():
+    return Path(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+
+
+def serve(checkout):
+    """Points what Argo CD reads at a checkout, in one step."""
+    new = SERVED.with_name(f"a2p-{os.getpid()}")
+    new.symlink_to(checkout)
+    new.replace(SERVED)
 
 
 def rename(api, old, new):
@@ -189,12 +226,14 @@ class Stage:
         self.log = self.dir / "server.log"
         self.server = self.profiles = None
         self.renamed = False
+        self.clone = None
         self.keys = []
 
     def __enter__(self):
         if self.api.status("GET", f"projects/root%2F{ASIDE}")[0] == 200:
             say("a run was interrupted: putting the first project back")
             self.renamed = True
+            serve(main_checkout())
             self.put_back()
         if found := existing(self.api):
             raise SystemExit("e2e: a Capacity exists, and this run could destroy it:\n  " + "\n  ".join(found))
@@ -251,7 +290,7 @@ class Stage:
         self.url = f"https://127.0.0.1:{port}"
         self.trust = ssl.create_default_context(cafile=str(self.dir / "tls.crt"))
         self.tokens = {name: secrets.token_hex(32) for name in ("alice", "bob")}
-        every = {"namespace": {"max": {"cpu_millicores": 1000}}}
+        every = {"namespace": {"max": {"cpu_millicores": 1000}}, "gitlab-group": {}}
         self.config |= {"listen": f"127.0.0.1:{port}", "public_url": self.url, "agents": [
             {"name": name, "token_sha256": hashlib.sha256(token.encode()).hexdigest(), "profile": self.profile(name), "kinds": every}
             for name, token in self.tokens.items()]}
@@ -321,8 +360,27 @@ class Stage:
         return (len(self.api("GET", f"{path}/repository/branches?per_page=100&search=a2p/")),
                 len(self.api("GET", f"{path}/merge_requests?state=all&per_page=100")))
 
+    def serve_clone(self):
+        """Argo CD reads a clone, so that the owner's `pull` leaves the working checkout alone."""
+        self.clone = self.dir / "checkout"
+        run("git", "clone", "-q", "--no-hardlinks", str(main_checkout()), str(self.clone))
+        run("git", "-C", str(self.clone), "checkout", "-q", "-B", "e2e", run("git", "rev-parse", "HEAD"))
+        serve(self.clone)
+
+    def pull(self):
+        """The owner brings GitLab's main into the checkout that Argo CD reads."""
+        run("scripts/gitlab.sh", "pull", cwd=self.clone)
+        say("    the owner ran scripts/gitlab.sh pull")
+
     def put_back(self):
         """The first project is root/a2p again, and its main is what is provisioned."""
+        if self.clone:
+            serve(main_checkout())
+            # What the run left there goes with its files.
+            until("Argo CD has removed what the run requested", lambda left: not left, lambda: [
+                n for n in kubectl("get", f"applications.argoproj.io,{GROUPS}", "-A", "-o", "name").splitlines()
+                if re.search(r"/a2p-(cache|group)-", n)], 180)
+            say(f"Argo CD reads {main_checkout()} again")
         if self.api.status("GET", f"projects/root%2F{PROJECT}")[0] == 200:
             project = self.api("GET", f"projects/root%2F{PROJECT}")
             Owner(self.api, project["id"]).wait_for_main()
@@ -490,26 +548,13 @@ def terraform(stage):
 
     say("--- failure half way, and its recovery")
     until("the open request is behind main", lambda m: m == "needs_rebase", lambda: stage.capacity(b)["change"]["mergeability"], 60)
-    # A rule of the cluster that refuses the quota: the namespace is made, the quota is not.
-    refusal = {"apiVersion": "v1", "kind": "List", "items": [
-        {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicy", "metadata": {"name": "a2p-e2e"},
-         "spec": {"failurePolicy": "Fail", "matchConstraints": {"resourceRules": [
-             {"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE"], "resources": ["resourcequotas"]}]},
-             "validations": [{"expression": "object.metadata.namespace != 'a2p-ns-e2e-b' && object.metadata.name != 'a2p-e2e-probe'", "message": "refused by the end-to-end test"}]}},
-        {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicyBinding", "metadata": {"name": "a2p-e2e"},
-         "spec": {"policyName": "a2p-e2e", "validationActions": ["Deny"]}}]}
-    try:
-        kubectl("apply", "-f", "-", input=json.dumps(refusal))
-        until("the cluster refuses the quota", bool, lambda: subprocess.run(
-            ["kubectl", "--context", CONTEXT, "create", "quota", "a2p-e2e-probe", "--dry-run=server"],
-            capture_output=True, text=True).stderr.count("refused by the end-to-end test"), 60)
+    # The namespace is made, its quota is not.
+    with refusing("/resourcequotas", "CREATE", "object.metadata.namespace == 'a2p-ns-e2e-b'"):
         stage.owner.merge(failing)
         stage.reaches(b, "failed (partially_applied)")
         states = {r["kind"]: r["state"] for r in stage.capacity(b)["resources"]}
         check(f"each resource has its own state: {states}", states["Namespace"] == "matching" and states["ResourceQuota"] == "absent")
         check("the Capacity of the other request is still ready", stage.phase(a).startswith("ready"))
-    finally:
-        kubectl("delete", "validatingadmissionpolicybinding,validatingadmissionpolicy", "a2p-e2e", "--ignore-not-found")
     stage.owner.wait_for_main()
     stage.owner.apply_again()
     stage.reaches(b, "ready")
@@ -535,7 +580,95 @@ def terraform(stage):
     stage.owner.close(last)
 
 
-SCENARIOS = {"terraform": terraform}
+def crossplane(stage):
+    def body(name, description):
+        return {"kind": "gitlab-group", "name": name, "parameters": {"description": description}}
+
+    def in_gitlab(name):
+        """The group as GitLab's administrator sees it, or None."""
+        status, text, _ = stage.api.status("GET", f"groups/a2p-group-{name}?with_projects=false")
+        group = json.loads(text) if status == 200 else {}
+        # A former path answers with a redirect or with the renamed group.
+        return group if group.get("path") == f"a2p-group-{name}" else None
+
+    x, y, z = "gitlab-group.e2e-x", "gitlab-group.e2e-y", "gitlab-group.e2e-z"
+    stage.serve_clone()
+    by_hand = kubectl("get", GROUPS, "-n", "gitlab-groups", "-o", "jsonpath={range .items[*]}{.metadata.uid} {.spec.forProvider.description}{'\\n'}{end}")
+
+    say("--- policy")
+    before = stage.writes()
+    for what, description in [("a quick action", "/merge"), ("a mention", "Data @root"), ("a second line", "Data\n/approve"), ("nothing", "")]:
+        check(f"a description with {what} is refused", stage.outcome("alice", "POST", "/capacities", body("e2e-x", description)) == "invalid_parameters")
+    check("nothing was written", stage.writes() == before)
+
+    say("--- request")
+    number = stage.submit("alice", "POST", "/capacities", body("e2e-x", "Data team"))
+    check("the phase is requested, and there is no group", stage.phase(x).startswith("requested") and in_gitlab("e2e-x") is None)
+    stage.owner.merge(number)
+    time.sleep(40)  # longer than Argo CD takes to read the checkout
+    check("merged and not delivered: awaiting_execution, and there is no group",
+          stage.phase(x) == "provisioning (awaiting_execution)" and in_gitlab("e2e-x") is None and get(GROUPS, "a2p-group-e2e-x", "a2p-groups") is None, stage.phase(x))
+    stage.pull()
+    stage.reaches(x, "ready")
+    group = in_gitlab("e2e-x")
+    check("GitLab has the group, private, with its description", (group["visibility"], group["description"]) == ("private", "Data team"), group)
+
+    say("--- a change that the cluster refuses, then accepts")
+    number = stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": {"description": "Data people"}})
+    stage.owner.merge(number)
+    with refusing("groups.gitlab.m.crossplane.io/groups", "UPDATE", "object.metadata.name == 'a2p-group-e2e-x' && object.spec.forProvider.description == 'Data people'"):
+        stage.pull()
+        stage.reaches(x, "failed (execution_failed)")
+        applied = stage.capacity(x)["conditions"][1]
+        check(f"Argo CD's message is reported: {applied['message'][-80:]}", "refused by the end-to-end test" in applied["message"], applied)
+    stage.reaches(x, "ready")
+    check("GitLab has the new description", in_gitlab("e2e-x")["description"] == "Data people")
+
+    say("--- a provider error, while another request goes on")
+    # Somebody has already taken the path in GitLab.
+    taken = stage.api("POST", "groups", {"name": "a2p-group-e2e-y", "path": "a2p-group-e2e-y"})["id"]
+    try:
+        for name in ("e2e-y", "e2e-z"):
+            stage.owner.merge(stage.submit("alice", "POST", "/capacities", body(name, "Data team")))
+        stage.pull()
+        stage.reaches(z, "ready")
+        stage.reaches(y, "degraded (provider_error)")
+        available = stage.capacity(y)["conditions"][2]
+        check(f"Crossplane's message is reported: {available['message'][-80:]}", "taken" in available["message"], available)
+        waited = [name for name in run("scripts/platform.sh", "waited").splitlines()
+                  if get("application", name, "argocd")["status"]["health"]["status"] != "Healthy"]
+        check("the platform's own Applications are healthy", not waited, waited)
+    finally:
+        stage.api("DELETE", f"groups/{taken}")  # GitLab renames it at once
+    stage.reaches(y, "ready", 600)
+
+    say("--- release, and the same name again")
+    stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{x}/release"))
+    check("merged and not delivered: releasing, and the group is there",
+          stage.phase(x) == "releasing (awaiting_execution)" and in_gitlab("e2e-x") is not None, stage.phase(x))
+    stage.pull()
+    stage.reaches(x, "released")
+    check("the answer states GitLab's delay", "GitLab keeps the group" in stage.capacity(x)["conditions"][2]["message"])
+    check("GitLab has no group at that path", in_gitlab("e2e-x") is None)
+    kept = stage.api("GET", "groups?search=a2p-group-e2e-x&per_page=100")
+    check("GitLab keeps it, renamed, until its own date", any(g["marked_for_deletion_on"] for g in kept), kept)
+    stage.owner.merge(stage.submit("bob", "POST", "/capacities", body("e2e-x", "Another team")))
+    stage.pull()
+    until("bob's group is ready", lambda p: p.startswith("ready"), lambda: stage.capacity(x, "bob")["phase"])
+    check("bob has the same name, in a new group", in_gitlab("e2e-x")["id"] != group["id"])
+    for agent, identity in (("bob", x), ("alice", y), ("alice", z)):
+        stage.owner.merge(stage.submit(agent, "POST", f"/capacities/{identity}/release"))
+    stage.pull()
+    for agent, identity in (("bob", x), ("alice", y), ("alice", z)):
+        until(f"{identity} is released", lambda p: p == "released", lambda: stage.capacity(identity, agent)["phase"])
+        say(f"ok  {identity} is released")
+    application = get("application", "a2p-groups", "argocd")["status"]
+    check("the last one is gone, and the Application has no error", application["health"]["status"] == "Healthy" and not application.get("conditions"), application.get("conditions"))
+    after = kubectl("get", GROUPS, "-n", "gitlab-groups", "-o", "jsonpath={range .items[*]}{.metadata.uid} {.spec.forProvider.description}{'\\n'}{end}")
+    check("the groups written by hand have not changed", after == by_hand, after)
+
+
+SCENARIOS = {"terraform": terraform, "crossplane": crossplane}
 
 
 def main():
