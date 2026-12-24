@@ -40,6 +40,8 @@ version. Do not guess the product from its name: specify it first.
   Such a question never stops the rest: finish what does not depend on it, file it as a
   bead with the label `human` (`bd human list` is the owner's queue), and ask once, with
   your recommendation first.
+  Open a pull request as a draft and mark it ready yourself once CI is green, so that
+  the owner has one thing left to do: merge.
 - **Specify before building.** Behaviour is specified with OpenSpec (`openspec/specs/`,
   changes in `openspec/changes/`, `/openspec-propose`). Work items are beads; the
   rule for `tasks.md` versus beads is in `docs/explanation/agent-workflow.md`.
