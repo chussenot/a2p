@@ -1,0 +1,109 @@
+# GitLab Community Edition as one container: the image that holds every service
+# (PostgreSQL, Redis, Gitaly, Puma, Sidekiq, nginx), set for a machine short of memory.
+# Why not GitLab's Helm chart: docs/explanation/decisions/0003-gitlab-single-container.md
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gitlab
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gitlab
+  namespace: gitlab
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitlab
+  namespace: gitlab
+spec:
+  selector:
+    app: gitlab
+  ports:
+    - name: http
+      port: 80
+    - name: ssh
+      port: 22
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitlab
+  namespace: gitlab
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # one volume, one writer
+  selector:
+    matchLabels:
+      app: gitlab
+  template:
+    metadata:
+      labels:
+        app: gitlab
+    spec:
+      containers:
+        - name: gitlab
+          image: gitlab/gitlab-ce:19.7.0-ce.0
+          imagePullPolicy: IfNotPresent # the node has no outbound network: the image is loaded
+          env:
+            # Read at every start, before /etc/gitlab/gitlab.rb. A change here restarts GitLab.
+            - name: GITLAB_OMNIBUS_CONFIG
+              value: |
+                external_url 'http://gitlab.gitlab.svc'
+                # A container may not set kernel parameters.
+                package['modify_kernel_parameters'] = false
+                # GitLab's settings for a memory-constrained machine: one Puma process,
+                # a small Sidekiq, no monitoring stack, memory given back early.
+                puma['worker_processes'] = 0
+                sidekiq['concurrency'] = 5
+                prometheus_monitoring['enable'] = false
+                gitlab_kas['enable'] = false
+                gitlab_rails['env'] = { 'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000' }
+                gitaly['env'] = { 'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000', 'GITALY_COMMAND_SPAWN_MAX_PARALLEL' => '2' }
+                # No outbound network: nothing to report to, nothing to check.
+                gitlab_rails['usage_ping_enabled'] = false
+          ports:
+            - name: http
+              containerPort: 80
+            - name: ssh
+              containerPort: 22
+          # GitLab's own check; its HTTP health endpoints answer only to the container itself.
+          startupProbe:
+            exec:
+              command: [/opt/gitlab/bin/gitlab-healthcheck, --fail, --max-time, "10"]
+            periodSeconds: 10
+            timeoutSeconds: 15
+            failureThreshold: 180 # a first start migrates the database: up to 30 minutes
+          readinessProbe:
+            exec:
+              command: [/opt/gitlab/bin/gitlab-healthcheck, --fail, --max-time, "10"]
+            periodSeconds: 20
+            timeoutSeconds: 15
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 500m
+              memory: 3Gi
+            limits:
+              memory: 6Gi
+          volumeMounts:
+            - {name: data, mountPath: /etc/gitlab, subPath: config}
+            - {name: data, mountPath: /var/log/gitlab, subPath: logs}
+            - {name: data, mountPath: /var/opt/gitlab, subPath: data}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: gitlab
+        # PostgreSQL's shared memory; a container's default 64 MB is too small.
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi

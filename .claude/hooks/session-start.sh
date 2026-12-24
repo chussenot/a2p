@@ -169,12 +169,14 @@ log "docker: $docker"
 
 kind=""
 if [ "${A2P_KIND:-}" = up ] || [ "${A2P_KIND:-}" = platform ]; then
-  if [ "$A2P_KIND" = up ]; then start=scripts/kind.sh; else start=scripts/platform.sh; fi
-  if out="$(timeout 600 "$start" up 2>&1)"; then
+  # GitLab takes minutes to start: the session does not wait for the applications.
+  if [ "$A2P_KIND" = up ]; then start="scripts/kind.sh up"; else start="scripts/platform.sh up --no-wait"; fi
+  # shellcheck disable=SC2086 # two words on purpose
+  if out="$(timeout 600 $start 2>&1)"; then
     kind=" kind: the cluster a2p is ready (kubectl context kind-a2p); a pod's image must be loaded first (scripts/kind.sh load IMAGE)."
-    if [ "$A2P_KIND" = platform ]; then kind="$kind Argo CD and Crossplane run in it, from platform/ as committed (scripts/platform.sh status)."; fi
+    if [ "$A2P_KIND" = platform ]; then kind="$kind Argo CD runs in it and is starting Crossplane and GitLab, from platform/ as committed (scripts/platform.sh status; GitLab needs several minutes)."; fi
   else
-    kind=" kind: $start up failed: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
+    kind=" kind: $start failed: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
   fi
   log "$kind"
 fi
