@@ -1,0 +1,68 @@
+# Spec Delta
+
+## Purpose
+
+The process behind `a2p serve`: how it is configured, how it reports its health and its work, and how it starts and stops.
+
+## ADDED Requirements
+
+### Requirement: Command
+`a2p serve --config <file>` SHALL start the server and run until it is asked to stop. The existing commands SHALL behave as before. A usage error SHALL exit with 2, and a failure to start or to listen with 1, with one line on standard error that says why.
+
+#### Scenario: Missing option
+- **WHEN** `a2p serve` is run without `--config`
+- **THEN** it prints the usage and exits with 2
+
+#### Scenario: Existing command
+- **WHEN** `a2p version` is run
+- **THEN** it prints the version and exits with 0, as before
+
+### Requirement: Configuration
+The configuration SHALL be one JSON file with the listening address, the public address, the certificate, GitLab, Kubernetes, the agents and the log level. An unknown field, a missing one, an unknown kind or parameter in a policy, a repeated agent, token or profile, or a token written in the file SHALL prevent the start.
+
+#### Scenario: Typing error in a policy
+- **WHEN** a policy limits `cpu_milicores`
+- **THEN** the server exits with 1 and names the agent and the parameter
+
+#### Scenario: Unreadable token file
+- **WHEN** a token file does not exist or is empty at the start
+- **THEN** the server exits with 1 and names the file
+
+### Requirement: Health and readiness
+`GET /healthz` SHALL answer 200 while the process serves. `GET /readyz` SHALL answer 200 when GitLab and Kubernetes both accept the server's credentials, and 503 otherwise, naming the one that does not. Neither needs authentication, and the result of a check SHALL be reused for 5 seconds.
+
+#### Scenario: GitLab is down
+- **WHEN** GitLab does not answer
+- **THEN** `/healthz` answers 200 and `/readyz` 503 with `gitlab` as `unavailable`
+
+### Requirement: Structured logs
+The server SHALL write JSON lines to standard error. Each request SHALL produce one with the time, level, request id, method, route, status, duration and agent. The request id SHALL be the `Request-Id` header when it is 1 to 128 letters, digits, `-`, `_` or `.`, and a new one otherwise, and SHALL be returned in the answer.
+
+#### Scenario: Following a request
+- **WHEN** an agent sends `Request-Id: abc-123`
+- **THEN** the answer has the same header, and every log line of that request has that id
+
+### Requirement: Bounded work
+The server SHALL limit the time to read a header to 5 seconds, a request to 15, an answer to 60, an idle connection to 120, one upstream call to 10, and the work on one request to 45. When a request's time is up, the answer SHALL be 503.
+
+#### Scenario: Slow client
+- **WHEN** a client opens a connection and sends no header
+- **THEN** the connection is closed after 5 seconds
+
+#### Scenario: Slow upstream
+- **WHEN** GitLab accepts a connection and does not answer
+- **THEN** the agent gets 503 within 45 seconds
+
+### Requirement: Graceful stop
+On SIGTERM or SIGINT the server SHALL stop accepting connections, finish the requests under way for at most 50 seconds, and exit with 0. When it had to cut one off, it SHALL exit with 1.
+
+#### Scenario: Stop during a request
+- **WHEN** SIGTERM arrives while a merge request is being created
+- **THEN** the agent gets its receipt before the process exits
+
+### Requirement: No state of its own
+The server SHALL keep no file, database or queue. What it holds in memory SHALL only be copies that can be read again. After a restart every Capacity, receipt and phase SHALL be the same.
+
+#### Scenario: Restart between a request and its replay
+- **WHEN** the server is restarted after it accepted a request, and the agent repeats the request with the same key
+- **THEN** the answer is the same receipt

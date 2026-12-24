@@ -1,0 +1,97 @@
+# Spec Delta
+
+## Purpose
+
+How an agent discovers the server and agrees with it on what both support, following UCP version 2026-08-25, and exactly which part of UCP the server claims.
+
+## ADDED Requirements
+
+### Requirement: Business profile
+`GET /.well-known/ucp` SHALL answer, without authentication, with a business profile that is valid against the official schema of UCP 2026-08-25. It SHALL declare the version `2026-08-25`, one service `io.github.chussenot.platform` with the transport `rest`, one capability `io.github.chussenot.platform.capacity`, and an empty `payment_handlers`.
+
+#### Scenario: Discovery
+- **WHEN** a client requests `/.well-known/ucp`
+- **THEN** the answer is 200 with `application/json`, and the official schema `profile.json#/$defs/business_schema` accepts it
+
+#### Scenario: What is not claimed
+- **WHEN** the profile is read
+- **THEN** it declares no `dev.ucp.*` service or capability, no other transport, no `supported_versions` and no signing key
+
+### Requirement: Profile caching
+The profile SHALL be served with `Cache-Control: public, max-age=300` and an `ETag`, SHALL answer a matching `If-None-Match` with 304, and SHALL never redirect.
+
+#### Scenario: Revalidation
+- **WHEN** a client sends the `ETag` it received
+- **THEN** the answer is 304 without a body
+
+### Requirement: Authority of the declared schemas
+The service and the capability SHALL declare their `schema` and `spec` under `https://chussenot.github.io/a2p/`, whose reversed host is the prefix of their names. The files SHALL be in this repository, where the documentation site publishes them, and every answer of the server SHALL be valid against them.
+
+#### Scenario: Authority binding
+- **WHEN** the derivation algorithm of UCP is applied to the declared schema addresses
+- **THEN** the binding is valid for the service and for the capability
+
+#### Scenario: Pages not enabled yet
+- **WHEN** the documentation site is not published
+- **THEN** the server works and is tested against the files of the repository, and the documentation says that the addresses do not answer yet
+
+### Requirement: The platform advertises its profile
+Every operation on Capacity SHALL require a `UCP-Agent` header that is an RFC 8941 dictionary with a string member `profile`. When it is missing, malformed or not an `https` address, the answer SHALL be 400 `invalid_profile_url`.
+
+#### Scenario: Missing header
+- **WHEN** an authenticated agent sends no `UCP-Agent`
+- **THEN** the answer is 400 `invalid_profile_url`
+
+### Requirement: Platform profile resolution
+The server SHALL fetch the agent's profile over HTTPS, without following redirects, within 5 seconds and 256 KiB, and cache it for its `max-age`, at least 60 seconds and at most one hour. A failed fetch SHALL be answered with 424 `profile_unreachable` and not repeated for 10 seconds. An invalid document SHALL be answered with 422 `profile_malformed`.
+
+#### Scenario: Profile does not answer
+- **WHEN** the profile's host is down, answers with an error or redirects
+- **THEN** the answer is 424 `profile_unreachable`
+
+#### Scenario: Profile that is not one
+- **WHEN** the document is not JSON, or lacks `ucp.version`, `ucp.services` or `ucp.payment_handlers`
+- **THEN** the answer is 422 `profile_malformed`
+
+#### Scenario: Cached profile
+- **WHEN** the same agent sends a second request within a minute
+- **THEN** its profile is not fetched again
+
+### Requirement: Only registered and public profile addresses
+The server SHALL fetch only profile addresses that its configuration names. It SHALL refuse to connect to an address that resolves to a special-use IP, checked at the connection, except loopback when the server itself listens on loopback.
+
+#### Scenario: Private address
+- **WHEN** a configured profile's host resolves to `169.254.169.254` or `10.0.0.1`
+- **THEN** no connection is made and the answer is 424 `profile_unreachable`
+
+### Requirement: Version and capability negotiation
+The server SHALL compare exact versions. When the platform's `ucp.version` is not `2026-08-25`, the answer SHALL be 422 `version_unsupported`. When the platform does not declare the capability `io.github.chussenot.platform.capacity` in a version the server has, the outcome SHALL be `capabilities_incompatible`.
+
+#### Scenario: Other protocol version
+- **WHEN** the platform's profile declares `2026-04-08`
+- **THEN** the answer is 422 `version_unsupported`, which names the supported version
+
+#### Scenario: No common capability
+- **WHEN** the platform's profile declares only `dev.ucp.shopping.checkout`
+- **THEN** the answer is 200 with the status `error`, empty `capabilities` and the code `capabilities_incompatible`
+
+### Requirement: Envelope
+Every answer with the status 200 or 202 to an operation on Capacity SHALL have a member `ucp` with the version `2026-08-25`, the status `success` or `error`, and the negotiated capability with its version.
+
+#### Scenario: Accepted request
+- **WHEN** a request is accepted
+- **THEN** `ucp.status` is `success` and `ucp.capabilities` has only `io.github.chussenot.platform.capacity`
+
+### Requirement: Transport security
+The server SHALL speak HTTPS with TLS 1.3 or later when it is given a certificate, and SHALL refuse to start without one unless it listens on loopback only. The profile SHALL always declare an `https` endpoint.
+
+#### Scenario: Plain HTTP on every interface
+- **WHEN** the server is configured to listen on `0.0.0.0` without a certificate
+- **THEN** it exits with an error before listening
+
+### Requirement: Stated conformance
+The documentation SHALL state which rules of UCP 2026-08-25 were verified, by which test, which were not, and that passing them is not certification. It SHALL NOT claim conformance to a capability of `dev.ucp.*`.
+
+#### Scenario: Reader checks a claim
+- **WHEN** a reader opens the UCP reference page
+- **THEN** each claim names the test that proves it, and the unverified rules are listed

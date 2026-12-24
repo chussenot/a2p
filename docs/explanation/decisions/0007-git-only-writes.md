@@ -1,0 +1,56 @@
+---
+title: "ADR-0007: The server only writes merge requests"
+description: Why a2p serve creates a branch and a merge request and nothing else, how GitLab and Kubernetes enforce it, who owns a Capacity, and how a repeated request stays one request.
+audience: contributors
+---
+
+# ADR-0007: The server only writes merge requests
+
+Status: Accepted
+
+## Context
+
+An agent that can obtain resources through a server has, in effect, the server's rights. The
+repository already has a reviewed path to each mechanism, with its own safeguards: protected
+branches, a runner for each trust level, Argo CD's ownership of what it applies. A second
+path would need all of them again.
+
+## Decision
+
+- **Two writes.** For each accepted request, one commit on a new branch and one merge request
+  to `main` of the cluster's GitLab. The owner decides; nobody else can.
+- **The platform enforces it, not only the code.** The server has a GitLab account of its
+  own, Developer on one project, with a fine-grained token. Tested on GitLab 19.7.0: with it,
+  merging, approving, updating a merge request, deleting a branch and committing to `main` are
+  answered with 403, and another project with 404. In Kubernetes it may `get`, and no Secret.
+- **One file per Capacity**, with a name derived from it, so that two requests never touch
+  the same lines, and each file has one author at a time.
+- **GitLab is the memory.** The commit and the merge request carry a record of the request: the
+  Capacity, the action, the parameters, the agent and a digest of its `Idempotency-Key`. A
+  repeated request finds its merge request by the digest and gets the same receipt.
+- **The branch name is the lock.** It is numbered per Capacity, and GitLab creates it with its
+  commit or refuses. Of two requests at the same time, one wins, whatever server they reached.
+- **The owner of a Capacity is the agent** that requested it, written in its file. Agents have
+  tokens of a2p. The commit's author is the agent, its committer the server, and GitLab
+  records who merged.
+
+## Alternatives not kept
+
+- **Writing to Kubernetes directly**, for instance a Crossplane claim. Faster, but not
+  reviewed, and a second writer beside Argo CD.
+- **Merging small requests automatically.** It would make the server an approver. If it is
+  wanted, it belongs to GitLab's rules and to the owner, not here.
+- **Passing the agent's own GitLab token through.** A better author, but each agent could
+  then push any branch and skip the policy.
+- **A classic `api` token.** Developer rights stop a merge, but such a token can also
+  approve, comment, close and delete branches.
+
+## Consequences
+
+- A person is in the loop of every request, change and release. This is the point, and the
+  limit: the server says "submitted", never "provisioned", in its first answer.
+- A closed merge request leaves its branch: the server may not delete it. The owner can.
+- The token can also commit to another branch that is not protected, since GitLab has no finer
+  permission. Nothing is applied from such a branch.
+- Whoever may edit a merge request's description can change its record. That is the owner.
+- The records are readable by whoever reads the project. They hold no secret.
