@@ -120,3 +120,25 @@ opens a draft pull request from an `improve/` branch. Review it as any other: me
 it puts the change in force for the next sessions. After three of them, a second pull
 request keeps the change or removes it, on the figures. The changes tried are in
 [`.claude/improvements.json`](../../.claude/improvements.json).
+
+## 9. Run agents in worktrees
+
+1. Commit your work: a worktree starts from the last commit of the branch you are on,
+   and does not see uncommitted changes.
+2. Ask Claude for agents "in worktrees", or start a separate session with
+   `claude --worktree <name>`. Each gets `.claude/worktrees/<name>/` and a branch
+   `worktree-<name>`. Its pact and beads identity is set from that name.
+3. Merge a finished agent from the main checkout, then remove its worktree:
+
+   ```bash
+   PACT_AGENT=orchestrator pact merge worktree-<name> --verify "mise run check"
+   git worktree unlock .claude/worktrees/<name>        # only if git says it is locked
+   git worktree remove .claude/worktrees/<name>
+   git branch -d worktree-<name>
+   ```
+
+4. Commit `.pact/events.jsonl` and `.pact/messages.jsonl` from the main checkout.
+
+Removing a subagent's worktree loses nothing for a later diagnosis. For a
+`claude --worktree` session, run the diagnosis first: recount no longer finds its
+transcript once the worktree is gone.

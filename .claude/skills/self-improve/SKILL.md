@@ -33,7 +33,7 @@ Take the first one only; it is the most frequent.
    3. correct a skill or a page in `docs/`;
    4. last, one line in `CLAUDE.md`, shortening another where possible. Every session
       pays for that file, and an agent can ignore it.
-3. In a new worktree from `origin/main`, so that the session's own work is untouched,
+3. In a new worktree from `origin/main`, `.claude/worktrees/improve-<key>`, so that the session's own work is untouched,
    create the branch `improve/<key>`. Make the change, with a test when it is code.
 4. Add to `.claude/improvements.json`:
    `{"key": "<key>", "problem": "...", "change": "...", "verdict": ""}`.

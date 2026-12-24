@@ -39,10 +39,26 @@ def improvements_on_main() -> list[dict]:
     return json.loads(out.stdout) if out.returncode == 0 else []
 
 
+def main_checkout() -> str:
+    """Where the live pact ledger is: a worktree holds only an old copy from git."""
+    out = subprocess.run(["git", "worktree", "list", "--porcelain"], check=True, capture_output=True, text=True)
+    return out.stdout.splitlines()[0].removeprefix("worktree ")
+
+
+def misattributed(events: list[dict]) -> int:
+    """Subagents' pact events that do not name their transcript.
+
+    recount credits those to the orchestrator, with certainty (scripts/agent-env.sh).
+    """
+    return sum(
+        1 for e in events if (e.get("worktree") or "").startswith("agent-") and not e.get("harness_subagent")
+    )
+
+
 def recount(*args: str) -> dict:
     # The JSON goes to stdout and the human digest to stderr.
     out = subprocess.run(
-        ["recount", *args, "--repo", ".", "--json"],
+        ["recount", *args, "--repo", main_checkout(), "--json"],
         check=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -157,6 +173,11 @@ def main() -> None:
     with open(history_path, "w", encoding="utf-8") as f:
         f.write("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False) for r in history) + "\n]\n")
     print(f"{history_path}: {len(history)} session(s); this one: {new['calls']} calls, {new['failed']} failed")
+    with open(os.path.join(main_checkout(), ".pact/events.jsonl"), encoding="utf-8") as f:
+        wrong = misattributed([json.loads(line) for line in f if line.strip()])
+    if wrong:
+        print(f"warning: {wrong} pact event(s) of subagents would be credited to the orchestrator: do not trust")
+        print("         recount's transcript for them, and see scripts/agent-env.sh")
     ledger = []
     if os.path.exists(IMPROVEMENTS):
         with open(IMPROVEMENTS, encoding="utf-8") as f:

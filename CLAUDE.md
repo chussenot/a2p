@@ -93,6 +93,9 @@ version. Do not guess the product from its name: specify it first.
   After a user-visible change, use the `docs-curator` agent.
 - **Pinned tools.** Never `latest`. A bump edits `mise.toml`, runs `mise lock`, and
   commits both.
+- **One worktree per writing agent.** Spawn a subagent that edits files with
+  `isolation: "worktree"`, and commit first: it starts from the last commit. Its work
+  is merged from the main checkout (`docs/how-to/track-work.md`, section 9).
 - **Diagnose the agents regularly.** Run the `agent-diagnosis` skill when the Stop hook
   asks for it (every 60 tool calls) and after every multi-agent run.
 - **Self-improvement.** When that diagnosis calls for it, run the `self-improve` skill

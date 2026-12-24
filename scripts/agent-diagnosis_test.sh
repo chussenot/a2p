@@ -7,7 +7,7 @@ trap 'rm -rf "$t"' EXIT
 fail() { echo "agent-diagnosis_test: $*" >&2; exit 1; }
 
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=scripts python3 - <<'PY'
-from agent_report import merge, record, todo
+from agent_report import merge, misattributed, record, todo
 agent = {"tool_calls": 9, "failed_tool_calls": 1, "compactions": 0, "tool_secs": 5, "lease_blocked_secs": 0, "refusals": None}
 finding = {"kind": "tool-failures", "category": "tool", "count": 1, "confidence": "CONFIRMED", "summary": "s", "evidence": ["SECRET"]}
 friction = {
@@ -22,6 +22,10 @@ assert [f["kind"] for f in r["findings"]] == ["tool-failures"], r
 assert "SECRET" not in str(r), "evidence must not be published"
 history = merge([{"session": "b", "start": "2026-01-02"}, {"session": "c", "start": "2026-01-01"}], r)
 assert [x["session"] for x in history] == ["c", "b"] and history[1] is r, history
+
+assert misattributed([
+    {"worktree": "main"}, {"worktree": "agent-a1", "harness_subagent": "a1"}, {"worktree": "agent-a1"},
+]) == 1
 
 def session(keys, live):
     return {"diagnosis": {"actions": [{"key": k} for k in keys]}, "improvements": [{"key": k} for k in live]}

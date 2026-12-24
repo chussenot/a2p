@@ -93,6 +93,25 @@ The history is kept in a private Claude artifact and not in git, because this
 repository is public. It holds counts, durations, recount's summaries and the
 agent's conclusions, never the evidence, which quotes commands.
 
+## Why an agent's worktree carries its identity
+
+A diagnosis is only as good as its attribution. pact records who did what, recount finds
+the transcript that explains it, and the link between them is an id. Claude Code gives a
+subagent the same environment as its parent, so pact knew the session but not the
+subagent. recount then took the session's own transcript, and presented it as certain:
+the orchestrator was credited with everything its workers did.
+
+The missing id is in the name of the worktree, `agent-<id>`, so
+[`scripts/agent-env.sh`](../../scripts/agent-env.sh) declares it to pact, through mise,
+in every command. That is also why agents that write must each have a worktree: a
+subagent in the main checkout still cannot be told from the orchestrator. The name is
+a convention of Claude Code that could change; `scripts/agent_report.py` warns when a
+subagent's events lack the id.
+
+Worktrees start from the current branch (`worktree.baseRef: head`), not from `main`
+as Claude Code does by default. Otherwise an agent would build on a tree without the
+work it is asked to continue.
+
 ## How the project improves itself
 
 A diagnosis nobody acts on changes nothing, and an agent that adds a rule after every

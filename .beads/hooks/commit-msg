@@ -2,6 +2,8 @@
 # Refuses a commit message Cocogitto cannot parse. CI refuses a pull request that holds
 # one, and a pushed message can only be fixed by rewriting the branch. Merge commits pass,
 # as in CI. Not managed by beads: `bd hooks install` leaves this file alone.
+# An agent's shell, in a worktree above all, may not have mise's shims on PATH.
+PATH="$PATH:$HOME/.local/bin:$HOME/.local/share/mise/shims"
 if ! command -v cog >/dev/null 2>&1; then
   echo "commit-msg: cog is not on PATH, so the message is not checked (mise install)" >&2
   exit 0

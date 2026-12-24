@@ -63,6 +63,8 @@ uv = "0.13.17"
 [env]
 # Machine-local settings (gitignored). A missing .env loads nothing.
 _.file = ".env"
+# In an agent's worktree, who the agent is, for pact, beads and recount.
+_.source = "scripts/agent-env.sh"
 # The documentation site's one dependency, pinned once. .github/workflows/docs.yml
 # installs the same version; a bump is both, in one commit.
 MKDOCS_MATERIAL = "mkdocs-material==9.8.3"
@@ -110,6 +112,7 @@ run = [
   "scripts/commit-msg_test.sh",
   "scripts/release-notes_test.sh",
   "scripts/agent-diagnosis_test.sh",
+  "scripts/agent-env_test.sh",
 ]
 
 [tasks."openspec-check"]

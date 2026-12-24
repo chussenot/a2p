@@ -76,6 +76,20 @@ Declared in [`.claude/settings.json`](../../.claude/settings.json).
 | `SessionStart` | `bd prime` | Loads the beads context, outside the cloud |
 | `Stop` | [`agent-diagnosis.sh`](../../.claude/hooks/agent-diagnosis.sh) | Asks for the `agent-diagnosis` skill every 60 tool calls |
 
+## Worktrees
+
+| Item | Value |
+|---|---|
+| Location, branch | `.claude/worktrees/<name>` (ignored by git), `worktree-<name>`; `<name>` is `agent-<id>` for a subagent |
+| Starts from | The current commit (`worktree.baseRef: head` in `.claude/settings.json`) |
+| Shared with the main checkout | The pact state, the beads database, the git hooks |
+| `PACT_AGENT` | `<name>`, unless already set |
+| `BEADS_ACTOR` | `PACT_AGENT`, unless already set |
+| `PACT_HARNESS_SUBAGENT` | `<id>`, for a subagent: the key recount finds its transcript with |
+
+mise sets the three variables from [`scripts/agent-env.sh`](../../scripts/agent-env.sh),
+for the tools run through its shims.
+
 ## Self-improvement
 
 | Item | Value |

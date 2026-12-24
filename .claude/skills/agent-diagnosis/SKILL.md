@@ -13,9 +13,12 @@ this repository is public.
    `read_file` tool (`paths`, so that it is saved as a file) and copy it to the
    scratchpad. If that fails, do not publish: a `data.json` that was not merged into
    the current one erases the history.
-2. **Measure.** `recount friction --repo .` and read every finding's evidence.
-   If the pact ledger has events, also run
-   `pact audit --json | recount testify --repo .`.
+2. **Measure.** From the main checkout (`git worktree list`, first line), whose
+   pact ledger is the live one: `recount friction --repo .`, and read every finding's
+   evidence. If the ledger has events, also run
+   `pact audit --json | recount testify --repo .` and
+   `pact audit --check topology --expect worktrees`. `recount explain --repo . --event-id
+   <id>` gives the transcript behind one event.
 3. **Judge.** For each finding, open the transcript lines it cites and decide whether
    it is a real problem. recount's `POSSIBLE` is a question, not a fact; a failed
    `ls` is not friction. Look for what cost turns: repeated failures with one cause,
