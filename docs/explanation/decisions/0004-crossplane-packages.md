@@ -47,6 +47,7 @@ wants HTTPS, so the node cannot pull the provider's image from such a registry.
   Secret once GitLab answers, so `up` does one thing a commit cannot.
 - GitLab keeps a removed group for days before deleting it. Without
   `removeFinalizerOnPendingDeletion: true`, the `Group` object, and
-  `scripts/platform.sh down`, would wait for that; every group sets it.
+  `scripts/platform.sh down`, would wait for that; every group sets it. For the same
+  reason a subgroup has a later sync wave than its parent, and is removed first.
 - The two settings Crossplane recommends for Argo CD, which ADR-0002 left for this
   decision, are still not set.

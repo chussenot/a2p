@@ -20,12 +20,23 @@ the main checkout ([what Argo CD sees](run-platform.md#change-what-runs)).
    Keep `removeFinalizerOnPendingDeletion: true`
    ([why](../explanation/decisions/0004-crossplane-packages.md#consequences));
    `scripts/platform_test.sh` fails without it.
-3. For a subgroup, name the parent's object, not its path, under `forProvider`:
+3. For a subgroup, name the parent's object, not its path, and give the object a sync
+   wave one higher than its parent's (a group without one has 0):
 
    ```yaml
-   parentIdRef:
-     name: platform
+   metadata:
+     annotations:
+       argocd.argoproj.io/sync-wave: "1"
+   spec:
+     forProvider:
+       parentIdRef:
+         name: platform
    ```
+
+   Argo CD then removes the subgroup before its parent. In the other order GitLab
+   never marks the subgroup as removed, and its object stays for good.
+   `scripts/platform_test.sh` fails when a subgroup has no wave; it does not compare
+   the wave with the parent's.
 
 4. Commit the file. The group is in GitLab about 45 seconds later.
 
@@ -56,6 +67,8 @@ Edit its object and commit. A change made with `kubectl` to the object is undone
 Delete its object, or its file, and commit. About a minute later the group is no longer
 in `scripts/gitlab.sh groups`. GitLab only schedules it for removal: it renames it
 `PATH-deletion_scheduled-ID` and keeps it for days.
+
+Remove the subgroups of a group in the same commit as the group, or before it.
 
 ## What is not managed
 

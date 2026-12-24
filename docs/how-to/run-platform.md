@@ -206,6 +206,9 @@ Then run `scripts/platform_test.sh`, which says what a new release needs in
 scripts/platform.sh down      # Argo CD, Crossplane, GitLab and its data; the cluster stays
 ```
 
+The groups go first, while the provider and GitLab still answer. An `up --no-wait`
+still at work in the background is stopped.
+
 It also removes the registry container. `scripts/kind.sh down` alone does not: run
 `scripts/platform.sh down` first, or `docker rm --force a2p-registry` after.
 
