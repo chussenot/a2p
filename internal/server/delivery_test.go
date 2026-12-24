@@ -25,6 +25,7 @@ type argo struct {
 	result, message   string // the group's entry in its result
 	condition         string // an error of the comparison
 	operationsMessage string
+	revision          string // compared, when it is not a commit
 }
 
 func (a argo) json() string {
@@ -38,6 +39,9 @@ func (a argo) json() string {
 	conditions, revision := "null", sha(a.compared)
 	if a.condition != "" {
 		conditions, revision = fmt.Sprintf(`[{"type":"ComparisonError","message":%q}]`, a.condition), ""
+	}
+	if a.revision != "" {
+		revision = a.revision
 	}
 	return fmt.Sprintf(`{"status":{"conditions":%s,"sync":{"revision":%q},"resources":%s,
 		"operationState":{"phase":%q,"message":%q,"operation":{"sync":{"revision":%q}},"syncResult":{"revision":%q,"resources":%s}}}}`,
@@ -90,6 +94,7 @@ func TestDelivery(t *testing.T) {
 		{"no Application", nil, "unknown execution_unknown", "Unknown", "Argo CD has no Application a2p-groups."},
 		{"comparison error", &argo{condition: "about other"}, "failed execution_failed", "False", "The owner has its message"},
 		{"compared a commit GitLab does not have", &argo{compared: 99}, "unknown execution_unknown", "Unknown", "Argo CD does not say"},
+		{"compared something that is not a commit", &argo{revision: "HEAD"}, "unknown execution_unknown", "Unknown", "Argo CD does not say"},
 		{"compared an older commit", &argo{compared: 1, phase: "Succeeded", operation: 1}, "provisioning awaiting_execution", "False", "scripts/gitlab.sh pull"},
 		{"synchronised", &argo{compared: 3, own: "Synced", phase: "Failed", operation: 3}, "drifted differs_from_main", "True", "applied"},
 		{"refused, will retry", &argo{compared: 2, own: "OutOfSync", phase: "Running", operation: 2, result: "SyncFailed", message: "admission says no"}, "failed execution_failed", "False", "admission says no"},

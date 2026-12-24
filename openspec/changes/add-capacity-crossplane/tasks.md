@@ -5,7 +5,7 @@ Each numbered section is one bead.
 ## 1. Delivery through the checkout (a2p-269.1)
 
 - [x] 1.1 The execution evidence from a parent Application, one function with the design's table; one test case per row and per scenario of `checkout-delivery`
-- [x] 1.2 `platform/apps/a2p-groups.yaml` and `platform/a2p-groups/namespace.yaml`; `scripts/platform.sh up` does not wait for it and `down` deletes it before the provider; `scripts/platform_test.sh` checks both, and refuses a sync wave in the directory
+- [x] 1.2 `platform/apps/a2p-groups.yaml` and `platform/a2p-groups/`; `scripts/platform.sh up` does not wait for it and `down` deletes it before the provider; `scripts/platform_test.sh` checks both, and refuses a sync wave in the directory
 
 ## 2. The kind `gitlab-group` (a2p-269.2)
 

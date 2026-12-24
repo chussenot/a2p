@@ -132,6 +132,14 @@ class Owner:
         self.api("PUT", f"{path}/merge")
         say(f"    the owner merged merge request {number}")
 
+    def correct(self, path, old, new):
+        """The owner changes a requested file on main."""
+        file = f"projects/{self.project}/repository/files/{urllib.parse.quote(path, safe='')}"
+        content = self.api.status("GET", f"{file}/raw?ref=main")[1]
+        assert content.count(old) == 1, content
+        self.api("PUT", file, {"branch": "main", "content": content.replace(old, new), "commit_message": "fix: what the cluster refuses"})
+        say(f"    the owner corrected {path} on main")
+
     def close(self, number):
         self.api("PUT", f"{self.path}/merge_requests/{number}", {"state_event": "close"})
         say(f"    the owner closed merge request {number}")
@@ -391,8 +399,8 @@ class Stage:
             rename(self.api, PROJECT, name)
             accounts = self.api("GET", f"projects/{project['id']}/service_accounts")
             names = {account["username"] for account in accounts}
-            allowed = self.api("GET", "application/settings")["search_rate_limit_allowlist"] or []
-            self.api("PUT", "application/settings", {"search_rate_limit_allowlist": [name for name in allowed if name not in names]})
+            allowed = self.api("GET", "application/settings")["search_rate_limit_allowlist_raw"].split("\n")
+            self.api("PUT", "application/settings", {"search_rate_limit_allowlist_raw": "\n".join(name for name in allowed if name not in names)})
             for account in accounts:
                 for token in self.api("GET", f"personal_access_tokens?state=active&user_id={account['id']}"):
                     self.api("DELETE", f"personal_access_tokens/{token['id']}")
@@ -638,6 +646,17 @@ def crossplane(stage):
     stage.reaches(x, "ready")
     check("GitLab has the new description", in_gitlab("e2e-x")["description"] == "Data people")
 
+    say("--- a change that the cluster refuses, and that the owner corrects")
+    stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": {"description": "Refused"}}))
+    with refusing("groups.gitlab.m.crossplane.io/groups", "UPDATE", "object.metadata.name == 'a2p-group-e2e-x' && object.spec.forProvider.description == 'Refused'"):
+        stage.pull()
+        stage.reaches(x, "failed (execution_failed)")
+        stage.owner.correct("platform/a2p-groups/e2e-x.json", '"Refused"', '"Corrected"')
+        stage.pull()
+        stage.reaches(x, "ready")
+    check("alice and GitLab have the owner's description",
+          (stage.capacity(x)["parameters"]["description"], in_gitlab("e2e-x")["description"]) == ("Corrected", "Corrected"))
+
     say("--- a provider error, while another request goes on")
     # Somebody has already taken the path in GitLab.
     taken = stage.api("POST", "groups", {"name": "a2p-group-e2e-y", "path": "a2p-group-e2e-y"})["id"]
@@ -724,18 +743,20 @@ def argocd(stage):
     stage.reaches(x, "ready")
     check("maxmemory is 64 MiB", redis("e2e-x", "CONFIG", "GET", "maxmemory").split()[1] == "67108864")
 
-    say("--- changed by hand")
     # Without a pod there is no cache, until Argo CD puts the Deployment back.
-    kubectl("patch", "deployment", "cache", "-n", "a2p-cache-e2e-x", "--type=merge", "--patch", '{"spec":{"template":{"spec":{"containers":[{"name":"redis","image":"a2p.invalid/none:1"}]}}}}')
-    phases = []
+    for what, patch in (("another image", '{"spec":{"template":{"spec":{"containers":[{"name":"redis","image":"a2p.invalid/none:1"}]}}}}'),
+                        ("no pod", '{"spec":{"replicas":0}}')):
+        say(f"--- changed by hand: {what}")
+        kubectl("patch", "deployment", "cache", "-n", "a2p-cache-e2e-x", "--type=merge", "--patch", patch)
+        phases = []
 
-    def back():
-        if (phase := stage.phase(x)) != (phases or [""])[-1]:
-            phases.append(phase)
-        return len(phases) > 1 and phases[-1].startswith("ready")
+        def back():
+            if (phase := stage.phase(x)) != (phases or [""])[-1]:
+                phases.append(phase)
+            return len(phases) > 1 and phases[-1].startswith("ready")
 
-    until(f"{x} leaves ready and comes back", bool, back, 300, 0.2)
-    say(f"ok  it is not ready until Argo CD has put it back: {' -> '.join(phases)}")
+        until(f"{x} leaves ready and comes back", bool, back, 300, 0.2)
+        say(f"ok  it is not ready until Argo CD has put it back: {' -> '.join(phases)}")
 
     say("--- a cache that cannot start, while another goes on")
     number = stage.submit("alice", "POST", "/capacities", body("e2e-y", 16))

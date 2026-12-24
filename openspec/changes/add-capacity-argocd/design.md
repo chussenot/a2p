@@ -43,7 +43,7 @@ flowchart LR
 ```
 
 `a2p-caches` has a directory of its own rather than `platform/apps/`, and the same policy as
-`a2p-groups`, for the reasons given in `add-capacity-crossplane`, and also `allowEmpty`, so that the last cache can be released. The
+`a2p-groups`, for the reasons given in `add-capacity-crossplane`. The
 directory has a README, since git keeps no empty one and Argo CD reads only YAML and JSON there.
 
 ### The values are the parameters
@@ -61,12 +61,20 @@ needs more than it stores.
 | Its source, values or owner differ, or it is being deleted | `different` | |
 | As desired, `comparedTo` is another source | `matching` | not yet |
 | As desired, `Synced` and `Healthy` | `matching` | yes |
-| As desired, an error condition, a failed operation, or `Degraded` | `matching` | error |
+| As desired, an error condition, a refused object, a failed operation, or `Degraded` | `matching` | error |
 | As desired, anything else | `matching` | not yet |
 
 While the file is on `main`, the Application's row alone decides the phase: a namespace that is
 not there yet is part of the reconciliation. The namespace is listed too, `matching` when
 `Active`, but counts only for a release and for whether the name is free.
+
+A refused object is read from the result of the operation, since Argo CD goes on trying for some
+minutes before it calls the operation itself failed.
+
+### The chart states its one replica
+
+Argo CD puts back only what the chart says. Without `replicas`, a cache that somebody scaled to
+zero would stay `Synced` and `Healthy`, and be reported as `ready`.
 
 ### A pod that does not start
 

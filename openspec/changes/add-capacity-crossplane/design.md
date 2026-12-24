@@ -28,10 +28,11 @@ giving it that right would widen it for one message.
 
 ### A directory and an Application for what agents request
 
-`platform/a2p-groups/`, with its namespace and one file per group, no waves, and the
+`platform/a2p-groups/`, with one file per group, no waves, and the
 Application `a2p-groups`. Without waves Argo CD applies every object and does not wait for
-their health. The namespace keeps the directory from being empty. The Application prunes and
-heals by itself, has `SkipDryRunOnMissingResource`, since the provider's kinds come later in a
+their health. The namespace and the server's right to read it are in `platform/a2p/`: beside
+the requests, they would go with them, and the server could no longer say that a group is gone. The
+Application prunes and heals by itself, has `allowEmpty`, so that the last group can be released, has `SkipDryRunOnMissingResource`, since the provider's kinds come later in a
 new cluster, and `retry` with `limit: 20`, 10 seconds to 1 minute apart, and `refresh: true`,
 so that a retry takes the owner's correction.
 
@@ -48,7 +49,7 @@ parent Application. `contains(X, A)` is
 |---|---|
 | Application absent or unreadable | cannot be known |
 | condition `ComparisonError`: Argo CD then reports no revision at all | failed |
-| `C` empty or unknown to GitLab | cannot be known |
+| `C` is not a commit (Argo CD can say `HEAD`), or is unknown to GitLab | cannot be known |
 | `C` does not contain `A` | waiting |
 | the Capacity's own entry in `status.resources` is `Synced`, or, for a removal, there is none | succeeded |
 | the last operation is on a revision that contains `A`, and the Capacity's own entry in its result is `SyncFailed` | failed |

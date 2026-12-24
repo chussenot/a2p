@@ -7,13 +7,13 @@ audience: contributors
 # Three ways to provide capacity
 
 **Capacity** is any resource the platform can create for whoever needs it: a namespace
-with a quota, a GitLab group, an application. It does not mean cluster nodes. The same
+with a quota, a GitLab group, a cache. It does not mean cluster nodes. The same
 three tools create all of it, and each kind of capacity uses one of them:
 
 | | Argo CD | Crossplane | Terraform |
 |---|---|---|---|
-| Choose it for | What the platform itself needs | Something with an API outside Kubernetes that must be kept in its state continuously | Something whose change should be planned and reviewed before it happens, or that only has a Terraform provider |
-| Example | GitLab, its runner | The GitLab groups | A namespace with a quota |
+| Choose it for | What runs in the cluster: the platform itself, and what agents request there | Something with an API outside Kubernetes that must be kept in its state continuously | Something whose change should be planned and reviewed before it happens, or that only has a Terraform provider |
+| Example | GitLab, its runner, a cache | The GitLab groups | A namespace with a quota |
 | Written in | Manifests in `platform/` | Crossplane objects in `platform/`, which Argo CD applies | `terraform/platform/` |
 | Applied by | A commit on the main checkout's branch | The same | A GitLab pipeline, once the change is on `main` |
 | Shows the effect first | No | No | Yes, the plan in the merge request |

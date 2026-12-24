@@ -57,8 +57,8 @@ fi
 # The server finds a request by a search in the descriptions, once or more for each call it
 # answers, and GitLab allows an account 30 searches a minute: two agents that wait for a
 # Capacity would lock out the others. The accounts already on the list stay.
-allowed="$(api application/settings | jq -c --arg name "$username" '(.search_rate_limit_allowlist // []) as $list |
-  if $list | index($name) then empty else {search_rate_limit_allowlist: ($list + [$name])} end')"
+allowed="$(api application/settings | jq -c --arg name "$username" '.search_rate_limit_allowlist_raw | split("\n") |
+  if index($name) then empty else {search_rate_limit_allowlist_raw: (. + [$name] | join("\n"))} end')"
 if [ -n "$allowed" ]; then
   api application/settings --request PUT --header 'Content-Type: application/json' --data "$allowed" >/dev/null
 fi

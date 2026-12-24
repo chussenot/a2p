@@ -16,6 +16,8 @@ metadata:
   name: cache
   namespace: {{ $namespace }}
 spec:
+  # Stated, although it is the default: Argo CD puts back only what the chart says.
+  replicas: 1
   # Argo CD reports a pod that does not start only once Kubernetes gave up, after 10 minutes by default.
   progressDeadlineSeconds: 60
   # Never two at once: a client would reach the old one, or wait for it once it is gone, when

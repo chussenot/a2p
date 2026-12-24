@@ -35,7 +35,7 @@ To use another directory, set `A2P_SERVE_DIR` for both `setup` and `mise run ser
 server's account has one GitLab token at a time: a `setup` in a second directory, for the same
 project, revokes the token of the first.
 
-It also adds the account to GitLab's setting `search_rate_limit_allowlist`, and leaves the
+It also adds the account to GitLab's setting `search_rate_limit_allowlist_raw`, and leaves the
 others there. The server searches the merge requests for each call it answers, and GitLab
 otherwise allows an account 30 searches a minute, for all your agents together. With a GitLab
 whose settings you cannot change, expect `upstream_unavailable` above that, and `429` in the
@@ -138,6 +138,24 @@ has a commit GitHub lacks, and `scripts/gitlab.sh push` refuses until GitHub has
 
 Do this before you recreate the cluster: its GitLab starts empty, and what did not come back is
 lost.
+
+## Repair a Capacity that failed
+
+The agent sees `failed` or `degraded`, and in the conditions the tool's own message when it is
+about that Capacity. If it is not, the server's log has it.
+
+- **The request is wrong**: correct its file on GitLab's `main`, or have the agent ask for a
+  change. For a `gitlab-group` or a `cache`, then run `scripts/gitlab.sh pull`.
+- **Something else was wrong** in a `namespace`: run the job `apply` of `main` again in GitLab.
+- **Something else was wrong** in a `gitlab-group` or a `cache`: Argo CD tries again by itself,
+  for about 20 minutes, and for about 3 for what a cache installs. After that it waits for a new
+  commit. To make it try the same commit again:
+
+  ```bash
+  app=a2p-groups        # or a2p-caches, or a2p-cache-NAME for what a cache installs
+  kubectl --context kind-a2p -n argocd patch application "$app" --type merge \
+    --patch '{"operation":{"sync":{"prune":true}}}'
+  ```
 
 ## If a token of the server is stolen
 

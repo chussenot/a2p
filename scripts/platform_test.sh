@@ -54,8 +54,8 @@ awk 'function check() {if (parent && !wave) {bad = 1}; parent = wave = 0}
 # `a2p serve` reads the kinds it observes, and nothing else: only `get`, no wildcard, no
 # Secret, and no subresource, as `get` on pods/exec runs commands. Its bindings name a role
 # of these directories, not one whose rules are elsewhere, and only ServiceAccount a2p/server.
-rights="$(KUBECONFIG=/dev/null kubectl annotate --local -f platform/a2p -f platform/a2p-groups test=1 -o json | jq -s .)" ||
-  fail "platform/a2p or platform/a2p-groups cannot be read"
+rights="$(KUBECONFIG=/dev/null kubectl annotate --local -f platform/a2p test=1 -o json | jq -s .)" ||
+  fail "platform/a2p cannot be read"
 jq -e '
   [.[] | select(.kind | test("Role$"))] as $roles |
   ($roles | length > 0) and
@@ -65,7 +65,19 @@ jq -e '
   all(.[] | select(.kind | test("RoleBinding$")) | .roleRef;
     . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name)) and
   all(.[] | select(.kind | test("RoleBinding$")) | .subjects[]; [.kind, .namespace, .name] == ["ServiceAccount", "a2p", "server"])
-' <<<"$rights" >/dev/null || fail "platform/a2p or platform/a2p-groups grants more than get on named kinds, Secrets excluded"
+' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
+
+# What agents requested is of one kind per directory, and nothing else is beside it.
+for requests in a2p-groups/Group a2p-caches/Application; do
+  while read -r file; do
+    [ "$file" = "platform/${requests%/*}/README.md" ] || [ "$(jq -r .kind "$file" 2>/dev/null)" = "${requests#*/}" ] ||
+      fail "$file is not a ${requests#*/} of an agent"
+  done < <(find "platform/${requests%/*}" -type f)
+  app="platform/apps/${requests%/*}.yaml"
+  for setting in 'prune: true' 'selfHeal: true' 'allowEmpty: true' 'refresh: true' 'limit: 20'; do
+    grep -qE "^ +$setting\$" "$app" || fail "$app lacks '$setting'"
+  done
+done
 
 # The image scripts/platform.sh loads for Crossplane is built from these two values.
 grep -q '^appVersion: [0-9]' platform/crossplane/Chart.yaml || fail "no appVersion in the Crossplane chart"
@@ -86,6 +98,17 @@ for memory in "16 56" "256 416"; do
   grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$cache" || fail "the namespace of a cache does not name its owner"
   [ "$(awk '$1 == "image:" {print $2}' <<<"$cache")" = "$argocd_redis" ] ||
     fail "the image in platform/cache/values.yaml is not Argo CD's Redis, $argocd_redis"
+  # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
+  jq -e --arg maxmemory "${asked}mb" '
+    map(select(.kind == "Deployment"))[0].spec as $d | $d.template.spec as $p | $p.containers[0] as $c |
+    $d.replicas == 1 and $d.progressDeadlineSeconds == 60 and
+    $p.automountServiceAccountToken == false and
+    $p.securityContext == {runAsNonRoot: true, runAsUser: 999, seccompProfile: {type: "RuntimeDefault"}} and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.args == ["--save", "", "--appendonly", "no", "--maxmemory", $maxmemory, "--maxmemory-policy", "allkeys-lru"] and
+    (map(select(.kind == "Service"))[0].spec | .ports == [{port: 6379}] and (has("type") | not) and .selector == $d.selector.matchLabels)
+  ' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$cache" | jq -s .)" >/dev/null ||
+    fail "a cache does not run as platform/cache promises: one pod, no rights, no persistence, port 6379"
   grep -q '^    type: Recreate$' <<<"$cache" || fail "a change of a cache would run two at once"
   grep -q 'imagePullPolicy: IfNotPresent' <<<"$cache" || fail "a cache has no imagePullPolicy: IfNotPresent"
 done

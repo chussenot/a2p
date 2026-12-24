@@ -8,8 +8,8 @@ audience: users
 
 How an agent requests, inspects, changes and releases Capacity through `a2p serve`. The server
 writes nothing but a branch and a merge request in GitLab
-([ADR-0007](../explanation/decisions/0007-git-only-writes.md)): a person decides, and Terraform
-provisions.
+([ADR-0007](../explanation/decisions/0007-git-only-writes.md)): a person decides, and the
+kind's own tool provisions: Terraform a `namespace`, Crossplane a `gitlab-group`, Argo CD a `cache`.
 
 The payloads are defined by [`capacity.json`](../ucp/2026-12-24/capacity.json) and
 [`rest.openapi.json`](../ucp/2026-12-24/rest.openapi.json), which have examples.

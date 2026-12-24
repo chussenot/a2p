@@ -40,7 +40,8 @@ type cacheApplication struct {
 			Phase      string `json:"phase"`
 			Message    string `json:"message"`
 			SyncResult struct {
-				Source any `json:"source"`
+				Source    any              `json:"source"`
+				Resources []syncedResource `json:"resources"`
 			} `json:"syncResult"`
 		} `json:"operationState"`
 	} `json:"status"`
@@ -84,8 +85,15 @@ func (a cacheApplication) health(desired any) (capacity.Health, string) {
 	operation := status.OperationState
 	failed := operation.Phase == "Failed" || operation.Phase == "Error"
 	// The last operation can still be that of the previous values.
-	if failed && status.Sync.Status != "Synced" && reflect.DeepEqual(operation.SyncResult.Source, desired) {
-		return capacity.Broken, "Argo CD: " + operation.Message
+	if status.Sync.Status != "Synced" && reflect.DeepEqual(operation.SyncResult.Source, desired) {
+		for _, r := range operation.SyncResult.Resources { // Argo CD retries for minutes before it calls the operation failed
+			if r.Status == "SyncFailed" {
+				return capacity.Broken, "Argo CD: " + r.Message
+			}
+		}
+		if failed {
+			return capacity.Broken, "Argo CD: " + operation.Message
+		}
 	}
 	if status.Health.Status == "Degraded" {
 		return capacity.Broken, "Argo CD reports the cache as Degraded: its pod did not start in time."

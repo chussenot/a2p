@@ -25,6 +25,7 @@ type installed struct {
 	synced   int
 
 	sync, health, condition, operation string
+	refused                            string // Kubernetes' message about an object
 	edit                               func(string) string
 }
 
@@ -43,10 +44,14 @@ func (w *world) installed(i installed) {
 	if i.condition != "" {
 		conditions = fmt.Sprintf(`[{"type":"OrphanedResourceWarning","message":"unrelated"},{"type":%q,"message":"cannot render"}]`, i.condition)
 	}
+	resources := `[{"kind":"Service","status":"Synced","message":"created"}]`
+	if i.refused != "" {
+		resources = fmt.Sprintf(`[{"kind":"Service","status":"Synced","message":"created"},{"kind":"Deployment","status":"SyncFailed","message":%q}]`, i.refused)
+	}
 	app := fmt.Sprintf(`{"metadata":{"annotations":{"a2p.chussenot.github.io/owner":"alice"}},"spec":{"source":%s},"status":{
 		"sync":{"status":%q,"comparedTo":{"source":%s}},"health":{"status":%q},"conditions":%s,
-		"operationState":{"phase":%q,"message":"one or more objects failed","syncResult":{"source":%s}}}}`,
-		source(0), i.sync, source(i.compared), i.health, conditions, i.operation, source(i.synced))
+		"operationState":{"phase":%q,"message":"one or more objects failed","syncResult":{"source":%s,"resources":%s}}}}`,
+		source(0), i.sync, source(i.compared), i.health, conditions, i.operation, source(i.synced), resources)
 	if i.edit != nil {
 		app = i.edit(app)
 	}
@@ -102,6 +107,8 @@ func TestCacheEvidence(t *testing.T) {
 		{"cannot be rendered", &installed{memory: 32, sync: "Unknown", health: "Healthy", condition: "ComparisonError"}, "degraded provider_error", "Argo CD: cannot render"},
 		{"a warning", &installed{memory: 32, sync: "OutOfSync", health: "Missing", condition: "SharedResourceWarning"}, "reconciling awaiting_provider", "OutOfSync, Missing"},
 		{"cannot be applied", &installed{memory: 32, sync: "OutOfSync", health: "Missing", operation: "Failed"}, "degraded provider_error", "one or more objects failed"},
+		{"refused, will retry", &installed{memory: 32, sync: "OutOfSync", health: "Missing", operation: "Running", refused: "admission says no"}, "degraded provider_error", "Argo CD: admission says no"},
+		{"the values before were refused", &installed{memory: 32, synced: 16, sync: "OutOfSync", health: "Healthy", operation: "Running", refused: "admission says no"}, "reconciling awaiting_provider", "OutOfSync"},
 		{"operation in error", &installed{memory: 32, sync: "OutOfSync", health: "Missing", operation: "Error"}, "degraded provider_error", "one or more objects failed"},
 		{"the values before could not be applied", &installed{memory: 32, synced: 16, sync: "OutOfSync", health: "Healthy", operation: "Failed"}, "reconciling awaiting_provider", "OutOfSync"},
 		{"pod that does not start", &installed{memory: 32, sync: "Synced", health: "Degraded"}, "degraded provider_error", "did not start"},

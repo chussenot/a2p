@@ -58,3 +58,35 @@ subjects:
   - kind: ServiceAccount
     name: server
     namespace: a2p
+---
+# The groups agents requested (platform/a2p-groups/). The namespace and the right to read it
+# are here, not beside the requests: the server must be able to say that a group is gone, or
+# that Argo CD has no such Application, when nothing is left there.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: a2p-groups
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: a2p-server
+  namespace: a2p-groups
+rules:
+  - apiGroups: [groups.gitlab.m.crossplane.io]
+    resources: [groups]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: a2p-server
+  namespace: a2p-groups
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: a2p-server
+subjects:
+  - kind: ServiceAccount
+    name: server
+    namespace: a2p
