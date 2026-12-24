@@ -74,16 +74,17 @@ spec:
               containerPort: 80
             - name: ssh
               containerPort: 22
-          # GitLab's own check; its HTTP health endpoints answer only to the container itself.
+          # Asked from inside: the health endpoints answer only to the container itself.
+          # Not /opt/gitlab/bin/gitlab-healthcheck, which succeeds before GitLab is configured.
           startupProbe:
             exec:
-              command: [/opt/gitlab/bin/gitlab-healthcheck, --fail, --max-time, "10"]
+              command: [/opt/gitlab/embedded/bin/curl, --fail, --silent, --output, /dev/null, --max-time, "10", "http://localhost/-/readiness"]
             periodSeconds: 10
             timeoutSeconds: 15
             failureThreshold: 180 # a first start migrates the database: up to 30 minutes
           readinessProbe:
             exec:
-              command: [/opt/gitlab/bin/gitlab-healthcheck, --fail, --max-time, "10"]
+              command: [/opt/gitlab/embedded/bin/curl, --fail, --silent, --output, /dev/null, --max-time, "10", "http://localhost/-/readiness"]
             periodSeconds: 20
             timeoutSeconds: 15
             failureThreshold: 3
