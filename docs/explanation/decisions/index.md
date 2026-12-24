@@ -13,3 +13,6 @@ audience: contributors
 | [0003](0003-gitlab-single-container.md) | GitLab runs in the cluster as one container | Accepted |
 | [0004](0004-crossplane-packages.md) | Crossplane packages come from a registry on this machine | Accepted |
 | [0005](0005-terraform-gitlab-ci.md) | Terraform is a third way to provide resources, applied by GitLab CI | Accepted |
+| [0006](0006-capacity-model.md) | A Capacity is a file on main, and its status is computed | Accepted |
+| [0007](0007-git-only-writes.md) | The server only writes merge requests | Accepted |
+| [0008](0008-acp-boundary.md) | UCP describes Capacity, ACP does not | Accepted |

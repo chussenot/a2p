@@ -1,0 +1,94 @@
+# Spec Delta
+
+## Purpose
+
+Who an agent is, which Capacity it may ask for and touch, and how little the server itself is able to do, so that a fault in the server cannot provision anything.
+
+## ADDED Requirements
+
+### Requirement: Agents are authenticated
+Every operation on Capacity SHALL require `Authorization: Bearer <token>`. The configuration SHALL hold, for each agent, a name and the SHA-256 digest of its token, never the token. The digests SHALL be compared in constant time.
+
+#### Scenario: Missing or unknown token
+- **WHEN** a request has no token, or one that matches no agent
+- **THEN** the answer is 401 `unauthorized` with `WWW-Authenticate: Bearer`, and neither GitLab nor Kubernetes was called
+
+#### Scenario: Token removed from the configuration
+- **WHEN** the server is restarted without an agent
+- **THEN** that agent's token is refused, and its Capacities are unchanged
+
+### Requirement: The agent matches its profile
+The configuration SHALL bind each agent to the address of its UCP profile. A request whose `UCP-Agent` header names another profile SHALL be refused with 403 `forbidden`.
+
+#### Scenario: Another agent's profile
+- **WHEN** an agent authenticates with its token and names the profile of another
+- **THEN** the answer is 403 and that profile is not fetched
+
+### Requirement: Policy per agent
+An agent SHALL be able to request only the kinds its policy names, within the limits of the policy. For any other kind, existing or not, the answer SHALL be 403 `forbidden`. A value outside the range of the kind SHALL have the outcome `invalid_parameters`, and one above the limit of the policy `limit_exceeded`, with the limit.
+
+#### Scenario: Kind not allowed
+- **WHEN** an agent requests a kind that its policy does not name
+- **THEN** the answer is 403 and nothing is written on its behalf
+
+#### Scenario: Value above the limit
+- **WHEN** an agent limited to 1000 millicores requests 2000, in a request or in a change
+- **THEN** the outcome is `limit_exceeded`, its message states 1000, and nothing is written
+
+#### Scenario: Release after a policy was reduced
+- **WHEN** an agent releases a Capacity it owns whose kind its policy no longer names
+- **THEN** the release is accepted
+
+### Requirement: Ownership
+The agent that requested a Capacity SHALL be its owner, recorded in its file, and in the latest merge request when there is no file. Only the owner SHALL be able to inspect, change or release it. For any other agent the outcome SHALL be `not_found`, except that a request for a name in use has the outcome `name_unavailable`.
+
+#### Scenario: Another agent inspects or releases
+- **WHEN** an agent inspects, changes or releases a Capacity of another
+- **THEN** the outcome is `not_found`, the same as for an id that does not exist
+
+#### Scenario: Ownership after a release
+- **WHEN** a Capacity is `released` and another agent requests the same name
+- **THEN** the request is accepted and that agent is the owner
+
+### Requirement: GitLab limits the server
+The server's GitLab account SHALL be a member of the one project with the role Developer, and its token SHALL be a fine-grained one with these permissions only: read the repository, commits, merge requests, pipelines and jobs, create commits, create merge requests. `main` SHALL accept pushes and merges from Maintainers only.
+
+#### Scenario: The server's token is used to merge or approve
+- **WHEN** the server's token is used to merge, approve, update or close a merge request, to delete a branch, or to commit to `main`
+- **THEN** GitLab answers 403
+
+#### Scenario: Stolen token
+- **WHEN** a reader asks what the token allows beyond the server's own use
+- **THEN** the documentation says that it can commit to unprotected branches and thereby run a job on the plan runner, which can read but not write
+
+### Requirement: Kubernetes limits the server
+The server's identity in Kubernetes SHALL have the verb `get` only, on the kinds of resource it observes, and no access to Secrets.
+
+#### Scenario: The server's token is used to write or read a Secret
+- **WHEN** the server's Kubernetes token is used to create, change or delete anything, or to read a Secret
+- **THEN** the Kubernetes API answers 403
+
+### Requirement: Secrets stay out of git, logs and answers
+Tokens SHALL be read from files the configuration names, at each use, so that a rotation needs no restart. No token, idempotency key or `Authorization` header SHALL appear in a log line, an answer, a commit, a merge request or an error.
+
+#### Scenario: Rotation
+- **WHEN** a token file is replaced while the server runs
+- **THEN** the next call uses the new token
+
+#### Scenario: Failed upstream call
+- **WHEN** a call to GitLab fails
+- **THEN** the log line has the method, the path without its query, and the status, and no header
+
+### Requirement: Input cannot act on GitLab
+Free text from an agent SHALL be limited to letters, digits, spaces and `,.()'_-`, and SHALL reach GitLab only as a JSON string. No value from an agent SHALL be able to form a quick action, a mention, a path, a trailer or another file.
+
+#### Scenario: Quick action in a description
+- **WHEN** a parameter contains `/merge`, a line break, a backquote or `@`
+- **THEN** the outcome is `invalid_parameters` and nothing is written
+
+### Requirement: Audit trail
+Every write, accepted or refused, SHALL produce one log line with the time, the request id, the agent, the action, the Capacity, the outcome and the merge request if there is one. Together with the commits this SHALL say who asked for what, and GitLab who accepted it.
+
+#### Scenario: Refused request
+- **WHEN** a request is refused by the policy
+- **THEN** a log line names the agent, the Capacity and the outcome `forbidden` or `limit_exceeded`

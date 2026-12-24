@@ -94,3 +94,6 @@ nav:
           - explanation/decisions/0003-gitlab-single-container.md
           - explanation/decisions/0004-crossplane-packages.md
           - explanation/decisions/0005-terraform-gitlab-ci.md
+          - explanation/decisions/0006-capacity-model.md
+          - explanation/decisions/0007-git-only-writes.md
+          - explanation/decisions/0008-acp-boundary.md
