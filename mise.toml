@@ -57,6 +57,12 @@ shellcheck = "0.12.0"
 # has no other reason to own a Python environment: `mise run docs-*` hands the
 # pinned theme to `uvx`, which resolves it once into a cache.
 uv = "0.13.17"
+# kind, a Kubernetes cluster in Docker containers, for work that needs a cluster
+# on the session's machine. Its version fixes the node image and what
+# scripts/kind-cloud.yaml may say: bump both together (docs/how-to/run-containers.md).
+kind = "0.33.0"
+# kubectl, of the minor version of kind's node image (Kubernetes 1.37).
+kubectl = "1.37.4"
 
 [env]
 # Machine-local settings (gitignored). A missing .env loads nothing.
@@ -68,6 +74,10 @@ _.source = "scripts/agent-env.sh"
 MKDOCS_MATERIAL = "mkdocs-material==9.8.3"
 # No cgo: a static binary that runs on any Linux, and the build CI releases.
 CGO_ENABLED = "0"
+# No directory in the build cache key, so git worktrees share entries instead of
+# keeping one copy each: with several agents, that is what fills the disk. Appended to
+# the caller's GOFLAGS; test failures and panics name files by module path.
+GOFLAGS = "{{ env.GOFLAGS | default(value='') | replace(from='-trimpath', to='') | trim }} -trimpath"
 
 [tasks.build]
 description = "Build the a2p binary into dist/"
@@ -109,6 +119,8 @@ run = [
   "scripts/agent-diagnosis_test.sh",
   "scripts/agent-env_test.sh",
   "scripts/pins_test.sh",
+  "scripts/trim_test.sh",
+  "scripts/resources_test.sh",
 ]
 
 [tasks."openspec-check"]
@@ -138,6 +150,14 @@ fi
 base="$(git merge-base origin/main HEAD)" || { echo "commits-check: no common ancestor with origin/main (shallow clone?)"; exit 1; }
 cog check --ignore-merge-commits "$base..HEAD"
 """
+
+[tasks.resources]
+description = "Show the machine's disk allowance and what uses it, memory, CPU, I/O and Docker"
+run = "scripts/resources.py"
+
+[tasks.trim]
+description = "Print what would free disk (old Go build cache entries, finished git worktrees); mise run trim -- --apply does it"
+run = "scripts/trim.sh"
 
 [tasks.outdated]
 description = "List the pinned tools that have a newer release (mise.toml, mise itself, the Ponytail tag, the documentation theme)"

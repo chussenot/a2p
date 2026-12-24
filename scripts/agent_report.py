@@ -55,6 +55,16 @@ def misattributed(events: list[dict]) -> int:
     )
 
 
+def machine(start: str, end: str) -> dict | None:
+    """Disk, memory, CPU and I/O of this machine during the session (scripts/resources.py)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = subprocess.run(
+        [os.path.join(here, "resources.py"), "summary", "--since", start, "--until", end],
+        capture_output=True, text=True,
+    )  # fmt: skip
+    return json.loads(out.stdout) if out.returncode == 0 and out.stdout.strip() else None
+
+
 def recount(*args: str) -> dict:
     # The JSON goes to stdout and the human digest to stderr.
     out = subprocess.run(
@@ -75,8 +85,9 @@ def session_window(sessions: dict, session_id: str) -> tuple[str, str]:
 
 
 def record(
-    friction: dict, session_id: str, start: str, end: str, diagnosis: dict, live: list[dict]
-) -> dict:
+    friction: dict, session_id: str, start: str, end: str, diagnosis: dict, live: list[dict],
+    machine: dict | None = None,
+) -> dict:  # fmt: skip
     agents = friction["agents"]
 
     def total(key: str) -> int:
@@ -109,6 +120,7 @@ def record(
             if (f["kind"], f["count"]) != ("call-without-result", 1)
         ],
         "improvements": [{"key": i["key"], "change": i["change"]} for i in live],
+        "machine": machine,
         "diagnosis": {
             "headline": diagnosis["headline"],
             "actions": [
@@ -168,11 +180,19 @@ def main() -> None:
         with open(history_path, encoding="utf-8") as f:
             history = json.load(f)
     start, end = session_window(recount("sessions"), session_id)
-    new = record(recount("friction", "--since", start), session_id, start, end, diagnosis, improvements_on_main())
+    new = record(recount("friction", "--since", start), session_id, start, end, diagnosis, improvements_on_main(), machine(start, end))
     history = merge(history, new)
     with open(history_path, "w", encoding="utf-8") as f:
         f.write("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False) for r in history) + "\n]\n")
     print(f"{history_path}: {len(history)} session(s); this one: {new['calls']} calls, {new['failed']} failed")
+    m = new["machine"]
+    if m:
+        print(
+            f"machine: memory peak {m['mem_peak'] / 2**30:.1f} of {m['mem_total'] / 2**30:.1f} GB,"
+            f" disk left at worst {m['disk_min_avail'] / 2**30:.1f} GB,"
+            f" {m['cpu_over_secs'] // 60} min with more than twice as many tasks as cores,"
+            f" work waited for the disk {m['io_wait'] * 100:.0f}% of the time"
+        )
     with open(os.path.join(main_checkout(), ".pact/events.jsonl"), encoding="utf-8") as f:
         wrong = misattributed([json.loads(line) for line in f if line.strip()])
     if wrong:

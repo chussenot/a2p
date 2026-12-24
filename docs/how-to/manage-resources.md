@@ -1,0 +1,78 @@
+---
+title: Watch and free the machine's resources
+description: Read the disk allowance, memory, CPU and I/O of a Claude Code cloud machine, free disk safely, and size a multi-agent run to what the machine has.
+audience: contributors
+---
+
+# Watch and free the machine's resources
+
+Every agent, build and container of a cloud session shares one machine. Its figures
+are in [Session machine](../reference/harness.md#session-machine).
+
+## 1. See what is used
+
+```bash
+mise run resources
+```
+
+```text
+Disk    54.0 GB left to write (the session's allowance: df's Avail, not Size - Used)
+          2.6 GB  Docker images, containers and volumes  docker system prune; kind delete cluster
+          0.3 GB  Go build cache                         mise run trim -- --apply
+Memory  1.2 GB of 15.7 GB in use. No swap: at 0 left, the kernel kills a process
+CPU     4 cores, load 0.38
+Last 5 minutes: CPU 6% busy, 0.5 tasks wanted a core on average (peak 0.5), 0 s with more than 2 per core; ...
+Docker  Images: 4, 1.458GB (115.3MB (7%) reclaimable); ...
+```
+
+The last column of each disk line is how to free it. `Last 5 minutes` comes from the
+sampler the session hook starts; outside the cloud, start it yourself with
+`scripts/resources.py sample &`.
+
+## 2. Free disk
+
+In this order, stopping when there is enough:
+
+1. `mise run trim` prints what it would remove; `mise run trim -- --apply` removes it:
+   Go build cache entries unused for 120 minutes, and git worktrees whose branch is
+   merged, clean and idle for 6 hours. It is safe while builds run.
+2. `scripts/kind.sh down` if the cluster is not needed: 1.2 GB of disk and 0.6 GB of
+   memory.
+3. `docker system prune` removes stopped containers and unused images. Add
+   `--volumes` only for data you created.
+4. Delete what you built: `dist/`, `site/`, your files in the scratch directory.
+
+Never run `go clean -cache` while anything builds, and never delete data you did not
+create without asking.
+
+If that is not enough, commit and push, then start a new session: its machine is
+fresh.
+
+## 3. Size a multi-agent run
+
+- **Builds do not get faster in parallel.** One cold Go build uses every core, so
+  three agents building at once each wait three times as long. Give agents work that
+  is mostly reading and editing in parallel, and expect their checks to queue.
+- **Run `mise run check` in one agent at a time when you can**: at a landing, not
+  after every edit.
+- **Run Go through mise** (`mise run ...`, or `mise exec -- go ...`). It adds
+  `-trimpath`, so worktrees share build cache entries instead of each keeping its own.
+- **Start the cluster once**, from the main checkout, before the agents need it. It
+  costs little at rest (see the reference) and nothing is gained by one per agent.
+- **Give a container a memory limit** (`docker run --memory 1g`): past it, only that
+  container is stopped.
+
+## 4. When Claude is asked to free resources
+
+At the end of a turn, a hook asks Claude to free resources when less than 8 GB of
+disk or 1.5 GB of memory is left. It asks once, and again only after the figure
+recovered and fell back.
+
+## 5. Read a session afterwards
+
+```bash
+scripts/resources.py summary --since 2026-12-24T12:00:00Z   # JSON, sizes in bytes
+```
+
+The [agent diagnosis](track-work.md#7-diagnose-how-the-agents-work) stores the same
+summary with each session and shows it on its page, so sessions can be compared.

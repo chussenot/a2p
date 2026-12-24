@@ -61,10 +61,13 @@ runs before the session's first command and:
 3. builds the beads database from `.beads/issues.jsonl`, activates the git hooks and
    creates pact's local state;
 4. installs the Ponytail plugin at user scope, if it is not installed yet;
-5. hands the session `bd prime`'s workflow context and the result of a network
-   probe.
+5. starts the Docker daemon, which nothing else starts there;
+6. removes the Go build cache entries unused for 120 minutes;
+7. starts the [resource sampler](manage-resources.md);
+8. hands the session `bd prime`'s workflow context, the result of a network probe,
+   and the state of Docker and of the disk.
 
-A fresh container takes about 15 seconds; a snapshotted one about 2. The hook does
+A fresh container takes about 15 seconds; a snapshotted one about 4. The hook does
 nothing outside the cloud (`CLAUDE_CODE_REMOTE` is not `true` on a laptop).
 
 If the probe reports a blocked host, add it to the environment's allowed domains:

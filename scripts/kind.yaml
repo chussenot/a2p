@@ -1,0 +1,18 @@
+# The cluster `scripts/kind.sh up` creates: one node, which is also the control plane.
+# Two settings exist only for the Claude Code cloud machine, and change nothing
+# elsewhere (docs/how-to/run-containers.md):
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+containerdConfigPatches:
+  # The machine does not let a container lower its oom_score_adj; without this, no
+  # pod starts ("failed to update /proc/self/oom_score_adj: Permission denied").
+  - |-
+    [plugins."io.containerd.cri.v1.runtime"]
+      restrict_oom_score_adj = true
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      # The machine runs cgroup v1, which the kubelet refuses unless told otherwise.
+      - |
+        kind: KubeletConfiguration
+        failCgroupV1: false

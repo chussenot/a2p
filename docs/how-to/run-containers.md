@@ -1,0 +1,64 @@
+---
+title: Run containers and a Kubernetes cluster
+description: Run Docker containers and a one-node kind cluster on a Claude Code cloud machine, load images into it, and remove it.
+audience: contributors
+---
+
+# Run containers and a Kubernetes cluster
+
+In a cloud session the session hook starts the Docker daemon. `kind` and `kubectl`
+are pinned in `mise.toml`.
+
+## Run a container
+
+```bash
+docker run --rm --memory 512m alpine:3.21 echo ok
+```
+
+- Pulling an image works if the environment's network policy allows its registry.
+- A process **inside** a container has no outbound network. To give it some, pass
+  the session's proxy and CA: `/root/.ccr/README.md`, section "docker build / docker
+  run".
+- Set `--memory`. Without it, a container that grows takes the memory of every agent.
+
+## Start the cluster
+
+```bash
+scripts/kind.sh up        # cluster `a2p`, ready in about 30 s (70 s the first time)
+kubectl get nodes
+```
+
+`kubectl` talks to it at once: kind writes the context `kind-a2p` to
+`~/.kube/config`. Another name: `KIND_CLUSTER=test scripts/kind.sh up`.
+
+The cluster is created from [`scripts/kind.yaml`](../../scripts/kind.yaml). Use it
+for any other cluster on a cloud machine: without its two settings, no cluster
+starts there ([why](../reference/harness.md#session-machine)).
+
+## Load an image
+
+A pod cannot pull an image: the node has no outbound network. Load it first.
+
+```bash
+scripts/kind.sh load nginx:alpine          # pulls on the host if needed, then copies
+kubectl create deployment web --image=nginx:alpine
+```
+
+The same command loads an image you built with `docker build`. Do not use
+`kind load docker-image`: it fails with Docker's containerd image store
+(`content digest ... not found`).
+
+A pod whose image has the tag `latest`, or none, always pulls and so never starts:
+give images a version tag, or set `imagePullPolicy: IfNotPresent`.
+
+## Remove the cluster
+
+```bash
+scripts/kind.sh down
+```
+
+This frees the node's disk and memory. The node image (1.3 GB) stays for the next
+`up`; `docker system prune --all` removes it.
+
+When the Docker daemon restarts, the cluster comes back by itself with its loaded
+images, and every pod restarts once.

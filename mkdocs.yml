@@ -71,6 +71,8 @@ nav:
       - how-to/index.md
       - Set up a development environment: how-to/development.md
       - Plan and track work: how-to/track-work.md
+      - Watch and free the machine's resources: how-to/manage-resources.md
+      - Run containers and a Kubernetes cluster: how-to/run-containers.md
       - Write documentation: how-to/write-documentation.md
       - Cut a release: how-to/release.md
   - Reference:

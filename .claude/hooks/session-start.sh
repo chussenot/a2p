@@ -28,6 +28,12 @@
 #      one event run in parallel and bd does not exist until step 2 is done.
 #   6. A probe of the hosts the work depends on, handed to the session as
 #      context, so a blocked host is known before a task needs it.
+#   7. The Docker daemon, when the image ships one: nothing starts it in a cloud
+#      container. Never fatal: a session without Docker does everything else.
+#   8. The disk: trim the Go build cache entries unused for 120 minutes, which
+#      running builds do not need, and report the free space (scripts/trim.sh).
+#   9. The resource sampler (scripts/resources.py): disk, memory, CPU and I/O
+#      every 10 seconds, for `mise run resources` and the agent diagnosis.
 set -euo pipefail
 
 if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then
@@ -134,9 +140,40 @@ else
 fi
 log "network: $network"
 
+# 7. The Docker daemon. It must trust the session's proxy CA to pull images.
+if ! command -v dockerd >/dev/null 2>&1; then
+  docker="not installed in this image."
+else
+  if ! docker info >/dev/null 2>&1; then
+    log "starting dockerd (log: /tmp/dockerd.log)"
+    ca=/root/.ccr/ca-bundle.crt
+    if [ -f "$ca" ]; then export SSL_CERT_FILE="$ca"; fi
+    # setsid and closed fds: the daemon must outlive the hook, and must not
+    # hold the hook's stdout open.
+    setsid nohup dockerd >/tmp/dockerd.log 2>&1 3>&- </dev/null &
+    for _ in $(seq 30); do
+      if docker info >/dev/null 2>&1; then break; fi
+      sleep 1
+    done
+  fi
+  if docker info >/dev/null 2>&1; then
+    docker="the daemon is running. A process inside a container has no outbound network unless it is given the session proxy and CA (/root/.ccr/README.md); limits and kind: docs/how-to/run-containers.md."
+  else
+    docker="dockerd did not start; see /tmp/dockerd.log."
+  fi
+fi
+log "docker: $docker"
+
+# 8. The disk. Never fatal.
+disk="$(scripts/trim.sh --apply --cache-only 2>&1 | tr '\n' ' ')" || disk="trim failed: $disk"
+log "disk: $disk"
+
+# 9. The resource sampler; a second one exits at once. Same care with the fds.
+setsid nohup scripts/resources.py sample >/dev/null 2>&1 3>&- </dev/null &
+
 log "done"
 
-context="[session-start] mise and every tool mise.toml pins (go, golangci-lint, bd, pact, recount, openspec, cog, shellcheck, uv) are on PATH through mise's shims; the beads database is bootstrapped from .beads/issues.jsonl; the ponytail plugin is installed. network: $network
+context="[session-start] mise and every tool mise.toml pins (go, golangci-lint, bd, pact, recount, openspec, cog, shellcheck, uv, kind, kubectl) are on PATH through mise's shims; the beads database is bootstrapped from .beads/issues.jsonl; the ponytail plugin is installed. network: $network docker: $docker disk: $disk \`mise run resources\` shows disk, memory, CPU and I/O.
 
 $prime"
 printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}\n' \

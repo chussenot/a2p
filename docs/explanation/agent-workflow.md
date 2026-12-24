@@ -128,6 +128,26 @@ mishap makes the instructions longer and no better. So the loop has three brakes
   something an agent read, steer every later session. For the same reason it may not
   touch the gates, permissions, workflows or what judges it.
 
+## Why the machine is measured
+
+Agents are added to finish sooner, and the machine decides whether they do. It has
+four cores, and one Go build already uses four: three agents that build at once each
+wait three times as long, so the run gains nothing from the builds and only from the
+reading and editing done in parallel. Memory has no swap behind it and the disk has an
+allowance, so a container or a cache that grows stops every agent, not only its owner.
+
+None of this shows in a transcript. An agent sees a slow command, not the two other
+builds that slowed it. So a sampler records the machine every 10 seconds, and the
+[diagnosis](#why-each-session-diagnoses-itself) stores a summary with each session:
+the time spent short of cores, next to the number of worktrees open, says whether the
+next run should build in fewer agents at once. The figures are in
+[Session machine](../reference/harness.md#session-machine).
+
+Two things are done without asking, because they are safe at any moment: build cache
+entries unused for two hours are removed at each session start, and all worktrees
+share one copy of each compiled package. Everything else that frees space deletes
+something somebody may want, so a hook asks Claude to judge it when little is left.
+
 ## What leaves the machine
 
 | Source | Sends | Default |
