@@ -23,6 +23,8 @@ github_latest() {
 mise outdated --bump --json | python3 -I -c '
 import json, sys
 for name, tool in sorted(json.load(sys.stdin).items()):
+    if name == "kubectl":  # follows the Kubernetes of the node image of kind, not the latest
+        continue
     print("|", name, "|", tool["current"], "|", tool["latest"], "|")'
 row mise "$(grep -oE -m1 'min_version = "[^"]+' mise.toml | cut -d'"' -f2)" "$(github_latest jdx/mise)"
 row "Ponytail plugin" "$(grep -oE -m1 'ponytail#v[0-9.]+' .claude/hooks/session-start.sh | cut -dv -f2)" \

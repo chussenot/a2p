@@ -100,6 +100,20 @@ recount explain --repo . --event-id <id>            # one event of .pact/events.
 `recount doctor` says whether a join can run here at all: it needs the ledger and
 the agents' session transcripts on this machine.
 
+## Decisions for the owner
+
+An agent does not ask before it acts on its own recommendation
+([why](../explanation/agent-workflow.md#why-agents-decide-and-what-waits-for-the-owner)).
+What it cannot decide is a bead with the label `human`:
+
+```bash
+bd human list                       # what waits for the owner
+bd human respond <id> "the answer"  # answer and close
+bd create --title="..." --description="..." --labels human   # an agent files one
+```
+
+The choices an agent made are in each pull request, under "Decisions taken".
+
 ## 7. Diagnose how the agents work
 
 Every 60 tool calls, a Stop hook asks Claude to run the `agent-diagnosis` skill. To
