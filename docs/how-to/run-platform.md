@@ -21,7 +21,9 @@ scripts/platform.sh status
 its node, installs Argo CD, and waits until every Application is synced and healthy.
 Argo CD and Crossplane take about 45 seconds the first time, once the cluster runs;
 GitLab takes about 3 minutes more for its first start, after 70 seconds to pull and
-load its image in a new session. When everything runs, `up` takes 6 seconds. Run it again after a restart of the machine.
+load its image in a new session. When everything runs, `up` takes 6 seconds. Run it
+again after a restart of the machine. Memory and disk used:
+[Session machine](../reference/harness.md#session-machine).
 
 ```bash
 scripts/platform.sh up --no-wait    # returns once Argo CD runs; the applications start after
@@ -43,8 +45,9 @@ is recreated.
 1. Edit a file under `platform/apps/`, `platform/crossplane/` or `platform/gitlab/`.
 2. Commit it on the branch checked out in the main checkout.
 
-Argo CD sees the commit within a minute and applies it. Nothing is pushed: Argo CD
-reads the checkout itself. It does not see:
+Argo CD sees the commit within a minute and applies it. If it names a new image, run
+`scripts/platform.sh up`, which loads it. Nothing is pushed: Argo CD reads the checkout
+itself. It does not see:
 
 - a change that is not committed;
 - a commit in another worktree, until its branch is merged into the main checkout's;
@@ -58,22 +61,29 @@ checkout it is run in, committed or not.
 
 ## Add an application
 
-Add a file `platform/apps/NAME.yaml`, modelled on
-[`crossplane.yaml`](../../platform/apps/crossplane.yaml): an Argo CD `Application`
+Put its manifests, its `Namespace` included, in `platform/NAME/`, and add a file
+`platform/apps/NAME.yaml`,
+modelled on [`gitlab.yaml`](../../platform/apps/gitlab.yaml): an Argo CD `Application`
 named `NAME`, like its file (`up` waits for that name), whose `repoURL` is
-`git://checkout.argocd.svc/a2p` and whose `path` is a directory of this repository
-holding manifests or a Helm chart. Then:
+`git://checkout.argocd.svc/a2p` and whose `path` is `platform/NAME`. Then:
 
 ```bash
 git commit ...
 scripts/platform.sh up            # loads its images, waits until it is synced and healthy
 ```
 
-`up` loads the images named by `image:` in the YAML files of the directory, as it does
-for [GitLab](../../platform/gitlab/gitlab.yaml): pin each to a tag and give each
-container `imagePullPolicy: IfNotPresent`, which `scripts/platform_test.sh` checks. For
-a Helm chart, whose images are in its values, load them yourself, again after the
-cluster is recreated: `scripts/kind.sh load IMAGE...`.
+`up` loads the images named by the `image:` lines of the directory's `.yaml` files, as
+it does for [GitLab](../../platform/gitlab/gitlab.yaml): pin each to a tag and give each
+container `imagePullPolicy: IfNotPresent`, which `scripts/platform_test.sh` checks.
+Write `image:` on a line of its own, not after the `-` of the list: `up` does not see
+`- image: ...`.
+
+For a Helm chart, model the Application on
+[`crossplane.yaml`](../../platform/apps/crossplane.yaml), and exclude the chart's
+directory where `platform/crossplane/` is excluded, in `scripts/platform.sh` and
+`scripts/platform_test.sh`: the `image:` lines of its templates are not image names, and
+both fail on them. Load its images yourself, again after the cluster is recreated:
+`scripts/kind.sh load IMAGE...`.
 
 ## Use GitLab
 
@@ -91,19 +101,20 @@ reach the machine, the web interface at `http://localhost:8929`:
 
 ```bash
 kubectl -n gitlab port-forward svc/gitlab 8929:80     # keeps running
-curl -s http://localhost:8929/api/v4/version -H "PRIVATE-TOKEN: ..."
 ```
 
-A token for the API, without the web interface:
+From another terminal, create a token for the API, valid 30 days:
 
 ```bash
 kubectl -n gitlab exec deploy/gitlab -- gitlab-rails runner \
   'puts User.find_by_username("root").personal_access_tokens.create!(name: "local", scopes: [:api], expires_at: 30.days.from_now).token'
+curl -s http://localhost:8929/api/v4/version -H "PRIVATE-TOKEN: ..."    # the token printed above
 ```
 
 GitLab's settings are the `GITLAB_OMNIBUS_CONFIG` lines of
 [`platform/gitlab/gitlab.yaml`](../../platform/gitlab/gitlab.yaml): commit a change and
-GitLab restarts with it. What this GitLab does not have, and why it is one container:
+GitLab restarts with it. What it lacks is [below](#what-does-not-work-in-a-cloud-session);
+why it is one container is in
 [ADR-0003](../explanation/decisions/0003-gitlab-single-container.md).
 
 ## Look at Argo CD
@@ -130,9 +141,9 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 `mise run outdated` lists a newer release of each.
 
 - **GitLab.** Change the tag of `image:` in `platform/gitlab/gitlab.yaml`. GitLab
-  upgrades its own data when it starts, along its supported upgrade path only; here,
-  removing it first is simpler.
-
+  upgrades its own data when it starts, along its supported upgrade path only. Unless
+  you need that data, run `scripts/platform.sh down` before you commit: GitLab then
+  starts empty.
 - **Argo CD.** Replace `platform/argocd/install.yaml` with the release's file:
 
   ```bash
@@ -163,4 +174,5 @@ them itself, and a pod has no outbound network. Its own APIs work (for example a
 `CompositeResourceDefinition`); a `Composition` needs a function.
 
 GitLab cannot reach the internet either: no import from a URL, no mirroring, no
-outgoing webhook or e-mail. It has no runner: a pipeline stays pending.
+outgoing webhook or e-mail. It has no runner, so a pipeline stays pending, and no
+container registry, Pages or agent server for Kubernetes.
