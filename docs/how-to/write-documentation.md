@@ -73,7 +73,8 @@ front matter and navigation consistent, and runs both gates.
 builds the site and deploys it to GitHub Pages at
 <https://chussenot.github.io/a2p/>.
 
-Pages must be enabled once, by a repository admin: **Settings → Pages → Build and
+Until Pages is enabled, the workflow builds the site, publishes nothing and says so in
+a warning on the run. Pages must be enabled once, by a repository admin: **Settings → Pages → Build and
 deployment → Source: GitHub Actions**. On a private repository this needs a paid
 GitHub plan, and the published site is public unless the organisation uses
 GitHub Enterprise Cloud's private Pages.

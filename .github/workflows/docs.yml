@@ -1,6 +1,7 @@
 # Builds the documentation site on every pull request, as a gate, and publishes
 # it to GitHub Pages from main. The repository's Pages source must be set to
-# "GitHub Actions" (docs/how-to/write-documentation.md, "Publishing").
+# "GitHub Actions" (docs/how-to/write-documentation.md, "Publishing"); until it
+# is, the site is built and not published, with a warning.
 name: docs
 
 on:
@@ -23,6 +24,11 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      pages: ${{ steps.pages.outputs.enabled }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -34,14 +40,31 @@ jobs:
       # Strict: a dead link, a stale anchor or a page missing from nav fails.
       # The theme version comes from MKDOCS_MATERIAL in mise.toml.
       - run: mise run docs-build
-      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      # Pages switched off is a setting, not a failure of the commit: a main that
+      # is red on every push hides the day it is red for a reason. Only a 404
+      # skips the deployment; any other answer leaves it to succeed or fail.
+      - name: Is GitHub Pages enabled?
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          enabled=true
+          if ! gh api "repos/$GITHUB_REPOSITORY/pages" >/dev/null 2>answer; then
+            cat answer
+            if grep -q 'HTTP 404' answer; then
+              enabled=false
+              echo "::warning::GitHub Pages is not enabled: the site is built, not published. Settings > Pages > Source: GitHub Actions."
+            fi
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.pages.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
 
   deploy:
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build.outputs.pages == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write
