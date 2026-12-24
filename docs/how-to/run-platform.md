@@ -1,6 +1,6 @@
 ---
 title: Run Argo CD, Crossplane and GitLab in the cluster
-description: Install Argo CD, Crossplane and GitLab in the kind cluster from the files in platform/, change what runs there with a commit, use GitLab, add an application, bump a version, and remove them.
+description: Install Argo CD, Crossplane and GitLab in the kind cluster from the files in platform/, change what runs there with a commit, use GitLab and push this repository to it, add an application, bump a version, and remove them.
 audience: contributors
 ---
 
@@ -91,19 +91,13 @@ kubectl -n gitlab exec deploy/gitlab -- grep Password: /etc/gitlab/initial_root_
 
 Later, set another: `kubectl -n gitlab exec -it deploy/gitlab -- gitlab-rake "gitlab:password:reset[root]"`.
 
-From the machine itself, forward a port, then use the API or, where a browser can
-reach the machine, the web interface at `http://localhost:8929`:
+From the machine itself, GitLab answers at the address `scripts/gitlab.sh url` prints,
+the node's port 30080, and `scripts/gitlab.sh token` makes a token for its API
+([below](#push-this-repository-to-gitlab)). For the web interface, where a browser can
+reach the machine, forward a port and open `http://localhost:8929`:
 
 ```bash
 kubectl -n gitlab port-forward svc/gitlab 8929:80     # keeps running
-```
-
-From another terminal, create a token for the API, valid 30 days:
-
-```bash
-kubectl -n gitlab exec deploy/gitlab -- gitlab-rails runner \
-  'puts User.find_by_username("root").personal_access_tokens.create!(name: "local", scopes: [:api], expires_at: 30.days.from_now).token'
-curl -s http://localhost:8929/api/v4/version -H "PRIVATE-TOKEN: ..."    # the token printed above
 ```
 
 GitLab's settings are the `GITLAB_OMNIBUS_CONFIG` lines of
@@ -111,6 +105,34 @@ GitLab's settings are the `GITLAB_OMNIBUS_CONFIG` lines of
 GitLab restarts with it. What it lacks is [below](#what-does-not-work-in-a-cloud-session);
 why it is one container is in
 [ADR-0003](../explanation/decisions/0003-gitlab-single-container.md).
+
+## Push this repository to GitLab
+
+```bash
+scripts/gitlab.sh push        # or: mise run gitlab -- push
+```
+
+It makes an administrator token of `root`, creates the private project `root/a2p`,
+adds the remote `gitlab`, and pushes `main` (as `origin` has it), the current branch
+and the tags: 40 seconds the first time, under a second after. GitHub stays `origin`.
+From then on:
+
+```bash
+git push gitlab HEAD
+git fetch gitlab
+```
+
+The token is kept in `~/.config/a2p/gitlab-token`, readable by you alone, for 30 days;
+git reads it from there at each use, so it is in no URL and not in the repository.
+`scripts/gitlab.sh token` makes it without pushing. For the API:
+
+```bash
+curl --noproxy '*' -H "PRIVATE-TOKEN: $(cat ~/.config/a2p/gitlab-token)" "$(scripts/gitlab.sh url)/api/v4/projects"
+```
+
+`scripts/gitlab.sh url` is GitLab's address from the machine, the node's port 30080,
+which needs no port-forward. A new cluster has an empty GitLab: run
+`scripts/gitlab.sh push` again, once `scripts/platform.sh status` shows GitLab `Healthy`.
 
 ## Look at Argo CD
 

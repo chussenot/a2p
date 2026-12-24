@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# The GitLab of the kind cluster as a second remote of this repository.
+#
+#   scripts/gitlab.sh token   make an administrator token if the kept one no longer works,
+#                             and keep it in ~/.config/a2p/gitlab-token, outside the repository
+#   scripts/gitlab.sh push    the same, then create the project root/a2p if it is missing,
+#                             point the remote `gitlab` at it, and push main, the current
+#                             branch and the tags
+#   scripts/gitlab.sh url     the address of GitLab from this machine
+#
+# The token never goes into git, a remote's URL or a command line: git and curl read it
+# from the file. A new cluster has a new GitLab: run `push` again.
+set -euo pipefail
+
+name="${KIND_CLUSTER:-a2p}"
+store="${XDG_CONFIG_HOME:-$HOME/.config}/a2p/gitlab-token"
+cd "$(dirname "$0")/.."
+k() { kubectl --context "kind-$name" "$@"; }
+
+# GitLab's Service is a NodePort (platform/gitlab/gitlab.yaml): the node's address answers.
+address() {
+  local ip
+  ip="$(docker inspect "$name-control-plane" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' | awk '{print $1}')"
+  [ -n "$ip" ] || { echo "no cluster $name: scripts/platform.sh up" >&2; exit 1; }
+  echo "http://$ip:30080"
+}
+
+# api PATH [curl options]: the token goes to curl on its standard input, not its arguments.
+# Not through the session's proxy, which does not lead to the cluster.
+api() {
+  local path="$1"
+  shift
+  printf 'header = "PRIVATE-TOKEN: %s"\n' "$(cat "$store")" | curl --config - --noproxy '*' -fsS "$@" "$url/api/v4/$path"
+}
+
+token() {
+  if [ -s "$store" ] && api personal_access_tokens/self >/dev/null 2>&1; then
+    echo "token: the one in $store works"
+    return
+  fi
+  k -n gitlab rollout status deployment/gitlab --timeout=30m >/dev/null
+  mkdir -p "$(dirname "$store")"
+  local made
+  # root is the administrator; `api` also allows git over HTTP.
+  made="$(k -n gitlab exec deploy/gitlab -- gitlab-rails runner \
+    'puts User.find_by_username("root").personal_access_tokens.create!(name: "a2p session", scopes: [:api], expires_at: 30.days.from_now).token' | tail -1)"
+  case "$made" in glpat-*) ;; *) echo "GitLab did not give a token" >&2; exit 1 ;; esac
+  (umask 077 && printf '%s\n' "$made" >"$store")
+  api personal_access_tokens/self >/dev/null
+  echo "token: a new one, valid 30 days, in $store"
+}
+
+case "${1:-}" in
+  url)
+    address
+    ;;
+  token)
+    url="$(address)"
+    token
+    ;;
+  push)
+    url="$(address)"
+    token
+    # No pipeline of GitLab's own making: there is no runner, and no .gitlab-ci.yml here.
+    api projects/root%2Fa2p >/dev/null 2>&1 ||
+      api projects --data name=a2p --data visibility=private --data auto_devops_enabled=false >/dev/null
+    git remote get-url gitlab >/dev/null 2>&1 || git remote add gitlab "$url/root/a2p.git"
+    git remote set-url gitlab "$url/root/a2p.git"
+    # For this address only: no proxy, and the user and token read from the file at each use.
+    git config "http.$url.proxy" ""
+    git config --replace-all "credential.$url.helper" \
+      "!f() { echo username=root; echo \"password=\$(cat '$store')\"; }; f"
+    refs=()
+    if git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then refs+=(refs/remotes/origin/main:refs/heads/main); fi
+    branch="$(git branch --show-current)"
+    if [ -n "$branch" ] && [ "$branch" != main ]; then refs+=("refs/heads/$branch:refs/heads/$branch"); fi
+    # push.negotiate, set on a cloud machine, fails against an empty repository.
+    git -c push.negotiate=false push --tags gitlab "${refs[@]}"
+    echo "pushed to $url/root/a2p (remote: gitlab)"
+    ;;
+  *)
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

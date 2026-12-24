@@ -25,6 +25,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `docs-serve` | Local preview with live reload | |
 | `kind` | `mise run kind -- up \| load IMAGE... \| down`: the kind cluster ([`scripts/kind.sh`](../../scripts/kind.sh)) | |
 | `platform` | `mise run platform -- up [--no-wait] \| status \| down`: Argo CD, Crossplane and GitLab in the kind cluster ([`scripts/platform.sh`](../../scripts/platform.sh)) | |
+| `gitlab` | `mise run gitlab -- push \| token \| url`: this repository in the cluster's GitLab, as the remote `gitlab` ([`scripts/gitlab.sh`](../../scripts/gitlab.sh)) | |
 | `resources` | Disk allowance and what uses it, memory, CPU, I/O, Docker ([`scripts/resources.py`](../../scripts/resources.py)) | |
 | `trim` | Prints what would free disk; `mise run trim -- --apply` frees it ([`scripts/trim.sh`](../../scripts/trim.sh)) | |
 | `outdated` | Lists what is pinned, in `mise.toml` or outside it, and has a newer release ([`scripts/outdated.sh`](../../scripts/outdated.sh)) | `tools` |
@@ -237,5 +238,5 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.agents/skills/` | Agent skills shared by Claude Code and Codex (beads, OpenSpec) |
 | `.codex/` | Codex hooks and configuration written by `bd init` |
 | `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`) |
-| `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, self-tests |
+| `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, the push to its GitLab, self-tests |
 | `AGENTS.md`, `CLAUDE.md` | Agent instructions; the beads and pact blocks are tool-managed |
