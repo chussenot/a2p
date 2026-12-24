@@ -1,0 +1,17 @@
+# How the provider reaches GitLab. The token is not in git: `scripts/gitlab.sh secret`
+# (run by `scripts/platform.sh up`) puts it in the Secret named here.
+apiVersion: gitlab.m.crossplane.io/v1beta1
+kind: ClusterProviderConfig
+metadata:
+  name: default
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  baseURL: http://gitlab.gitlab.svc
+  credentials:
+    source: Secret
+    method: PersonalAccessToken
+    secretRef:
+      namespace: crossplane-system
+      name: gitlab-token
+      key: token

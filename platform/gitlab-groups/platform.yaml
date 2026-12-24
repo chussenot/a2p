@@ -1,0 +1,56 @@
+# One GitLab group per object. To add one, copy an object, change its names and commit:
+# Argo CD applies it and Crossplane creates the group. Removing the object removes the
+# group. GitLab only schedules a removal, so removeFinalizerOnPendingDeletion lets
+# Crossplane let go at that point instead of waiting days for it.
+apiVersion: groups.gitlab.m.crossplane.io/v1alpha1
+kind: Group
+metadata:
+  name: platform
+  namespace: gitlab-groups
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: default
+  forProvider:
+    name: Platform
+    path: platform
+    description: Platform engineering. Managed by Crossplane from the a2p repository.
+    visibility: private
+    removeFinalizerOnPendingDeletion: true
+---
+# A subgroup: parentIdRef names the object of its parent.
+apiVersion: groups.gitlab.m.crossplane.io/v1alpha1
+kind: Group
+metadata:
+  name: platform-observability
+  namespace: gitlab-groups
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: default
+  forProvider:
+    name: Observability
+    path: observability
+    parentIdRef:
+      name: platform
+    description: Managed by Crossplane from the a2p repository.
+    visibility: private
+    removeFinalizerOnPendingDeletion: true
+---
+apiVersion: groups.gitlab.m.crossplane.io/v1alpha1
+kind: Group
+metadata:
+  name: platform-finops
+  namespace: gitlab-groups
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: default
+  forProvider:
+    name: FinOps
+    path: finops
+    parentIdRef:
+      name: platform
+    description: Managed by Crossplane from the a2p repository.
+    visibility: private
+    removeFinalizerOnPendingDeletion: true

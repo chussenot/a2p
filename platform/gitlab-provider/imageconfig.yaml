@@ -1,0 +1,15 @@
+# A pod has no outbound network in a cloud session, so Crossplane cannot fetch a package
+# from xpkg.crossplane.io. scripts/platform.sh copies every package the manifests name to
+# a registry on this machine and gives that registry this address in the cluster.
+# A private address on purpose: it is the only kind Crossplane talks plain HTTP to.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: ImageConfig
+metadata:
+  name: local-registry
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  matchImages:
+    - prefix: xpkg.crossplane.io/
+  rewriteImage:
+    prefix: 10.96.0.50:5000/

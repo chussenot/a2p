@@ -1,0 +1,29 @@
+# The groups of the cluster's GitLab, made by Crossplane from platform/gitlab-groups/.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gitlab-groups
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: git://checkout.argocd.svc/a2p
+    targetRevision: HEAD
+    path: platform/gitlab-groups
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # The provider's kinds exist once its Application is healthy: retry until then.
+    retry:
+      limit: 20
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 1m
+    syncOptions:
+      - SkipDryRunOnMissingResource=true
