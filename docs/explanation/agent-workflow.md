@@ -128,6 +128,22 @@ mishap makes the instructions longer and no better. So the loop has three brakes
   something an agent read, steer every later session. For the same reason it may not
   touch the gates, permissions, workflows or what judges it.
 
+## Why agents decide, and what waits for the owner
+
+An agent that stops to ask turns every choice into a wait, and most of its questions
+have an answer it already holds: it recommends one option and asks for permission to
+take it. The owner asked for the opposite. An agent carries out its recommendation
+and reports it in one line, and a pull request lists those choices under "Decisions
+taken". The review of a decision moves from before the work to after it, where the
+owner reads a result instead of a proposal and overturns only what is wrong. That is
+safe because the work arrives as a pull request: nothing reaches `main` unread.
+
+What still waits is what an agent cannot decide, not what it would rather not: the
+purpose of the product, legal choices, what only the owner can do or grant, the merge
+into `main`, and anything that cannot be undone. Those are beads with the label
+`human`, so the owner has one queue (`bd human list`) instead of questions scattered
+over sessions, and the agent goes on with everything that does not depend on them.
+
 ## Why the machine is measured
 
 Agents are added to finish sooner, and the machine decides whether they do. It has

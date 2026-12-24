@@ -27,6 +27,21 @@ version. Do not guess the product from its name: specify it first.
 
 ## Conventions & Patterns
 
+- **Decide, do not ask.** The owner wants as few decisions as possible. When you have a
+  recommendation, carry it out, and say in one line what you chose and why; in a pull
+  request, under "Decisions taken", so that it can be overturned. Between options,
+  prefer the one that is easy to undo. Ask only for what you cannot decide:
+  - what a2p is for, and legal choices such as the licence;
+  - what only the owner can do or grant: secrets, paid services, GitHub or Claude
+    settings a session is refused, wider access for yourself;
+  - merging into `main`;
+  - deleting or overwriting what you did not create, and anything that cannot be undone.
+
+  Such a question never stops the rest: finish what does not depend on it, file it as a
+  bead with the label `human` (`bd human list` is the owner's queue), and ask once, with
+  your recommendation first.
+  Open a pull request as a draft and mark it ready yourself once CI is green, so that
+  the owner has one thing left to do: merge.
 - **Specify before building.** Behaviour is specified with OpenSpec (`openspec/specs/`,
   changes in `openspec/changes/`, `/openspec-propose`). Work items are beads; the
   rule for `tasks.md` versus beads is in `docs/explanation/agent-workflow.md`.
