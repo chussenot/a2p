@@ -22,8 +22,9 @@ its node, installs Argo CD, serves Crossplane's packages from a registry contain
 ([why](../explanation/decisions/0004-crossplane-packages.md)), gives the GitLab provider
 its token once GitLab answers, builds the image of the
 [Terraform jobs](provide-resources-with-terraform.md) if the node lacks it, and waits until
-every Application is synced and healthy, except `a2p-caches`, which holds what agents
-requested in [`platform/a2p-caches/`](../../platform/a2p-caches/).
+every Application is synced and healthy, except the two that hold what agents requested:
+`a2p-groups` ([`platform/a2p-groups/`](../../platform/a2p-groups/)) and `a2p-caches`
+([`platform/a2p-caches/`](../../platform/a2p-caches/)).
 Argo CD and Crossplane take about 45 seconds the first time, once the cluster runs;
 GitLab takes about 3 minutes more for its first start, after 70 seconds to pull and
 load its image in a new session. Adding the GitLab provider and the four groups to a
