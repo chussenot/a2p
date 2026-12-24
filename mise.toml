@@ -157,7 +157,7 @@ description = "The kind cluster of this machine: mise run kind -- up | load IMAG
 run = "scripts/kind.sh"
 
 [tasks.platform]
-description = "Argo CD, Crossplane and GitLab in the kind cluster, from platform/: mise run platform -- up | status | down"
+description = "Argo CD, Crossplane and GitLab in the kind cluster, from platform/: mise run platform -- up [--no-wait] | status | down"
 run = "scripts/platform.sh"
 
 [tasks.resources]

@@ -21,10 +21,11 @@ platform="$here/../platform"
 k() { kubectl --context "kind-$name" "$@"; }
 
 # Every image the manifests name: Argo CD's from its manifests, Crossplane's from its
-# chart, and those of the plain manifests of any other directory.
+# chart, and those of the plain manifests of any other directory. A chart's templates
+# are skipped: their image is an expression, not a name.
 images() {
   find "$platform" -name '*.yaml' -not -path "$platform/argocd/*" -not -path "$platform/crossplane/*" \
-    -exec awk '$1 == "image:" {print $2}' {} + | sort -u
+    -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ {print $2}' {} + | sort -u
   kubectl kustomize "$platform/argocd" | awk '$1 == "image:" {print $2}' | sort -u
   awk '$1 == "repository:" && !r {r = $2} END {printf "%s:", r}' "$platform/crossplane/values.yaml"
   awk '$1 == "appVersion:" {print "v" $2}' "$platform/crossplane/Chart.yaml"
@@ -116,6 +117,7 @@ case "${1:-}" in
     # The git daemon `up` started, and no other.
     pkill -f "git.daemon .*--base-path=$dir " || true
     ;;
+  images) images ;; # what `up` would load: for scripts/platform_test.sh
   *)
     sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
     exit 2

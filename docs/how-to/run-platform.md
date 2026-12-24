@@ -62,8 +62,7 @@ checkout it is run in, committed or not.
 ## Add an application
 
 Put its manifests, its `Namespace` included, in `platform/NAME/`, and add a file
-`platform/apps/NAME.yaml`,
-modelled on [`gitlab.yaml`](../../platform/apps/gitlab.yaml): an Argo CD `Application`
+`platform/apps/NAME.yaml`, modelled on [`gitlab.yaml`](../../platform/apps/gitlab.yaml): an Argo CD `Application`
 named `NAME`, like its file (`up` waits for that name), whose `repoURL` is
 `git://checkout.argocd.svc/a2p` and whose `path` is `platform/NAME`. Then:
 
@@ -75,14 +74,10 @@ scripts/platform.sh up            # loads its images, waits until it is synced a
 `up` loads the images named by the `image:` lines of the directory's `.yaml` files, as
 it does for [GitLab](../../platform/gitlab/gitlab.yaml): pin each to a tag and give each
 container `imagePullPolicy: IfNotPresent`, which `scripts/platform_test.sh` checks.
-Write `image:` on a line of its own, not after the `-` of the list: `up` does not see
-`- image: ...`.
 
 For a Helm chart, model the Application on
-[`crossplane.yaml`](../../platform/apps/crossplane.yaml), and exclude the chart's
-directory where `platform/crossplane/` is excluded, in `scripts/platform.sh` and
-`scripts/platform_test.sh`: the `image:` lines of its templates are not image names, and
-both fail on them. Load its images yourself, again after the cluster is recreated:
+[`crossplane.yaml`](../../platform/apps/crossplane.yaml). `up` does not find the images
+of a chart: load them yourself, again after the cluster is recreated, with
 `scripts/kind.sh load IMAGE...`.
 
 ## Use GitLab
