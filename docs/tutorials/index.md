@@ -6,4 +6,4 @@ audience: everyone
 
 # Tutorials
 
-There is no tutorial yet: the first one comes with the first user-facing command.
+There is no tutorial yet. To request capacity, start with the [Capacity API](../reference/capacity-api.md).

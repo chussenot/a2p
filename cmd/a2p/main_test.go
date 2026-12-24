@@ -20,6 +20,9 @@ func TestRun(t *testing.T) {
 		{name: "help", args: []string{"--help"}, wantCode: 0, wantStdout: "Usage:"},
 		{name: "no arguments", args: nil, wantCode: 2, wantStderr: "Usage:"},
 		{name: "unknown command", args: []string{"frobnicate"}, wantCode: 2, wantStderr: `unknown command "frobnicate"`},
+		{name: "serve without --config", args: []string{"serve"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "serve with another option", args: []string{"serve", "--port", "1"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "serve without its file", args: []string{"serve", "--config", "absent.json"}, wantCode: 1, wantStderr: "a2p: open absent.json"},
 		{name: "too many arguments", args: []string{"version", "extra"}, wantCode: 2, wantStderr: "Usage:"},
 	}
 	for _, tt := range tests {

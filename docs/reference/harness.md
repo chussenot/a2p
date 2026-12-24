@@ -16,8 +16,8 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `fmt-check` | Fails if a Go file is not `gofmt`-clean | `ci` |
 | `fmt` | Formats the Go code | |
 | `lint` | `go vet`, then `golangci-lint` ([`.golangci.yml`](../../.golangci.yml)) | `ci` |
-| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts, [`platform_test.sh`](../../scripts/platform_test.sh): the manifests of `platform/` build, no container always pulls its image, every Application points at the local checkout, Crossplane packages are pinned and served from a service address, and every GitLab group can be removed without waiting for GitLab, [`terraform_test.sh`](../../scripts/terraform_test.sh): `terraform/` is formatted and valid, its versions are the same everywhere they are written, the apply runner is reserved for protected branches, and Terraform's namespaces have the label `down` finds them by, and [`pins_test.sh`](../../scripts/pins_test.sh): the mise version and the Ponytail tag are the same everywhere they are written | `ci` |
-| `test` | `go test -race` on every package | `ci` |
+| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts, [`platform_test.sh`](../../scripts/platform_test.sh): the manifests of `platform/` build, no container always pulls its image, every Application points at the local checkout, Crossplane packages are pinned and served from a service address, every GitLab group can be removed without waiting for GitLab, a cache of an agent has the memory it asked for and Argo CD's image, and `up` does not wait for what agents requested, [`terraform_test.sh`](../../scripts/terraform_test.sh): `terraform/` is formatted and valid, a file in `terraform/platform/capacity/` plans its three resources and a malformed one is refused, its versions are the same everywhere they are written, the apply runner is reserved for protected branches, and Terraform's namespaces have the label `down` finds them by, and [`pins_test.sh`](../../scripts/pins_test.sh): the mise version and the Ponytail tag are the same everywhere they are written | `ci` |
+| `test` | `go test -race` on every package, then [`ucp_test.sh`](../../scripts/ucp_test.sh): the profile and the answers of the server are valid against the official schemas of UCP and those of [`docs/ucp/`](../ucp/2026-12-24/capacity.json) | `ci` |
 | `openspec-check` | `openspec validate --all --strict` | `ci` |
 | `build` | Builds `dist/a2p`, stamped with `git describe` | `ci` |
 | `check-docs` | Front matter, Diátaxis sections, `nav` against the files ([`scripts/check-docs.sh`](../../scripts/check-docs.sh)) | `docs` |
@@ -48,10 +48,11 @@ tree is locked under `.mise/locks/`.
 | recount | Audit: joins `.pact/events.jsonl` to agent session transcripts |
 | Cocogitto (`cog`) | Conventional-commit check, version bump, `CHANGELOG.md` |
 | shellcheck | The `lint-scripts` task |
-| uv | Runs MkDocs with the pinned `mkdocs-material` (`MKDOCS_MATERIAL`) |
+| uv | Runs MkDocs with the pinned `mkdocs-material` (`MKDOCS_MATERIAL`), and `scripts/ucp_test.sh` with `jsonschema` and `openapi-spec-validator` (`JSONSCHEMA`, `OPENAPI_SPEC_VALIDATOR`) |
 | kind | A Kubernetes cluster in a Docker container: [`scripts/kind.sh`](../../scripts/kind.sh) |
 | kubectl | Talks to that cluster; same minor version as kind's node image |
 | terraform | Checks [`terraform/`](../../terraform/), and gathers the providers for the image of the GitLab jobs, which has the same version |
+| helm | Renders [`platform/cache/`](../../platform/cache/) in `scripts/platform_test.sh`; the version Argo CD has |
 | jq | Reads GitHub's JSON in the merge rule, [`scripts/automerge.sh`](../../scripts/automerge.sh), and its self-test |
 
 Pinned outside `mise.toml`: mise itself (`MISE_VERSION` in
@@ -273,7 +274,7 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.claude/` | Claude Code settings, the session hook, agents and skills |
 | `.agents/skills/` | Agent skills shared by Claude Code and Codex (beads, OpenSpec) |
 | `.codex/` | Codex hooks and configuration written by `bd init` |
-| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`), GitLab's runner (`gitlab-runner/`), the image of the Terraform jobs (`terraform-image/`) |
+| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`), GitLab's runner (`gitlab-runner/`), the image of the Terraform jobs (`terraform-image/`), the chart of a cache (`cache/`) and the caches agents requested (`a2p-caches/`) |
 | `terraform/` | Terraform root modules: `platform/`, applied by GitLab CI |
 | `templates/`, `.gitlab-ci.yml` | The GitLab CI template for a Terraform directory, and the pipeline that includes it |
 | `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, the push to its GitLab and the provider's token, self-tests |

@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-cache
+description: An in-memory Redis for one agent, open to every pod of the cluster.
+version: 0.1.0

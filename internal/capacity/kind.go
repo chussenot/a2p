@@ -1,0 +1,294 @@
+// Package capacity is the model of a Capacity: its identity, its kinds and their
+// parameters, the record of a request, and the phase that observed facts amount to. It
+// performs no input or output. Specified in openspec, capability capacity-lifecycle.
+package capacity
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// OwnerAnnotation is on every resource made for a Capacity.
+const OwnerAnnotation = "a2p.chussenot.github.io/owner"
+
+var (
+	namePattern  = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$`)
+	agentPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,38}$`)
+	// No character that GitLab, Markdown, a trailer or a path could act on.
+	textPattern = regexp.MustCompile(`^[\p{L}\p{Nd}][\p{L}\p{Nd} ,.()'_-]*$`)
+)
+
+// ValidName says whether a Capacity can have this name.
+func ValidName(name string) bool { return namePattern.MatchString(name) }
+
+// ValidAgent says whether an agent can have this name.
+func ValidAgent(name string) bool { return agentPattern.MatchString(name) }
+
+// Parameter describes one parameter of a kind. For an integer, Minimum and Maximum bound
+// the value; for a string, the number of characters.
+type Parameter struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Required    bool   `json:"required"`
+	Minimum     int    `json:"minimum"`
+	Maximum     int    `json:"maximum"`
+	Description string `json:"description"`
+}
+
+// Parameters holds an int or a string per parameter.
+type Parameters map[string]any
+
+// UnmarshalJSON keeps whole numbers as int, so that parameters read back from a file or a
+// record are equal to those that were requested.
+func (p *Parameters) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*p = Parameters{}
+	for name, value := range raw {
+		v, err := scalar(value)
+		if err != nil {
+			return fmt.Errorf("parameter %s: %w", name, err)
+		}
+		(*p)[name] = v
+	}
+	return nil
+}
+
+func scalar(raw json.RawMessage) (any, error) {
+	if len(raw) > 0 && raw[0] == '"' {
+		var s string
+		err := json.Unmarshal(raw, &s)
+		return s, err
+	}
+	n, err := strconv.Atoi(string(raw))
+	if err != nil {
+		return nil, errors.New("neither a string nor a whole number")
+	}
+	return n, nil
+}
+
+// Problem is what is wrong with one field of a request. Path is a JSONPath.
+type Problem struct{ Path, Content string }
+
+// Kind is a kind of Capacity that can be requested.
+type Kind struct {
+	Name        string
+	Prefix      string // of the names of its resources: a2p-<Prefix>-<name>
+	Provisioner string
+	Description string
+	Parameters  []Parameter
+	// Loss says what a release destroys, for whoever merges it.
+	Loss string
+
+	directory string
+	render    func(name, owner string, p Parameters) any
+	parse     func(content []byte) (owner string, p Parameters, err error)
+}
+
+var kinds = []*Kind{namespace}
+
+// Kinds returns every kind, in a fixed order.
+func Kinds() []*Kind { return kinds }
+
+// Lookup returns the kind with this name, or nil.
+func Lookup(name string) *Kind {
+	for _, k := range kinds {
+		if k.Name == name {
+			return k
+		}
+	}
+	return nil
+}
+
+// ID is the identity of a Capacity.
+func ID(kind, name string) string { return kind + "." + name }
+
+// ParseID returns nil when no Capacity can have this id.
+func ParseID(id string) (*Kind, string) {
+	kind, name, _ := strings.Cut(id, ".")
+	k := Lookup(kind)
+	if k == nil || !ValidName(name) {
+		return nil, ""
+	}
+	return k, name
+}
+
+// ResourceName is the name of the resources of a Capacity.
+func (k *Kind) ResourceName(name string) string { return "a2p-" + k.Prefix + "-" + name }
+
+// Directory holds the files of this kind, relative to the repository.
+func (k *Kind) Directory() string { return k.directory }
+
+// Path is the file of a Capacity.
+func (k *Kind) Path(name string) string { return k.directory + "/" + name + ".json" }
+
+// Render returns the content of the file of a Capacity.
+func (k *Kind) Render(name, owner string, p Parameters) ([]byte, error) {
+	content, err := json.MarshalIndent(k.render(name, owner, p), "", "  ")
+	return append(content, '\n'), err
+}
+
+// Parse reads the file of a Capacity back. It fails on a file that Render would not have
+// written for the owner and the parameters it found.
+func (k *Kind) Parse(name string, content []byte) (owner string, p Parameters, err error) {
+	owner, p, err = k.parse(content)
+	if err != nil {
+		return "", nil, err
+	}
+	if !ValidAgent(owner) {
+		return "", nil, errors.New("no valid owner")
+	}
+	raw := map[string]json.RawMessage{}
+	for key, value := range p {
+		raw[key], _ = json.Marshal(value)
+	}
+	// Not the ranges: the owner of main may go beyond what an agent can ask for.
+	if _, problems := k.check(raw, false); len(problems) > 0 {
+		return "", nil, fmt.Errorf("%s: %s", problems[0].Path, problems[0].Content)
+	}
+	want, err := k.Render(name, owner, p)
+	if err != nil {
+		return "", nil, err
+	}
+	if !sameJSON(want, content) {
+		return "", nil, errors.New("not a file a2p writes")
+	}
+	return owner, p, nil
+}
+
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	// Marshal sorts the keys.
+	p, _ := json.Marshal(x)
+	q, _ := json.Marshal(y)
+	return bytes.Equal(p, q)
+}
+
+// Check validates the parameters of a request: all of them, and nothing else.
+func (k *Kind) Check(raw map[string]json.RawMessage) (Parameters, []Problem) {
+	return k.check(raw, true)
+}
+
+func (k *Kind) check(raw map[string]json.RawMessage, ranges bool) (Parameters, []Problem) {
+	p := Parameters{}
+	var problems []Problem
+	fail := func(name, format string, args ...any) {
+		problems = append(problems, Problem{"$.parameters." + name, fmt.Sprintf(format, args...)})
+	}
+	for _, d := range k.Parameters {
+		value, ok := raw[d.Name]
+		if !ok {
+			fail(d.Name, "%s is required", d.Name)
+			continue
+		}
+		v, err := scalar(value)
+		switch v := v.(type) {
+		case int:
+			if d.Type != "integer" {
+				fail(d.Name, "%s must be a string", d.Name)
+			} else if ranges && (v < d.Minimum || v > d.Maximum) {
+				fail(d.Name, "%s must be from %d to %d", d.Name, d.Minimum, d.Maximum)
+			}
+		case string:
+			if n := utf8.RuneCountInString(v); err != nil || d.Type != "string" {
+				fail(d.Name, "%s must be a whole number", d.Name)
+			} else if ranges && (n < d.Minimum || n > d.Maximum) {
+				fail(d.Name, "%s must have %d to %d characters", d.Name, d.Minimum, d.Maximum)
+			} else if !textPattern.MatchString(v) {
+				fail(d.Name, "%s must start with a letter or a digit and have only letters, digits, spaces and ,.()'_-", d.Name)
+			}
+		default:
+			fail(d.Name, "%s must be %s", d.Name, map[string]string{"integer": "a whole number", "string": "a string"}[d.Type])
+		}
+		p[d.Name] = v
+	}
+	var unknown []string
+	for name := range raw {
+		if !slices.ContainsFunc(k.Parameters, func(d Parameter) bool { return d.Name == name }) {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(unknown)
+	for _, name := range unknown {
+		problems = append(problems, Problem{JSONPath("$.parameters", name), "not a parameter of " + k.Name})
+	}
+	if len(problems) > 0 {
+		return nil, problems
+	}
+	return p, nil
+}
+
+var memberPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// JSONPath is the path of a member. It quotes a name that the short form cannot hold.
+func JSONPath(parent, name string) string {
+	if memberPattern.MatchString(name) {
+		return parent + "." + name
+	}
+	return parent + "[" + strconv.Quote(name) + "]"
+}
+
+// OverLimit returns the parameters above the limits of a policy.
+func (k *Kind) OverLimit(p Parameters, limits map[string]int) []Problem {
+	var problems []Problem
+	for _, d := range k.Parameters {
+		limit, limited := limits[d.Name]
+		if v, ok := p[d.Name].(int); ok && limited && v > limit {
+			problems = append(problems, Problem{"$.parameters." + d.Name, fmt.Sprintf("%s is limited to %d for this agent", d.Name, limit)})
+		}
+	}
+	return problems
+}
+
+// decodeStrict refuses unknown fields and anything after the value.
+func decodeStrict(content []byte, into any) error {
+	d := json.NewDecoder(bytes.NewReader(content))
+	d.DisallowUnknownFields()
+	if err := d.Decode(into); err != nil {
+		return err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("more than one JSON value")
+	}
+	return nil
+}
+
+type namespaceFile struct {
+	Owner      string     `json:"owner"`
+	Parameters Parameters `json:"parameters"`
+}
+
+var namespace = &Kind{
+	Name:        "namespace",
+	Prefix:      "ns",
+	Provisioner: "terraform",
+	Description: "A Kubernetes namespace with a limit on what its pods may use, and default requests for containers that state none.",
+	Parameters: []Parameter{
+		{"cpu_millicores", "integer", true, 100, 4000, "Most CPU that the pods may request together, in thousandths of a core."},
+		{"memory_mib", "integer", true, 128, 8192, "Most memory that the pods may request, and be limited to, together, in MiB."},
+		{"pods", "integer", true, 1, 50, "Most pods."},
+	},
+	Loss:      "the namespace and everything in it",
+	directory: "terraform/platform/capacity",
+	render: func(_, owner string, p Parameters) any {
+		return namespaceFile{owner, p}
+	},
+	parse: func(content []byte) (string, Parameters, error) {
+		var f namespaceFile
+		err := decodeStrict(content, &f)
+		return f.Owner, f.Parameters, err
+	},
+}

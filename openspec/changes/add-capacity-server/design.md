@@ -68,11 +68,11 @@ flowchart LR
 | `internal/capacity` | ids, kinds, parameters, the record of a request, the phase | HTTP, GitLab, Kubernetes |
 | `internal/gitlab` | the few API calls, one of them a write of a commit, one of a merge request | Capacity |
 | `internal/kube` | `get` of one object by path | Capacity |
+| `internal/upstream` | the transport of the two above: read and create only, and the sorting of failures | both |
 | `internal/ucp` | the profile, `UCP-Agent`, resolution, negotiation, envelopes | Capacity's rules |
 | `internal/server` | configuration, routes, authentication, orchestration, logs | |
 
-`internal/gitlab` exposes no general "request" function, so a third kind of write needs a new
-exported method, which `TestOnlyWrites` counts. Kubernetes and GitLab are called with
+No other method than GET and POST exists below them, and `TestOnlyWrites` counts the two POSTs. Kubernetes and GitLab are called with
 `net/http`: a client library would bring dozens of modules for four calls.
 
 ### The phase is a pure function

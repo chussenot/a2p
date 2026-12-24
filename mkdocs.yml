@@ -82,6 +82,7 @@ nav:
   - Reference:
       - reference/index.md
       - Command line: reference/cli.md
+      - Capacity API: reference/capacity-api.md
       - Development harness: reference/harness.md
   - Explanation:
       - explanation/index.md

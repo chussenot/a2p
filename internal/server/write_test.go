@@ -1,0 +1,529 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chussenot/a2p/internal/capacity"
+)
+
+func with(name, parameters string) string {
+	return fmt.Sprintf(`{"kind":"namespace","name":%q,"parameters":%s}`, name, parameters)
+}
+
+func (w *world) send(agent, method, path, body string, k int) reply {
+	return send(w.server, requestOf(agent, method, path, body, key(k)))
+}
+
+// What GitLab and the owner get.
+func TestWhatIsWritten(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	c := w.gitlab.files["terraform/platform/capacity/team-a.json"]
+	if owner, p, err := capacity.Lookup("namespace").Parse("team-a", []byte(c)); err != nil || owner != "alice" || p["pods"] != 5 {
+		t.Errorf("file: %s", c)
+	}
+	w.want(w.change("alice", 2), 202, "")
+	commit := w.gitlab.branches["a2p/namespace/team-a/2"]
+	if commit.author != "alice" || commit.action != "update" || !strings.HasPrefix(commit.message, "chore(capacity): change namespace team-a\n") ||
+		!strings.Contains(commit.message, "\nA2P-Agent: alice\n") || !strings.Contains(commit.content, `"cpu_millicores": 1000`) {
+		t.Errorf("commit: %+v", commit)
+	}
+	record, ok := capacity.ParseDescription(w.gitlab.requests[1].description)
+	if fromCommit, _ := capacity.ParseCommitMessage(commit.message); !ok || record.Request != fromCommit.Request || record.Action != "change" {
+		t.Errorf("record: %+v", record)
+	}
+	w.gitlab.merge(2)
+	w.want(w.release("alice", 3), 202, "")
+	if commit := w.gitlab.branches["a2p/namespace/team-a/3"]; commit.action != "delete" || commit.content != "" {
+		t.Errorf("commit: %+v", commit)
+	}
+	if got := strings.Join(w.gitlab.writes, " "); got != strings.TrimSpace(strings.Repeat("/repository/commits /merge_requests ", 3)) {
+		t.Errorf("writes: %s", got)
+	}
+}
+
+func TestRefusedInput(t *testing.T) {
+	w := newWorld(t)
+	for _, tt := range []struct {
+		name, body string
+		status     int
+		code, path string
+	}{
+		{"not JSON", `{"kind":`, 400, "invalid_request", ""},
+		{"twice", createA + createA, 400, "invalid_request", ""},
+		{"a member twice", `{"kind":"namespace","kind":"namespace","name":"a","parameters":{}}`, 400, "invalid_request", ""},
+		{"a list", `[]`, 400, "invalid_request", ""},
+		{"null", `null`, 400, "invalid_request", ""},
+		{"unknown field", strings.Replace(createA, `{"kind"`, `{"owner":"bob","kind"`, 1), 200, "invalid_parameters", "$.owner"},
+		{"strange field", strings.Replace(createA, `{"kind"`, `{"a.b":1,"kind"`, 1), 200, "invalid_parameters", `$["a.b"]`},
+		{"other case", strings.Replace(createA, `"kind"`, `"Kind"`, 1), 200, "invalid_parameters", "$.Kind"},
+		{"no name", `{"kind":"namespace","parameters":{}}`, 200, "invalid_parameters", "$.name"},
+		{"kind is a number", strings.Replace(createA, `"namespace"`, `1`, 1), 200, "invalid_parameters", "$.kind"},
+		{"name is null", strings.Replace(createA, `"team-a"`, `null`, 1), 200, "invalid_parameters", "$.name"},
+		{"parameters are a list", with("a", `[]`), 200, "invalid_parameters", "$.parameters"},
+		{"parameters are null", with("a", `null`), 200, "invalid_parameters", "$.parameters"},
+		{"unknown kind", strings.Replace(createA, "namespace", "mainframe", 1), 403, "forbidden", ""},
+		{"path in the name", with("../../x", small), 200, "invalid_parameters", "$.name"},
+		{"quick action in the name", with("a\n/merge", small), 200, "invalid_parameters", "$.name"},
+		{"cpu", with("a", `{"cpu":500,"memory_mib":512,"pods":5,"cpu_millicores":500}`), 200, "invalid_parameters", "$.parameters.cpu"},
+		{"out of range", with("a", `{"cpu_millicores":500,"memory_mib":64,"pods":5}`), 200, "invalid_parameters", "$.parameters.memory_mib"},
+		{"not whole", with("a", `{"cpu_millicores":500,"memory_mib":512.5,"pods":5}`), 200, "invalid_parameters", "$.parameters.memory_mib"},
+		{"above the limit", with("a", `{"cpu_millicores":2000,"memory_mib":512,"pods":5}`), 200, "limit_exceeded", "$.parameters.cpu_millicores"},
+		{"too large", with("a", `"`+strings.Repeat("a", bodyLimit)+`"`), 413, "body_too_large", ""},
+	} {
+		a := w.send("alice", http.MethodPost, capacities, tt.body, 1)
+		if a.status != tt.status || a.code() != tt.code {
+			t.Errorf("%s: %d %s", tt.name, a.status, a.raw)
+			continue
+		}
+		if tt.status == 200 && (a.message()["path"] != tt.path || a.message()["severity"] != "recoverable") {
+			t.Errorf("%s: %v", tt.name, a.message())
+		}
+		if tt.code == "limit_exceeded" && !strings.Contains(a.message()["content"].(string), "1000") {
+			t.Errorf("the limit is not stated: %v", a.message())
+		}
+	}
+	for _, k := range []string{"", "short", strings.Repeat("a", 21), strings.Repeat("a", 256), strings.Repeat("é", 30), strings.Repeat("a", 30) + "\t"} {
+		r := requestOf("alice", http.MethodPost, capacities, createA, "")
+		r.Header["Idempotency-Key"] = []string{k}
+		w.want(send(w.server, r), 400, "invalid_request")
+	}
+	r := requestOf("alice", http.MethodPost, capacities, createA, key(1))
+	r.Header.Set("Content-Type", "text/plain")
+	w.want(send(w.server, r), 415, "unsupported_media_type")
+	r.Header.Set("Content-Type", "application/json; charset=utf-8")
+	r.Body = http.NoBody
+	w.want(send(w.server, r), 400, "invalid_request")
+	w.wantWrites(0)
+
+	w.server.config.Agents[0].Kinds = nil
+	w.want(w.create("alice", 1), 403, "forbidden")
+	w.wantWrites(0)
+}
+
+func TestReleaseBody(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	path := teamA + "/release"
+	w.want(w.send("alice", http.MethodPost, path, `{"force":true}`, 2), 200, "invalid_parameters")
+	w.want(w.send("alice", http.MethodPost, path, `[]`, 2), 400, "invalid_request")
+	w.wantWrites(2)
+	w.want(w.send("alice", http.MethodPost, path, `{}`, 2), 202, "")
+}
+
+func TestExistingCapacity(t *testing.T) {
+	w := newWorld(t)
+	both := func(agent string, status int, code string) {
+		t.Helper()
+		w.want(w.change(agent, 10), status, code)
+		w.want(w.release(agent, 11), status, code)
+	}
+	both("alice", 200, "not_found")
+	w.want(w.create("alice", 1), 202, "")
+	both("alice", 200, "change_in_progress")
+	both("bob", 200, "not_found")
+	w.gitlab.edit(func() { w.gitlab.requests[0].state = "closed" })
+	both("alice", 200, "not_found")
+
+	w = newWorld(t)
+	w.ready()
+	both("bob", 200, "not_found")
+	w.want(w.send("alice", http.MethodPut, teamA, `{"parameters":`+small+`}`, 2), 200, "no_change")
+	w.want(w.send("alice", http.MethodPut, teamA, `{"parameters":{"pods":6}}`, 2), 200, "invalid_parameters")
+	w.want(w.send("alice", http.MethodPut, teamA, `{"parameters":{"cpu_millicores":2000,"memory_mib":512,"pods":5}}`, 2), 200, "limit_exceeded")
+	w.want(w.send("alice", http.MethodPut, capacities+"/other.x", `{"parameters":{}}`, 2), 403, "forbidden")
+	w.want(w.send("alice", http.MethodPut, capacities+"/namespace.X", `{"parameters":{}}`, 2), 200, "not_found")
+	w.wantWrites(2)
+	w.want(w.change("alice", 2), 202, "")
+	a := w.release("alice", 3)
+	w.want(a, 200, "change_in_progress")
+	if !strings.Contains(a.message()["content"].(string), "/merge_requests/2") {
+		t.Errorf("the open merge request is not named: %v", a.message())
+	}
+	w.gitlab.edit(func() { w.gitlab.requests[1].state = "closed" })
+
+	// The policy was reduced: a change is refused, a release is not.
+	kinds := w.server.config.Agents[0].Kinds
+	w.server.config.Agents[0].Kinds = nil
+	w.want(w.change("alice", 4), 403, "forbidden")
+	w.want(w.release("alice", 5), 202, "")
+	w.server.config.Agents[0].Kinds = kinds
+	w.gitlab.merge(3)
+	both("alice", 200, "already_released")
+	// The owner of main can also remove a file by hand.
+	w = newWorld(t)
+	w.ready()
+	w.gitlab.edit(func() { clear(w.gitlab.files) })
+	both("alice", 200, "already_released")
+}
+
+func TestName(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.want(w.create("alice", 2), 200, "change_in_progress")
+	w.want(w.create("bob", 3), 200, "name_unavailable")
+	w.gitlab.merge(1)
+	w.kube.provision("alice", "500m", "512Mi", "5")
+	w.want(w.create("alice", 2), 200, "name_unavailable")
+	w.want(w.create("bob", 3), 200, "name_unavailable")
+	w.want(w.release("alice", 4), 202, "")
+	w.gitlab.edit(func() { w.gitlab.apply = "pending" })
+	w.gitlab.merge(2)
+	w.want(w.create("bob", 3), 200, "name_unavailable") // the resources are there
+	w.kube.remove()
+	w.want(w.create("bob", 3), 200, "name_unavailable") // the removal is not executed
+	w.gitlab.edit(func() { w.gitlab.pipelines[1].job = "success" })
+	for _, status := range []int{500, 403} {
+		w.kube.fail(status)
+		w.want(w.create("bob", 3), 503, "upstream_unavailable")
+	}
+	w.wantWrites(4)
+	w.kube.fail(0)
+	w.want(w.create("bob", 3), 202, "")
+
+	// A file a2p does not understand has the name too, and so has a resource made by hand.
+	w = newWorld(t)
+	w.gitlab.files["terraform/platform/capacity/team-a.json"] = `broken`
+	w.want(w.create("alice", 1), 200, "name_unavailable")
+	w.want(w.change("alice", 1), 200, "not_found")
+	w = newWorld(t)
+	w.kube.edit(func() { w.kube.objects[namespacePath] = `{}` })
+	w.want(w.create("alice", 1), 200, "name_unavailable")
+	w.wantWrites(0)
+}
+
+func TestReplay(t *testing.T) {
+	w := newWorld(t)
+	first := w.create("alice", 1)
+	w.want(first, 202, "")
+	same := func() {
+		t.Helper()
+		if a := w.create("alice", 1); a.status != 202 || a.raw != first.raw || a.header.Get("Location") != teamA {
+			t.Errorf("replay: %d %s, first %s", a.status, a.raw, first.raw)
+		}
+		w.wantWrites(2)
+	}
+	same()
+	w.server = w.start() // no state of its own
+	same()
+	w.gitlab.merge(1)
+	same()
+	w.kube.provision("alice", "500m", "512Mi", "5")
+	same()
+	w.server.config.Agents[0].Kinds = nil // an accepted request stays accepted
+	same()
+	for name, a := range map[string]reply{
+		"other operation": w.release("alice", 1),
+		"other Capacity":  w.send("alice", http.MethodPost, capacities, with("team-b", small), 1),
+		"other body":      w.send("alice", http.MethodPost, capacities, createA+" ", 1),
+	} {
+		if a.status != 409 || a.code() != "idempotency_key_reused" {
+			t.Errorf("%s: %d %s", name, a.status, a.raw)
+		}
+	}
+	w.wantWrites(2)
+	// The key of another agent is another key.
+	w.want(w.send("bob", http.MethodPost, capacities, with("team-b", small), 1), 202, "")
+	// A refusal does not use up a key.
+	w.want(w.send("bob", http.MethodPost, capacities, with("team-b", small), 2), 200, "change_in_progress")
+	w.want(w.send("bob", http.MethodPost, capacities, with("team-c", small), 2), 202, "")
+}
+
+// Somebody who can open merge requests cannot speak for the server.
+func TestForeignMergeRequest(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.gitlab.edit(func() { w.gitlab.requests[0].author = "mallory" })
+	w.want(w.get("alice", teamA), 200, "not_found")
+}
+
+// A foreign commit on the branch that comes next.
+func TestForeignBranch(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.branches["a2p/namespace/team-a/1"] = fakeCommit{message: "hello"}
+	w.want(w.create("alice", 1), 502, "upstream_refused")
+	w.wantWrites(0)
+}
+
+func TestInterruptedWrites(t *testing.T) {
+	commits, requests := "/repository/commits", "/merge_requests"
+	for name, fail := range map[string]struct{ before, after func(*http.Request) int }{
+		"cut before the commit":         {before: on(http.MethodPost, commits, cut)},
+		"cut after the commit":          {after: on(http.MethodPost, commits, cut)},
+		"500 after the commit":          {after: on(http.MethodPost, commits, 500)},
+		"cut before the merge request":  {before: on(http.MethodPost, requests, cut)},
+		"cut after the merge request":   {after: on(http.MethodPost, requests, cut)},
+		"merge request refused":         {before: on(http.MethodPost, requests, 403)},
+		"merge request answered by 502": {after: on(http.MethodPost, requests, 502)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.gitlab.set(fail.before, fail.after)
+			a := w.create("alice", 1)
+			w.want(a, 503, "outcome_unknown")
+			if a.header.Get("Retry-After") == "" {
+				t.Error("no Retry-After")
+			}
+			w.gitlab.set(nil, nil)
+			w.server = w.start()
+			w.want(w.create("alice", 1), 202, "")
+			if len(w.gitlab.branches) != 1 || len(w.gitlab.requests) != 1 {
+				t.Errorf("%d branches and %d merge requests", len(w.gitlab.branches), len(w.gitlab.requests))
+			}
+		})
+	}
+	cutOff := func(t *testing.T) *world {
+		w := newWorld(t)
+		w.gitlab.set(on(http.MethodPost, requests, cut), nil)
+		w.want(w.create("alice", 1), 503, "outcome_unknown")
+		w.gitlab.set(nil, nil)
+		return w
+	}
+	t.Run("finished by another request", func(t *testing.T) {
+		w := cutOff(t)
+		w.want(w.create("bob", 2), 200, "name_unavailable")
+		if len(w.gitlab.requests) != 1 || !strings.Contains(w.gitlab.requests[0].description, "Agent `alice`") {
+			t.Errorf("%d merge requests", len(w.gitlab.requests))
+		}
+		w.want(w.create("alice", 1), 202, "")
+		w.wantWrites(2)
+	})
+	t.Run("the limit was reached meanwhile", func(t *testing.T) {
+		w := cutOff(t)
+		w.want(w.send("alice", http.MethodPost, capacities, with("other", small), 2), 202, "")
+		*w.server.config.Agents[0].MaxOpenChanges = 1
+		w.want(w.create("alice", 1), 202, "")
+	})
+	t.Run("still cut off", func(t *testing.T) {
+		w := cutOff(t)
+		w.gitlab.set(on(http.MethodPost, requests, 500), nil)
+		w.want(w.create("bob", 2), 503, "outcome_unknown")
+	})
+	t.Run("the commit is refused", func(t *testing.T) {
+		w := newWorld(t)
+		w.gitlab.set(on(http.MethodPost, commits, 403), nil)
+		w.want(w.create("alice", 1), 502, "upstream_refused")
+		w.gitlab.set(on(http.MethodPost, commits, 400), nil)
+		w.want(w.create("alice", 1), 502, "upstream_refused")
+	})
+}
+
+// An agent that hangs up does not leave a branch without its merge request.
+func TestAgentHangsUp(t *testing.T) {
+	w := newWorld(t)
+	ctx, hangUp := context.WithCancel(context.Background())
+	w.gitlab.set(func(r *http.Request) int {
+		if r.Method == http.MethodPost {
+			hangUp()
+		}
+		return 0
+	}, nil)
+	w.want(send(w.server, requestOf("alice", http.MethodPost, capacities, createA, key(1)).WithContext(ctx)), 202, "")
+	w.wantWrites(2)
+}
+
+// The owner merges between the check and the commit.
+func TestFileChangedMeanwhile(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.set(func(r *http.Request) int {
+		if r.Method == http.MethodPost {
+			w.gitlab.edit(func() { w.gitlab.files["terraform/platform/capacity/team-a.json"] = `{}` })
+		}
+		return 0
+	}, nil)
+	w.want(w.create("alice", 1), 200, "name_unavailable")
+	if len(w.gitlab.branches) != 0 {
+		t.Error("a branch was made")
+	}
+}
+
+func TestLimitOnOpenChanges(t *testing.T) {
+	w := newWorld(t)
+	name := func(i int) string { return with(fmt.Sprintf("n%d", i), small) }
+	for i := range 4 {
+		w.want(w.send("alice", http.MethodPost, capacities, name(i), i), 202, "")
+	}
+	w.gitlab.set(func(r *http.Request) int { // leave time for the other to pass the check
+		if r.Method == http.MethodPost {
+			time.Sleep(50 * time.Millisecond)
+		}
+		return 0
+	}, nil)
+	done := make(chan reply, 2)
+	for i := range 2 {
+		go func() { done <- w.send("alice", http.MethodPost, capacities, name(10+i), 10+i) }()
+	}
+	codes := map[string]int{}
+	for range 2 {
+		codes[(<-done).code()]++
+	}
+	if codes[""] != 1 || codes["too_many_changes"] != 1 {
+		t.Errorf("two requests at the limit: %v", codes)
+	}
+	w.want(w.send("alice", http.MethodPost, capacities, name(20), 20), 200, "too_many_changes")
+	w.want(w.send("bob", http.MethodPost, capacities, name(20), 20), 202, "")
+	w.wantWrites(12)
+	w.gitlab.merge(1)
+	w.want(w.send("alice", http.MethodPost, capacities, name(20), 21), 200, "name_unavailable")
+	w.want(w.send("alice", http.MethodPost, capacities, name(30), 22), 202, "")
+}
+
+// Two servers have no common lock: GitLab's branch is what decides.
+func TestTwoServers(t *testing.T) {
+	for i := range 30 {
+		w := newWorld(t)
+		servers := []*Server{w.server, w.start()}
+		agents := []string{"alice", []string{"alice", "bob"}[i%2]}
+		keys := []string{key(1), key(1 + i%3)}
+		done := make([]chan reply, 2)
+		for n := range 2 {
+			done[n] = make(chan reply, 1)
+			go func() {
+				done[n] <- send(servers[n], requestOf(agents[n], http.MethodPost, capacities, createA, keys[n]))
+			}()
+		}
+		a, b := <-done[0], <-done[1]
+		if len(w.gitlab.branches) != 1 || len(w.gitlab.requests) != 1 {
+			t.Fatalf("%d branches and %d merge requests", len(w.gitlab.branches), len(w.gitlab.requests))
+		}
+		same := agents[0] == agents[1] && keys[0] == keys[1]
+		accepted := 0
+		for _, r := range []reply{a, b} {
+			switch {
+			case r.status == 202:
+				accepted++
+			case same || r.status != 200 || r.code() != "name_unavailable" && r.code() != "change_in_progress":
+				t.Fatalf("round %d: %d %s", i, r.status, r.raw)
+			}
+		}
+		if want := map[bool]int{true: 2, false: 1}[same]; accepted != want {
+			t.Fatalf("round %d: %d accepted, want %d", i, accepted, want)
+		}
+	}
+}
+
+func TestAudit(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.want(w.create("alice", 1), 202, "")
+	w.want(w.send("alice", http.MethodPost, capacities, with("b", `{"cpu_millicores":2000,"memory_mib":512,"pods":5}`), 2), 200, "limit_exceeded")
+	w.want(w.send("alice", http.MethodPost, capacities, strings.Replace(createA, "namespace", strings.Repeat("x", 500), 1), 3), 403, "forbidden")
+	w.want(w.release("bob", 4), 200, "not_found")
+	w.gitlab.set(on(http.MethodPost, "/repository/commits", cut), nil)
+	w.want(w.send("bob", http.MethodPost, capacities, with("c", small), 5), 503, "outcome_unknown")
+	want := []string{
+		"alice create namespace.team-a submitted 1",
+		"alice create namespace.team-a replayed 1",
+		"alice create namespace.b limit_exceeded <nil>",
+		"alice create " + strings.Repeat("x", 100) + "... forbidden <nil>",
+		"bob release namespace.team-a not_found <nil>",
+		"bob create namespace.c outcome_unknown <nil>",
+	}
+	lines := w.logs.lines(t, "write")
+	if len(lines) != len(want) {
+		t.Fatalf("%d lines, want %d", len(lines), len(want))
+	}
+	for i, line := range lines {
+		if got := fmt.Sprint(line["agent"], " ", line["action"], " ", line["capacity"], " ", line["outcome"], " ", line["merge_request"]); got != want[i] {
+			t.Errorf("%q, want %q", got, want[i])
+		}
+		if line["request_id"] == nil || line["time"] == nil {
+			t.Errorf("%v", line)
+		}
+	}
+}
+
+// TestSamples writes one real answer of each kind for scripts/ucp_test.sh, which checks them
+// against the published schemas.
+func TestSamples(t *testing.T) {
+	dir := os.Getenv("A2P_SAMPLES")
+	if dir == "" {
+		t.Skip("A2P_SAMPLES is not set: run scripts/ucp_test.sh")
+	}
+	keep := func(schema, name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, schema+"__"+name+".json"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := newWorld(t)
+	inspect := func(name string) { t.Helper(); keep("capacity_answer", name, w.get("alice", teamA).raw) }
+	outcome := func(a reply, code string) {
+		t.Helper()
+		w.want(a, 200, code)
+		keep("outcome", code, a.raw)
+	}
+	failure := func(a reply, status int, code string) {
+		t.Helper()
+		w.want(a, status, code)
+		keep("error", fmt.Sprint(status, "-", code), a.raw)
+	}
+	keep("create_request", "namespace", createA)
+	keep("change_request", "namespace", bigger)
+	keep("release_request", "empty", `{}`)
+	keep("kinds_answer", "alice", w.get("alice", "/v1/kinds").raw)
+	keep("capacities_answer", "none", w.get("alice", capacities).raw)
+	outcome(w.get("alice", teamA), "not_found")
+	outcome(w.get("old", teamA), "capabilities_incompatible")
+	keep("receipt_answer", "create", w.create("alice", 1).raw)
+	outcome(w.change("alice", 2), "change_in_progress")
+	outcome(w.create("bob", 2), "name_unavailable")
+	*w.server.config.Agents[0].MaxOpenChanges = 1
+	outcome(w.send("alice", http.MethodPost, capacities, with("b", small), 2), "too_many_changes")
+	inspect("requested")
+	w.gitlab.edit(func() { w.gitlab.requests[0].plan = "" })
+	inspect("requested-no-plan")
+	w.gitlab.edit(func() { w.gitlab.apply = "running" })
+	w.gitlab.merge(1)
+	inspect("provisioning")
+	w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "failed" })
+	inspect("failed")
+	w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "success" })
+	inspect("drifted")
+	w.kube.provision("alice", "500m", "512Mi", "5")
+	inspect("ready")
+	keep("capacities_answer", "one", w.get("alice", capacities).raw)
+	w.kube.fail(500)
+	inspect("unknown")
+	w.kube.fail(0)
+	outcome(w.send("alice", http.MethodPut, teamA, `{"parameters":`+small+`}`, 2), "no_change")
+	outcome(w.send("alice", http.MethodPut, teamA, `{"parameters":{}}`, 2), "invalid_parameters")
+	outcome(w.send("alice", http.MethodPut, teamA, `{"parameters":{"cpu_millicores":2000,"memory_mib":512,"pods":5}}`, 2), "limit_exceeded")
+	keep("receipt_answer", "change", w.change("alice", 2).raw)
+	inspect("open-change")
+	w.gitlab.edit(func() { w.gitlab.requests[1].state = "closed" })
+	inspect("refused-change")
+	keep("receipt_answer", "release", w.release("alice", 3).raw)
+	w.gitlab.edit(func() { w.gitlab.apply = "success" })
+	w.gitlab.merge(3)
+	inspect("releasing")
+	outcome(w.release("alice", 4), "already_released")
+	w.kube.remove()
+	inspect("released")
+
+	failure(w.release("alice", 1), 409, "idempotency_key_reused")
+	failure(send(w.server, requestOf("nobody", http.MethodGet, teamA, "", "")), 401, "unauthorized")
+	failure(w.send("alice", http.MethodPost, capacities, `[]`, 9), 400, "invalid_request")
+	failure(w.send("alice", http.MethodPut, capacities+"/other.x", `{"parameters":{}}`, 9), 403, "forbidden")
+	failure(w.send("alice", http.MethodDelete, teamA, "", 9), 405, "method_not_allowed")
+	failure(w.get("alice", "/v2"), 404, "not_found")
+	failure(w.send("alice", http.MethodPost, capacities, `"`+strings.Repeat("a", bodyLimit)+`"`, 9), 413, "body_too_large")
+	text := requestOf("alice", http.MethodPost, capacities, createA, key(9))
+	text.Header.Set("Content-Type", "text/plain")
+	failure(send(w.server, text), 415, "unsupported_media_type")
+	w.gitlab.set(on(http.MethodPost, "/repository/commits", cut), nil)
+	failure(w.create("alice", 9), 503, "outcome_unknown")
+	w.gitlab.set(func(*http.Request) int { return 500 }, nil)
+	failure(w.get("alice", teamA), 503, "upstream_unavailable")
+	w.gitlab.set(func(*http.Request) int { return 401 }, nil)
+	failure(w.get("alice", teamA), 502, "upstream_refused")
+	w.server.gitlab = nil
+	failure(w.get("alice", teamA), 500, "internal_error")
+}
