@@ -115,6 +115,13 @@ bd create --title="..." --description="..." --labels human   # an agent files on
 The choices an agent made are in each pull request, under "Decisions taken". A pull
 request that is not a draft is merged by GitHub once its checks are green
 ([why, and what is never merged that way](../explanation/agent-workflow.md#why-a-ready-pull-request-is-merged-without-the-owner)).
+When a ready and green pull request stays open, the rule says why, in the log of the
+`automerge` run (the repository's Actions tab) or when asked:
+
+```bash
+GITHUB_REPOSITORY=OWNER/REPO AUTOMERGE_DRY_RUN=1 scripts/automerge.sh "$(git rev-parse HEAD)"
+```
+
 To undo one, revert its merge commit on a new branch and open a pull request. The
 `commit-msg` hook refuses git's default revert message, so write your own:
 
