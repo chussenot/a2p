@@ -86,6 +86,7 @@ for memory in "16 56" "256 416"; do
   grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$cache" || fail "the namespace of a cache does not name its owner"
   [ "$(awk '$1 == "image:" {print $2}' <<<"$cache")" = "$argocd_redis" ] ||
     fail "the image in platform/cache/values.yaml is not Argo CD's Redis, $argocd_redis"
+  grep -q '^    type: Recreate$' <<<"$cache" || fail "a change of a cache would run two at once"
   grep -q 'imagePullPolicy: IfNotPresent' <<<"$cache" || fail "a cache has no imagePullPolicy: IfNotPresent"
 done
 [ "$(grep -c '/redis:' <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list Redis once"

@@ -74,6 +74,12 @@ Argo CD calls a Deployment `Degraded` only once Kubernetes gave up a rollout. Th
 `progressDeadlineSeconds` to 60, rather than 10 minutes by default. Kubernetes stops watching the
 deadline once a rollout succeeded: a pod that fails later leaves the cache `reconciling`.
 
+### A change replaces the pod
+
+The Deployment has the strategy `Recreate`. With a rolling update, the end-to-end run found a
+cache reported as `ready` whose first client waited two minutes: its connection had gone to the
+address of the old pod. The content is lost at a change either way.
+
 ### Access to the cache
 
 None. A password would have to be in git, or in a Secret that the server may not read and the

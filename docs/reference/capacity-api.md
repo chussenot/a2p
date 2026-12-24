@@ -57,7 +57,8 @@ another request is refused with 409. A refusal does not use up its key.
 
 **A `cache` has no password and no network restriction.** Every pod of the cluster can read and
 write it: keep no secret in it. It is reachable inside the cluster only, keeps nothing on disk,
-and evicts the least recently used keys when it is full.
+and evicts the least recently used keys when it is full. A change of its memory empties it and
+interrupts it for some seconds.
 
 Argo CD applies a `gitlab-group` or a `cache` from the main checkout, not from GitLab. Once the
 merge request is merged, the phase stays `provisioning` with the reason `awaiting_execution` until
@@ -135,11 +136,17 @@ An object with `code` and `content`.
 UCP `2026-08-25`, REST only. Capacity is not commerce, so the server declares no `dev.ucp.*`
 capability, no payment handler and no signature.
 
-| Verified by `mise run test` | How |
+Passing these tests is not a certification.
+
+| Rule | Verified by |
 |---|---|
-| The profile and every kind of answer | Against the official JSON schemas of the tag `v2026-08-25` and the published schemas |
-| The authority of the schema addresses | UCP's derivation algorithm |
-| Negotiation, `UCP-Agent`, resolution, caching | Tests of the package `internal/ucp` |
+| The profile and every kind of answer are valid against the official JSON schemas of the tag `v2026-08-25` and the published ones | `scripts/ucp_test.sh`, with the answers of the tests `TestSamples` |
+| The authority of the schema addresses, by UCP's algorithm | `scripts/ucp_test.sh` |
+| Discovery as UCP's own suite checks it, by the 3 tests of its suite `core`, with the addresses below excepted | `scripts/e2e.sh`, on the running server |
+| The profile, its caching, the envelopes | `TestProfile`, `TestProfileCaching`, `TestEnvelopes` in `internal/ucp` |
+| `UCP-Agent`, negotiation, unreachable profiles, private addresses | `TestAgentProfile`, `TestNegotiate`, `TestProfileUnreachable`, `TestSpecialUseAddress` in `internal/ucp` |
+| One token per profile, checked before anything else | `TestAuthentication` in `internal/server` |
+| A replay gets the same answer, another request with its key gets 409 | `TestReplay` in `internal/server` |
 
 Not verified, or known to differ:
 
