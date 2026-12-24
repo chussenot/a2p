@@ -1,7 +1,19 @@
 #!/usr/bin/env sh
-# Refuses a commit message Cocogitto cannot parse. CI refuses a pull request that holds
+# Signs an agent's commit with a Pact-Agent trailer, then refuses a commit message Cocogitto cannot parse. CI refuses a pull request that holds
 # one, and a pushed message can only be fixed by rewriting the branch. Merge commits pass,
 # as in CI. Not managed by beads: `bd hooks install` leaves this file alone.
+# All agents commit under one git identity: the trailer is what tells `pact audit` whose
+# commit it is. A trailer already there stays. git runs this at the root of the worktree
+# being committed in, so the script is that worktree's own.
+if [ -f scripts/agent-env.sh ]; then
+  agent="$(bash -c '. scripts/agent-env.sh; printf %s "${PACT_AGENT:-}"')"
+  if [ -n "$agent" ]; then
+    # A merge message has no final newline, and git would then glue the trailer to the
+    # subject, where it is not one.
+    [ -z "$(tail -c 1 "$1")" ] || echo >>"$1"
+    git interpret-trailers --in-place --if-exists doNothing --trailer "Pact-Agent=$agent" "$1"
+  fi
+fi
 # An agent's shell, in a worktree above all, may not have mise's shims on PATH.
 PATH="$PATH:$HOME/.local/bin:$HOME/.local/share/mise/shims"
 if ! command -v cog >/dev/null 2>&1; then

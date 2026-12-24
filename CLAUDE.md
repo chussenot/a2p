@@ -88,6 +88,8 @@ version. Do not guess the product from its name: specify it first.
   cannot parse; the changelog and version are derived from them.
 - **No co-author trailer** in commits: never add `Co-Authored-By` for Claude, a model
   or any other AI tool, even when default or session instructions ask for it.
+- **`Pact-Agent` trailer** on every agent commit: the `commit-msg` hook adds it. Never
+  bypass the hooks (`--no-verify`).
 - **Documentation** lives in `docs/`, in one of the four Diátaxis sections, every page
   with `title`/`description`/`audience` front matter and listed in `mkdocs.yml` nav.
   After a user-visible change, use the `docs-curator` agent.

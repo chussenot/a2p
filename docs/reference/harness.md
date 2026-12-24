@@ -64,7 +64,10 @@ proposes updates weekly.
 
 `.beads/hooks/` is the repository's hooks path, once `bd hooks install --beads` has set
 it; without `--beads`, `commit-msg` does not run. bd manages its hooks there;
-`commit-msg` is the project's own and refuses a message `cog` cannot parse.
+`commit-msg` is the project's own: it signs an agent's commit with a `Pact-Agent`
+trailer, the name being the `PACT_AGENT` of [Worktrees](#worktrees), and refuses a
+message `cog` cannot parse. Rebases keep the trailer a commit already has. Merges made
+on GitHub do not run the hook.
 
 ## Claude Code hooks
 
@@ -83,7 +86,7 @@ Declared in [`.claude/settings.json`](../../.claude/settings.json).
 | Location, branch | `.claude/worktrees/<name>` (ignored by git), `worktree-<name>`; `<name>` is `agent-<id>` for a subagent |
 | Starts from | The current commit (`worktree.baseRef: head` in `.claude/settings.json`) |
 | Shared with the main checkout | The pact state, the beads database, the git hooks |
-| `PACT_AGENT` | `<name>`, unless already set |
+| `PACT_AGENT` | `<name>`, unless already set. In the main checkout: `orchestrator` under Claude Code, nothing for a person |
 | `BEADS_ACTOR` | `PACT_AGENT`, unless already set |
 | `PACT_HARNESS_SUBAGENT` | `<id>`, for a subagent: the key recount finds its transcript with |
 

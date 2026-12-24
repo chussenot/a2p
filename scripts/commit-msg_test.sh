@@ -8,6 +8,7 @@ root="$(cd "$(dirname "$0")/.." && pwd -P)"
 # Without cog the hook lets every message through, and this test would blame the hook.
 command -v cog >/dev/null || { echo "commit-msg_test.sh: cog is not on PATH (mise install)" >&2; exit 1; }
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+unset PACT_AGENT BEADS_ACTOR CLAUDECODE # the caller may be an agent; the test says who commits
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 tmp="$(mktemp -d)"
@@ -20,6 +21,8 @@ git config user.name t
 git config user.email t@t
 cp "$root/.beads/hooks/commit-msg" .git/hooks/commit-msg
 cp "$root/cog.toml" .
+mkdir scripts && cp "$root/scripts/agent-env.sh" scripts/
+git add scripts
 
 # One file a branch, so that the merge below has no conflict.
 commit() {
@@ -49,6 +52,25 @@ accepted 'test: on main'
 git merge -q --no-ff --no-edit side 2>/dev/null || { echo 'FAIL refused: a merge commit' >&2; exit 1; }
 echo 'ok   accepted: a merge commit'
 [ "$(git log --oneline | wc -l)" = 5 ] || { echo 'FAIL: not the five commits expected' >&2; exit 1; }
+
+# An agent's commit is signed with its name, once; a person's is not.
+signed() {
+  got="$(git log -1 --format='%(trailers:key=Pact-Agent,valueonly,separator=%x2C)')"
+  [ "$got" = "$1" ] || { echo "FAIL: signed '$got', not '$1'" >&2; exit 1; }
+  echo "ok   signed: '$1'"
+}
+signed ''
+export CLAUDECODE=1
+accepted 'test: by the orchestrator'
+signed orchestrator
+echo x >>main && git commit -q -a -m 'test: signed by hand' --trailer Pact-Agent=bob 2>/dev/null
+signed bob
+git commit -q --amend --no-edit 2>/dev/null
+signed bob
+git worktree add -q -b wt .claude/worktrees/agent-a1b2
+(cd .claude/worktrees/agent-a1b2 && accepted 'test: by a subagent' && signed agent-a1b2)
+git merge -q --no-ff --no-edit wt 2>/dev/null
+signed orchestrator
 
 # A cog that stops says nothing of the message: the hook lets the commit through and says so.
 mkdir "$tmp/bin"
