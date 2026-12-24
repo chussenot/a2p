@@ -32,7 +32,7 @@ Terraform SHALL make the namespace `a2p-ns-<name>`, labelled `app.kubernetes.io/
 - **THEN** its quota has `requests.cpu` 500m, `requests.memory` and `limits.memory` 512Mi, and `pods` 5
 
 ### Requirement: Execution of a namespace
-The condition `Applied` SHALL come from the jobs that apply `terraform/platform` in the pipelines of `main` whose commit contains the last commit of `main` that touched the Capacity's file. It SHALL be `True` when one of them succeeded, and otherwise follow the newest. Without such a job the reason SHALL be `awaiting_execution`.
+The condition `Applied` SHALL come from the jobs that apply `terraform/platform` in the pipelines of `main` whose commit contains the last commit of `main` that touched the Capacity's file. It SHALL be `True` when one of them succeeded, and otherwise follow the newest. Without such a job the reason SHALL be `awaiting_execution`, and after 20 jobs without success `Applied` is `Unknown`.
 
 #### Scenario: Pipeline waiting for the runner
 - **WHEN** the job is created, pending or waiting for another apply
@@ -45,6 +45,10 @@ The condition `Applied` SHALL come from the jobs that apply `terraform/platform`
 #### Scenario: Later pipeline of another Capacity
 - **WHEN** the Capacity was applied, and a later pipeline for another one is pending or failed
 - **THEN** `Applied` stays `True`
+
+#### Scenario: History hidden by a merge
+- **WHEN** a Capacity was created and released in GitLab before both commits came back through one merge commit of GitHub
+- **THEN** its phase is `released`, as before the round trip
 
 #### Scenario: Pipeline canceled
 - **WHEN** the owner cancels the job before the resources exist

@@ -38,5 +38,5 @@ which the kind's description tells the agent.
 ## Impact
 
 - Code: one adapter, one entry in the registry of kinds.
-- Platform: `platform/cache/`, `platform/a2p-caches/`, `platform/apps/a2p-caches.yaml`.
+- Platform: `scripts/platform.sh`, `platform/cache/`, `platform/a2p-caches/`, `platform/apps/a2p-caches.yaml`.
 - Documentation: the kind in the API reference.

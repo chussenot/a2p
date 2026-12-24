@@ -14,7 +14,7 @@ The kind `cache` SHALL have one required whole-number parameter, `memory_mib`, f
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.memory_mib`
 
 ### Requirement: File of a cache
-The desired state SHALL be `platform/a2p-caches/<name>.json`, one Argo CD Application named `a2p-cache-<name>` that installs the chart of the repository in the namespace of the same name, with the memory as its value and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+The desired state SHALL be `platform/a2p-caches/<name>.json`, one Argo CD Application named `a2p-cache-<name>` that installs the chart of the repository in the namespace of the same name, with the memory, the name and the owner as its values and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a cache is requested, changed and released
@@ -36,6 +36,10 @@ A cache SHALL have no password and no network restriction, and the description o
 
 ### Requirement: Evidence for a ready cache
 A cache SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, and its health is `Healthy`.
+
+#### Scenario: Application created, nothing installed yet
+- **WHEN** the cache's Application is as desired and its namespace does not exist yet
+- **THEN** the phase is `reconciling`
 
 #### Scenario: Status of the previous values
 - **WHEN** the Application was changed and Argo CD's status still refers to the source before

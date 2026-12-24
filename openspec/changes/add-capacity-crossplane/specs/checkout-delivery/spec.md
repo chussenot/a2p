@@ -25,7 +25,7 @@ A change SHALL count as delivered when the revision that the parent Application 
 - **THEN** its phase and its `Applied` do not change
 
 #### Scenario: Checkout ahead of GitLab
-- **WHEN** the compared revision is a commit GitLab does not have, because the owner committed in the checkout and did not send the branch to GitLab, and the resources do not match
+- **WHEN** the compared revision is a commit GitLab does not have, because the owner committed in the checkout and did not send the branch to GitLab, the file is on `main` and the resources do not match
 - **THEN** `Applied` is `Unknown` and the phase is `unknown` with the reason `execution_unknown`
 
 #### Scenario: Checkout ahead, resources in place
@@ -51,7 +51,7 @@ The execution SHALL count as failed when the parent Application reports an error
 When the parent Application does not exist or cannot be read, `Applied` SHALL be `Unknown` with the reason `execution_unknown` and a message that names Argo CD. The phase SHALL then be decided from the resources alone when they match.
 
 #### Scenario: Application missing
-- **WHEN** the parent Application was removed and the resources do not match
+- **WHEN** the parent Application was removed, the file is on `main` and the resources do not match
 - **THEN** the phase is `unknown` with the reason `execution_unknown`
 
 ### Requirement: Requested Capacity is kept apart

@@ -13,6 +13,8 @@ checkout in `add-capacity-crossplane`. Observed on the platform:
 - The node runs `redis:8.10.1-alpine` for Argo CD. `scripts/platform.sh images` finds an
   `image:` in any YAML of `platform/` that is not a template, so the chart's values are enough
   to have it loaded in a new node.
+- `scripts/platform.sh up` waits for each file of `platform/apps/*.yaml`, which must not include
+  `a2p-caches`.
 - `status.sync.comparedTo.source` is the source that the reported status is about.
 - A NetworkPolicy has no effect on this machine: kind's network plugin needs a kernel with
   `CONFIG_NFT_QUEUE`, and this one has none. Tested: a refused pod still got its answer.
@@ -46,7 +48,8 @@ directory has a README, since git keeps no empty one and Argo CD reads only YAML
 
 ### The values are the parameters
 
-The file has `spec.source.helm.valuesObject` with `memoryMiB` and `name`. The chart computes
+The file has `spec.source.helm.valuesObject` with `memoryMiB`, `name` and `owner`, which the
+chart writes as the annotation of the namespace. The chart computes
 the container's limit: the memory of the cache, half as much again and 32 MiB, since Redis
 needs more than it stores.
 
@@ -61,8 +64,9 @@ needs more than it stores.
 | As desired, an error condition, a failed operation, or `Degraded` | `matching` | error |
 | As desired, anything else | `matching` | not yet |
 
-The namespace is listed as a resource too: `matching` when `Active`, and what a release
-waits for.
+While the file is on `main`, the Application's row alone decides the phase: a namespace that is
+not there yet is part of the reconciliation. The namespace is listed too, `matching` when
+`Active`, but counts only for a release and for whether the name is free.
 
 ### A pod that does not start
 

@@ -29,7 +29,7 @@ An agent SHALL be able to request only the kinds its policy names, within the li
 
 #### Scenario: Kind not allowed
 - **WHEN** an agent requests a kind that its policy does not name
-- **THEN** the answer is 403 and nothing is written
+- **THEN** the answer is 403 and nothing is written on its behalf
 
 #### Scenario: Value above the limit
 - **WHEN** an agent limited to 1000 millicores requests 2000, in a request or in a change

@@ -40,7 +40,7 @@ has to be there to let the groups go.
 
 ### The evidence of the execution
 
-`A` is the last commit of `main` that touched the file and `C` the compared revision of the
+`A` is the accepted revision of `add-capacity-server` and `C` the compared revision of the
 parent Application. `contains(X, A)` is
 `merge_base(X, A) == A`, asked of GitLab. First match wins:
 

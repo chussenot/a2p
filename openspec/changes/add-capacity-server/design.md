@@ -105,11 +105,19 @@ The execution has one state: waiting (`awaiting_execution`), running (`executing
 (`executed`), failed (`execution_failed`), canceled (`execution_canceled`) or not known
 (`execution_unknown`).
 
+`<source>_unavailable` names the API that was asked for the resources: `kubernetes_unavailable`
+for every kind. The source of `Accepted` is `gitlab`. That of `Applied` is `gitlab` for
+`namespace` and `argocd` for the two others; that of `Available` is `kubernetes`, `crossplane`
+and `argocd` for `namespace`, `gitlab-group` and `cache`.
+
 Rows 4 to 9 are reached only when something of the Capacity was merged and its file is gone,
 through a release or by the owner's hand. Row 6 is not `released`, because an execution that
-is still queued could create the resource. The merge requests are read before the file: a
-merge between the two reads is then seen as an open change of a file on `main`, never as a
-release.
+is still queued could create the resource.
+
+**The facts are read in this order**: merge requests, file, accepted revision, execution, then
+resources. A merge between the first two is then seen as an open change of a file on `main`,
+never as a release; an execution that ends between the last two gives `provisioning` or
+`ready`, never `drifted`.
 
 `partially_applied` means that some resource matches: after a failed change it can be one that
 the change did not concern.
@@ -146,15 +154,21 @@ stateDiagram-v2
 
 ### Which commit, and has it been executed
 
-The accepted revision is the last commit of `main` that touched the Capacity's file
-(`repository/commits?path=…&ref_name=main`), whoever made it. It exists for a creation, a
-change and a removal, and survives the rebase that changes the ids of a merge request's
-commits. For Terraform the execution is read from the apply jobs of the pipelines of `main`
+The accepted revision is the last commit of `main` that touched the Capacity's file, whoever
+made it, for a creation, a change and a removal alike. GitLab lists it with
+`repository/commits?path=…&ref_name=main`, but git leaves out of such a list what a merge made
+invisible: a file created and removed on one side of a merge has no commit at all. So the
+latest merged merge request of the Capacity counts too, by its `sha`, which is on `main` since
+merges are fast-forwards. Of the two, the accepted revision is the listed commit if it contains
+that `sha`, and that `sha` otherwise.
+
+For Terraform the execution is read from the apply jobs of the pipelines of `main`
 whose commit contains the accepted one, `merge_base(pipeline, accepted)` being the accepted
 commit. It succeeded when one of them did, since each apply covers all of `main`; otherwise
 its state is that of the newest. A later pipeline for somebody else's request thus does not
 bring back an execution that ended. The walk goes from the newest pipeline to the first
-success, or to the first that does not contain the commit, 20 at most. A push that does not
+success, or to the first that does not contain the commit. After 20 without an answer the
+execution is not known. A push that does not
 touch Terraform has no apply job and is passed over.
 
 | Status of the job | Execution | | Status of the merge request's pipeline | Plan |
@@ -183,21 +197,24 @@ sequenceDiagram
   S-->>A: 202, receipt
   O->>G: reads the plan, rebases if needed, merges
   A->>S: GET /capacities/id
-  S->>G: file, last commit, change, execution
+  S->>G: change, file, accepted revision, execution
   S->>S: Kubernetes: resources, then the phase
   S-->>A: phase and evidence
 ```
 
 - **Checks run in this order**, and the first that fails answers: token (401), `UCP-Agent`
   (400), profile binding (403), negotiation, key (400), JSON whose `kind` and `name` are
-  strings, the name well-formed, and whose `parameters` is an object (400 or
-  `invalid_parameters`), unfinished request, replay. Then, for a creation: kind in the policy
-  (403, also for a kind that does not exist), names, types and ranges of the parameters, the
-  policy's limits, name is free. For a change: ownership, kind in the policy, parameters,
-  limits, no change. For a release: ownership only. Last, for all: open change, then the limit
-  on open changes. A replay thus still gets its receipt after the policy was reduced.
-- **A name is free** when no file is on `main`, no creation of it is open, none of its
-  resources exists, and its last accepted revision, if there is one, was executed: the phase
+  strings and whose `parameters` is an object (400 or `invalid_parameters`), a kind that
+  exists (403), a well-formed name, unfinished request, replay. Then, for a creation: kind in
+  the policy (403), names, types and ranges of the parameters, the policy's limits, own open
+  creation (`change_in_progress`), name is free. For a change: ownership, on `main` or else
+  `change_in_progress`, `already_released` or `not_found`, kind in the policy, parameters,
+  limits, no change. For a release: ownership, on `main` likewise. Last, for all: open change,
+  then the limit on open changes. A replay thus still gets its receipt after the policy was
+  reduced, and an unfinished request is completed by whoever comes next, even if refused: it
+  was accepted when it was made.
+- **A name is free** when no file is on `main`, no creation of it is open, by any agent, none
+  of its resources exists, and its last accepted revision, if there is one, was executed: the phase
   is then `released` or `rejected`, or there is none. A name released by one agent and given
   to another earlier would hand over the namespace with what is in it.
 - **Digests.** Request: SHA-256 of `agent`, a zero byte, and the key. Fingerprint: SHA-256
