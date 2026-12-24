@@ -19,15 +19,18 @@ scripts/platform.sh status
 
 `up` starts the [kind cluster](run-containers.md) if needed, loads the images into
 its node, installs Argo CD, and waits until every Application is synced and healthy:
-about 45 seconds the first time, 7 when everything runs. Run it again after a restart
-of the machine.
+about 45 seconds the first time, once the cluster runs, and 7 when everything runs.
+Run it again after a restart of the machine.
+
+The host pulls the images from `quay.io`, `ghcr.io`, `public.ecr.aws` and
+`xpkg.crossplane.io`: the environment's network policy must allow them.
 
 To have every cloud session start with it, set the variable `A2P_KIND=platform` in the
 session's environment (`A2P_KIND=up` starts the cluster alone).
 
 ## Change what runs
 
-1. Edit a file under `platform/`.
+1. Edit a file under `platform/apps/` or `platform/crossplane/`.
 2. Commit it on the branch checked out in the main checkout.
 
 Argo CD sees the commit within a minute and applies it. Nothing is pushed: Argo CD
@@ -39,18 +42,26 @@ reads the checkout itself. It does not see:
 
 A change made with `kubectl` to something Argo CD installed is undone at once.
 
+Argo CD does not manage itself: after a change to `platform/argocd/` or
+`platform/root.yaml`, run `scripts/platform.sh up`, which applies them from the
+checkout it is run in, committed or not.
+
 ## Add an application
 
-Add a file to `platform/apps/`, modelled on
+Add a file `platform/apps/NAME.yaml`, modelled on
 [`crossplane.yaml`](../../platform/apps/crossplane.yaml): an Argo CD `Application`
-whose `repoURL` is `git://checkout.argocd.svc/a2p` and whose `path` is a directory of
-this repository holding manifests or a Helm chart. Then:
+named `NAME`, like its file (`up` waits for that name), whose `repoURL` is
+`git://checkout.argocd.svc/a2p` and whose `path` is a directory of this repository
+holding manifests or a Helm chart. Then:
 
 ```bash
 scripts/kind.sh load IMAGE...     # every image its pods use: a pod cannot pull
 git commit ...
 scripts/platform.sh up            # waits until it is synced and healthy
 ```
+
+`up` loads only the images of Argo CD and Crossplane: load the application's own again
+after the cluster is recreated.
 
 ## Look at Argo CD
 
@@ -62,11 +73,14 @@ kubectl -n argocd get application crossplane -o jsonpath='{.status.conditions}' 
 For the web interface, where a browser can reach the machine:
 
 ```bash
-kubectl -n argocd port-forward svc/argocd-server 8080:443
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+kubectl -n argocd port-forward svc/argocd-server 8080:443     # keeps running
 ```
 
-The user is `admin`.
+Open `https://localhost:8080`. The user is `admin`; the password, from another terminal:
+
+```bash
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+```
 
 ## Bump Argo CD or Crossplane
 

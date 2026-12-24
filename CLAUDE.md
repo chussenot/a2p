@@ -50,7 +50,8 @@ version. Do not guess the product from its name: specify it first.
   run Go through mise; give containers `--memory`; `scripts/kind.sh` for the cluster
   (`docs/how-to/manage-resources.md`, `docs/how-to/run-containers.md`).
 - **The cluster runs what is committed.** With the platform up, Argo CD applies
-  `platform/` from the main checkout's branch within a minute of a commit
+  `platform/apps/` and what it points at (Crossplane) from the main checkout's branch
+  within a minute of a commit; `platform/argocd/` needs `scripts/platform.sh up`
   (`docs/how-to/run-platform.md`).
 - **Diagnose the agents regularly.** Run the `agent-diagnosis` skill when the Stop hook
   asks for it (every 60 tool calls) and after every multi-agent run.

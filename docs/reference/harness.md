@@ -16,7 +16,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `fmt-check` | Fails if a Go file is not `gofmt`-clean | `ci` |
 | `fmt` | Formats the Go code | |
 | `lint` | `go vet`, then `golangci-lint` ([`.golangci.yml`](../../.golangci.yml)) | `ci` |
-| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts, and [`pins_test.sh`](../../scripts/pins_test.sh): the mise version and the Ponytail tag are the same everywhere they are written | `ci` |
+| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts, [`platform_test.sh`](../../scripts/platform_test.sh): the manifests of `platform/` build, no container always pulls its image, and every Application points at the local checkout, and [`pins_test.sh`](../../scripts/pins_test.sh): the mise version and the Ponytail tag are the same everywhere they are written | `ci` |
 | `test` | `go test -race` on every package | `ci` |
 | `openspec-check` | `openspec validate --all --strict` | `ci` |
 | `build` | Builds `dist/a2p`, stamped with `git describe` | `ci` |
@@ -27,7 +27,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `platform` | `mise run platform -- up \| status \| down`: Argo CD and Crossplane in the kind cluster ([`scripts/platform.sh`](../../scripts/platform.sh)) | |
 | `resources` | Disk allowance and what uses it, memory, CPU, I/O, Docker ([`scripts/resources.py`](../../scripts/resources.py)) | |
 | `trim` | Prints what would free disk; `mise run trim -- --apply` frees it ([`scripts/trim.sh`](../../scripts/trim.sh)) | |
-| `outdated` | Lists the pinned tools that have a newer release ([`scripts/outdated.sh`](../../scripts/outdated.sh)) | `tools` |
+| `outdated` | Lists what is pinned, in `mise.toml` or outside it, and has a newer release ([`scripts/outdated.sh`](../../scripts/outdated.sh)) | `tools` |
 | `commits-check` | `cog check` on the commits since `origin/main` | `ci` (pull requests) |
 
 ## Pinned tools
@@ -53,9 +53,9 @@ tree is locked under `.mise/locks/`.
 
 Pinned outside `mise.toml`: mise itself (`MISE_VERSION` in
 [`.claude/hooks/session-start.sh`](../../.claude/hooks/session-start.sh) and in each
-workflow), and the Ponytail plugin (its marketplace tag in
+workflow), the Ponytail plugin (its marketplace tag in
 [`.claude/settings.json`](../../.claude/settings.json) and in the session hook),
-and what runs in the cluster: Argo CD (`platform/argocd/install.yaml`) and Crossplane
+and what runs in the kind cluster: Argo CD (`platform/argocd/install.yaml`) and Crossplane
 (`platform/crossplane/Chart.yaml`).
 
 ## CI workflows
@@ -85,7 +85,7 @@ Declared in [`.claude/settings.json`](../../.claude/settings.json).
 
 | Event | Runs | Does |
 |---|---|---|
-| `SessionStart` | [`session-start.sh`](../../.claude/hooks/session-start.sh) | Provisions a cloud session, starts Docker and the resource sampler, trims the build cache; nothing elsewhere |
+| `SessionStart` | [`session-start.sh`](../../.claude/hooks/session-start.sh) | Provisions a cloud session, starts Docker and the resource sampler, trims the build cache; with `A2P_KIND=up` in the environment, also starts the kind cluster, and with `A2P_KIND=platform`, Argo CD and Crossplane in it; nothing elsewhere |
 | `SessionStart` | `bd prime` | Loads the beads context, outside the cloud |
 | `Stop` | [`agent-diagnosis.sh`](../../.claude/hooks/agent-diagnosis.sh) | Asks for the `agent-diagnosis` skill every 60 tool calls |
 | `Stop` | `scripts/resources.py guard` | Asks Claude to free resources when less than 8 GB of disk or 1.5 GB of memory is left: once per session for each, and again only after it recovered |
@@ -137,10 +137,10 @@ holds about 0.7 GB of memory):
 | The same in 3 agents at once | 48 to 53 s each | 1 GB | 0.5 GB |
 | The same in 6 agents at once | 101 s each | 2 GB | 1.1 GB |
 | A one-node kind cluster, at rest | 30 s to create | 0.6 GB | 2.5 GB with its image |
-| The same with Argo CD and Crossplane | 45 s more | 2.3 GB in all | 6.6 GB in all |
-| The same build next to that cluster | 20 s | | |
+| That cluster with Argo CD and Crossplane | 45 s more | 2.3 GB in all | 6.6 GB in all |
+| The cold build next to the cluster alone | 20 s | | |
 
-The cluster at rest keeps a fifth of one core busy. Limiting each build to one
+The cluster alone, at rest, keeps a fifth of one core busy. Limiting each build to one
 compiler (`-p=1`) did not make three parallel builds finish sooner.
 
 [`scripts/resources.py`](../../scripts/resources.py):
@@ -236,5 +236,5 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.agents/skills/` | Agent skills shared by Claude Code and Codex (beads, OpenSpec) |
 | `.codex/` | Codex hooks and configuration written by `bd init` |
 | `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`) |
-| `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster, self-tests |
+| `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, self-tests |
 | `AGENTS.md`, `CLAUDE.md` | Agent instructions; the beads and pact blocks are tool-managed |
