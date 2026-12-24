@@ -63,7 +63,7 @@ runs before the session's first command and:
 4. installs the Ponytail plugin at user scope, if it is not installed yet;
 5. starts the Docker daemon, which nothing else starts there, and the
    [kind cluster](run-containers.md#start-the-cluster) if the environment sets
-   `A2P_KIND=up`, with [Argo CD and Crossplane](run-platform.md) if it sets
+   `A2P_KIND=up`, with [Argo CD, Crossplane and GitLab](run-platform.md) if it sets
    `A2P_KIND=platform`;
 6. removes the Go build cache entries unused for 120 minutes;
 7. starts the [resource sampler](manage-resources.md);
@@ -105,8 +105,8 @@ workflow), the Ponytail tag (the session hook and `.claude/settings.json`), and 
 documentation theme (`MKDOCS_MATERIAL` in `mise.toml`'s `[env]`). `mise run lint-scripts`
 fails when the copies of the first two disagree.
 
-`mise run outdated` also lists Argo CD and Crossplane, whose files are in `platform/`:
-[bump them there](run-platform.md#bump-argo-cd-or-crossplane).
+`mise run outdated` also lists Argo CD, Crossplane and GitLab, whose files are in `platform/`:
+[bump them there](run-platform.md#bump-argo-cd-crossplane-or-gitlab).
 
 ## Add a Go dependency
 
