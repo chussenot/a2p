@@ -134,7 +134,7 @@ class Owner:
 
     def correct(self, path, old, new):
         """The owner changes a requested file on main."""
-        file = f"projects/{self.project}/repository/files/{urllib.parse.quote(path, safe='')}"
+        file = f"{self.path}/repository/files/{urllib.parse.quote(path, safe='')}"
         content = self.api.status("GET", f"{file}/raw?ref=main")[1]
         assert content.count(old) == 1, content
         self.api("PUT", file, {"branch": "main", "content": content.replace(old, new), "commit_message": "fix: what the cluster refuses"})
@@ -395,8 +395,6 @@ class Stage:
         if self.api.status("GET", f"projects/root%2F{PROJECT}")[0] == 200:
             project = self.api("GET", f"projects/root%2F{PROJECT}")
             Owner(self.api, project["id"]).wait_for_main()
-            name = f"a2p-e2e-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
-            rename(self.api, PROJECT, name)
             accounts = self.api("GET", f"projects/{project['id']}/service_accounts")
             names = {account["username"] for account in accounts}
             allowed = self.api("GET", "application/settings")["search_rate_limit_allowlist_raw"].split("\n")
@@ -404,6 +402,9 @@ class Stage:
             for account in accounts:
                 for token in self.api("GET", f"personal_access_tokens?state=active&user_id={account['id']}"):
                     self.api("DELETE", f"personal_access_tokens/{token['id']}")
+            # Last: the next run cleans up only what still has this name.
+            name = f"a2p-e2e-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
+            rename(self.api, PROJECT, name)
             say(f"the project of the run is root/{name}, its tokens are revoked")
         rename(self.api, ASIDE, PROJECT)
         first = self.api("GET", f"projects/root%2F{PROJECT}")
@@ -551,10 +552,11 @@ def terraform(stage):
     check(f"the quota on the cluster is {quota}", quota == {"requests.cpu": "500m", "requests.memory": "512Mi", "limits.memory": "512Mi", "pods": "5"})
     check("the namespace names its owner", get("namespace", "a2p-ns-e2e-a")["metadata"]["annotations"][OWNER] == "alice")
     start = time.monotonic()
-    with ThreadPoolExecutor(4) as pool:  # GitLab allows an account 30 searches a minute, and each read is one
-        answers = list(pool.map(lambda _: stage.call("alice", "GET", f"/capacities/{a}")[0], range(40)))
+    # GitLab allows an account 30 searches in each minute, and a read is one: 61 cannot fit in the two that a run can touch.
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(lambda _: stage.call("alice", "GET", f"/capacities/{a}")[0], range(61)))
     took = time.monotonic() - start
-    check(f"40 reads in {took:.0f} s are all answered", set(answers) == {200} and took < 60, answers)
+    check(f"61 reads in {took:.0f} s are all answered", set(answers) == {200} and took < 60, answers)
 
     say("--- change, and two requests that an owner decides otherwise")
     change = stage.submit("alice", "PUT", f"/capacities/{a}", {"parameters": {"cpu_millicores": 1000, "memory_mib": 1024, "pods": 6}})
@@ -757,6 +759,8 @@ def argocd(stage):
 
         until(f"{x} leaves ready and comes back", bool, back, 300, 0.2)
         say(f"ok  it is not ready until Argo CD has put it back: {' -> '.join(phases)}")
+        deployment = get("deployment", "cache", "a2p-cache-e2e-x")
+        check("the cluster has its pod again", deployment["spec"]["replicas"] == deployment["status"].get("readyReplicas") == 1, deployment["status"])
 
     say("--- a cache that cannot start, while another goes on")
     number = stage.submit("alice", "POST", "/capacities", body("e2e-y", 16))

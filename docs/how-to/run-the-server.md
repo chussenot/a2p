@@ -142,14 +142,19 @@ lost.
 ## Repair a Capacity that failed
 
 The agent sees `failed` or `degraded`, and in the conditions the tool's own message when it is
-about that Capacity. If it is not, the server's log has it.
+about that Capacity. For a `namespace` it only names the pipeline: `scripts/gitlab.sh pipeline`
+shows what Terraform said. For the others, a message that is not about that Capacity is in the
+server's log.
 
 - **The request is wrong**: correct its file on GitLab's `main`, or have the agent ask for a
   change. For a `gitlab-group` or a `cache`, then run `scripts/gitlab.sh pull`.
 - **Something else was wrong** in a `namespace`: run the job `apply` of `main` again in GitLab.
-- **Something else was wrong** in a `gitlab-group` or a `cache`: Argo CD tries again by itself,
-  for about 20 minutes, and for about 3 for what a cache installs. After that it waits for a new
-  commit. To make it try the same commit again:
+- **Something else was wrong** in a `gitlab-group` or a `cache`, for example a name that GitLab
+  already has or a pod that cannot start: once it is right, Crossplane and Kubernetes go on by
+  themselves.
+- **Argo CD could not apply** a `gitlab-group` or a `cache`: it tries again for about 20 minutes,
+  and for about 5 for what a cache installs. After that it waits for a new commit. To make it try
+  the same commit again:
 
   ```bash
   app=a2p-groups        # or a2p-caches, or a2p-cache-NAME for what a cache installs
