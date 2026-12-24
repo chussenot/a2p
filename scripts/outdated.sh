@@ -34,7 +34,7 @@ row "Ponytail plugin" "$(grep -oE -m1 'ponytail#v[0-9.]+' .claude/hooks/session-
 row "Argo CD" "$(grep -oE -m1 'argoproj/argocd:v[0-9.]+' platform/argocd/install.yaml | cut -dv -f2)" \
   "$(github_latest argoproj/argo-cd)"
 row Crossplane "$(awk '$1 == "appVersion:" {print $2}' platform/crossplane/Chart.yaml)" "$(github_latest crossplane/crossplane)"
-row "provider-gitlab" "$(grep -oE -m1 'provider-gitlab:v[0-9.]+' platform/gitlab-provider/provider.yaml | cut -dv -f2)" \
+row "provider-gitlab" "$(grep -oE -m1 'provider-gitlab:v[0-9.]+' platform/gitlab-provider/provider.yaml | cut -d: -f2 | tr -d v)" \
   "$(github_latest crossplane-contrib/provider-gitlab)"
 row "GitLab Runner" "$(grep -oE -m1 'gitlab-runner:alpine-v[0-9.]+' platform/gitlab-runner/deployment.yaml | sed 's/.*-v//')" \
   "$(git ls-remote --tags --refs --sort=-v:refname https://gitlab.com/gitlab-org/gitlab-runner.git 'v[0-9]*' | awk -F'refs/tags/v' '!v && $2 ~ /^[0-9.]+$/ {v = $2} END {print v}')"
