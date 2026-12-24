@@ -16,12 +16,13 @@ import (
 // observer reads what became of a Capacity after the merge.
 type observer struct {
 	executes, provides string // the sources of the conditions Applied and Available
-	execution          func(ctx context.Context, s *Server, t *target, accepted string) (capacity.Execution, string, error)
+	execution          func(ctx context.Context, s *Server, r request, t *target, accepted string) (capacity.Execution, string, error)
 	resources          func(ctx context.Context, s *Server, r request, t *target) []capacity.Resource
 }
 
 var observers = map[string]observer{
-	"namespace": {"gitlab", "kubernetes", terraformExecution, namespaceResources},
+	"namespace":    {"gitlab", "kubernetes", terraformExecution, namespaceResources},
+	"gitlab-group": {"argocd", "crossplane", groupExecution, groupResources},
 }
 
 const (
@@ -31,7 +32,7 @@ const (
 
 // terraformExecution looks for an apply of a commit that contains the accepted one. Each
 // apply covers all of main, so one success is enough, whatever came later.
-func terraformExecution(ctx context.Context, s *Server, _ *target, accepted string) (capacity.Execution, string, error) {
+func terraformExecution(ctx context.Context, s *Server, _ request, _ *target, accepted string) (capacity.Execution, string, error) {
 	pipelines, err := s.gitlab.Pipelines(ctx)
 	if err != nil {
 		return "", "", err

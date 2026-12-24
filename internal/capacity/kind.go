@@ -89,13 +89,15 @@ type Kind struct {
 	Parameters  []Parameter
 	// Loss says what a release destroys, for whoever merges it.
 	Loss string
+	// Remains says what a finished release leaves behind, if anything.
+	Remains string
 
 	directory string
 	render    func(name, owner string, p Parameters) any
 	parse     func(content []byte) (owner string, p Parameters, err error)
 }
 
-var kinds = []*Kind{namespace}
+var kinds = []*Kind{namespace, gitlabGroup}
 
 // Kinds returns every kind, in a fixed order.
 func Kinds() []*Kind { return kinds }
@@ -290,5 +292,64 @@ var namespace = &Kind{
 		var f namespaceFile
 		err := decodeStrict(content, &f)
 		return f.Owner, f.Parameters, err
+	},
+}
+
+// GroupNamespace is the namespace of the objects of the kind gitlab-group.
+const GroupNamespace = "a2p-groups"
+
+// Group is Crossplane's object for a GitLab group, with only what a2p writes in it.
+type Group struct {
+	APIVersion string   `json:"apiVersion"`
+	Kind       string   `json:"kind"`
+	Metadata   Metadata `json:"metadata"`
+	Spec       struct {
+		ProviderConfigRef struct {
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+		} `json:"providerConfigRef"`
+		ForProvider struct {
+			Name        string `json:"name"`
+			Path        string `json:"path"`
+			Description string `json:"description"`
+			Visibility  string `json:"visibility"`
+			// GitLab only schedules a removal: Crossplane does not wait days for it.
+			RemoveFinalizerOnPendingDeletion bool `json:"removeFinalizerOnPendingDeletion"`
+		} `json:"forProvider"`
+	} `json:"spec"`
+}
+
+// Metadata is that of an object a2p writes.
+type Metadata struct {
+	Name        string            `json:"name"`
+	Namespace   string            `json:"namespace"`
+	Annotations map[string]string `json:"annotations"`
+	Finalizers  []string          `json:"finalizers,omitempty"`
+}
+
+var gitlabGroup = &Kind{
+	Name:        "gitlab-group",
+	Prefix:      "group",
+	Provisioner: "crossplane",
+	Description: "A private group in the platform's GitLab.",
+	Parameters: []Parameter{
+		{"description", "string", true, 1, 200, "What the group is for. Letters, digits, spaces and ,.()'_- only."},
+	},
+	Loss:      "the group and its projects, once GitLab's own delay has passed",
+	Remains:   "GitLab keeps the group, renamed, until the date of its own removal, which a2p does not see.",
+	directory: "platform/a2p-groups",
+	render: func(name, owner string, p Parameters) any {
+		g := Group{APIVersion: "groups.gitlab.m.crossplane.io/v1alpha1", Kind: "Group"}
+		g.Metadata = Metadata{Name: "a2p-group-" + name, Namespace: GroupNamespace, Annotations: map[string]string{OwnerAnnotation: owner}}
+		g.Spec.ProviderConfigRef.Kind, g.Spec.ProviderConfigRef.Name = "ClusterProviderConfig", "default"
+		f := &g.Spec.ForProvider
+		f.Name, f.Path, f.Visibility, f.RemoveFinalizerOnPendingDeletion = g.Metadata.Name, g.Metadata.Name, "private", true
+		f.Description, _ = p["description"].(string)
+		return g
+	},
+	parse: func(content []byte) (string, Parameters, error) {
+		var g Group
+		err := decodeStrict(content, &g)
+		return g.Metadata.Annotations[OwnerAnnotation], Parameters{"description": g.Spec.ForProvider.Description}, err
 	},
 }

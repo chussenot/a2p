@@ -53,9 +53,9 @@ awk 'function check() {if (parent && !wave) {bad = 1}; parent = wave = 0}
 
 # `a2p serve` reads the kinds it observes, and nothing else: only `get`, no wildcard, no
 # Secret, and no subresource, as `get` on pods/exec runs commands. Its bindings name a role
-# of this directory, not one whose rules are elsewhere.
-rights="$(KUBECONFIG=/dev/null kubectl annotate --local -f platform/a2p test=1 -o json | jq -s .)" ||
-  fail "platform/a2p cannot be read"
+# of these directories, not one whose rules are elsewhere, and only ServiceAccount a2p/server.
+rights="$(KUBECONFIG=/dev/null kubectl annotate --local -f platform/a2p -f platform/a2p-groups test=1 -o json | jq -s .)" ||
+  fail "platform/a2p or platform/a2p-groups cannot be read"
 jq -e '
   [.[] | select(.kind | test("Role$"))] as $roles |
   ($roles | length > 0) and
@@ -63,8 +63,9 @@ jq -e '
   all($roles[].rules[]; .verbs == ["get"] and (has("nonResourceURLs") | not) and
     all(.apiGroups[], .resources[]; test("[*/]") | not) and all(.resources[]; . != "secrets")) and
   all(.[] | select(.kind | test("RoleBinding$")) | .roleRef;
-    . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name))
-' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
+    . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name)) and
+  all(.[] | select(.kind | test("RoleBinding$")) | .subjects[]; [.kind, .namespace, .name] == ["ServiceAccount", "a2p", "server"])
+' <<<"$rights" >/dev/null || fail "platform/a2p or platform/a2p-groups grants more than get on named kinds, Secrets excluded"
 
 # The image scripts/platform.sh loads for Crossplane is built from these two values.
 grep -q '^appVersion: [0-9]' platform/crossplane/Chart.yaml || fail "no appVersion in the Crossplane chart"
@@ -91,5 +92,11 @@ done
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -qx a2p-caches <<<"$waited"; then fail "scripts/platform.sh up waits for a2p-caches"; fi
+if grep -xE 'a2p-(caches|groups)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+# `down` lets the requested groups go while their provider still runs.
+grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
+  fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches; then
+  fail "a sync wave among the requests: one that fails would hold up the others"
+fi
 echo "platform_test: ok"

@@ -117,7 +117,7 @@ func (s *Server) facts(ctx context.Context, r request, t *target) (capacity.Fact
 		return f, err
 	}
 	if accepted != "" {
-		if f.Execution, f.ExecutionMessage, err = o.execution(ctx, s, t, accepted); err != nil {
+		if f.Execution, f.ExecutionMessage, err = o.execution(ctx, s, r, t, accepted); err != nil {
 			return f, err
 		}
 	}
@@ -295,6 +295,9 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 		return answer{}, err
 	}
 	status, _ := capacity.Decide(f)
+	if status.Phase == capacity.Released && k.Remains != "" {
+		status.Conditions[2].Message += " " + k.Remains
+	}
 	resources := f.Resources
 	if resources == nil {
 		resources = []capacity.Resource{}
