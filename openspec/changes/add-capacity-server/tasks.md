@@ -46,16 +46,16 @@ Each numbered section is one bead.
 
 ## 8. Credentials and platform (a2p-mjx.8)
 
-- [ ] 8.1 `scripts/gitlab.sh pull`, and `push` that explains a GitLab ahead of GitHub; `push` also forbids squashing in the project, which would lose the agent's authorship; a test with two local repositories covers both scenarios of "Accepted requests return to GitHub"
-- [ ] 8.2 `platform/a2p/` with the read-only identity and its Application; `scripts/platform_test.sh` fails if a verb other than `get`, or Secrets, is granted
-- [ ] 8.3 `scripts/a2p.sh setup` makes the GitLab account, its fine-grained token, the Kubernetes token, the certificate and an example configuration, and can be run again without touching an existing configuration; `mise run serve` starts the server with them
-- [ ] 8.4 `docs/how-to/run-the-server.md`; the documented commands start a server whose `/readyz` answers 200; it has the owner's round trip to GitHub
+- [x] 8.1 `scripts/gitlab.sh pull`, and `push` that explains a GitLab ahead of GitHub; `push` also forbids squashing in the project, which would lose the agent's authorship; a test with two local repositories covers both scenarios of "Accepted requests return to GitHub"
+- [x] 8.2 `platform/a2p/` with the read-only identity and its Application; `scripts/platform_test.sh` fails if a verb other than `get`, or Secrets, is granted
+- [x] 8.3 `scripts/a2p.sh setup` makes the GitLab account, its fine-grained token, the Kubernetes token, the certificate and an example configuration, and can be run again without touching an existing configuration; `mise run serve` starts the server with them
+- [x] 8.4 `docs/how-to/run-the-server.md`; the documented commands start a server whose `/readyz` answers 200; it has the owner's round trip to GitHub
 
 ## 9. End to end with Terraform (a2p-mjx.9)
 
-- [ ] 9.1 `scripts/e2e.sh terraform`, `mise run e2e`: discovery with the official `core` conformance tests, request, refusals of the policy, merge by the owner, pipeline, `ready`, change, drift, a failed apply and its recovery, a rejected request, replay across a restart, release to `released`; it refuses to start when a Capacity exists, restores the first project on any exit, exits with 0 and prints the evidence
-- [ ] 9.2 The same run asserts that GitLab and Kubernetes refuse the server's credentials every write but the two, and that the server's log has no token
-- [ ] 9.3 `docs/how-to/request-capacity.md` for an agent's author, written from the run
+- [x] 9.1 `scripts/e2e.sh terraform`, `mise run e2e`: discovery with the official `core` conformance tests, request, refusals of the policy, merge by the owner, pipeline, `ready`, change, drift, a failed apply and its recovery, a rejected request, replay across a restart, release to `released`; it refuses to start when a Capacity exists, restores the first project on any exit, exits with 0 and prints the evidence
+- [x] 9.2 The same run asserts that GitLab and Kubernetes refuse the server's credentials every write but the two, and that the server's log has no token
+- [x] 9.3 `docs/how-to/request-capacity.md` for an agent's author, written from the run
 
 ## Workflow follow-up
 

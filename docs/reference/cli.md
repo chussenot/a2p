@@ -27,7 +27,7 @@ The version is the one set at link time, else the module version of a
 
 One JSON file. An unknown field, a missing one or a value that is not allowed stops the start, so
 that a typing error cannot lift a limit. It is read once: a change needs a restart, which loses
-nothing.
+nothing. `scripts/a2p.sh setup` writes a first one ([how](../how-to/run-the-server.md)).
 
 | Field | Value |
 |---|---|

@@ -51,6 +51,21 @@ awk 'function check() {if (parent && !wave) {bad = 1}; parent = wave = 0}
   END {check(); exit bad}' platform/gitlab-groups/*.yaml ||
   fail "a subgroup in platform/gitlab-groups/ has no argocd.argoproj.io/sync-wave later than its parent's"
 
+# `a2p serve` reads the kinds it observes, and nothing else: only `get`, no wildcard, no
+# Secret, and no subresource, as `get` on pods/exec runs commands. Its bindings name a role
+# of this directory, not one whose rules are elsewhere.
+rights="$(KUBECONFIG=/dev/null kubectl annotate --local -f platform/a2p test=1 -o json | jq -s .)" ||
+  fail "platform/a2p cannot be read"
+jq -e '
+  [.[] | select(.kind | test("Role$"))] as $roles |
+  ($roles | length > 0) and
+  all($roles[]; has("aggregationRule") | not) and
+  all($roles[].rules[]; .verbs == ["get"] and (has("nonResourceURLs") | not) and
+    all(.apiGroups[], .resources[]; test("[*/]") | not) and all(.resources[]; . != "secrets")) and
+  all(.[] | select(.kind | test("RoleBinding$")) | .roleRef;
+    . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name))
+' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
+
 # The image scripts/platform.sh loads for Crossplane is built from these two values.
 grep -q '^appVersion: [0-9]' platform/crossplane/Chart.yaml || fail "no appVersion in the Crossplane chart"
 grep -q '^  repository: xpkg.crossplane.io/crossplane/crossplane$' platform/crossplane/values.yaml ||

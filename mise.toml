@@ -134,6 +134,7 @@ run = [
   "scripts/resources_test.sh",
   "scripts/platform_test.sh",
   "scripts/automerge_test.sh",
+  "scripts/gitlab_test.sh",
 ]
 
 [tasks."openspec-check"]
@@ -173,12 +174,21 @@ description = "Argo CD, Crossplane, GitLab, its groups and its runner in the kin
 run = "scripts/platform.sh"
 
 [tasks.gitlab]
-description = "This repository in the cluster's GitLab, as the remote gitlab: mise run gitlab -- push | pipeline | token | secret | groups | url"
+description = "This repository in the cluster's GitLab, as the remote gitlab: mise run gitlab -- push | pull | pipeline | token | secret | groups | url"
 run = "scripts/gitlab.sh"
+
+[tasks.serve]
+description = "Build a2p and serve Capacity with the configuration scripts/a2p.sh setup made"
+depends = ["build"]
+run = 'exec dist/a2p serve --config "${A2P_SERVE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/a2p/serve}/config.json"'
 
 [tasks.resources]
 description = "Show the machine's disk allowance and what uses it, memory, CPU, I/O and Docker"
 run = "scripts/resources.py"
+
+[tasks.e2e]
+description = "Prove a2p serve on the kind cluster: mise run e2e terraform"
+run = "scripts/e2e.sh"
 
 [tasks.trim]
 description = "Print what would free disk (old Go build cache entries, finished git worktrees); mise run trim -- --apply does it"

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Proves `a2p serve` on the kind cluster, with nothing simulated: the binary, the cluster's
+# GitLab, its pipelines and what they provision.
+#
+#   scripts/e2e.sh terraform   a namespace, from its request to its removal: about 5 minutes
+#
+# It acts as an agent, and as the owner who merges, with the administrator's token. It works
+# in a project of its own: root/a2p is renamed for the time of the run and put back at the
+# end, whatever happens; the project of the run stays, under a dated name. If the machine
+# stops during a run, the next one starts by putting root/a2p back.
+#
+# The cluster, Terraform's state and the runners are shared, so it refuses to start while a
+# Capacity exists. Needs scripts/platform.sh up; tests what is committed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case "${1:-}" in
+  terraform) ;;
+  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+
+if [ -n "$(git status --porcelain -- cmd internal go.mod scripts terraform platform templates .gitlab-ci.yml)" ]; then
+  echo "commit first: the binary and the project of the run must be the same commit" >&2
+  exit 1
+fi
+
+# UCP's official tests, at a commit: they have no release.
+conformance=c30531e47498c2c2ffc34b084e659d80e102add0
+export CONFORMANCE="${XDG_CACHE_HOME:-$HOME/.cache}/a2p/ucp-conformance-$conformance"
+if [ ! -d "$CONFORMANCE" ]; then
+  mkdir -p "$(dirname "$CONFORMANCE")"
+  new="$(mktemp -d "$CONFORMANCE.XXXXXX")"
+  git -C "$new" init -q
+  git -C "$new" fetch -q --depth 1 https://github.com/Universal-Commerce-Protocol/conformance "$conformance"
+  git -C "$new" checkout -q FETCH_HEAD
+  mv "$new" "$CONFORMANCE"
+fi
+mise run build >/dev/null
+exec python3 -I scripts/e2e.py "$@"

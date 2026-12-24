@@ -1,0 +1,20 @@
+# The read-only identity of `a2p serve`, from platform/a2p/.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: a2p
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: git://checkout.argocd.svc/a2p
+    targetRevision: HEAD
+    path: platform/a2p
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
