@@ -43,7 +43,7 @@ images() {
 # their versions (scripts/terraform_test.sh), so an image the node has is the right one.
 load_terraform_image() {
   local image version context
-  image="$(awk '$1 == "image:" {print $2}' "$here/../.gitlab-ci.yml")"
+  image="$(awk '$1 == "image:" && $2 ~ /^a2p\/terraform:/ {print $2; exit}' "$here/../.gitlab-ci.yml")"
   if docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1; then return; fi
   version="${image##*:}"
   context="$(mktemp -d)"
