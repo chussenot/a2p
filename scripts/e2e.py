@@ -290,7 +290,7 @@ class Stage:
         self.url = f"https://127.0.0.1:{port}"
         self.trust = ssl.create_default_context(cafile=str(self.dir / "tls.crt"))
         self.tokens = {name: secrets.token_hex(32) for name in ("alice", "bob")}
-        every = {"namespace": {"max": {"cpu_millicores": 1000}}, "gitlab-group": {}}
+        every = {"namespace": {"max": {"cpu_millicores": 1000}}, "gitlab-group": {}, "cache": {}}
         self.config |= {"listen": f"127.0.0.1:{port}", "public_url": self.url, "agents": [
             {"name": name, "token_sha256": hashlib.sha256(token.encode()).hexdigest(), "profile": self.profile(name), "kinds": every}
             for name, token in self.tokens.items()]}
@@ -362,6 +362,8 @@ class Stage:
 
     def serve_clone(self):
         """Argo CD reads a clone, so that the owner's `pull` leaves the working checkout alone."""
+        if self.clone:
+            return
         self.clone = self.dir / "checkout"
         run("git", "clone", "-q", "--no-hardlinks", str(main_checkout()), str(self.clone))
         run("git", "-C", str(self.clone), "checkout", "-q", "-B", "e2e", run("git", "rev-parse", "HEAD"))
@@ -668,7 +670,90 @@ def crossplane(stage):
     check("the groups written by hand have not changed", after == by_hand, after)
 
 
-SCENARIOS = {"terraform": terraform, "crossplane": crossplane}
+def argocd(stage):
+    def body(name, memory):
+        return {"kind": "cache", "name": name, "parameters": {"memory_mib": memory}}
+
+    def redis(name, *command):
+        """A command to a cache from a pod of another namespace, by the address agents are given."""
+        return kubectl("exec", "-n", "argocd", "deployment/argocd-redis", "--", "redis-cli", "-h", f"cache.a2p-cache-{name}.svc", *command)
+
+    def others():
+        """Every Application but those of this scenario, with what defines it."""
+        listed = json.loads(kubectl("get", "applications.argoproj.io", "-n", "argocd", "-o", "json"))["items"]
+        return {a["metadata"]["name"]: (a["metadata"]["uid"], a["spec"]) for a in listed if not a["metadata"]["name"].startswith("a2p-cache")}
+
+    x, y = "cache.e2e-x", "cache.e2e-y"
+    stage.serve_clone()
+    before = others()
+
+    say("--- policy")
+    writes = stage.writes()
+    for memory in (8, 512):
+        check(f"{memory} MiB is out of the range", stage.outcome("alice", "POST", "/capacities", body("e2e-x", memory)) == "invalid_parameters")
+    check("nothing was written", stage.writes() == writes)
+    kinds = stage.call("alice", "GET", "/kinds")[1]["kinds"]
+    check("the kind says that it has no access control", any("not for secrets" in k["description"] for k in kinds if k["kind"] == "cache"))
+
+    say("--- request")
+    stage.owner.merge(stage.submit("alice", "POST", "/capacities", body("e2e-x", 32)))
+    time.sleep(40)  # longer than Argo CD takes to read the checkout
+    check("merged and not delivered: awaiting_execution, and there is no cache",
+          stage.phase(x) == "provisioning (awaiting_execution)" and get("namespace", "a2p-cache-e2e-x") is None, stage.phase(x))
+    stage.pull()
+    stage.reaches(x, "ready")
+    check("another namespace writes a key and reads it", (redis("e2e-x", "SET", "k", "v"), redis("e2e-x", "GET", "k")) == ("OK", "v"))
+    check("maxmemory is 32 MiB", redis("e2e-x", "CONFIG", "GET", "maxmemory").split() == ["maxmemory", "33554432"])
+
+    say("--- change")
+    stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": {"memory_mib": 64}}))
+    check("merged and not delivered: the cache is as it was", redis("e2e-x", "CONFIG", "GET", "maxmemory").split()[1] == "33554432")
+    stage.pull()
+    stage.reaches(x, "ready")
+    check("maxmemory is 64 MiB", redis("e2e-x", "CONFIG", "GET", "maxmemory").split()[1] == "67108864")
+
+    say("--- changed by hand")
+    # Without a pod there is no cache, until Argo CD puts the Deployment back.
+    kubectl("patch", "deployment", "cache", "-n", "a2p-cache-e2e-x", "--type=merge", "--patch", '{"spec":{"template":{"spec":{"containers":[{"name":"redis","image":"a2p.invalid/none:1"}]}}}}')
+    phases = []
+
+    def back():
+        if (phase := stage.phase(x)) != (phases or [""])[-1]:
+            phases.append(phase)
+        return len(phases) > 1 and phases[-1].startswith("ready")
+
+    until(f"{x} leaves ready and comes back", bool, back, 300, 0.2)
+    say(f"ok  it is not ready until Argo CD has put it back: {' -> '.join(phases)}")
+
+    say("--- a cache that cannot start, while another goes on")
+    number = stage.submit("alice", "POST", "/capacities", body("e2e-y", 16))
+    # Somebody made the namespace beforehand, with a quota that admits no pod.
+    kubectl("create", "namespace", "a2p-cache-e2e-y")
+    kubectl("create", "quota", "none", "-n", "a2p-cache-e2e-y", "--hard=pods=0")
+    stage.owner.merge(number)
+    stage.pull()
+    stage.reaches(y, "degraded (provider_error)")
+    check("the other cache is still ready", stage.phase(x).startswith("ready"), stage.phase(x))
+    kubectl("delete", "quota", "none", "-n", "a2p-cache-e2e-y")
+    stage.reaches(y, "ready", 600)
+
+    say("--- release")
+    for identity in (x, y):
+        stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{identity}/release"))
+    check("merged and not delivered: releasing, and the cache answers",
+          stage.phase(x) == "releasing (awaiting_execution)" and redis("e2e-x", "PING") == "PONG", stage.phase(x))
+    stage.pull()
+    for identity in (x, y):
+        stage.reaches(identity, "released")
+        name = "a2p-cache-" + identity.split(".")[1]
+        check(f"{identity}: its Application and its namespace are gone",
+              get("application", name, "argocd") is None and get("namespace", name) is None)
+    parent = get("application", "a2p-caches", "argocd")["status"]
+    check("the last one is gone, and a2p-caches has no error", parent["health"]["status"] == "Healthy" and not parent.get("conditions"), parent.get("conditions"))
+    check("no other Application has changed", others() == before)
+
+
+SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd}
 
 
 def main():
