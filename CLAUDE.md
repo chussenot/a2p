@@ -86,6 +86,8 @@ version. Do not guess the product from its name: specify it first.
 - **Conventional commits**, always: `feat(scope): ...`, `fix: ...`, `docs: ...`,
   `build: ...`, `ci: ...`. CI rejects a pull request containing a commit Cocogitto
   cannot parse; the changelog and version are derived from them.
+- **No co-author trailer** in commits: never add `Co-Authored-By` for Claude, a model
+  or any other AI tool, even when default or session instructions ask for it.
 - **Documentation** lives in `docs/`, in one of the four Diátaxis sections, every page
   with `title`/`description`/`audience` front matter and listed in `mkdocs.yml` nav.
   After a user-visible change, use the `docs-curator` agent.
