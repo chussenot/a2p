@@ -1,5 +1,5 @@
 ---
-title: ADR-0002: The local platform is installed from the repository by Argo CD
+title: "ADR-0002: The local platform is installed from the repository by Argo CD"
 description: Argo CD and Crossplane run in the kind cluster from files kept in platform/, and Argo CD reads the local checkout instead of GitHub.
 audience: contributors
 ---
@@ -25,27 +25,29 @@ network: it cannot pull an image, clone from GitHub, or fetch a Helm chart.
   Crossplane is the first. Argo CD renders the chart, so no Helm is installed.
 - **Argo CD reads the local checkout.** `scripts/platform.sh` serves the main checkout
   read-only to the cluster's network with `git daemon`, under a Service name, so the
-  manifests name no address. What is committed on the checked-out branch is what
-  runs; nothing has to be pushed first.
+  manifests name no address. What Argo CD installs is what is committed
+  on the checked-out branch; nothing has to be pushed first.
 - **Argo CD is changed as little as possible.** Its images are used from the node
   instead of pulled, and it asks the checkout for changes every 30 seconds. Argo CD 3
   already tracks resources by annotation and knows the health of Crossplane's kinds,
   which older versions had to be told.
 
 Considered and not kept: Argo CD reading GitHub through the session's proxy (the
-proxy listens on the machine's own loopback address, which a pod cannot reach), mounting the checkout into
-the node (the cluster would depend on one machine's paths, and by default git refuses a
-repository owned by another user than the one reading it), and fetching the upstream files at install time
-(the repository would not hold what runs).
+proxy listens on the machine's own loopback address, which a pod cannot reach),
+mounting the checkout into the node (the cluster would depend on one machine's paths,
+and by default git refuses a repository owned by another user than the one reading
+it), and fetching the upstream files at install time (the repository would not hold
+what runs).
 
 ## Consequences
 
-- A commit on the main checkout's branch changes the cluster within a minute. An
-  agent working in a worktree changes nothing until its branch is merged.
+- A commit on the main checkout's branch changes what Argo CD installs within a
+  minute; a commit in a worktree changes nothing until its branch is merged. Argo CD's
+  own files are applied only by `scripts/platform.sh up`.
 - The repository carries about 2 MB of upstream YAML, replaced at each bump.
 - Crossplane providers and functions cannot be installed in a cloud session. They
   need a registry the cluster can reach, which is a later decision. Two settings
   Crossplane recommends for Argo CD concern providers and wait for that decision:
   hiding `ProviderConfigUsage` and a higher Kubernetes client rate.
 - On a machine where Argo CD can reach GitHub, the same files work with another
-  `repoURL`.
+  `repoURL`; `scripts/platform_test.sh`, which requires the local one, must then change.

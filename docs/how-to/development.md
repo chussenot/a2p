@@ -105,6 +105,9 @@ workflow), the Ponytail tag (the session hook and `.claude/settings.json`), and 
 documentation theme (`MKDOCS_MATERIAL` in `mise.toml`'s `[env]`). `mise run lint-scripts`
 fails when the copies of the first two disagree.
 
+`mise run outdated` also lists Argo CD and Crossplane, whose files are in `platform/`:
+[bump them there](run-platform.md#bump-argo-cd-or-crossplane).
+
 ## Add a Go dependency
 
 ```bash

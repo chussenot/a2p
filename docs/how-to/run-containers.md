@@ -38,7 +38,7 @@ off by default: a session that needs no cluster would pay for one.
 
 `kubectl` talks to it at once: kind writes the context `kind-a2p` to
 `~/.kube/config`. For another name, set `KIND_CLUSTER` for every `scripts/kind.sh`
-command: `KIND_CLUSTER=test scripts/kind.sh up` creates the context `kind-test`.
+and `scripts/platform.sh` command: `KIND_CLUSTER=test scripts/kind.sh up` creates the context `kind-test`.
 
 The cluster is created from [`scripts/kind.yaml`](../../scripts/kind.yaml). Use it
 for any other cluster on a cloud machine: without its two settings, no cluster
