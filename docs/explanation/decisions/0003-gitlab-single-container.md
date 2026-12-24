@@ -52,6 +52,7 @@ has no outbound network ([ADR-0002](0002-local-platform.md)).
   installation carries over to the chart. Its API, its CI configuration and its
   behaviour do.
 - No runner is installed: a pipeline is created and stays pending.
+  [ADR-0005](0005-terraform-gitlab-ci.md) has since added one, for Terraform.
 - No container registry, no Pages, no agent server for Kubernetes.
 - A new cloud session starts an empty GitLab: the cluster does not outlive the machine.
 - GitLab adds its memory and disk to every session that starts the platform

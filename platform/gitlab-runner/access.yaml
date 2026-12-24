@@ -1,0 +1,151 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gitlab-runner
+---
+# Terraform's state, apart from the runners' tokens: a plan reads the one, never the other.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: terraform
+---
+# The runner itself: it makes one pod per job in its own namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gitlab-runner
+  namespace: gitlab-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gitlab-runner
+  namespace: gitlab-runner
+rules:
+  - apiGroups: [""]
+    resources: [pods, secrets, configmaps, services]
+    verbs: [get, list, watch, create, update, delete]
+  - apiGroups: [""]
+    resources: [pods/attach, pods/exec]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [""]
+    resources: [pods/log, events, serviceaccounts]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gitlab-runner
+  namespace: gitlab-runner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gitlab-runner
+subjects:
+  - kind: ServiceAccount
+    name: gitlab-runner
+    namespace: gitlab-runner
+---
+# A plan reads the cluster, except its Secrets, and the state.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: terraform-plan
+  namespace: gitlab-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: terraform-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: terraform-plan
+    namespace: gitlab-runner
+  - kind: ServiceAccount
+    name: terraform-apply
+    namespace: gitlab-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: state-reader
+  namespace: terraform
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: terraform-plan
+  namespace: terraform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: state-reader
+subjects:
+  - kind: ServiceAccount
+    name: terraform-plan
+    namespace: gitlab-runner
+---
+# An apply writes the state, and the kinds of resource terraform/ uses. A new kind there
+# needs its rule here first.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: terraform-apply
+  namespace: gitlab-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: terraform-apply
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, resourcequotas, limitranges]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: terraform-apply
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: terraform-apply
+subjects:
+  - kind: ServiceAccount
+    name: terraform-apply
+    namespace: gitlab-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: state-writer
+  namespace: terraform
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, create, update, patch, delete]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: terraform-apply
+  namespace: terraform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: state-writer
+subjects:
+  - kind: ServiceAccount
+    name: terraform-apply
+    namespace: gitlab-runner

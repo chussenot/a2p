@@ -8,6 +8,8 @@
 #                             branch and the tags
 #   scripts/gitlab.sh secret  the same token as the Secret crossplane-system/gitlab-token,
 #                             which Crossplane's provider for GitLab reads
+#   scripts/gitlab.sh pipeline   the last pipeline of root/a2p, its jobs and the end of
+#                             their logs (BRANCH=name: the last one of that branch)
 #   scripts/gitlab.sh groups  the groups GitLab has, those being removed left out
 #   scripts/gitlab.sh url     the address of GitLab from this machine
 #
@@ -73,12 +75,26 @@ case "${1:-}" in
     url="$(address)"
     api 'groups?per_page=100' | jq -r '.[] | select(.marked_for_deletion_on == null) | .full_path'
     ;;
+  pipeline)
+    url="$(address)"
+    pipeline="$(api "projects/root%2Fa2p/pipelines?per_page=1${BRANCH:+&ref=$BRANCH}" | jq -r '.[0].id // empty')"
+    [ -n "$pipeline" ] || { echo "root/a2p has no such pipeline" >&2; exit 1; }
+    api "projects/root%2Fa2p/pipelines/$pipeline" | jq -r '"pipeline \(.id): \(.status), \(.source) on \(.ref) at \(.sha[0:7])"'
+    api "projects/root%2Fa2p/pipelines/$pipeline/jobs" | jq -r '.[] | "\(.id) \(.status) \(.name)"' | while read -r job status title; do
+      echo "--- $title: $status"
+      # Without the times, colours and section marks of the raw log.
+      api "projects/root%2Fa2p/jobs/$job/trace" |
+        sed -E 's/^[0-9T:.-]+Z [0-9]{2}[OE][+ ]?//; s/\x1b\[[0-9;]*[mK]//g; /section_(start|end):/d; /^\r?$/d' | tail -25
+    done
+    ;;
   push)
     url="$(address)"
     token
-    # No pipeline of GitLab's own making: there is no runner, and no .gitlab-ci.yml here.
+    # No pipeline but .gitlab-ci.yml's. Fast-forward merges: a merge commit made here would
+    # not be on GitHub, and the next push of main would be refused.
     api projects/root%2Fa2p >/dev/null 2>&1 ||
       api projects --data name=a2p --data visibility=private --data auto_devops_enabled=false >/dev/null
+    api projects/root%2Fa2p --request PUT --data merge_method=ff >/dev/null
     git remote get-url gitlab >/dev/null 2>&1 || git remote add gitlab "$url/root/a2p.git"
     git remote set-url gitlab "$url/root/a2p.git"
     # For this address only: no proxy, and the user and token read from the file at each use.
@@ -94,7 +110,7 @@ case "${1:-}" in
     echo "pushed to $url/root/a2p (remote: gitlab)"
     ;;
   *)
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

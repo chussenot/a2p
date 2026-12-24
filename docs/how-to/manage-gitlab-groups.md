@@ -72,6 +72,6 @@ Remove the subgroups of a group in the same commit as the group, or before it.
 
 ## What is not managed
 
-Projects, members and runners are not managed from the repository yet. There is no
-`Composition` either: one object makes one group. The groups exist only in this
+Projects and members are not managed from the repository yet. There is no `Composition`
+either: one object makes one group. The groups exist only in this
 cluster's GitLab, so a new cluster creates them again, empty.

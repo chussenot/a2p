@@ -1,0 +1,14 @@
+# The pipeline of this repository in GitLab: Terraform, planned on a merge request and
+# applied once merged. The checks of the code run on GitHub (.github/workflows/ci.yml).
+include:
+  - local: /templates/terraform.yml
+    inputs:
+      directory: terraform/platform
+      # Built and loaded into the cluster by scripts/platform.sh, with the providers in it.
+      image: a2p/terraform:1.17.3-kubernetes-3.6.0
+      plan_tags: [terraform-plan]
+      apply_tags: [terraform-apply]
+
+variables:
+  # Terraform reaches the cluster its job runs in, as the job's service account.
+  KUBE_IN_CLUSTER_CONFIG: "true"

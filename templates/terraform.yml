@@ -1,0 +1,70 @@
+# GitLab CI template: plan a Terraform directory on a merge request, apply it on the
+# default branch, that is once the request is merged. In this repository:
+#
+#   include:
+#     - local: /templates/terraform.yml
+#       inputs: {directory: terraform/platform}
+#
+# From another project: `project:`, `ref:` and `file:` in place of `local:`. Include it
+# once per directory. Apply a new directory once before planning it: the first
+# `terraform init` creates the state, which a job that only reads cannot do.
+spec:
+  inputs:
+    directory:
+      description: The Terraform root module, relative to the repository.
+    image:
+      description: An image with terraform. A runner without outbound network needs one that also carries the providers.
+      default: hashicorp/terraform:1.17.3
+    plan_tags:
+      description: Tags of the runners that may plan. They need to read only.
+      type: array
+      default: []
+    apply_tags:
+      description: Tags of the runners that may apply. Reserve them for protected branches.
+      type: array
+      default: []
+---
+"plan $[[ inputs.directory ]]":
+  stage: test
+  image:
+    name: $[[ inputs.image ]]
+    entrypoint: [""]
+  tags: $[[ inputs.plan_tags ]]
+  variables: &variables
+    TF_IN_AUTOMATION: "true"
+    TF_INPUT: "false"
+  interruptible: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: &changes
+        - $[[ inputs.directory ]]/**/*
+        - templates/terraform.yml
+        - .gitlab-ci.yml
+  script:
+    - cd "$[[ inputs.directory ]]"
+    - terraform fmt -check -diff
+    - terraform init -lockfile=readonly
+    - terraform validate
+    # Without the lock: taking it writes to the state, and this job may only read.
+    - terraform plan -lock=false
+
+"apply $[[ inputs.directory ]]":
+  stage: deploy
+  image:
+    name: $[[ inputs.image ]]
+    entrypoint: [""]
+  tags: $[[ inputs.apply_tags ]]
+  variables: *variables
+  # One at a time; and GitLab refuses a job older than the last deployment of its
+  # environment, so an old pipeline cannot undo a newer one.
+  resource_group: $[[ inputs.directory ]]
+  environment:
+    name: $[[ inputs.directory ]]
+  interruptible: false
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: *changes
+  script:
+    - cd "$[[ inputs.directory ]]"
+    - terraform init -lockfile=readonly
+    - terraform apply -auto-approve

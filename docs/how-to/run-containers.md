@@ -35,7 +35,7 @@ To have every cloud session start with the cluster, add the variable `A2P_KIND=u
 to the environment of the session (claude.ai, the environment's settings). The
 session hook then runs `scripts/kind.sh up` and tells the session the result. It is
 off by default: a session that needs no cluster would pay for one. To have Argo CD,
-Crossplane, GitLab and its groups in it too, see [Run the platform](run-platform.md#start).
+Crossplane and GitLab in it too, see [Run the platform](run-platform.md#start).
 
 `kubectl` talks to it at once: kind writes the context `kind-a2p` to
 `~/.kube/config`. For another name, set `KIND_CLUSTER` for every `scripts/kind.sh`

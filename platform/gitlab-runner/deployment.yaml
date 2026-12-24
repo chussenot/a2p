@@ -1,0 +1,94 @@
+# GitLab Runner. PLAN_TOKEN and APPLY_TOKEN in the configuration are replaced at the start
+# by the tokens Crossplane wrote; the pod waits until both Secrets exist.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gitlab-runner
+  namespace: gitlab-runner
+data:
+  config.toml: |
+    concurrent = 2
+    check_interval = 3
+
+    [[runners]]
+      name = "terraform-plan"
+      url = "http://gitlab.gitlab.svc"
+      token = "PLAN_TOKEN"
+      executor = "kubernetes"
+      [runners.kubernetes]
+        namespace = "gitlab-runner"
+        service_account = "terraform-plan"
+        # shortcut: x86_64 only, name the arm64 helper on such a machine
+        helper_image = "gitlab/gitlab-runner-helper:x86_64-v19.7.0"
+        # The node has every image already and cannot pull (scripts/platform.sh).
+        pull_policy = "if-not-present"
+        cpu_request = "100m"
+        memory_request = "128Mi"
+        memory_limit = "1Gi"
+        helper_memory_limit = "256Mi"
+
+    [[runners]]
+      name = "terraform-apply"
+      url = "http://gitlab.gitlab.svc"
+      token = "APPLY_TOKEN"
+      executor = "kubernetes"
+      [runners.kubernetes]
+        namespace = "gitlab-runner"
+        service_account = "terraform-apply"
+        helper_image = "gitlab/gitlab-runner-helper:x86_64-v19.7.0"
+        pull_policy = "if-not-present"
+        cpu_request = "100m"
+        memory_request = "128Mi"
+        memory_limit = "1Gi"
+        helper_memory_limit = "256Mi"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitlab-runner
+  namespace: gitlab-runner
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: gitlab-runner}
+  template:
+    metadata:
+      labels: {app: gitlab-runner}
+    spec:
+      serviceAccountName: gitlab-runner
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        fsGroup: 65533
+      containers:
+        - name: gitlab-runner
+          image: gitlab/gitlab-runner:alpine-v19.7.0
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              sed -e "s|PLAN_TOKEN|$PLAN_TOKEN|" -e "s|APPLY_TOKEN|$APPLY_TOKEN|" /template/config.toml >/config/config.toml
+              exec gitlab-runner run --config /config/config.toml --working-directory /config
+          env:
+            - name: PLAN_TOKEN
+              valueFrom:
+                secretKeyRef: {name: runner-terraform-plan, key: token}
+            - name: APPLY_TOKEN
+              valueFrom:
+                secretKeyRef: {name: runner-terraform-apply, key: token}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: template, mountPath: /template, readOnly: true}
+            - {name: config, mountPath: /config}
+      volumes:
+        - name: template
+          configMap: {name: gitlab-runner}
+        - name: config
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}

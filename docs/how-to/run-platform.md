@@ -20,11 +20,14 @@ scripts/platform.sh status
 `up` starts the [kind cluster](run-containers.md) if needed, loads the images into
 its node, installs Argo CD, serves Crossplane's packages from a registry container
 ([why](../explanation/decisions/0004-crossplane-packages.md)), gives the GitLab provider
-its token once GitLab answers, and waits until every Application is synced and healthy.
+its token once GitLab answers, builds the image of the
+[Terraform jobs](provide-resources-with-terraform.md) if the node lacks it, and waits until
+every Application is synced and healthy.
 Argo CD and Crossplane take about 45 seconds the first time, once the cluster runs;
 GitLab takes about 3 minutes more for its first start, after 70 seconds to pull and
 load its image in a new session. Adding the GitLab provider and the four groups to a
-platform that already ran took 1 min 22 s. Run `up` again after a restart of
+platform that already ran took 1 min 22 s; adding the runner, the Terraform image and one
+apply, 1 min 6 s. Run `up` again after a restart of
 the machine. Memory and disk used:
 [Session machine](../reference/harness.md#session-machine).
 
@@ -36,7 +39,8 @@ The waiting and the token are then left to an `up` in the background, whose log 
 `${TMPDIR:-/tmp}/a2p-checkout-<uid>/up.log`. If the provider has no token, look there.
 
 The host pulls the images from Docker Hub, `quay.io`, `ghcr.io`, `public.ecr.aws` and
-`xpkg.crossplane.io`: the environment's network policy must allow them.
+`xpkg.crossplane.io`, and Terraform's provider from `registry.terraform.io` and
+`releases.hashicorp.com`: the environment's network policy must allow them.
 
 To have every cloud session start with it, set the variable `A2P_KIND=platform` in the
 session's environment (`A2P_KIND=up` starts the cluster alone). The session does not
@@ -121,13 +125,24 @@ scripts/gitlab.sh push        # or: mise run gitlab -- push
 
 It makes an administrator token of `root`, creates the private project `root/a2p`,
 adds the remote `gitlab`, and pushes `main` (as `origin` has it), the current branch
-and the tags: 40 seconds the first time, under a second after. GitHub stays `origin`.
+and the tags: 40 seconds the first time, under a second after. GitHub stays `origin`, and
+is where this repository's pull requests are merged; nothing carries a merge there over to
+GitLab but the next `git fetch origin` and `scripts/gitlab.sh push`.
+
+It also sets the project to fast-forward merges, so that a merge made in GitLab adds no
+commit GitHub lacks. A push of `main` that changes `terraform/platform/`, the pipeline or
+its template [applies Terraform](provide-resources-with-terraform.md).
+
 From then on:
 
 ```bash
 git push gitlab HEAD
 git fetch gitlab
+scripts/gitlab.sh pipeline                  # the last pipeline, its jobs, the end of their logs
+BRANCH=main scripts/gitlab.sh pipeline      # the last one of a branch
 ```
+
+For a merge request, `BRANCH` is `refs/merge-requests/N/head`.
 
 The token is kept in `~/.config/a2p/gitlab-token`, readable by you alone, for 30 days;
 git reads it from there at each use, so it is in no URL and not in the repository.
@@ -178,6 +193,9 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
   upgrades its own data when it starts, along its supported upgrade path only. Unless
   you need that data, run `scripts/platform.sh down` before you commit: GitLab then
   starts empty.
+- **GitLab's runner.** Keep it at GitLab's version. In
+  `platform/gitlab-runner/deployment.yaml`, change the tag of `image:` and of the two
+  `helper_image`.
 - **Argo CD.** Replace `platform/argocd/install.yaml` with the release's file:
 
   ```bash
@@ -194,6 +212,8 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 
 - **Crossplane's provider for GitLab.** Change the tag of `package:` in
   `platform/gitlab-provider/provider.yaml`.
+- **Terraform and its provider.** See
+  [Provide resources with Terraform](provide-resources-with-terraform.md#bump-terraform).
 - **The registry.** Change `registry_image` in `scripts/platform.sh`, and remove the
   running container, which `up` would otherwise keep: `docker rm --force a2p-registry`.
 
@@ -203,10 +223,12 @@ Then run `scripts/platform_test.sh`, which says what a new release needs in
 ## Remove
 
 ```bash
-scripts/platform.sh down      # Argo CD, Crossplane, GitLab and its data; the cluster stays
+scripts/platform.sh down      # Argo CD, Crossplane, GitLab and its data, Terraform's namespaces; the cluster stays
 ```
 
-The groups go first, while the provider and GitLab still answer. An `up --no-wait`
+The namespaces labelled `app.kubernetes.io/managed-by=terraform` go first, with everything
+in them: no pipeline destroys them. Then the runner and the groups go, while the provider
+and GitLab still answer. An `up --no-wait`
 still at work in the background is stopped.
 
 Removing everything took 2 min 36 s, and the next `up` 7 min 23 s while other checks ran
@@ -224,5 +246,10 @@ those `scripts/platform.sh up` serves, which are the ones a `package:` line unde
 so a `Composition`, which needs one, does not work yet.
 
 GitLab cannot reach the internet either: no import from a URL, no mirroring, no
-outgoing webhook or e-mail. It has no runner, so a pipeline stays pending, and no
-container registry, Pages or agent server for Kubernetes.
+outgoing webhook or e-mail. It has no container registry, Pages or agent server for
+Kubernetes.
+
+Its runner takes only jobs tagged `terraform-plan` or `terraform-apply`: any other job stays
+pending. A job has no outbound network either, and its image must be loaded into the node.
+On an arm64 machine, name the arm64 helper image in
+`platform/gitlab-runner/deployment.yaml` first.
