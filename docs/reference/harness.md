@@ -16,7 +16,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `fmt-check` | Fails if a Go file is not `gofmt`-clean | `ci` |
 | `fmt` | Formats the Go code | |
 | `lint` | `go vet`, then `golangci-lint` ([`.golangci.yml`](../../.golangci.yml)) | `ci` |
-| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of that hook and of `release-notes.sh` | `ci` |
+| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts | `ci` |
 | `test` | `go test -race` on every package | `ci` |
 | `openspec-check` | `openspec validate --all --strict` | `ci` |
 | `build` | Builds `dist/a2p`, stamped with `git describe` | `ci` |
@@ -64,7 +64,45 @@ proposes updates weekly.
 
 `.beads/hooks/` is the repository's hooks path, once `bd hooks install --beads` has set
 it; without `--beads`, `commit-msg` does not run. bd manages its hooks there;
-`commit-msg` is the project's own and refuses a message `cog` cannot parse.
+`commit-msg` is the project's own: it signs an agent's commit with a `Pact-Agent`
+trailer, the name being the `PACT_AGENT` of [Worktrees](#worktrees), and refuses a
+message `cog` cannot parse. Rebases keep the trailer a commit already has. Merges made
+on GitHub do not run the hook.
+
+## Claude Code hooks
+
+Declared in [`.claude/settings.json`](../../.claude/settings.json).
+
+| Event | Runs | Does |
+|---|---|---|
+| `SessionStart` | [`session-start.sh`](../../.claude/hooks/session-start.sh) | Provisions a cloud session; nothing elsewhere |
+| `SessionStart` | `bd prime` | Loads the beads context, outside the cloud |
+| `Stop` | [`agent-diagnosis.sh`](../../.claude/hooks/agent-diagnosis.sh) | Asks for the `agent-diagnosis` skill every 60 tool calls |
+
+## Worktrees
+
+| Item | Value |
+|---|---|
+| Location, branch | `.claude/worktrees/<name>` (ignored by git), `worktree-<name>`; `<name>` is `agent-<id>` for a subagent |
+| Starts from | The current commit (`worktree.baseRef: head` in `.claude/settings.json`) |
+| Shared with the main checkout | The pact state, the beads database, the git hooks |
+| `PACT_AGENT` | `<name>`, unless already set. In the main checkout: `orchestrator` under Claude Code, nothing for a person |
+| `BEADS_ACTOR` | `PACT_AGENT`, unless already set |
+| `PACT_HARNESS_SUBAGENT` | `<id>`, for a subagent: the key recount finds its transcript with |
+
+mise sets the three variables from [`scripts/agent-env.sh`](../../scripts/agent-env.sh),
+for the tools run through its shims.
+
+## Self-improvement
+
+| Item | Value |
+|---|---|
+| Change proposed when | The same problem `key` is in 2 sessions or more (`RECURS`) |
+| Change judged when | 3 sessions or more ran with it on `main` (`ENOUGH`) |
+| Record of changes | [`.claude/improvements.json`](../../.claude/improvements.json): `key`, `problem`, `change`, `verdict` (empty until judged) |
+| Branches | `improve/<key>`, `improve/<key>-verdict` |
+
+The thresholds are in [`scripts/agent_report.py`](../../scripts/agent_report.py).
 
 ## Commit types
 

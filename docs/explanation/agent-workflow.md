@@ -82,6 +82,52 @@ leaves out one it cannot parse. The `commit-msg` hook refuses such a message whi
 it is still cheap to fix; CI checks the pull request's commits again, for a clone
 without the hook.
 
+## Why each session diagnoses itself
+
+recount reads session transcripts, and those exist only on the machine the session
+ran on. A cloud container is discarded, so a scheduled job in a new one would find
+nothing to read. The Stop hook therefore asks inside the session, every 60 tool
+calls: a rule in `CLAUDE.md` alone is easy to forget.
+
+The history is kept in a private Claude artifact and not in git, because this
+repository is public. It holds counts, durations, recount's summaries and the
+agent's conclusions, never the evidence, which quotes commands.
+
+## Why an agent's worktree carries its identity
+
+A diagnosis is only as good as its attribution. pact records who did what, recount finds
+the transcript that explains it, and the link between them is an id. Claude Code gives a
+subagent the same environment as its parent, so pact knew the session but not the
+subagent. recount then took the session's own transcript, and presented it as certain:
+the orchestrator was credited with everything its workers did.
+
+The missing id is in the name of the worktree, `agent-<id>`, so
+[`scripts/agent-env.sh`](../../scripts/agent-env.sh) declares it to pact, through mise,
+in every command. That is also why agents that write must each have a worktree: a
+subagent in the main checkout still cannot be told from the orchestrator. The name is
+a convention of Claude Code that could change; `scripts/agent_report.py` warns when a
+subagent's events lack the id.
+
+Worktrees start from the current branch (`worktree.baseRef: head`), not from `main`
+as Claude Code does by default. Otherwise an agent would build on a tree without the
+work it is asked to continue.
+
+## How the project improves itself
+
+A diagnosis nobody acts on changes nothing, and an agent that adds a rule after every
+mishap makes the instructions longer and no better. So the loop has three brakes:
+
+- **Counting starts it, not opinion.** `scripts/agent_report.py` asks for a change when
+  the same problem was diagnosed in two sessions, and for a verdict when three have run
+  with the change.
+- **Every change is judged.** Each session's record names the improvements on `main`, so
+  the problem's frequency without and with a change can be compared. A change that did
+  not help is removed. With so few sessions this is an indication, not proof.
+- **The owner merges.** The skill edits the instructions of the agents that follow it.
+  Merging without review would let one wrong conclusion, or a sentence planted in
+  something an agent read, steer every later session. For the same reason it may not
+  touch the gates, permissions, workflows or what judges it.
+
 ## What leaves the machine
 
 | Source | Sends | Default |
@@ -89,3 +135,4 @@ without the hook.
 | bd | Anonymous usage metrics (command names, bd version, OS) to its maintainers | on; `bd metrics off` turns it off for the machine |
 | Ponytail | A per-turn task row to a webhook | off: no webhook is configured; the row is written to a local CSV only |
 | pact | OpenTelemetry export | off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set |
+| Agent diagnosis | Session figures and conclusions, to a private Claude artifact | on; `AGENT_DIAGNOSIS=off` turns the hook off |
