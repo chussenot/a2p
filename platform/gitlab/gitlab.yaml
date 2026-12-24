@@ -23,11 +23,15 @@ metadata:
   name: gitlab
   namespace: gitlab
 spec:
+  # Also on the node's own address, for the machine outside the cluster:
+  # scripts/gitlab.sh pushes this repository there.
+  type: NodePort
   selector:
     app: gitlab
   ports:
     - name: http
       port: 80
+      nodePort: 30080
     - name: ssh
       port: 22
 ---
