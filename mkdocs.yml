@@ -74,6 +74,7 @@ nav:
       - Watch and free the machine's resources: how-to/manage-resources.md
       - Run containers and a Kubernetes cluster: how-to/run-containers.md
       - Run Argo CD, Crossplane and GitLab in the cluster: how-to/run-platform.md
+      - Add or remove a GitLab group: how-to/manage-gitlab-groups.md
       - Write documentation: how-to/write-documentation.md
       - Cut a release: how-to/release.md
   - Reference:
@@ -88,3 +89,4 @@ nav:
           - explanation/decisions/0001-record-architecture-decisions.md
           - explanation/decisions/0002-local-platform.md
           - explanation/decisions/0003-gitlab-single-container.md
+          - explanation/decisions/0004-crossplane-packages.md

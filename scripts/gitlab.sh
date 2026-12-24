@@ -6,6 +6,9 @@
 #   scripts/gitlab.sh push    the same, then create the project root/a2p if it is missing,
 #                             point the remote `gitlab` at it, and push main, the current
 #                             branch and the tags
+#   scripts/gitlab.sh secret  the same token as the Secret crossplane-system/gitlab-token,
+#                             which Crossplane's provider for GitLab reads
+#   scripts/gitlab.sh groups  the groups GitLab has, those being removed left out
 #   scripts/gitlab.sh url     the address of GitLab from this machine
 #
 # The token never goes into git, a remote's URL or a command line: git and curl read it
@@ -58,6 +61,18 @@ case "${1:-}" in
     url="$(address)"
     token
     ;;
+  secret)
+    url="$(address)"
+    token
+    # Without the newline the file ends with: the provider sends the value as a header.
+    tr -d '\n' <"$store" | k -n crossplane-system create secret generic gitlab-token \
+      --from-file=token=/dev/stdin --dry-run=client -o yaml | k apply -f - >/dev/null
+    echo "secret: crossplane-system/gitlab-token holds the token"
+    ;;
+  groups)
+    url="$(address)"
+    api 'groups?per_page=100' | jq -r '.[] | select(.marked_for_deletion_on == null) | .full_path'
+    ;;
   push)
     url="$(address)"
     token
@@ -79,7 +94,7 @@ case "${1:-}" in
     echo "pushed to $url/root/a2p (remote: gitlab)"
     ;;
   *)
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

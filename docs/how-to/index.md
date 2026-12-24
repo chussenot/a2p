@@ -11,5 +11,6 @@ audience: contributors
 - [Watch and free the machine's resources](manage-resources.md)
 - [Run containers and a Kubernetes cluster](run-containers.md)
 - [Run Argo CD, Crossplane and GitLab in the cluster](run-platform.md)
+- [Add or remove a GitLab group](manage-gitlab-groups.md)
 - [Write documentation](write-documentation.md)
 - [Cut a release](release.md)

@@ -1,0 +1,15 @@
+apiVersion: groups.gitlab.m.crossplane.io/v1alpha1
+kind: Group
+metadata:
+  name: sandbox
+  namespace: gitlab-groups
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: default
+  forProvider:
+    name: Sandbox
+    path: sandbox
+    description: For experiments. Managed by Crossplane from the a2p repository.
+    visibility: private
+    removeFinalizerOnPendingDeletion: true

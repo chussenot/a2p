@@ -32,6 +32,24 @@ done < <(find platform -name '*.yaml' -not -path 'platform/argocd/*' -not -path 
 # What `up` loads includes GitLab's image, taken from its manifest.
 grep -q '^gitlab/gitlab-ce:[0-9]' <<<"$(scripts/platform.sh images)" || fail "scripts/platform.sh images does not list GitLab's image"
 
+# Crossplane's packages: pinned, and fetched from the registry on this machine, which
+# Crossplane talks HTTP to only at a private address.
+while read -r package; do
+  grep -qE '^xpkg\.crossplane\.io/[a-z0-9/-]+:v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$package" ||
+    fail "a Crossplane package is not xpkg.crossplane.io/NAME:vX.Y.Z, which scripts/platform.sh serves: $package"
+done < <(find platform -name '*.yaml' -not -path '*/templates/*' -exec awk '$1 == "package:" {print $2}' {} +)
+grep -qE '^    prefix: 10\.96\.[0-9]+\.[0-9]+:[0-9]+/$' platform/gitlab-provider/imageconfig.yaml ||
+  fail "the registry of platform/gitlab-provider/imageconfig.yaml is not an address of the cluster's services (10.96.x.y:port/)"
+# A group GitLab only schedules for removal would keep its object, and `down`, waiting.
+[ "$(grep -c '^kind: Group$' platform/gitlab-groups/*.yaml | awk -F: '{n += $2} END {print n}')" = \
+  "$(grep -c 'removeFinalizerOnPendingDeletion: true' platform/gitlab-groups/*.yaml | awk -F: '{n += $2} END {print n}')" ] ||
+  fail "a group in platform/gitlab-groups/ lacks removeFinalizerOnPendingDeletion: true"
+# A subgroup removed after its parent is never let go: each needs a later sync wave.
+awk 'function check() {if (parent && !wave) {bad = 1}; parent = wave = 0}
+  FNR == 1 || /^---/ {check()} $1 == "parentIdRef:" {parent = 1} /sync-wave: "[1-9]/ {wave = 1}
+  END {check(); exit bad}' platform/gitlab-groups/*.yaml ||
+  fail "a subgroup in platform/gitlab-groups/ has no argocd.argoproj.io/sync-wave later than its parent's"
+
 # The image scripts/platform.sh loads for Crossplane is built from these two values.
 grep -q '^appVersion: [0-9]' platform/crossplane/Chart.yaml || fail "no appVersion in the Crossplane chart"
 grep -q '^  repository: xpkg.crossplane.io/crossplane/crossplane$' platform/crossplane/values.yaml ||

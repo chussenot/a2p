@@ -7,3 +7,18 @@ metadata:
 data:
   timeout.reconciliation: 30s
   timeout.reconciliation.jitter: 0s
+  # What Crossplane's GitLab provider manages is healthy once it exists in GitLab: an
+  # Application is then healthy only when its groups are there.
+  resource.customizations: |
+    "*.gitlab.m.crossplane.io/*":
+      health.lua: |
+        local hs = {status = "Progressing", message = "waiting for the provider"}
+        for _, c in ipairs((obj.status or {}).conditions or {}) do
+          if c.type == "Synced" and c.status == "False" then
+            return {status = "Degraded", message = c.message or c.reason}
+          end
+          if c.type == "Ready" and c.status == "True" then
+            hs = {status = "Healthy", message = "exists in GitLab"}
+          end
+        end
+        return hs

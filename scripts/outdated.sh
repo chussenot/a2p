@@ -4,7 +4,8 @@
 # which keeps an issue open while there are any. Dependabot does not read mise.toml.
 #
 # Covers the tools of mise.toml and the pins outside it: mise itself, the Ponytail
-# tag, the documentation theme, and Argo CD, Crossplane and GitLab in platform/. How to bump one:
+# tag, the documentation theme, and what platform/ and scripts/platform.sh pin: Argo CD,
+# Crossplane, its GitLab provider, GitLab and the registry image. How to bump one:
 # docs/how-to/development.md, "Bump a pinned tool".
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,6 +33,10 @@ row "Ponytail plugin" "$(grep -oE -m1 'ponytail#v[0-9.]+' .claude/hooks/session-
 row "Argo CD" "$(grep -oE -m1 'argoproj/argocd:v[0-9.]+' platform/argocd/install.yaml | cut -dv -f2)" \
   "$(github_latest argoproj/argo-cd)"
 row Crossplane "$(awk '$1 == "appVersion:" {print $2}' platform/crossplane/Chart.yaml)" "$(github_latest crossplane/crossplane)"
+row "provider-gitlab" "$(grep -oE -m1 'provider-gitlab:v[0-9.]+' platform/gitlab-provider/provider.yaml | cut -dv -f2)" \
+  "$(github_latest crossplane-contrib/provider-gitlab)"
+row "registry (distribution)" "$(grep -oE -m1 'distribution:[0-9.]+' scripts/platform.sh | cut -d: -f2)" \
+  "$(github_latest distribution/distribution)"
 # The image's own registry: GitLab's mirror on GitHub is weeks behind.
 row GitLab "$(grep -oE -m1 'gitlab-ce:[0-9.]+' platform/gitlab/gitlab.yaml | cut -d: -f2)" \
   "$(curl -fsS 'https://hub.docker.com/v2/repositories/gitlab/gitlab-ce/tags?page_size=100&ordering=last_updated' | python3 -I -c '

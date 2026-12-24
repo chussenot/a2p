@@ -104,7 +104,8 @@ workflow that installs mise), the Ponytail tag (the session hook and `.claude/se
 documentation theme (`MKDOCS_MATERIAL` in `mise.toml`'s `[env]`). `mise run lint-scripts`
 fails when the copies of the first two disagree.
 
-`mise run outdated` also lists Argo CD, Crossplane and GitLab, whose files are in `platform/`:
+`mise run outdated` also lists Argo CD, Crossplane, its provider for GitLab, GitLab, and the
+registry image of the cluster:
 [bump them there](run-platform.md#bump-argo-cd-crossplane-or-gitlab).
 
 ## Add a Go dependency
