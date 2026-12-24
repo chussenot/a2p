@@ -6,7 +6,8 @@
 #       inputs: {directory: terraform/platform}
 #
 # From another project: `project:`, `ref:` and `file:` in place of `local:`. Include it
-# once per directory.
+# once per directory. Apply a new directory once before planning it: the first
+# `terraform init` creates the state, which a job that only reads cannot do.
 spec:
   inputs:
     directory:

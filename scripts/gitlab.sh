@@ -82,7 +82,9 @@ case "${1:-}" in
     api "projects/root%2Fa2p/pipelines/$pipeline" | jq -r '"pipeline \(.id): \(.status), \(.source) on \(.ref) at \(.sha[0:7])"'
     api "projects/root%2Fa2p/pipelines/$pipeline/jobs" | jq -r '.[] | "\(.id) \(.status) \(.name)"' | while read -r job status title; do
       echo "--- $title: $status"
-      api "projects/root%2Fa2p/jobs/$job/trace" | tail -25
+      # Without the times, colours and section marks of the raw log.
+      api "projects/root%2Fa2p/jobs/$job/trace" |
+        sed -E 's/^[0-9T:.-]+Z [0-9]{2}[OE][+ ]?//; s/\x1b\[[0-9;]*[mK]//g; /section_(start|end):/d; /^\r?$/d' | tail -25
     done
     ;;
   push)

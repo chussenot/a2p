@@ -5,7 +5,8 @@
 #
 # Covers the tools of mise.toml and the pins outside it: mise itself, the Ponytail
 # tag, the documentation theme, and what platform/ and scripts/platform.sh pin: Argo CD,
-# Crossplane, its GitLab provider, GitLab and the registry image. How to bump one:
+# Crossplane, its GitLab provider, GitLab, its runner and the registry image; and the
+# provider of terraform/. How to bump one:
 # docs/how-to/development.md, "Bump a pinned tool".
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,6 +36,10 @@ row "Argo CD" "$(grep -oE -m1 'argoproj/argocd:v[0-9.]+' platform/argocd/install
 row Crossplane "$(awk '$1 == "appVersion:" {print $2}' platform/crossplane/Chart.yaml)" "$(github_latest crossplane/crossplane)"
 row "provider-gitlab" "$(grep -oE -m1 'provider-gitlab:v[0-9.]+' platform/gitlab-provider/provider.yaml | cut -dv -f2)" \
   "$(github_latest crossplane-contrib/provider-gitlab)"
+row "GitLab Runner" "$(grep -oE -m1 'gitlab-runner:alpine-v[0-9.]+' platform/gitlab-runner/deployment.yaml | sed 's/.*-v//')" \
+  "$(git ls-remote --tags --refs --sort=-v:refname https://gitlab.com/gitlab-org/gitlab-runner.git 'v[0-9]*' | awk -F'refs/tags/v' '!v && $2 ~ /^[0-9.]+$/ {v = $2} END {print v}')"
+row "Terraform's kubernetes provider" "$(awk -F'"' '$1 ~ /^ +version += $/ {print $2}' terraform/platform/versions.tf)" \
+  "$(github_latest hashicorp/terraform-provider-kubernetes)"
 row "registry (distribution)" "$(grep -oE -m1 'distribution:[0-9.]+' scripts/platform.sh | cut -d: -f2)" \
   "$(github_latest distribution/distribution)"
 # The image's own registry: GitLab's mirror on GitHub is weeks behind.
