@@ -13,13 +13,6 @@ linters:
     - nilerr
     - revive
     - unconvert
-  exclusions:
-    # The libyaml port vendored from go.yaml.in/yaml/v3 keeps its upstream
-    # style (snake_case, C idioms) so that it stays diffable against
-    # upstream; see internal/yamlx/libyaml/VENDORED.md. Our own files in that
-    # package are linted.
-    paths:
-      - internal/yamlx/libyaml/(apic|parserc|readerc|scannerc|yamlh|yamlprivateh)\.go$
   settings:
     errcheck:
       # Writing usage or a diagnostic to stdout/stderr has no useful recovery.
@@ -31,6 +24,3 @@ formatters:
   enable:
     - gofmt
     - goimports
-  exclusions:
-    paths:
-      - internal/yamlx/libyaml/(apic|parserc|readerc|scannerc|yamlh|yamlprivateh)\.go$

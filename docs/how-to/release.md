@@ -28,7 +28,7 @@ a `fix` or a breaking change.
 cog bump --auto
 ```
 
-Cocogitto runs the gates (`fmt-check`, `lint`, `test`, `build`), writes the new
+Cocogitto runs every gate (`mise run check`), writes the new
 section of `CHANGELOG.md`, commits it as `chore(version): vX.Y.Z` and creates the tag
 `vX.Y.Z`. It pushes nothing. Read the new `CHANGELOG.md` section: it becomes the
 release notes.
@@ -43,6 +43,10 @@ pre-release (`cog bump --minor --pre rc.1`).
 git push origin main
 git push origin vX.Y.Z
 ```
+
+If `main` is protected and refuses the first push, push the version commit on a branch
+and merge its pull request with a merge commit, never a squash or a rebase: the tag
+must stay on a commit that is on `main`. Then push the tag.
 
 Push the tag on its own: GitHub starts no workflow for a push that creates more
 than three tags at once.

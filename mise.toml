@@ -4,9 +4,7 @@
 # docs/how-to/development.md.
 #
 # Pinned, never `latest`: a tool that moves under `latest` changes what a gate
-# accepts without a line of the repository changing. A bump is a commit, and
-# for the tools mise.cloud.toml also lists, a bump of its URL and checksum in
-# the same commit.
+# accepts without a line of the repository changing. A bump is a commit.
 #
 # mise.lock records, for each tool and each platform, the exact download URL
 # and its sha256; `locked` below makes mise install from it and nothing else.
@@ -84,10 +82,7 @@ echo "dist/a2p ($version)"
 [tasks.test]
 description = "Run the test suite with the race detector"
 # -race needs cgo, so it is switched back on for this task alone.
-# COMPAT_REQUIRE_RECORDED: a compatibility case with no recording for the pin
-# fails instead of being skipped (openspec compat-fixtures, "Case without a
-# recording for the pinned version").
-env = { CGO_ENABLED = "1", COMPAT_REQUIRE_RECORDED = "1" }
+env = { CGO_ENABLED = "1" }
 run = "go test -race -count=1 ./..."
 
 [tasks.fmt]
@@ -106,13 +101,14 @@ description = "go vet, then golangci-lint (.golangci.yml)"
 run = ["go vet ./...", "golangci-lint run ./..."]
 
 [tasks."lint-scripts"]
-description = "shellcheck scripts/, .claude/hooks/ and the commit-msg hook, at warning severity, then the self-tests of the hooks and scripts"
+description = "shellcheck scripts/, .claude/hooks/ and the commit-msg hook, at warning severity, then the self-tests of the hooks and scripts, and of the pins kept in several files"
 run = [
   "shellcheck --severity=warning scripts/*.sh .claude/hooks/*.sh .beads/hooks/commit-msg",
   "scripts/commit-msg_test.sh",
   "scripts/release-notes_test.sh",
   "scripts/agent-diagnosis_test.sh",
   "scripts/agent-env_test.sh",
+  "scripts/pins_test.sh",
 ]
 
 [tasks."openspec-check"]

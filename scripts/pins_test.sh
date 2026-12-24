@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Two pins are written in several files, which nothing else keeps in step: the mise
+# version (mise.toml, the session hook, every workflow) and the Ponytail tag (the
+# session hook, .claude/settings.json). Fails when the copies disagree.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# same WHAT PATTERN FILE...: the first match of PATTERN is the same in every FILE.
+same() {
+  local what="$1" pattern="$2" want="" got file
+  shift 2
+  for file in "$@"; do
+    got="$(grep -oE -m1 "$pattern" "$file" | grep -oE '[0-9]+(\.[0-9]+)+' || true)"
+    [ -n "$got" ] || { echo "pins_test: no $what in $file" >&2; exit 1; }
+    want="${want:-$got}"
+    [ "$got" = "$want" ] || { echo "pins_test: $what is $got in $file and $want in $1" >&2; exit 1; }
+  done
+}
+same "mise version" '(min_version|MISE_VERSION)[:= ]+"[0-9.]+"' \
+  mise.toml .claude/hooks/session-start.sh .github/workflows/*.yml
+same "Ponytail tag" '(ponytail#|"ref": ")v[0-9.]+' .claude/hooks/session-start.sh .claude/settings.json
+echo "pins_test: ok"
