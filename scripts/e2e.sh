@@ -2,7 +2,7 @@
 # Proves `a2p serve` on the kind cluster, with nothing simulated: the binary, the cluster's
 # GitLab, its pipelines and what they provision.
 #
-#   scripts/e2e.sh terraform   a namespace, from its request to its removal: about 10 minutes
+#   scripts/e2e.sh terraform   a namespace, from its request to its removal: about 5 minutes
 #
 # It acts as an agent, and as the owner who merges, with the administrator's token. It works
 # in a project of its own: root/a2p is renamed for the time of the run and put back at the

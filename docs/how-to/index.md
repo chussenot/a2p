@@ -14,6 +14,7 @@ audience: contributors
 - [Add or remove a GitLab group](manage-gitlab-groups.md)
 - [Provide resources with Terraform](provide-resources-with-terraform.md)
 - [Run the server](run-the-server.md)
+- [Request a Capacity](request-capacity.md)
 - [Configure the GitHub repository](configure-github.md)
 - [Write documentation](write-documentation.md)
 - [Cut a release](release.md)
