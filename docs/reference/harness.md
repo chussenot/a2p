@@ -16,7 +16,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `fmt-check` | Fails if a Go file is not `gofmt`-clean | `ci` |
 | `fmt` | Formats the Go code | |
 | `lint` | `go vet`, then `golangci-lint` ([`.golangci.yml`](../../.golangci.yml)) | `ci` |
-| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of that hook and of `release-notes.sh` | `ci` |
+| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts | `ci` |
 | `test` | `go test -race` on every package | `ci` |
 | `openspec-check` | `openspec validate --all --strict` | `ci` |
 | `build` | Builds `dist/a2p`, stamped with `git describe` | `ci` |
@@ -65,6 +65,16 @@ proposes updates weekly.
 `.beads/hooks/` is the repository's hooks path, once `bd hooks install --beads` has set
 it; without `--beads`, `commit-msg` does not run. bd manages its hooks there;
 `commit-msg` is the project's own and refuses a message `cog` cannot parse.
+
+## Claude Code hooks
+
+Declared in [`.claude/settings.json`](../../.claude/settings.json).
+
+| Event | Runs | Does |
+|---|---|---|
+| `SessionStart` | [`session-start.sh`](../../.claude/hooks/session-start.sh) | Provisions a cloud session; nothing elsewhere |
+| `SessionStart` | `bd prime` | Loads the beads context, outside the cloud |
+| `Stop` | [`agent-diagnosis.sh`](../../.claude/hooks/agent-diagnosis.sh) | Asks for the `agent-diagnosis` skill every 60 tool calls |
 
 ## Commit types
 

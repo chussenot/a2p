@@ -99,3 +99,16 @@ recount explain --repo . --event-id <id>            # one event of .pact/events.
 
 `recount doctor` says whether a join can run here at all: it needs the ledger and
 the agents' session transcripts on this machine.
+
+## 7. Diagnose how the agents work
+
+Every 60 tool calls, a Stop hook asks Claude to run the `agent-diagnosis` skill. To
+run it yourself, in Claude Code:
+
+```text
+/agent-diagnosis
+```
+
+It reads `recount friction`, judges the findings, and adds the session to a private
+Claude artifact, whose link it gives. `AGENT_DIAGNOSIS=off` in the environment
+switches the hook off.

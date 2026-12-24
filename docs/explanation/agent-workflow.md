@@ -82,6 +82,17 @@ leaves out one it cannot parse. The `commit-msg` hook refuses such a message whi
 it is still cheap to fix; CI checks the pull request's commits again, for a clone
 without the hook.
 
+## Why each session diagnoses itself
+
+recount reads session transcripts, and those exist only on the machine the session
+ran on. A cloud container is discarded, so a scheduled job in a new one would find
+nothing to read. The Stop hook therefore asks inside the session, every 60 tool
+calls: a rule in `CLAUDE.md` alone is easy to forget.
+
+The history is kept in a private Claude artifact and not in git, because this
+repository is public. It holds counts, durations, recount's summaries and the
+agent's conclusions, never the evidence, which quotes commands.
+
 ## What leaves the machine
 
 | Source | Sends | Default |
@@ -89,3 +100,4 @@ without the hook.
 | bd | Anonymous usage metrics (command names, bd version, OS) to its maintainers | on; `bd metrics off` turns it off for the machine |
 | Ponytail | A per-turn task row to a webhook | off: no webhook is configured; the row is written to a local CSV only |
 | pact | OpenTelemetry export | off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set |
+| Agent diagnosis | Session figures and conclusions, to a private Claude artifact | on; `AGENT_DIAGNOSIS=off` turns the hook off |

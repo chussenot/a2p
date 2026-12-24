@@ -93,6 +93,8 @@ version. Do not guess the product from its name: specify it first.
   After a user-visible change, use the `docs-curator` agent.
 - **Pinned tools.** Never `latest`. A bump edits `mise.toml`, runs `mise lock`, and
   commits both.
+- **Diagnose the agents regularly.** Run the `agent-diagnosis` skill when the Stop hook
+  asks for it (every 60 tool calls) and after every multi-agent run.
 - **Commit `.beads/issues.jsonl`** with the work it describes: it is how issues reach
   the next clone and cloud session.
 
