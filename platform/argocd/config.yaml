@@ -1,5 +1,5 @@
 # The repository is the local checkout, so asking it for changes costs nothing:
-# a commit is seen within 30 seconds instead of 2 minutes.
+# Argo CD looks every 30 seconds instead of every 2 minutes.
 apiVersion: v1
 kind: ConfigMap
 metadata:

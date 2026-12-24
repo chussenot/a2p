@@ -12,6 +12,8 @@
 set -euo pipefail
 
 name="${KIND_CLUSTER:-a2p}"
+# Where the checkout is served from: a fixed name in the URL, whatever its directory is called.
+dir="${TMPDIR:-/tmp}/a2p-checkout-$(id -u)"
 here="$(cd "$(dirname "$0")" && pwd -P)"
 platform="$here/../platform"
 k() { kubectl --context "kind-$name" "$@"; }
@@ -25,11 +27,9 @@ images() {
 
 # Serve the main checkout to the cluster as git://checkout.argocd.svc/a2p.
 serve_checkout() {
-  local gateway dir main
+  local gateway main
   gateway="$(docker network inspect kind --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+\./) {print $i; exit}}')"
   main="$(dirname "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)")"
-  # A fixed name in the URL, whatever the checkout's directory is called.
-  dir="${TMPDIR:-/tmp}/a2p-checkout-$(id -u)"
   mkdir -p "$dir"
   ln -sfn "$main" "$dir/a2p"
   if ! git ls-remote "git://$gateway/a2p" HEAD >/dev/null 2>&1; then
@@ -96,11 +96,15 @@ case "${1:-}" in
     ;;
   down)
     # Applications first, while Argo CD runs: it removes what they installed.
-    k -n argocd delete applications --all --ignore-not-found --timeout=120s
+    if k get crd applications.argoproj.io >/dev/null 2>&1; then
+      k -n argocd delete applications --all --timeout=120s
+    fi
     k delete --ignore-not-found -k "$platform/argocd" --timeout=120s >/dev/null
     k delete namespace crossplane-system --ignore-not-found --timeout=120s
     # Crossplane installs its own CRDs when it starts; nothing else removes them.
     k get crds -o name | { grep 'crossplane\.io$' || true; } | xargs -r kubectl --context "kind-$name" delete --timeout=120s
+    # The git daemon `up` started, and no other.
+    pkill -f "git.daemon .*--base-path=$dir " || true
     ;;
   *)
     sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'

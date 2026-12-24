@@ -169,7 +169,7 @@ description = "Print what would free disk (old Go build cache entries, finished 
 run = "scripts/trim.sh"
 
 [tasks.outdated]
-description = "List the pinned tools that have a newer release (mise.toml, mise itself, the Ponytail tag, the documentation theme)"
+description = "List the pinned tools that have a newer release (mise.toml, mise itself, the Ponytail tag, the documentation theme, Argo CD and Crossplane)"
 run = "scripts/outdated.sh"
 
 [tasks.check]

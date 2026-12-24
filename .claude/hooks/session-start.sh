@@ -174,7 +174,7 @@ if [ "${A2P_KIND:-}" = up ] || [ "${A2P_KIND:-}" = platform ]; then
     kind=" kind: the cluster a2p is ready (kubectl context kind-a2p); a pod's image must be loaded first (scripts/kind.sh load IMAGE)."
     if [ "$A2P_KIND" = platform ]; then kind="$kind Argo CD and Crossplane run in it, from platform/ as committed (scripts/platform.sh status)."; fi
   else
-    kind=" kind: the cluster did not start: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
+    kind=" kind: $start up failed: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
   fi
   log "$kind"
 fi
