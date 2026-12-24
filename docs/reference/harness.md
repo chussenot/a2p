@@ -125,7 +125,7 @@ container. Measured on 24 December 2026; `mise run resources` gives today's figu
 | Docker | Installed, not started by the image | The session hook starts it |
 
 What the work costs there (memory and disk are what the work adds; the session itself
-holds 1.2 GB of memory):
+holds about 0.7 GB of memory):
 
 | Work | Time | Memory | Disk |
 |---|---|---|---|

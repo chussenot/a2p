@@ -17,7 +17,7 @@ mise run resources
 
 ```text
 Disk    53.8 GB left to write (the session's allowance: df's Avail, not Size - Used)
-          2.6 GB  Docker images, containers and volumes  docker system prune; kind delete cluster
+          2.6 GB  Docker images, containers and volumes  scripts/kind.sh down; docker system prune
           1.5 GB  temporary files                        delete what you created there
           0.8 GB  pinned tools                           needed
           0.6 GB  other caches (mise, uv, linters)       uv cache clean; mise cache clear
@@ -28,8 +28,7 @@ Last 5 minutes: CPU 17% busy, 2.0 tasks wanted a core on average (peak 7.8), 0 s
 Docker  Images: 3, 1.458GB (115.2MB (7%) reclaimable); Containers: 1, 3.916MB (0B (0%) reclaimable); Local Volumes: 1, 1.294GB (0B (0%) reclaimable); Build Cache: 0, 0B (0B reclaimable)
 ```
 
-The last column of each disk line is how to free it; for the project's cluster, use
-`scripts/kind.sh down`. `Last 5 minutes` comes from the sampler the session hook
+The last column of each disk line is how to free it. `Last 5 minutes` comes from the sampler the session hook
 starts. On your own Linux machine, start it with `scripts/resources.py sample &`; on
 another system the command prints nothing.
 
