@@ -77,6 +77,7 @@ nav:
       - Add or remove a GitLab group: how-to/manage-gitlab-groups.md
       - Provide resources with Terraform: how-to/provide-resources-with-terraform.md
       - Run the server: how-to/run-the-server.md
+      - Request a Capacity: how-to/request-capacity.md
       - Configure the GitHub repository: how-to/configure-github.md
       - Write documentation: how-to/write-documentation.md
       - Cut a release: how-to/release.md
