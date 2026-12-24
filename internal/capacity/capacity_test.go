@@ -1,0 +1,314 @@
+package capacity
+
+import (
+	"encoding/json"
+	"maps"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func raw(t *testing.T, s string) map[string]json.RawMessage {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(s), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestValidName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"team-a": true, "a": true, "a1": true, "a" + strings.Repeat("b", 39): true,
+		"": false, "Team_A": false, "-a": false, "a-": false, "1a": false, "a.b": false, "a/b": false, "a\n": false,
+		"a" + strings.Repeat("b", 40): false,
+	} {
+		if got := ValidName(name); got != want {
+			t.Errorf("ValidName(%q) = %v", name, got)
+		}
+	}
+}
+
+func TestIdentity(t *testing.T) {
+	k, name := ParseID("namespace.team-a")
+	if k == nil || name != "team-a" || k.ResourceName(name) != "a2p-ns-team-a" || k.Path(name) != "terraform/platform/capacity/team-a.json" {
+		t.Errorf("namespace.team-a: %v, %q", k, name)
+	}
+	for _, id := range []string{"", "namespace", "namespace.", "other.team-a", "namespace.a.b", "namespace.../x"} {
+		if k, _ := ParseID(id); k != nil {
+			t.Errorf("ParseID(%q) found a kind", id)
+		}
+	}
+	prefixes := map[string]bool{}
+	for _, k := range Kinds() {
+		if prefixes[k.Prefix] {
+			t.Errorf("two kinds have the prefix %s", k.Prefix)
+		}
+		prefixes[k.Prefix] = true
+	}
+}
+
+func TestCheckNamespace(t *testing.T) {
+	const good = `{"cpu_millicores": 500, "memory_mib": 512, "pods": 5}`
+	p, problems := namespace.Check(raw(t, good))
+	if len(problems) > 0 || !reflect.DeepEqual(p, Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5}) {
+		t.Fatalf("%v, %v", p, problems)
+	}
+	for body, path := range map[string]string{
+		`{"cpu_millicores": 99, "memory_mib": 512, "pods": 5}`:                     "$.parameters.cpu_millicores",
+		`{"cpu_millicores": 4001, "memory_mib": 512, "pods": 5}`:                   "$.parameters.cpu_millicores",
+		`{"cpu_millicores": 500, "memory_mib": 64, "pods": 5}`:                     "$.parameters.memory_mib",
+		`{"cpu_millicores": 500, "memory_mib": 512, "pods": 0}`:                    "$.parameters.pods",
+		`{"cpu_millicores": 500, "memory_mib": 512}`:                               "$.parameters.pods",
+		`{"cpu_millicores": 500, "memory_mib": 512, "pods": 1.5}`:                  "$.parameters.pods",
+		`{"cpu_millicores": 500, "memory_mib": 512, "pods": "5"}`:                  "$.parameters.pods",
+		`{"cpu_millicores": 500, "memory_mib": 512, "pods": null}`:                 "$.parameters.pods",
+		`{"cpu_millicores": 500, "memory_mib": 512, "pods": 5, "cpu": 1}`:          "$.parameters.cpu",
+		`{"cpu_millicores": 500, "memory_mib": 512, "pods": 5, "a b'": 1}`:         `$.parameters["a b'"]`,
+		`{"cpu_millicores": 500, "memory_mib": 512, "pods": 99999999999999999999}`: "$.parameters.pods",
+	} {
+		p, problems := namespace.Check(raw(t, body))
+		if p != nil || len(problems) != 1 || problems[0].Path != path {
+			t.Errorf("%s: %v, %v", body, p, problems)
+		}
+	}
+	if got := namespace.OverLimit(p, map[string]int{"cpu_millicores": 499, "pods": 5}); len(got) != 1 || got[0].Path != "$.parameters.cpu_millicores" || !strings.Contains(got[0].Content, "499") {
+		t.Errorf("over the limit: %v", got)
+	}
+}
+
+// Text reaches a merge request, where GitLab acts on some characters.
+func TestCheckText(t *testing.T) {
+	k := &Kind{Name: "text", Parameters: []Parameter{{Name: "description", Type: "string", Required: true, Minimum: 1, Maximum: 200}}}
+	for value, ok := range map[string]bool{
+		"Data (raw), it's 2nd-hand.": true, "Équipe données": true, strings.Repeat("é", 200): true,
+		"": false, strings.Repeat("a", 201): false, "/merge": false, " a": false, "a\n/merge": false, "a `b`": false,
+		"@root": false, "a @root": false, "a\r": false, "a\u2028b": false, "<b>": false, "a:b": false, "#1": false, "!1": false, "a\x00": false,
+	} {
+		quoted, _ := json.Marshal(value)
+		if _, problems := k.Check(map[string]json.RawMessage{"description": quoted}); (len(problems) == 0) != ok {
+			t.Errorf("%q: %v", value, problems)
+		}
+	}
+	if _, problems := k.Check(raw(t, `{"description": 5}`)); len(problems) != 1 {
+		t.Error("a number was accepted as text")
+	}
+}
+
+func TestFile(t *testing.T) {
+	p := Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5}
+	content, err := namespace.Render("team-a", "alice", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner, got, err := namespace.Parse("team-a", content); err != nil || owner != "alice" || !reflect.DeepEqual(got, p) {
+		t.Errorf("%q, %v, %v", owner, got, err)
+	}
+	for _, content := range []string{
+		``, `[]`, `{}`, `{"owner": "alice"}`, `{"owner": "Alice B", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}}`,
+		`{"owner": "alice", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 500}}`,
+		`{"owner": "alice", "more": 1, "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}}`,
+		`{"owner": "alice", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}} {}`,
+	} {
+		if _, _, err := namespace.Parse("team-a", []byte(content)); err == nil {
+			t.Errorf("accepted %s", content)
+		}
+	}
+}
+
+func record() Record {
+	return Record{
+		Capacity: "namespace.team-a", Kind: "namespace", Name: "team-a", Action: Create, Agent: "alice",
+		Parameters:  Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5},
+		Request:     RequestDigest("alice", "0123456789012345678901"),
+		Fingerprint: Fingerprint("POST", "/v1/capacities", []byte(`{}`)),
+	}
+}
+
+func TestRecord(t *testing.T) {
+	release := record()
+	release.Action, release.Parameters = Release, nil
+	for _, r := range []Record{record(), release} {
+		if got, ok := ParseCommitMessage(r.CommitMessage()); !ok || !reflect.DeepEqual(got, r) {
+			t.Errorf("from the commit: %+v, %v", got, ok)
+		}
+		if got, ok := ParseDescription(r.Description()); !ok || !reflect.DeepEqual(got, r) {
+			t.Errorf("from the description: %+v, %v", got, ok)
+		}
+		if got, ok := ParseDescription(strings.ReplaceAll(r.Description(), "\n", "\r\n")); !ok || got.Request != r.Request {
+			t.Error("a description with CRLF is not read")
+		}
+		if strings.Contains(r.CommitMessage()+r.Description(), "0123456789012345678901") {
+			t.Error("the key is recorded")
+		}
+	}
+	if !strings.Contains(release.Description(), "Merging destroys the namespace") || strings.Contains(record().Description(), "destroys") {
+		t.Error("only a release says what it destroys")
+	}
+	if !strings.HasPrefix(record().CommitMessage(), "chore(capacity): create namespace team-a\n\n") {
+		t.Errorf("subject: %q", record().CommitMessage())
+	}
+	if RequestDigest("alice", "k") == RequestDigest("bob", "k") || RequestDigest("a", "bk") == RequestDigest("ab", "k") {
+		t.Error("two agents share a digest")
+	}
+	a := Fingerprint("POST", "/v1/capacities", []byte(`{"a":1}`))
+	for _, b := range []string{Fingerprint("PUT", "/v1/capacities", []byte(`{"a":1}`)), Fingerprint("POST", "/v1/capacities/x", []byte(`{"a":1}`)), Fingerprint("POST", "/v1/capacities", []byte(`{"a": 1}`))} {
+		if a == b {
+			t.Error("two requests share a fingerprint")
+		}
+	}
+}
+
+func TestRecordThatIsNotOurs(t *testing.T) {
+	edits := map[string]func(*Record){
+		"kind":        func(r *Record) { r.Kind = "other" },
+		"name":        func(r *Record) { r.Name = "team-b" },
+		"id":          func(r *Record) { r.Capacity = "namespace.../../x" },
+		"action":      func(r *Record) { r.Action = "merge" },
+		"agent":       func(r *Record) { r.Agent = "alice\nA2P-Agent: bob" },
+		"request":     func(r *Record) { r.Request = "x" },
+		"fingerprint": func(r *Record) { r.Fingerprint = strings.Repeat("A", 64) },
+		"parameters":  func(r *Record) { r.Parameters = nil },
+		"release":     func(r *Record) { r.Action = Release },
+	}
+	for name, edit := range edits {
+		r := record()
+		edit(&r)
+		if _, ok := ParseDescription(r.Description()); ok {
+			t.Errorf("%s: accepted in a description", name)
+		}
+		if _, ok := ParseCommitMessage(r.CommitMessage()); ok {
+			t.Errorf("%s: accepted in a commit", name)
+		}
+	}
+	for _, s := range []string{"", "text", "\n```json\n", "\n```json\n{}\n```", "\n```json\n{\"more\": 1}\n```"} {
+		if _, ok := ParseDescription(s); ok {
+			t.Errorf("accepted %q", s)
+		}
+	}
+}
+
+func TestBranch(t *testing.T) {
+	if b := Branch("namespace", "team-a", 3); b != "a2p/namespace/team-a/3" || BranchNumber(b, "namespace", "team-a") != 3 {
+		t.Error(b)
+	}
+	for _, b := range []string{"main", "a2p/namespace/team-ab/3", "a2p/namespace/team-a/x", "a2p/namespace/team-a/0", "a2p/namespace/team-a/-1", "3"} {
+		if BranchNumber(b, "namespace", "team-a") != 0 {
+			t.Errorf("%s has a number", b)
+		}
+	}
+}
+
+func resources(states ...ResourceState) []Resource {
+	var rs []Resource
+	for _, s := range states {
+		rs = append(rs, Resource{State: s, Health: Working})
+	}
+	return rs
+}
+
+func TestDecide(t *testing.T) {
+	all := resources(Matching, Matching)
+	some := resources(Matching, Absent)
+	gone := resources(Absent, Absent)
+	unread := resources(Matching, Unread)
+	with := func(h Health, m string) []Resource {
+		return []Resource{{State: Matching, Health: Working}, {State: Matching, Health: h, Message: m}}
+	}
+	on := func(e Execution, r []Resource) Facts {
+		return Facts{OnMain: true, Action: Create, State: Merged, Execution: e, Resources: r}
+	}
+	off := func(e Execution, r []Resource) Facts {
+		return Facts{Action: Release, State: Merged, Execution: e, Resources: r}
+	}
+
+	tests := []struct {
+		name                         string // the row of the design's table, then the case
+		facts                        Facts
+		phase, reason                string
+		accepted, applied, available string
+	}{
+		{"2 requested", Facts{Action: Create, State: Open}, Requested, "awaiting_merge", "False", "False", "False"},
+		{"2 requested again after a release", Facts{Action: Create, State: Open, Execution: Executed, Resources: gone}, Requested, "awaiting_merge", "False", "False", "False"},
+		{"3 rejected", Facts{Action: Create, State: Closed}, Rejected, "closed_without_merge", "False", "False", "False"},
+		{"4 release, unread", off(Executed, unread), Unknown, "kubernetes_unavailable", "False", "True", "Unknown"},
+		{"5 released", off(Executed, gone), Released, "resources_gone", "False", "True", "False"},
+		{"5 removed by the owner's hand", Facts{Action: Create, State: Merged, Execution: Executed, Resources: gone}, Released, "resources_gone", "False", "True", "False"},
+		{"6 creation still queued", off(Awaiting, gone), Releasing, "awaiting_execution", "False", "False", "False"},
+		{"6 gone, execution failed", off(NotExecuted, gone), Releasing, "execution_failed", "False", "False", "False"},
+		{"6 gone, execution not known", off(NotKnown, gone), Releasing, "execution_unknown", "False", "Unknown", "False"},
+		{"7 release failed", off(NotExecuted, some), Failed, "release_failed", "False", "False", "False"},
+		{"7 release canceled", off(Canceled, some), Failed, "release_failed", "False", "False", "False"},
+		{"8 terminating", off(Executed, resources(Different, Absent)), Releasing, "awaiting_provider", "False", "True", "False"},
+		{"9 release awaits", off(Awaiting, all), Releasing, "awaiting_execution", "False", "False", "False"},
+		{"9 release runs", off(Executing, all), Releasing, "executing", "False", "False", "False"},
+		{"9 release not known", off(NotKnown, all), Releasing, "execution_unknown", "False", "Unknown", "False"},
+		{"10 unread", on(Executed, unread), Unknown, "kubernetes_unavailable", "True", "True", "Unknown"},
+		{"11 ready", on(Executed, all), Ready, "observed", "True", "True", "True"},
+		{"11 ready though another request failed", on(NotExecuted, all), Ready, "observed", "True", "False", "True"},
+		{"11 ready, execution not known", on(NotKnown, all), Ready, "observed", "True", "Unknown", "True"},
+		{"11 ready with an open release", Facts{OnMain: true, Action: Release, State: Open, Execution: Executed, Resources: all}, Ready, "observed", "True", "True", "True"},
+		{"11 ready with a refused change", Facts{OnMain: true, Action: Change, State: Closed, Execution: Executed, Resources: all}, Ready, "observed", "True", "True", "True"},
+		{"11 ready without any change", Facts{OnMain: true, Execution: Executed, Resources: all}, Ready, "observed", "True", "True", "True"},
+		{"12 degraded", on(Executed, with(Broken, "refused")), Degraded, "provider_error", "True", "True", "False"},
+		{"13 reconciling", on(Executed, with(Pending, "")), Reconciling, "awaiting_provider", "True", "True", "False"},
+		{"14 awaiting", on(Awaiting, gone), Provisioning, "awaiting_execution", "True", "False", "False"},
+		{"15 executing", on(Executing, some), Provisioning, "executing", "True", "False", "False"},
+		{"16 partial", on(NotExecuted, some), Failed, "partially_applied", "True", "False", "False"},
+		{"17 failed", on(NotExecuted, gone), Failed, "execution_failed", "True", "False", "False"},
+		{"17 canceled with a match", on(Canceled, some), Failed, "execution_canceled", "True", "False", "False"},
+		{"18 different", on(Executed, resources(Matching, Different)), Drifted, "differs_from_main", "True", "True", "False"},
+		{"18 deleted by hand", on(Executed, gone), Drifted, "differs_from_main", "True", "True", "False"},
+		{"19 not known", on(NotKnown, gone), Unknown, "execution_unknown", "True", "Unknown", "False"},
+		{"no resource is not ready", on(Executed, nil), Drifted, "differs_from_main", "True", "True", "False"},
+	}
+	for _, tt := range tests {
+		s, ok := Decide(tt.facts)
+		if !ok || s.Phase != tt.phase || s.Reason != tt.reason {
+			t.Errorf("%s: %s, %s", tt.name, s.Phase, s.Reason)
+			continue
+		}
+		got := map[string]string{}
+		for _, c := range s.Conditions {
+			got[c.Type] = c.Status
+			if c.Reason == "" {
+				t.Errorf("%s: %s has no reason", tt.name, c.Type)
+			}
+		}
+		if want := map[string]string{"Accepted": tt.accepted, "Applied": tt.applied, "Available": tt.available}; !maps.Equal(got, want) {
+			t.Errorf("%s: conditions %v, want %v", tt.name, got, want)
+		}
+	}
+	if _, ok := Decide(Facts{}); ok {
+		t.Error("1: an unknown Capacity was found")
+	}
+	if s, _ := Decide(on(Executed, with(Broken, "refused by GitLab"))); s.Conditions[2].Message != "refused by GitLab" {
+		t.Errorf("the provider's message is lost: %+v", s.Conditions[2])
+	}
+	if s, _ := Decide(on(Executed, append(with(Broken, "broken"), Resource{State: Matching}))); s.Phase != Degraded {
+		t.Error("an error is hidden by a resource that is not ready yet")
+	}
+}
+
+func TestNameIsFree(t *testing.T) {
+	gone := resources(Absent)
+	for _, tt := range []struct {
+		name  string
+		facts Facts
+		want  bool
+	}{
+		{"never requested", Facts{Resources: gone}, true},
+		{"rejected", Facts{Action: Create, State: Closed, Resources: gone}, true},
+		{"released", Facts{Action: Release, State: Merged, Execution: Executed, Resources: gone}, true},
+		{"on main", Facts{OnMain: true, Resources: gone}, false},
+		{"open creation", Facts{Action: Create, State: Open, Resources: gone}, false},
+		{"release not executed", Facts{Action: Release, State: Merged, Execution: Awaiting, Resources: gone}, false},
+		{"release not known", Facts{Action: Release, State: Merged, Execution: NotKnown, Resources: gone}, false},
+		{"made by hand", Facts{Resources: resources(Different)}, false},
+		{"unread", Facts{Resources: resources(Unread)}, false},
+	} {
+		if got := NameIsFree(tt.facts); got != tt.want {
+			t.Errorf("%s: %v", tt.name, got)
+		}
+	}
+}
