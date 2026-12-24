@@ -49,6 +49,9 @@ version. Do not guess the product from its name: specify it first.
   `mise run resources` before a fleet or a cluster; builds are no faster in parallel;
   run Go through mise; give containers `--memory`; `scripts/kind.sh` for the cluster
   (`docs/how-to/manage-resources.md`, `docs/how-to/run-containers.md`).
+- **The cluster runs what is committed.** With the platform up, Argo CD applies
+  `platform/` from the main checkout's branch within a minute of a commit
+  (`docs/how-to/run-platform.md`).
 - **Diagnose the agents regularly.** Run the `agent-diagnosis` skill when the Stop hook
   asks for it (every 60 tool calls) and after every multi-agent run.
 - **Self-improvement.** When that diagnosis calls for it, run the `self-improve` skill

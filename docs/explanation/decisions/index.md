@@ -9,3 +9,4 @@ audience: contributors
 | ADR | Decision | Status |
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+| [0002](0002-local-platform.md) | The local platform is installed from the repository by Argo CD | Accepted |

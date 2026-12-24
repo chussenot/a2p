@@ -75,8 +75,12 @@ wait_app() {
 case "${1:-}" in
   up)
     "$here/kind.sh" up
-    # shellcheck disable=SC2046 # one image per word
-    "$here/kind.sh" load $(images)
+    # Only the images the node lacks: these tags never change, and a load takes seconds.
+    missing=()
+    for image in $(images); do
+      docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1 || missing+=("$image")
+    done
+    if [ ${#missing[@]} -gt 0 ]; then "$here/kind.sh" load "${missing[@]}"; fi
     # Server-side: one of Argo CD's CRDs is too large for a client-side apply.
     k apply --server-side --force-conflicts -k "$platform/argocd" >/dev/null
     serve_checkout
@@ -95,6 +99,8 @@ case "${1:-}" in
     k -n argocd delete applications --all --ignore-not-found --timeout=120s
     k delete --ignore-not-found -k "$platform/argocd" --timeout=120s >/dev/null
     k delete namespace crossplane-system --ignore-not-found --timeout=120s
+    # Crossplane installs its own CRDs when it starts; nothing else removes them.
+    k get crds -o name | { grep 'crossplane\.io$' || true; } | xargs -r kubectl --context "kind-$name" delete --timeout=120s
     ;;
   *)
     sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'

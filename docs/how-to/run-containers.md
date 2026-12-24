@@ -70,4 +70,5 @@ This frees the node's disk and memory. The node image (1.3 GB) stays for the nex
 `up`; `docker system prune --all` removes it, with every other image no container uses.
 
 When the Docker daemon restarts, the cluster comes back by itself with its loaded
-images, and every pod restarts once.
+images, and every pod restarts once. After a restart of the machine, run
+`scripts/kind.sh up` (or `scripts/platform.sh up`), which waits until it answers.

@@ -31,7 +31,8 @@
 #   7. The Docker daemon, when the image ships one: nothing starts it in a cloud
 #      container. Never fatal: a session without Docker does everything else.
 #      Then the kind cluster, only if the environment sets A2P_KIND=up
-#      (scripts/kind.sh up): created, or started again after a restart.
+#      (scripts/kind.sh up): created, or started again after a restart. With
+#      A2P_KIND=platform, also Argo CD and Crossplane (scripts/platform.sh up).
 #   8. The disk: trim the Go build cache entries unused for 120 minutes, which
 #      running builds do not need, and report the free space (scripts/trim.sh).
 #   9. The resource sampler (scripts/resources.py): disk, memory, CPU and I/O
@@ -167,9 +168,11 @@ fi
 log "docker: $docker"
 
 kind=""
-if [ "${A2P_KIND:-}" = up ]; then
-  if out="$(timeout 600 scripts/kind.sh up 2>&1)"; then
+if [ "${A2P_KIND:-}" = up ] || [ "${A2P_KIND:-}" = platform ]; then
+  if [ "$A2P_KIND" = up ]; then start=scripts/kind.sh; else start=scripts/platform.sh; fi
+  if out="$(timeout 600 "$start" up 2>&1)"; then
     kind=" kind: the cluster a2p is ready (kubectl context kind-a2p); a pod's image must be loaded first (scripts/kind.sh load IMAGE)."
+    if [ "$A2P_KIND" = platform ]; then kind="$kind Argo CD and Crossplane run in it, from platform/ as committed (scripts/platform.sh status)."; fi
   else
     kind=" kind: the cluster did not start: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
   fi

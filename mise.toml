@@ -121,6 +121,7 @@ run = [
   "scripts/pins_test.sh",
   "scripts/trim_test.sh",
   "scripts/resources_test.sh",
+  "scripts/platform_test.sh",
 ]
 
 [tasks."openspec-check"]
@@ -154,6 +155,10 @@ cog check --ignore-merge-commits "$base..HEAD"
 [tasks.kind]
 description = "The kind cluster of this machine: mise run kind -- up | load IMAGE... | down"
 run = "scripts/kind.sh"
+
+[tasks.platform]
+description = "Argo CD and Crossplane in the kind cluster, from platform/: mise run platform -- up | status | down"
+run = "scripts/platform.sh"
 
 [tasks.resources]
 description = "Show the machine's disk allowance and what uses it, memory, CPU, I/O and Docker"

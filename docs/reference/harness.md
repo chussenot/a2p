@@ -24,6 +24,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `docs-build` | Strict MkDocs build into `site/` | `docs` |
 | `docs-serve` | Local preview with live reload | |
 | `kind` | `mise run kind -- up \| load IMAGE... \| down`: the kind cluster ([`scripts/kind.sh`](../../scripts/kind.sh)) | |
+| `platform` | `mise run platform -- up \| status \| down`: Argo CD and Crossplane in the kind cluster ([`scripts/platform.sh`](../../scripts/platform.sh)) | |
 | `resources` | Disk allowance and what uses it, memory, CPU, I/O, Docker ([`scripts/resources.py`](../../scripts/resources.py)) | |
 | `trim` | Prints what would free disk; `mise run trim -- --apply` frees it ([`scripts/trim.sh`](../../scripts/trim.sh)) | |
 | `outdated` | Lists the pinned tools that have a newer release ([`scripts/outdated.sh`](../../scripts/outdated.sh)) | `tools` |
@@ -53,7 +54,9 @@ tree is locked under `.mise/locks/`.
 Pinned outside `mise.toml`: mise itself (`MISE_VERSION` in
 [`.claude/hooks/session-start.sh`](../../.claude/hooks/session-start.sh) and in each
 workflow), and the Ponytail plugin (its marketplace tag in
-[`.claude/settings.json`](../../.claude/settings.json) and in the session hook).
+[`.claude/settings.json`](../../.claude/settings.json) and in the session hook),
+and what runs in the cluster: Argo CD (`platform/argocd/install.yaml`) and Crossplane
+(`platform/crossplane/Chart.yaml`).
 
 ## CI workflows
 
@@ -134,6 +137,7 @@ holds about 0.7 GB of memory):
 | The same in 3 agents at once | 48 to 53 s each | 1 GB | 0.5 GB |
 | The same in 6 agents at once | 101 s each | 2 GB | 1.1 GB |
 | A one-node kind cluster, at rest | 30 s to create | 0.6 GB | 2.5 GB with its image |
+| The same with Argo CD and Crossplane | 45 s more | 2.3 GB in all | 6.6 GB in all |
 | The same build next to that cluster | 20 s | | |
 
 The cluster at rest keeps a fifth of one core busy. Limiting each build to one
@@ -231,5 +235,6 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.claude/` | Claude Code settings, the session hook, agents and skills |
 | `.agents/skills/` | Agent skills shared by Claude Code and Codex (beads, OpenSpec) |
 | `.codex/` | Codex hooks and configuration written by `bd init` |
+| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`) |
 | `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster, self-tests |
 | `AGENTS.md`, `CLAUDE.md` | Agent instructions; the beads and pact blocks are tool-managed |

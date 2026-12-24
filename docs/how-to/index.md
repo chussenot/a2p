@@ -10,5 +10,6 @@ audience: contributors
 - [Plan and track work](track-work.md)
 - [Watch and free the machine's resources](manage-resources.md)
 - [Run containers and a Kubernetes cluster](run-containers.md)
+- [Run Argo CD and Crossplane in the cluster](run-platform.md)
 - [Write documentation](write-documentation.md)
 - [Cut a release](release.md)

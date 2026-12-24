@@ -73,6 +73,7 @@ nav:
       - Plan and track work: how-to/track-work.md
       - Watch and free the machine's resources: how-to/manage-resources.md
       - Run containers and a Kubernetes cluster: how-to/run-containers.md
+      - Run Argo CD and Crossplane in the cluster: how-to/run-platform.md
       - Write documentation: how-to/write-documentation.md
       - Cut a release: how-to/release.md
   - Reference:
@@ -85,3 +86,4 @@ nav:
       - Decisions:
           - explanation/decisions/index.md
           - explanation/decisions/0001-record-architecture-decisions.md
+          - explanation/decisions/0002-local-platform.md
