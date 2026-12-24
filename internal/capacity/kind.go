@@ -152,7 +152,8 @@ func (k *Kind) Parse(name string, content []byte) (owner string, p Parameters, e
 	for key, value := range p {
 		raw[key], _ = json.Marshal(value)
 	}
-	if _, problems := k.Check(raw); len(problems) > 0 {
+	// Not the ranges: the owner of main may go beyond what an agent can ask for.
+	if _, problems := k.check(raw, false); len(problems) > 0 {
 		return "", nil, fmt.Errorf("%s: %s", problems[0].Path, problems[0].Content)
 	}
 	want, err := k.Render(name, owner, p)
@@ -178,6 +179,10 @@ func sameJSON(a, b []byte) bool {
 
 // Check validates the parameters of a request: all of them, and nothing else.
 func (k *Kind) Check(raw map[string]json.RawMessage) (Parameters, []Problem) {
+	return k.check(raw, true)
+}
+
+func (k *Kind) check(raw map[string]json.RawMessage, ranges bool) (Parameters, []Problem) {
 	p := Parameters{}
 	var problems []Problem
 	fail := func(name, format string, args ...any) {
@@ -194,13 +199,13 @@ func (k *Kind) Check(raw map[string]json.RawMessage) (Parameters, []Problem) {
 		case int:
 			if d.Type != "integer" {
 				fail(d.Name, "%s must be a string", d.Name)
-			} else if v < d.Minimum || v > d.Maximum {
+			} else if ranges && (v < d.Minimum || v > d.Maximum) {
 				fail(d.Name, "%s must be from %d to %d", d.Name, d.Minimum, d.Maximum)
 			}
 		case string:
 			if n := utf8.RuneCountInString(v); err != nil || d.Type != "string" {
 				fail(d.Name, "%s must be a whole number", d.Name)
-			} else if n < d.Minimum || n > d.Maximum {
+			} else if ranges && (n < d.Minimum || n > d.Maximum) {
 				fail(d.Name, "%s must have %d to %d characters", d.Name, d.Minimum, d.Maximum)
 			} else if !textPattern.MatchString(v) {
 				fail(d.Name, "%s must start with a letter or a digit and have only letters, digits, spaces and ,.()'_-", d.Name)
@@ -218,7 +223,7 @@ func (k *Kind) Check(raw map[string]json.RawMessage) (Parameters, []Problem) {
 	}
 	slices.Sort(unknown)
 	for _, name := range unknown {
-		problems = append(problems, Problem{jsonPath(name), "not a parameter of " + k.Name})
+		problems = append(problems, Problem{JSONPath("$.parameters", name), "not a parameter of " + k.Name})
 	}
 	if len(problems) > 0 {
 		return nil, problems
@@ -226,12 +231,14 @@ func (k *Kind) Check(raw map[string]json.RawMessage) (Parameters, []Problem) {
 	return p, nil
 }
 
-// jsonPath quotes a name that comes from the request when the short form cannot hold it.
-func jsonPath(name string) string {
-	if regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`).MatchString(name) {
-		return "$.parameters." + name
+var memberPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// JSONPath is the path of a member. It quotes a name that the short form cannot hold.
+func JSONPath(parent, name string) string {
+	if memberPattern.MatchString(name) {
+		return parent + "." + name
 	}
-	return "$.parameters[" + strconv.Quote(name) + "]"
+	return parent + "[" + strconv.Quote(name) + "]"
 }
 
 // OverLimit returns the parameters above the limits of a policy.

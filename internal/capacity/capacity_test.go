@@ -104,9 +104,12 @@ func TestFile(t *testing.T) {
 	if owner, got, err := namespace.Parse("team-a", content); err != nil || owner != "alice" || !reflect.DeepEqual(got, p) {
 		t.Errorf("%q, %v, %v", owner, got, err)
 	}
+	if _, p, err := namespace.Parse("team-a", []byte(`{"owner": "alice", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 500}}`)); err != nil || p["pods"] != 500 {
+		t.Errorf("the owner of main cannot go beyond the range: %v", err)
+	}
 	for _, content := range []string{
 		``, `[]`, `{}`, `{"owner": "alice"}`, `{"owner": "Alice B", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}}`,
-		`{"owner": "alice", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 500}}`,
+		`{"owner": "alice", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": "5"}}`,
 		`{"owner": "alice", "more": 1, "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}}`,
 		`{"owner": "alice", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}} {}`,
 	} {

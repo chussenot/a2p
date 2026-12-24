@@ -10,8 +10,8 @@ Each numbered section is one bead.
 
 ## 2. Terraform reads Capacity files (a2p-mjx.2)
 
-- [ ] 2.1 `terraform/platform/capacity.tf` reads `capacity/*.json`, with the owner annotation and a precondition on the shape; `scripts/terraform_test.sh` plans a valid file and refuses two malformed ones
-- [ ] 2.2 `docs/how-to/provide-resources-with-terraform.md` mentions the directory; `mise run check-docs` and `docs-build` pass
+- [x] 2.1 `terraform/platform/capacity.tf` reads `capacity/*.json`, with the owner annotation and a precondition on the shape; `scripts/terraform_test.sh` plans a valid file and refuses two malformed ones
+- [x] 2.2 `docs/how-to/provide-resources-with-terraform.md` mentions the directory; `mise run check-docs` and `docs-build` pass
 
 ## 3. GitLab and Kubernetes clients (a2p-mjx.3)
 
@@ -21,9 +21,9 @@ Each numbered section is one bead.
 
 ## 4. UCP (a2p-mjx.4)
 
-- [ ] 4.1 `docs/ucp/2026-12-24/capacity.json` and `rest.openapi.json`, published by the documentation site; `mise run docs-build` has them in `site/`
-- [ ] 4.2 `internal/ucp`: business profile with ETag and caching, `UCP-Agent`, resolution with its address rules, negotiation, envelopes; tests cover each scenario of `ucp-discovery`
-- [ ] 4.3 The official schemas of `v2026-08-25` as test data with their licence, and `scripts/ucp_test.sh`, in `mise run test`, which checks the profile against them and applies the authority derivation
+- [x] 4.1 `docs/ucp/2026-12-24/capacity.json` and `rest.openapi.json`, published by the documentation site; `mise run docs-build` has them in `site/`
+- [x] 4.2 `internal/ucp`: business profile with ETag and caching, `UCP-Agent`, resolution with its address rules, negotiation, envelopes; tests cover each scenario of `ucp-discovery`
+- [x] 4.3 The official schemas of `v2026-08-25` as test data with their licence, and `scripts/ucp_test.sh`, in `mise run test`, which checks the profile against them and applies the authority derivation
 
 ## 5. The server process (a2p-mjx.5)
 
