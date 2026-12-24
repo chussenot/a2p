@@ -4,7 +4,8 @@
 # which keeps an issue open while there are any. Dependabot does not read mise.toml.
 #
 # Covers the tools of mise.toml and the pins outside it: mise itself, the Ponytail
-# tag, the documentation theme, and Argo CD, Crossplane and GitLab in platform/. How to bump one:
+# tag, the documentation theme, and what platform/ and scripts/platform.sh pin: Argo CD,
+# Crossplane, its GitLab provider, GitLab and the registry image. How to bump one:
 # docs/how-to/development.md, "Bump a pinned tool".
 set -euo pipefail
 cd "$(dirname "$0")/.."

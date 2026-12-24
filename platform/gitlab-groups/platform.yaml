@@ -18,12 +18,16 @@ spec:
     visibility: private
     removeFinalizerOnPendingDeletion: true
 ---
-# A subgroup: parentIdRef names the object of its parent.
+# A subgroup: parentIdRef names the object of its parent. The sync wave, one more than
+# the parent's, has Argo CD remove it before its parent: GitLab never marks a subgroup
+# of a group already scheduled for removal, and Crossplane would wait for it forever.
 apiVersion: groups.gitlab.m.crossplane.io/v1alpha1
 kind: Group
 metadata:
   name: platform-observability
   namespace: gitlab-groups
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   providerConfigRef:
     kind: ClusterProviderConfig
@@ -42,6 +46,8 @@ kind: Group
 metadata:
   name: platform-finops
   namespace: gitlab-groups
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   providerConfigRef:
     kind: ClusterProviderConfig
