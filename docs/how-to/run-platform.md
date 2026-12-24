@@ -209,6 +209,10 @@ scripts/platform.sh down      # Argo CD, Crossplane, GitLab and its data; the cl
 The groups go first, while the provider and GitLab still answer. An `up --no-wait`
 still at work in the background is stopped.
 
+Removing everything took 2 min 36 s, and the next `up` 7 min 23 s while other checks ran
+on the machine. That GitLab is new and empty: run `scripts/gitlab.sh push` to have the
+repository in it again.
+
 It also removes the registry container. `scripts/kind.sh down` alone does not: run
 `scripts/platform.sh down` first, or `docker rm --force a2p-registry` after.
 
