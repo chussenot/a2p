@@ -83,8 +83,17 @@ func TestAdministratorReleases(t *testing.T) {
 				}
 			}
 
-			// A backup from before it: GitLab's record says the same.
+			// A backup from before it: GitLab's record says the same, and somebody else runs the import.
 			w.restore()
+			w.gitlab.edit(func() {
+				m := w.gitlab.requests[1]
+				as := func(s string) string { return strings.ReplaceAll(s, admin, "former_admin") }
+				m.description, m.commits = as(m.description), []string{as(m.commits[0])}
+				for i := range w.gitlab.history {
+					w.gitlab.history[i].message = as(w.gitlab.history[i].message)
+				}
+			})
+			admin = "former_admin"
 			w.wantLeft(w.taken())
 			check("merged")
 		})
