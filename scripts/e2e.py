@@ -914,6 +914,11 @@ def administrator():
     return GitLab(run("scripts/gitlab.sh", "url"), (store / "gitlab-token").read_text().strip())
 
 
+def made_by_crossplane(api):
+    runners = [api("GET", f"runners/{runner['id']}") for runner in api("GET", "runners/all")]
+    return sorted(run("scripts/gitlab.sh", "groups").splitlines()), sorted((r["description"], r["access_level"], r["tag_list"]) for r in runners)
+
+
 def rebuild():
     """The cluster is deleted and made again from the commit; then the ways to lose GitLab's volume."""
     paths = {"cache.e2e-x": "platform/a2p-caches/e2e-x.json", "namespace.e2e-x": "terraform/platform/capacity/e2e-x.json"}
@@ -994,7 +999,7 @@ def rebuild():
     say("--- GitLab loses its volume while what was requested lives")
     until("GitLab answers", bool, lambda: api.status("GET", "version")[0] == 200, 600, 5)
     before = until("what was requested is there", bool, requested, 300)[-1]
-    groups = sorted(run("scripts/gitlab.sh", "groups").splitlines())
+    made = made_by_crossplane(api)
     run("scripts/gitlab.sh", "backup", str(backups / "main.bundle"))
     kubectl("delete", "deployment/gitlab", "pvc/gitlab", "-n", "gitlab", "--timeout=180s")
     code, said = platform_script("up")
@@ -1008,8 +1013,8 @@ def rebuild():
     code, said = platform_script("up")
     check("with the backup, up ends with 0", code == 0, said[-1500:])
     # Their numbers in the former GitLab are those of other groups in this one.
-    now = sorted(run("scripts/gitlab.sh", "groups").splitlines())
-    check("Crossplane made the same groups again, each under its parent", groups and now == groups, f"{groups}, then {now}")
+    now = made_by_crossplane(api)
+    check("Crossplane made the same groups and runners again, each with its own place and rights", all(made) and now == made, f"{made}, then {now}")
     project = api("GET", f"projects/root%2F{PROJECT}")["id"]
     check("main is applied", Owner(api, project).wait_for_main(pushed=True) == "success")
     check("nothing requested was removed or restarted", requested() == before)
