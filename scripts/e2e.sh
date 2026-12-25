@@ -39,7 +39,7 @@ usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 if [ "$*" = all ]; then
   for scenarios in "terraform crossplane argocd agents" "gitops attribution" recovery observe; do
     # shellcheck disable=SC2086 # several words
-    "$0" $scenarios
+    scripts/e2e.sh $scenarios
   done
   exit
 fi

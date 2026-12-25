@@ -17,8 +17,8 @@
    "next": 57}}
 ```
 
-- All Capacities the agent has had under that id, newest first; those of another agent under the same name do not appear, nor does
-  the fact that they exist. No own Capacity: the outcome `not_found`, as for an inspection.
+- All Capacities the agent has had under that id, newest first; those of another agent under the same name do not appear. That the
+  name was taken can be seen, as from `name_unavailable` (`capacity.ended` with the reason `name_free` or `place_taken`), but not by whom. No own Capacity: the outcome `not_found`, as for an inspection.
 - The latest 100 requests, and the events page by page; `next` is absent on the last page.
 - Events of administration and the GitLab users who decided are left out: they are not about the agent's own acts. `requested_by` is
   `agent` or `administrator`; what was imported is the agent's.

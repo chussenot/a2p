@@ -1694,7 +1694,7 @@ def observe(stage):
 
 def attribution(stage):
     """Who asked, who allowed it, who decided and what became of it: from the records alone, long after."""
-    n, g, x, larger = "namespace.e2e-n", "gitlab-group.e2e-g", "cache.e2e-x", {"cpu_millicores": 500, "memory_mib": 512, "pods": 6}
+    n, g, x, larger = "namespace.e2e-n", "gitlab-group.e2e-g", "cache.e2e-w", {"cpu_millicores": 500, "memory_mib": 512, "pods": 6}
     wanted = {n: {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, g: {"description": "Data team"}, x: {"memory_mib": 32}}
     changed = {n: larger, g: {"description": "Data people"}, x: {"memory_mib": 64}}
     owner = {n: "alice", g: "bob", x: "alice"}
@@ -1776,7 +1776,7 @@ def attribution(stage):
     for number in [*numbers, show(g)[0]["requests"][-1]["merge_request"]]:
         stage.owner.merge(number)
     settles("released")
-    check("nothing is left in the cluster", (get("namespace", "a2p-ns-e2e-n"), get("namespace", "a2p-cache-e2e-x"), get(GROUPS, "a2p-group-e2e-g", "gitlab-groups")) == (None,) * 3)
+    check("nothing is left in the cluster", (get("namespace", "a2p-ns-e2e-n"), get("namespace", "a2p-cache-e2e-w"), get(GROUPS, "a2p-group-e2e-g", "gitlab-groups")) == (None,) * 3)
 
     say("--- the eleven questions, from `a2p capacity show` alone")
     merged_by = stage.api("GET", "user")["username"]
@@ -1787,7 +1787,7 @@ def attribution(stage):
         answers = {
             "who created it": (first["action"], first["actor_type"], first["actor_id"], c["agent_id"]) == ("create", "agent", ids[owner[i]], ids[owner[i]]),
             "what was requested": first["parameters"] == wanted[i],
-            "which policy allowed it": bool(first["policy"]["kinds"]) and (second["policy"].get("max_open_changes") == 7) == (owner[i] == "alice"),
+            "which policy allowed it": bool(first["policy"]["kinds"]) and first["policy"].get("max_open_changes") != 7 and (second["policy"].get("max_open_changes") == 7) == (owner[i] == "alice"),
             "which merge request": all(r["merge_request"] and r["merged_sha"] and r["decided_by"] == merged_by for r in c["requests"]),
             "who changed it": (second["action"], second["actor_id"]) == ("change", ids[owner[i]]),
             "which parameters": (second["previous_parameters"], second["parameters"]) == (wanted[i], changed[i]),
@@ -1801,7 +1801,8 @@ def attribution(stage):
         for r in c["requests"]:
             commit = stage.api("GET", f"projects/{stage.project['id']}/repository/commits/{r['merged_sha']}")
             on_main = {b["name"] for b in stage.api("GET", f"projects/{stage.project['id']}/repository/commits/{r['merged_sha']}/refs?type=branch")}
-            check(f"{i}: the commit of its {r['action']} is on main, and names {commit['author_name']}", "main" in on_main and r["id"] in commit["message"], commit)
+            check(f"{i}: the commit of its {r['action']} is on main, and names {commit['author_name']}", "main" in on_main and r["id"] in commit["message"] and commit["author_name"] == (
+                r["actor_id"] if r["actor_type"] == "administrator" else "anna" if owner[i] == "alice" and r != first else owner[i]), commit)
         check(f"{i}: each of its {len(c['events'])} events says who, when and from where", all(e["actor_id"] and e["at"] and e["source"] for e in c["events"]))
     sources = {e["source"] for i in wanted for e in show(i)[0]["events"] if e["category"] == "provider_observation"}
     check(f"the providers were read in {', '.join(sorted(sources))}", len(sources) > 1)
@@ -1847,7 +1848,7 @@ def attribution(stage):
 
     say("--- the name goes to another agent")
     stage.tokens["carol"] = stage.a2p("create", "--name", "carol", "--owner", "e2e", "--profile", stage.profile("carol"), "--policy", stage.policy())
-    stage.owner.close(stage.submit("carol", "POST", "/capacities", cache("e2e-x")))
+    stage.owner.close(stage.submit("carol", "POST", "/capacities", cache("e2e-w")))
     until("the administrator sees both", lambda s: s == [("anna", "succeeded"), ("carol", "rejected")],
           lambda: [(c["agent"], c["requests"][-1]["status"]) for c in show(x)], 60)
     check("alice still reads only hers, carol only hers", (history("alice", x)[2] == before["alice"][x],
@@ -1858,7 +1859,7 @@ def no_secret_in_the_database(stage):
     """Whatever the scenarios did: only digests."""
     dump = kubectl("exec", "a2p-database-0", "-n", "a2p-database", "--", "pg_dump", "--username=postgres", "--inserts", "e2e")
     looked = [*stage.tokens.values(), *stage.former, *stage.keys, *((stage.dir / f).read_text().strip() for f in ("gitlab-token", "kubernetes-token"))]
-    check(f"none of {len(looked)} tokens and keys is in the database", "INSERT INTO public.event" in dump and not [s for s in looked if s in dump])
+    check(f"none of {len(looked)} tokens and keys is in the database", "INSERT INTO public.event" in dump and not [s for s in looked if s in dump or s.encode().hex() in dump])
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,

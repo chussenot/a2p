@@ -16,11 +16,11 @@ curl --cacert ~/.config/a2p/serve/tls.crt https://127.0.0.1:8443/readyz
 ## Before anything is lost
 
 ```bash
-scripts/gitlab.sh backup main.bundle       # what must exist
 scripts/database.sh backup a2p.dump        # who asked, who may, and the history
+scripts/gitlab.sh backup main.bundle       # what must exist
 ```
 
-Take both together, regularly, and keep them elsewhere. `scripts/platform.sh down` takes both; `scripts/kind.sh down` takes none.
+Take both together, in this order, regularly, and keep them elsewhere: what was merged in between is then on `main`, from where the import takes it. `scripts/platform.sh down` takes both; `scripts/kind.sh down` takes none.
 
 ## Which one is lost
 
@@ -53,7 +53,10 @@ Take both together, regularly, and keep them elsewhere. `scripts/platform.sh dow
    scripts/database.sh restore a2p.dump
    ```
 
-3. [Tell a2p that GitLab is another one](run-the-database.md#after-gitlab-was-made-again), and take over what the records lack.
+3. [Tell a2p that GitLab is another one](run-the-database.md#after-gitlab-was-made-again), and take over what the records lack. In
+   `config.json`, correct also each address that `scripts/a2p.sh setup` names, such as `kubernetes.url`: a new cluster has another port. Withdraw
+   again [the rights that the restore brought back](run-the-database.md#back-up-and-restore), and make each named administrator again with
+   `scripts/database.sh admin NAME`: a backup has no logins.
 4. Start the server, and compare:
 
    ```bash

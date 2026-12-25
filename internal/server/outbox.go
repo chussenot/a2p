@@ -87,6 +87,9 @@ func (s *Server) deliverNext(ctx context.Context) (found bool) {
 		return false
 	}
 	log = log.With("request_id", r.CorrelationID, "agent", r.AgentName)
+	if r.ActorType == "administrator" {
+		log = log.With("administrator", r.ActorID)
+	}
 	s.deliver(ctx, log, r)
 	outcome := "completed"
 	switch r.Status {
@@ -153,6 +156,17 @@ func (s *Server) attempt(ctx context.Context, log *slog.Logger, r *store.Request
 			} else if !exists {
 				return s.giveUp(ctx, log, r, agentInactive)
 			}
+		}
+	}
+
+	// Nobody has looked at the file for an administrator, and it can be another agent's.
+	if r.ActorType == "administrator" {
+		t := targetOf(capacity.Lookup(r.Kind), r.Name, r)
+		if err := s.readFile(ctx, log, t); err != nil {
+			return err
+		}
+		if capacity.IsAgentID(t.owner) && t.owner != r.AgentID {
+			return s.giveUp(ctx, log, r, mainChanged)
 		}
 	}
 

@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/chussenot/a2p/internal/store"
@@ -129,5 +130,65 @@ func TestAdministratorReleasesWhatTheServerHolds(t *testing.T) {
 		request := w.administratorReleases()
 		_ = tx.Rollback(t.Context())
 		w.exec("UPDATE request SET status = 'not_submitted' WHERE id = $1", request)
+	}
+}
+
+// The log says who asked, too.
+func TestLogOfAnAdministratorsRelease(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.administratorReleases()
+	w.deliver(1)
+	seen := false
+	for line := range strings.Lines(w.logs.String()) {
+		if strings.Contains(line, `"msg":"write"`) && strings.Contains(line, `"release"`) {
+			seen = true
+			if !strings.Contains(line, w.database.AdminName) {
+				t.Errorf("the log does not say who asked: %s", line)
+			}
+		}
+	}
+	if !seen {
+		t.Error("the release is not in the log")
+	}
+}
+
+func TestTwoAdministrators(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	var wg sync.WaitGroup
+	errs := make([]error, 6)
+	for i := range errs {
+		wg.Go(func() { _, errs[i] = store.ReleaseCapacity(t.Context(), w.admin, "namespace.team-a") })
+	}
+	wg.Wait()
+	ok := 0
+	for _, err := range errs {
+		if err == nil {
+			ok++
+		} else if !strings.Contains(err.Error(), "has an open request") {
+			t.Error(err)
+		}
+	}
+	if ok != 1 {
+		t.Errorf("%d releases", ok)
+	}
+}
+
+// Somebody wrote bob in the file of alice: a release of her Capacity must not remove what is his.
+func TestAdministratorReleasesTheFileOfTheFileOfAnother(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.gitlab.edit(func() {
+		w.gitlab.files[teamAFile] = strings.ReplaceAll(w.gitlab.files[teamAFile], w.id("alice"), w.id("bob"))
+	})
+	w.want(w.release("alice", 2), 200, "not_found")
+	w.administratorReleases()
+	w.deliver(1)
+	if n := len(w.gitlab.requests); n != 1 {
+		t.Errorf("%d merge requests: one removes the file of bob", n)
 	}
 }

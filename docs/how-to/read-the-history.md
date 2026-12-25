@@ -26,7 +26,7 @@ dist/a2p capacity show namespace.team-a
 
 | Question | Where |
 |---|---|
-| Who created it? | The request `create`: `BY`. An agent is there by its id; `agent` at the top has its name of today, and `its owner` the people who answer for it |
+| Who created it? | The request `create`: `BY`. An agent is there by its id, or `import` and an administrator when the request was taken over from GitLab; `agent` at the top has its name of today, and `its owner` the people who answer for it |
 | What was asked for, and which parameters changed? | `PARAMETERS` of each request |
 | Which policy allowed it? | `POLICY` is a version of the agent's policy. `--json` has the policy itself |
 | Which merge request, and who accepted it? | `MERGE REQUEST`, `DECIDED`, `BY`, `COMMIT` on `main` |
@@ -45,7 +45,7 @@ A merge is only [one of five things](../explanation/control-plane.md#five-things
 | Request `failed` | [A repair](run-the-server.md#repair-a-capacity-that-failed). The last `capacity.observed` has the tool's message |
 | Phase `degraded` | The resource itself: it was made and does not work |
 | Phase `drifted` | A person or a program changed the cluster |
-| Phase `unknown`, or `OBSERVED` is minutes ago | [The observer](run-the-server.md#when-an-agent-sees-an-old-state): the state is not known |
+| Phase `unknown`, or `observed` is minutes ago | [The observer](run-the-server.md#when-an-agent-sees-an-old-state): the state is not known |
 
 ## See what was done, across Capacities
 
