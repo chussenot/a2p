@@ -819,8 +819,17 @@ def argocd(stage):
     stage.reaches(y, "ready", 600)
 
     say("--- release")
-    for identity in (x, y):
-        stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{identity}/release"))
+    stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{y}/release"))
+    # Argo CD can begin a repair while it deletes: here it does each time.
+    until("the namespace is being deleted", bool, lambda: (get("namespace", "a2p-cache-e2e-y") or {"metadata": {}})["metadata"].get("deletionTimestamp"), 180, 0.2)
+    kubectl("patch", "application", "a2p-cache-e2e-y", "-n", "argocd", "--type=merge", "--patch",
+            '{"operation":{"initiatedBy":{"automated":true},"sync":{"prune":true},"retry":{"limit":2}}}')
+    tried = until("the repair is refused", lambda m: "its Application is being deleted" in m,
+                  lambda: get("application", "a2p-cache-e2e-y", "argocd")["status"]["operationState"].get("message", ""), 60)
+    say(f"ok  a repair during the deletion makes nothing: {tried[-1][:90]}")
+    kubectl("create", "namespace", "a2p-cache-e2e-z")  # as for another cache
+    kubectl("delete", "namespace", "a2p-cache-e2e-z")
+    stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{x}/release"))
     for identity in (x, y):
         stage.reaches(identity, "released")
         name = "a2p-cache-" + identity.split(".")[1]
