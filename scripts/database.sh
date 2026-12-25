@@ -91,13 +91,20 @@ SQL
   credential "$@"
 }
 
+# The password of the administrator `operator`.
+operator() {
+  local password
+  password="$(password_in admin.url)"
+  [ -n "$password" ] || fail "no password in $dir/admin.url: scripts/database.sh setup"
+  echo "$password"
+}
+
 # a2p COMMAND DATABASE: `a2p database COMMAND` of this checkout, as the administrator `operator`.
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 a2p() {
   local password
-  password="$(password_in admin.url)"
-  [ -n "$password" ] || fail "no password in $dir/admin.url: scripts/database.sh setup"
+  password="$(operator)"
   url operator "$password" "$2" >"$tmp"
   (cd "$root" && go run ./cmd/a2p database "$1" --database "$tmp")
 }
@@ -127,6 +134,7 @@ case "${1:-}" in
     name="${2:?usage: scripts/database.sh create NAME}"
     check_replaceable "$name"
     case "$name" in *_restore) fail "a restore would remove $name: choose another name" ;; esac
+    password="$(operator)" # before anything is made
     make_database "$name"
     a2p migrate "$name"
     mkdir -p "$dir/$name"
@@ -150,6 +158,8 @@ case "${1:-}" in
     found="$(find_database "$name")"
     if [ -z "$found" ]; then
       [ "$name" = a2p ] || fail "there is no database $name"
+      versions="$(in_pod find /var/lib/postgresql -mindepth 1 -maxdepth 1 -name '[0-9]*' </dev/null)"
+      [ "$(wc -l <<<"$versions")" = 1 ] || fail "there is no database a2p, but the volume has the data of another version of PostgreSQL too: go back to that version, and save it:"$'\n'"$versions"
       echo "there is no database a2p: nothing to save"
       exit 0
     fi
@@ -174,18 +184,29 @@ case "${1:-}" in
     # What an interrupted restore left, with the sessions it may still have.
     echo "DROP DATABASE IF EXISTS \"${name}_restore\" WITH (FORCE)" | sql postgres
     make_database "${name}_restore"
-    in_pod pg_restore --username postgres --dbname "${name}_restore" --single-transaction <"$file" ||
+    copy="$(echo "SELECT oid FROM pg_database WHERE datname = '${name}_restore'" | sql postgres --tuples-only --no-align)"
+    # Not as the superuser: a restore calls the functions that the copy's tables name.
+    in_pod pg_restore --username operator --role a2p_admin --dbname "${name}_restore" --single-transaction <"$file" ||
       fail "$file could not be restored: $name is unchanged"
     # Before the renames: the copy can be older than this program, and $name works at every moment.
     a2p migrate "${name}_restore"
     former="${name}_before_$(date -u +%Y%m%d%H%M%S)"
     # PostgreSQL refuses to rename a database that someone uses.
-    sql postgres <<SQL || fail "$name could not be replaced and is unchanged"
+    if ! sql postgres <<SQL; then
 BEGIN;
 ALTER DATABASE "$name" RENAME TO "$former";
 ALTER DATABASE "${name}_restore" RENAME TO "$name";
+DO \$\$ BEGIN
+  IF (SELECT oid FROM pg_database WHERE datname = '$name') <> $copy THEN
+    RAISE EXCEPTION 'another restore of $name replaced this one';
+  END IF;
+END \$\$;
 COMMIT;
 SQL
+      # The connection can be lost after the commit.
+      found="$(find_database "$former")" || fail "the connection was lost: if there is a database $former, $name is restored; else it is unchanged"
+      [ -n "$found" ] || fail "$name could not be replaced and is unchanged"
+    fi
     echo "$name is restored from $file; the former one is $former, until: scripts/database.sh drop $former"
     a2p status "$name"
     ;;

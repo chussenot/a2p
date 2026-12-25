@@ -36,5 +36,5 @@ point-in-time recovery, which a managed PostgreSQL gives; scheduled backups; `se
 
 - Code: `internal/store`, `cmd/a2p`, `go.mod`. Tests that need PostgreSQL run in `mise run test`, which
   starts one in Docker, on a laptop and in CI alike: no workflow changes.
-- Platform: one Application, one image of 450 MB in the node, 256 MiB of memory at most.
+- Platform: one Application, one image of 450 MB in the node, 256 MiB of memory, 512 at most.
 - Decision: [ADR-0010](../../../docs/explanation/decisions/0010-postgresql.md).
