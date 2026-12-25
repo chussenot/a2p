@@ -48,7 +48,7 @@ At one time, one server SHALL observe a Capacity. The work of a server that stop
 
 #### Scenario: Late result
 - **WHEN** a server is paused longer than its lease and then goes on
-- **THEN** what it read is dropped
+- **THEN** what it read is dropped, also when no other server observed the Capacity
 
 ### Requirement: A merge is visible at once
 When the merge of a request is recorded, the phase SHALL in the same transaction no longer be the one of before the merge: `provisioning`, or `releasing` for a release, with the reason `awaiting_execution`, unless an observation has seen what was merged already. What was last seen of the parameters and the resources SHALL stay, with its time.
@@ -61,12 +61,32 @@ When the merge of a request is recorded, the phase SHALL in the same transaction
 - **WHEN** an observation found a Capacity `ready` with the merged parameters before the merge was recorded
 - **THEN** the phase stays `ready`, and no transition is recorded
 
+#### Scenario: Merge recorded during a read
+- **WHEN** the merge of a change is recorded while an inspection reads the Capacity
+- **THEN** the answer is the state of before or that of after, never a mix of both
+
+#### Scenario: Merge recorded by an import
+- **WHEN** an import records the merge of a change for a `ready` Capacity
+- **THEN** its phase is `provisioning` until it is observed
+
+#### Scenario: Next observation after a projection
+- **WHEN** a Capacity is observed for the first time after a merge
+- **THEN** the events give what differs from what was last seen, not from what was concluded from the merge
+
 ### Requirement: Failures do not erase knowledge
 An observation that cannot be completed because GitLab or the database does not answer SHALL leave the former one in place and be tried again at growing intervals of at most 60 seconds.
 
 #### Scenario: GitLab down
 - **WHEN** GitLab is down during several observations
 - **THEN** no transition is recorded, and the parameters and resources stay as last seen
+
+#### Scenario: Project out of sight
+- **WHEN** GitLab answers 404 for the file, the merge request and `main` itself
+- **THEN** the observation has failed, and the former one keeps its time
+
+#### Scenario: Kubernetes is silent
+- **WHEN** Kubernetes accepts connections and does not answer
+- **THEN** an observation waits for one call only
 
 ### Requirement: Requests are concluded from evidence
 A merged request SHALL become `succeeded` only when an observation that started after its merge found the Capacity `ready`, or `released` for a release, and `failed` when it found it `failed`. A failed one SHALL become `succeeded` when the evidence does. The pipeline that executed it SHALL be recorded when Terraform provides the kind.
@@ -78,6 +98,10 @@ A merged request SHALL become `succeeded` only when an observation that started 
 #### Scenario: Merge is not success
 - **WHEN** a request is merged and Argo CD has not compared the commit yet
 - **THEN** the request stays `merged`
+
+#### Scenario: Opened again and observed first
+- **WHEN** a request that was rejected is opened again and merged, and an observation sees the result before the merge is recorded
+- **THEN** no other request is concluded on it, the Capacity does not end, and no change by hand is recorded
 
 ### Requirement: A Capacity ends only on evidence
 A Capacity SHALL end when its creation was rejected or was never submitted, or when an observation found it `released` that started when no request for it was `queued` or `submitted`. The phase that an ended Capacity shows SHALL be that of its end.
@@ -93,6 +117,10 @@ A Capacity SHALL end when its creation was rejected or was never submitted, or w
 #### Scenario: Taken off main by hand
 - **WHEN** the owner reverts the creation on `main` and the provider removes the resources
 - **THEN** the Capacity ends as `released`, and the name can be requested again
+
+#### Scenario: Place taken without a look
+- **WHEN** a Capacity ends since the creation of another one was opened again or merged
+- **THEN** its phase is `released` with the reason `place_taken`, `Applied` and `Available` are `Unknown`, and no request of it becomes `succeeded`
 
 #### Scenario: Merged during the observation
 - **WHEN** a creation is merged between the read of its request and that of its file, or the reverse

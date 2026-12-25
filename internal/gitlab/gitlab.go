@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/chussenot/a2p/internal/upstream"
@@ -25,6 +26,39 @@ type Project struct {
 	client   upstream.Client
 	path     string
 	username string
+	contains memory[[2]string, bool]
+	jobs     memory[jobOf, string]
+}
+
+// jobOf is a job of a pipeline that has finished at this time: that it is run again changes the time.
+type jobOf struct {
+	pipeline int
+	updated  int64
+	name     string
+}
+
+// memory keeps answers of GitLab that cannot change. A full one starts again from nothing.
+type memory[K comparable, V any] struct {
+	mu    sync.Mutex
+	known map[K]V
+}
+
+const remembered = 10000
+
+func (m *memory[K, V]) get(k K) (V, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.known[k]
+	return v, ok
+}
+
+func (m *memory[K, V]) put(k K, v V) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.known == nil || len(m.known) >= remembered {
+		m.known = map[K]V{}
+	}
+	m.known[k] = v
 }
 
 // New returns the project with this id. username is the server's own account: merge
@@ -143,15 +177,22 @@ func (p *Project) Contains(ctx context.Context, commit, ancestor string) (bool, 
 	if commit == ancestor {
 		return true, nil
 	}
+	pair := [2]string{commit, ancestor}
+	if contains, ok := p.contains.get(pair); ok {
+		return contains, nil
+	}
 	var base struct{ ID string }
 	_, err := p.get(ctx, "/repository/merge_base", url.Values{"refs[]": {commit, ancestor}}, &base)
 	switch {
 	case errors.Is(err, upstream.ErrInvalid):
 		return false, ErrUnknownCommit
-	case errors.Is(err, upstream.ErrNotFound): // no common ancestor
+	case errors.Is(err, upstream.ErrNotFound): // no common ancestor, or no project
 		return false, nil
+	case err != nil:
+		return false, err
 	}
-	return err == nil && base.ID == ancestor, err
+	p.contains.put(pair, base.ID == ancestor)
+	return base.ID == ancestor, nil
 }
 
 type user struct {
@@ -288,9 +329,15 @@ func (p *Project) Difference(ctx context.Context, branch string) (Difference, bo
 
 // Pipeline is a pipeline of main.
 type Pipeline struct {
-	ID     int    `json:"id"`
-	SHA    string `json:"sha"`
-	WebURL string `json:"web_url"`
+	ID        int       `json:"id"`
+	SHA       string    `json:"sha"`
+	WebURL    string    `json:"web_url"`
+	Status    string    `json:"status"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (p Pipeline) finished() bool {
+	return slices.Contains([]string{"success", "failed", "canceled", "skipped"}, p.Status) && !p.UpdatedAt.IsZero()
 }
 
 // Pipelines returns the latest pipelines of main, the newest first.
@@ -302,12 +349,16 @@ func (p *Project) Pipelines(ctx context.Context) ([]Pipeline, error) {
 
 // JobStatus returns the status of a job of a pipeline by its name, or "" without such a job.
 // Of a job that was run again, GitLab lists the last run.
-func (p *Project) JobStatus(ctx context.Context, pipeline int, name string) (string, error) {
+func (p *Project) JobStatus(ctx context.Context, pipeline Pipeline, name string) (string, error) {
+	job := jobOf{pipeline.ID, pipeline.UpdatedAt.UnixNano(), name}
+	if status, ok := p.jobs.get(job); ok {
+		return status, nil
+	}
 	status := ""
 	query := url.Values{}
 	err := pages(query, func() (http.Header, int, error) {
 		var jobs []struct{ Name, Status string }
-		header, err := p.get(ctx, fmt.Sprintf("/pipelines/%d/jobs", pipeline), query, &jobs)
+		header, err := p.get(ctx, fmt.Sprintf("/pipelines/%d/jobs", pipeline.ID), query, &jobs)
 		for _, j := range jobs {
 			if j.Name == name && status == "" {
 				status = j.Status
@@ -315,6 +366,10 @@ func (p *Project) JobStatus(ctx context.Context, pipeline int, name string) (str
 		}
 		return header, len(jobs), err
 	})
+	// One that runs in a pipeline that has finished was started again since that was read.
+	if err == nil && pipeline.finished() && slices.Contains([]string{"", "success", "failed", "canceled", "skipped"}, status) {
+		p.jobs.put(job, status)
+	}
 	return status, err
 }
 

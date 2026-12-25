@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/chussenot/a2p/internal/capacity"
 )
 
 // Two agents want one name of two servers, while the owner merges, closes and opens again, and
@@ -152,4 +155,219 @@ func history(t *testing.T, seed uint64, observed bool) {
 	wantOwner("at the end", "false")
 	w.wantLeft(w.taken())
 	wantOwner("after an import", "false")
+}
+
+// Histories with a provider, and with observations of two servers in the middle of which anything
+// can happen: whatever the order, nothing that a request did is said to be by hand, nothing is
+// concluded twice or without its merge, and in the end main, its owner and the phases agree.
+func TestObservedHistories(t *testing.T) {
+	seeds := []uint64{1, 2, 3, 4, 5, 6, 22, 25, 53, 63, 66, 116, 129, 133, 155, 278, 342}
+	if s := os.Getenv("SEEDS"); s != "" { // others: SEEDS=from-to
+		var from, to uint64
+		if _, err := fmt.Sscanf(s, "%d-%d", &from, &to); err != nil {
+			t.Fatal(err)
+		}
+		for seeds = nil; from <= to; from++ {
+			seeds = append(seeds, from)
+		}
+	}
+	for _, seed := range seeds {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
+			observedHistory(t, seed)
+		})
+	}
+}
+
+func observedHistory(t *testing.T, seed uint64) {
+	w := newWorld(t)
+	for _, agent := range []string{"alice", "bob"} {
+		w.policy(agent, `{"max_open_changes":100,"kinds":{"namespace":{}}}`)
+	}
+	servers := []*Server{w.server, w.start()}
+	r := rand.New(rand.NewPCG(seed, 7))
+	var done []string
+	did := func(format string, args ...any) { done = append(done, fmt.Sprintf(format, args...)) }
+	defer func() {
+		if t.Failed() {
+			t.Log(strings.Join(done, ", "))
+			t.Log(w.query("SELECT coalesce(string_agg(concat_ws(' ', id, type, right(request_id, 4), right(capacity_uid, 4), previous_state, new_state, data->>'reason'), E'\\n' ORDER BY id), '') FROM event WHERE category <> 'administration'"))
+		}
+	}()
+	k := capacity.Lookup("namespace")
+	apply := func() { // Terraform brings the cluster to main
+		var content string
+		var there bool
+		w.gitlab.edit(func() {
+			for i := range w.gitlab.pipelines {
+				w.gitlab.pipelines[i].job = "success"
+			}
+			content, there = w.gitlab.files[teamAFile]
+		})
+		if !there {
+			w.kube.remove()
+			return
+		}
+		owner, p, err := k.Parse("team-a", []byte(content))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		w.kube.provision(owner, fmt.Sprint(p["cpu_millicores"], "m"), fmt.Sprint(p["memory_mib"], "Mi"), fmt.Sprint(p["pods"]))
+	}
+	matches := func() bool {
+		content, there := w.gitlab.files[teamAFile]
+		if !there {
+			return false
+		}
+		_, p, _ := k.Parse("team-a", []byte(content))
+		return strings.Contains(w.kube.objects[quotaPath], fmt.Sprintf(`"requests.memory":"%vMi"`, p["memory_mib"]))
+	}
+	w.gitlab.apply = "pending"
+	owner := func() {
+		if len(w.gitlab.requests) == 0 {
+			return
+		}
+		n := r.IntN(len(w.gitlab.requests)) + 1
+		m := w.gitlab.requests[n-1]
+		c := w.gitlab.branches[m.branch]
+		file, onMain := w.gitlab.files[teamAFile]
+		switch {
+		case m.state == "opened" && r.IntN(4) == 0:
+			w.state(n, "closed")
+			did("close %d", n)
+		case m.state == "opened" && onMain == (c.action != "create") &&
+			(!onMain || strings.Contains(file, w.query("SELECT agent_id FROM request WHERE branch = $1", m.branch))): // else GitLab sees a conflict
+			w.gitlab.merge(n)
+			did("merge %d (%s)", n, c.action)
+		case m.state == "closed":
+			w.state(n, "opened")
+			did("open %d again", n)
+		}
+	}
+	var observe func(s *Server, disturbed bool)
+	observe = func(s *Server, disturbed bool) {
+		w.exec("UPDATE capacity SET next_observation_at = now(), observation_lease_until = NULL WHERE next_observation_at IS NOT NULL")
+		at, calls := 0, 0
+		if disturbed {
+			at = 1 + r.IntN(7)
+		}
+		hook := func(*http.Request) int {
+			if calls++; calls == at {
+				at = -1
+				did("(in call %d:", calls)
+				w.gitlab.set(nil, nil)
+				for range 1 + r.IntN(3) {
+					switch r.IntN(6) {
+					case 0, 1, 2:
+						owner()
+					case 3:
+						apply()
+						did("apply")
+					case 4:
+						w.follow()
+						did("follow")
+					case 5:
+						did("other observes")
+						observe(servers[1], false)
+					}
+				}
+				did(")")
+			}
+			return 0
+		}
+		if disturbed {
+			if r.IntN(2) == 0 {
+				w.gitlab.set(hook, nil)
+			} else {
+				w.gitlab.set(nil, hook)
+			}
+		}
+		for i := 0; i < 5; i++ {
+			found, err := s.observeNext(t.Context())
+			if err != nil {
+				t.Error(err)
+			}
+			if !found {
+				break
+			}
+		}
+		w.gitlab.set(nil, nil)
+		did("observed %v: %s", disturbed, w.query("SELECT coalesce(string_agg(concat_ws(' ', right(uid, 4), phase, reason, CASE WHEN ended_at IS NULL THEN 'living' END), '; ' ORDER BY created_at), '') FROM capacity"))
+		if !disturbed && at == 0 && w.query("SELECT coalesce((SELECT phase FROM capacity WHERE ended_at IS NULL), '')") == "ready" && !matches() {
+			t.Error("ready, and the resources do not match main")
+		}
+	}
+	check := func(when string) {
+		t.Helper()
+		if n := w.events("desired_state.changed"); n != "0" {
+			t.Fatalf("%s: %s changes by hand", when, n)
+		}
+		if n := w.query("SELECT count(*)::text FROM (SELECT FROM event WHERE type IN ('request.succeeded', 'request.failed') GROUP BY request_id, type HAVING count(*) > 1) x"); n != "0" {
+			t.Fatalf("%s: concluded twice", when)
+		}
+		if n := w.query("SELECT count(*)::text FROM event e WHERE type = 'request.succeeded' AND NOT EXISTS (SELECT FROM event m WHERE m.request_id = e.request_id AND m.type = 'request.merged' AND m.id < e.id)"); n != "0" {
+			t.Fatalf("%s: succeeded, not merged", when)
+		}
+		if n := w.query("SELECT count(*)::text FROM event WHERE type = 'capacity.phase_changed' AND previous_state = new_state AND data->>'reason' = data->>'previous_reason'"); n != "0" {
+			t.Fatalf("%s: a transition to the same", when)
+		}
+	}
+	for i := range 40 {
+		agent := []string{"alice", "bob"}[r.IntN(2)]
+		s := servers[r.IntN(2)]
+		switch op := r.IntN(14); op {
+		case 0, 1:
+			a := send(s, requestOf(agent, http.MethodPost, capacities, createA, key(i)))
+			did("%s create %d %s", agent, a.status, a.code())
+		case 2:
+			a := send(s, requestOf(agent, http.MethodPut, teamA, strings.Replace(bigger, "1024", fmt.Sprint(1024+i), 1), key(i)))
+			did("%s change %d %s", agent, a.status, a.code())
+		case 3:
+			a := send(s, requestOf(agent, http.MethodPost, teamA+"/release", "", key(i)))
+			did("%s release %d %s", agent, a.status, a.code())
+		case 4, 5, 6:
+			owner()
+		case 7:
+			w.follow()
+			did("follow")
+		case 8, 9:
+			apply()
+			did("apply")
+		case 10, 11, 12:
+			observe(s, true)
+		case 13:
+			observe(s, false)
+		}
+		check(fmt.Sprint("step ", i))
+	}
+	// Everything settles.
+	for _, m := range w.gitlab.requests {
+		if m.state == "opened" {
+			w.state(m.number, "closed")
+		}
+	}
+	did("close all")
+	w.follow()
+	apply()
+	observe(servers[0], false)
+	observe(servers[1], false)
+	check("at the end")
+	content, onMain := w.gitlab.files[teamAFile]
+	living := w.query("SELECT coalesce((SELECT concat(agent_id, ' ', phase) FROM capacity WHERE ended_at IS NULL), 'none')")
+	if onMain {
+		owner, _, _ := k.Parse("team-a", []byte(content))
+		if living != owner+" ready" {
+			t.Errorf("at the end %q, the file is of %s", living, owner)
+		}
+	} else if living != "none" {
+		t.Errorf("at the end %q lives, without a file or a resource", living)
+	}
+	if got := w.query(`SELECT coalesce(string_agg(concat(id, ' ', action, ' ', status), ', '), '') FROM request WHERE status IN ('merged', 'failed', 'queued', 'submitted')
+		AND NOT EXISTS (SELECT FROM capacity WHERE uid = capacity_uid AND reason = 'place_taken')`); got != "" {
+		t.Errorf("not concluded: %s", got)
+	}
+	if n := w.query("SELECT count(*)::text FROM capacity WHERE ended_at IS NOT NULL AND phase NOT IN ('released', 'rejected')"); n != "0" {
+		t.Errorf("%s ended with another phase", n)
+	}
 }

@@ -17,9 +17,11 @@ ALTER TABLE capacity
   ADD CONSTRAINT capacity_observation CHECK (
     jsonb_typeof(observation) = 'object'
     AND jsonb_typeof(observation->'conditions') = 'array' AND jsonb_typeof(observation->'resources') = 'array'
+    AND jsonb_typeof(observation->'projected') = 'array'
     AND NOT jsonb_path_exists(observation, '$ ? (@.on_main.type() != "boolean" || @.commit.type() != "string" ||
       @.request.type() != "string" || @.plan.type() != "string" || @.mergeability.type() != "string")')
     AND NOT jsonb_path_exists(observation, 'strict $.conditions[*] ? (@.type() != "object" || @.*.type() != "string")', '{}', true)
+    AND NOT jsonb_path_exists(observation, 'strict $.projected[*] ? (@.type() != "object" || @.*.type() != "string")', '{}', true)
     AND NOT jsonb_path_exists(observation, 'strict $.resources[*] ? (@.type() != "object" || @.*.type() != "string")', '{}', true)
     AND (observation->'parameters')::text ~ '^(null|\{("[a-z0-9_]+": ("([^"\\]|\\.)*"|-?[0-9]{1,18})(, )?)*\})$');
 

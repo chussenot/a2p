@@ -77,7 +77,7 @@ func TestReleaseFoundLaterThanTheNextMerge(t *testing.T) {
 	w.expire()
 	w.deliver(1)
 	w.follow()
-	w.want(w.release("bob", 4), 200, "not_found")
+	w.want(w.release("bob", 4), 200, "already_released")
 	w.want(w.release("alice", 5), 202, "")
 }
 

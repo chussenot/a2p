@@ -673,6 +673,7 @@ func TestServerCannotStopReaders(t0 *testing.T) {
 		`[]`, `1`, `null`, `"x"`, `{"on_main": "true"}`, `{"commit": 1}`, `{"request": {}}`, `{"plan": null}`, `{"mergeability": ["x"]}`,
 		`{"conditions": {}}`, `{"conditions": null}`, `{"conditions": [1]}`, `{"conditions": [[]]}`, `{"conditions": [{"type": "Accepted"}, {"type": 1}]}`, `{"conditions": [{"type": {}}]}`,
 		`{"resources": null}`, `{"resources": ["x"]}`, `{"resources": [{"kind": null}]}`, `{"resources": [{"state": ["matching"]}]}`,
+		`{"projected": null}`, `{"projected": {}}`, `{"projected": [1]}`, `{"projected": [{"type": 1}]}`,
 	} {
 		if value[0] == '{' {
 			refusedValue(t, "UPDATE capacity SET observation = observation || '"+value+"'")

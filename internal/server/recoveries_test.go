@@ -34,7 +34,7 @@ func TestRecoveries(t *testing.T) {
 }
 
 func recoveries(t *testing.T, seed uint64) {
-	const ops = "hilrnsmcfp"
+	const ops = "hilrnsmcfpo"
 	w := newWorld(t)
 	if _, err := store.ImportAgents(t.Context(), w.admin, []store.FormerAgent{{Name: "carol", Profile: profiles.URL + "/carol", TokenSHA256: sha256.Sum256([]byte("token-carol")), Policy: parsePolicy(t, unlimited)}}); err != nil {
 		t.Fatal(err)
@@ -160,6 +160,9 @@ func recoveries(t *testing.T, seed uint64) {
 			did("deliver")
 		default:
 			switch ops[op-12] {
+			case 'o':
+				w.observe()
+				did("observe")
 			case 'h':
 				if f := w.gitlab.files[teamAFile]; f != "" {
 					removed = f
