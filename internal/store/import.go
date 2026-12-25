@@ -444,13 +444,13 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 		INSERT INTO request (id, capacity_uid, agent_id, actor_type, actor_id, action, parameters, previous_parameters, key_digest, fingerprint,
 		                     status, reason, project_id, branch, commit_sha, merge_request, merge_request_url, gitlab_updated_at,
 		                     submitted_at, decided_at, decided_by, merged_sha, created_at)
-		VALUES ($1, $2, $3, 'import', session_user, $4, $5,
+		VALUES ($1, $2, $3, CASE WHEN $20 = '' THEN 'import' ELSE 'administrator' END, coalesce(NULLIF($20, ''), session_user), $4, $5,
 		        (SELECT parameters FROM request WHERE capacity_uid = $2 AND status IN ('merged', 'succeeded', 'failed') AND action <> 'release'
 		          ORDER BY decided_at DESC LIMIT 1),
-		        CASE WHEN EXISTS (SELECT FROM request WHERE agent_id = $3 AND key_digest = $6 AND status <> 'not_submitted') THEN NULL ELSE $6 END, $7,
+		        CASE WHEN EXISTS (SELECT FROM request WHERE agent_id = $3 AND key_digest = $6 AND status <> 'not_submitted') THEN NULL ELSE NULLIF($6::bytea, '') END, NULLIF($7::bytea, ''),
 		        $8, NULLIF($9, ''), $10, $11, NULLIF($12, ''), NULLIF($13, 0), NULLIF($14, ''), $15, $16, $17, NULLIF($18, ''), NULLIF($19, ''), $16)`,
 		id, uid, a.ID, p.Action, p.Parameters, key, fingerprint, status, reason, i.ProjectID, p.Branch, p.CommitSHA, p.Number, p.URL,
-		orNull(p.UpdatedAt), p.SubmittedAt, decided, p.DecidedBy, p.MergedSHA); err != nil {
+		orNull(p.UpdatedAt), p.SubmittedAt, decided, p.DecidedBy, p.MergedSHA, p.Administrator); err != nil {
 		return err
 	}
 	r, err := firstRequest(ctx, i.tx, "WHERE r.id = $1", id)

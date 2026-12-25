@@ -276,11 +276,23 @@ func printRecord(stdout io.Writer, r *store.AgentRecord) error {
 		}
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", p.Version, stamp(&p.CreatedAt), p.CreatedBy, document)
 	}
-	fmt.Fprintln(w, "\nEVENT\tAT\tRECORDED BY\tACTOR\tTYPE\tDATA")
-	for _, e := range r.Events {
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s %s\t%s\t%s\n", e.ID, stamp(&e.At), e.RecordedBy, e.ActorType, visible(e.ActorID), e.Type, visible(string(e.Data)))
-	}
+	fmt.Fprintln(w)
+	printEvents(w, r.Events)
 	return w.Flush()
+}
+
+func printEvents(w io.Writer, events []store.Event) {
+	text := func(s *string) string {
+		if s == nil {
+			return "-"
+		}
+		return visible(*s)
+	}
+	fmt.Fprintln(w, "EVENT\tAT\tRECORDED BY\tACTOR\tTYPE\tREQUEST\tFROM\tTO\tDATA")
+	for _, e := range events {
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s %s\t%s\t%s\t%s\t%s\t%s\n", e.ID, stamp(&e.At), e.RecordedBy, e.ActorType, visible(e.ActorID), e.Type,
+			text(e.RequestID), text(e.PreviousState), text(e.NewState), visible(string(e.Data)))
+	}
 }
 
 // visible quotes what could look like another line or command a terminal: the server's role writes

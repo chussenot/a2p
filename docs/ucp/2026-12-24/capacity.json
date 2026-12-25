@@ -550,6 +550,145 @@
       "if": { "properties": { "action": { "const": "release" } } },
       "then": { "properties": { "parameters": false } },
       "else": { "required": ["parameters"] }
+    },
+
+    "history_answer": {
+      "title": "History",
+      "description": "The answer of GET /capacities/{id}/history: what the calling agent asked for under this id, and what became of it.",
+      "type": "object",
+      "required": ["ucp", "history"],
+      "additionalProperties": false,
+      "properties": {
+        "ucp": { "$ref": "#/$defs/ucp_success" },
+        "history": { "$ref": "#/$defs/history" }
+      },
+      "examples": [
+        {
+          "ucp": {
+            "version": "2026-08-25",
+            "status": "success",
+            "capabilities": { "io.github.chussenot.platform.capacity": [{ "version": "2026-12-24" }] }
+          },
+          "history": {
+            "id": "namespace.team-a",
+            "requests": [
+              {
+                "id": "req-0123456789abcdef0123456789abcdef",
+                "action": "create",
+                "status": "succeeded",
+                "requested_at": "2026-12-24T10:00:00Z",
+                "requested_by": "agent",
+                "parameters": { "cpu_millicores": 500, "memory_mib": 512, "pods": 5 },
+                "policy_version": 1,
+                "correlation_id": "ticket-42",
+                "change": {
+                  "number": 7,
+                  "url": "http://gitlab.example/root/a2p/-/merge_requests/7",
+                  "submitted_at": "2026-12-24T10:00:01Z",
+                  "decided_at": "2026-12-24T10:05:00Z"
+                },
+                "execution": { "pipeline": 12, "url": "http://gitlab.example/root/a2p/-/pipelines/12" }
+              }
+            ],
+            "events": [
+              {
+                "id": 101,
+                "at": "2026-12-24T10:07:00Z",
+                "type": "capacity.phase_changed",
+                "source": "kubernetes",
+                "request": "req-0123456789abcdef0123456789abcdef",
+                "from": "provisioning",
+                "to": "ready",
+                "reason": "observed"
+              }
+            ],
+            "next": 101
+          }
+        }
+      ]
+    },
+
+    "history": {
+      "type": "object",
+      "required": ["id", "requests", "events"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "requests": {
+          "description": "The latest 100, the newest first, whatever the page.",
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/past_request" }
+        },
+        "events": {
+          "description": "One page, the newest first.",
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/past_event" }
+        },
+        "next": { "description": "The before of the next page. Absent on the last one.", "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "past_request": {
+      "type": "object",
+      "required": ["id", "action", "status", "requested_at", "requested_by"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "action": { "$ref": "#/$defs/action" },
+        "status": {
+          "description": "queued: not in GitLab yet. submitted: waits for the owner. merged: not done yet, or not known.",
+          "enum": ["queued", "submitted", "rejected", "not_submitted", "merged", "succeeded", "failed", "superseded"]
+        },
+        "reason": { "$ref": "#/$defs/reason" },
+        "requested_at": { "type": "string", "format": "date-time" },
+        "requested_by": { "enum": ["agent", "administrator"] },
+        "parameters": { "$ref": "#/$defs/parameters" },
+        "previous_parameters": { "$ref": "#/$defs/parameters" },
+        "policy_version": { "description": "The version of the agent's policy that allowed the request.", "type": "integer", "minimum": 1 },
+        "correlation_id": { "description": "The Request-Id of the request.", "type": "string" },
+        "change": {
+          "description": "Its merge request. Absent when it never had one.",
+          "type": "object",
+          "required": ["number", "url", "submitted_at"],
+          "additionalProperties": false,
+          "properties": {
+            "number": { "type": "integer", "minimum": 1 },
+            "url": { "type": "string", "format": "uri" },
+            "submitted_at": { "type": "string", "format": "date-time" },
+            "decided_at": { "type": "string", "format": "date-time" }
+          }
+        },
+        "execution": {
+          "description": "The pipeline that executed it, for a kind that Terraform provides.",
+          "type": "object",
+          "required": ["pipeline", "url"],
+          "additionalProperties": false,
+          "properties": {
+            "pipeline": { "type": "integer", "minimum": 1 },
+            "url": { "type": "string", "format": "uri" }
+          }
+        }
+      }
+    },
+
+    "past_event": {
+      "type": "object",
+      "required": ["id", "at", "type", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "at": { "description": "When it was recorded.", "type": "string", "format": "date-time" },
+        "type": { "description": "More can be added.", "type": "string", "pattern": "^[a-z_]+\\.[a-z_]+$" },
+        "source": { "description": "Whose word it is: a2p, or the system that was read.", "type": "string", "minLength": 1 },
+        "request": { "description": "The id of the request it is about.", "type": "string", "minLength": 1 },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "reason": { "$ref": "#/$defs/reason" },
+        "conditions": { "description": "Those that changed.", "type": "array", "items": { "$ref": "#/$defs/condition" } },
+        "resources": { "description": "Those that changed.", "type": "array", "items": { "$ref": "#/$defs/resource" } }
+      }
     }
   }
 }

@@ -212,12 +212,17 @@ func written(r *store.Request) (capacity.Record, gitlab.Commit, error) {
 		Agent: r.AgentName, AgentID: r.AgentID, RequestID: r.ID, Parameters: r.Parameters,
 		Request: hex.EncodeToString(r.KeyDigest), Fingerprint: hex.EncodeToString(r.Fingerprint),
 	}
+	author, email := r.AgentName, r.AgentID+"@a2p.invalid"
+	if r.ActorType == "administrator" {
+		record.Administrator = r.ActorID
+		author, email = r.ActorID, r.ActorID+"@administrator.a2p.invalid"
+	}
 	k := capacity.Lookup(r.Kind)
 	if k == nil {
 		return record, gitlab.Commit{}, errUnknownKind(r.Kind)
 	}
 	commit := gitlab.Commit{
-		Branch: r.Branch, Message: record.CommitMessage(), AuthorName: r.AgentName, AuthorEmail: r.AgentID + "@a2p.invalid",
+		Branch: r.Branch, Message: record.CommitMessage(), AuthorName: author, AuthorEmail: email,
 		Action: map[string]string{capacity.Create: "create", capacity.Change: "update", capacity.Release: "delete"}[r.Action],
 		Path:   k.Path(r.Name),
 	}
