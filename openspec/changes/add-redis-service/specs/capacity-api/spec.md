@@ -5,20 +5,20 @@
 ### Requirement: A kind belongs to a version
 Each kind SHALL belong to the version of the capability that introduced it: `namespace`, `gitlab-group` and `cache` to `2026-12-24`, `redis` and `attachment` to `2026-12-25`. To a client that negotiated a former version, a later kind SHALL NOT exist: it is not in the kinds, its Capacities are not in the list, and an operation that names it, in a body or in an id, SHALL be answered exactly as one that names a kind the server does not have.
 
-#### Scenario: Former client lists
-- **WHEN** an agent that has a `redis` and a namespace lists its Capacities with a client of `2026-12-24`
+#### Scenario: Former version lists
+- **WHEN** an agent that has a `redis` and a namespace lists its Capacities while its profile declares `2026-12-24` only
 - **THEN** the list has the namespace only
 
-#### Scenario: Former client names a later kind
-- **WHEN** a client of `2026-12-24` requests a `redis`, or inspects, changes or releases `redis.orders`
+#### Scenario: Former version names a later kind
+- **WHEN** an agent whose profile declares `2026-12-24` only requests a `redis`, or inspects, changes or releases `redis.orders`
 - **THEN** the answer is the one it gets for the kind `nosuchkind`, byte for byte except the name
 
-#### Scenario: Same agent, later client
-- **WHEN** the same agent uses a client of `2026-12-25`
-- **THEN** it sees the Capacities of every kind
+#### Scenario: Profile that declares the later version
+- **WHEN** the profile of the same agent declares `2026-12-25` and the server has read it again
+- **THEN** the agent sees the Capacities of every kind
 
 ### Requirement: Connection of a Capacity
-In `2026-12-25`, a Capacity of an attachable kind SHALL have a member `connection` with the `host` and the `port` of the service inside the cluster, and an attachment SHALL have a member `connection` with `secret`: the `namespace`, the `name` and the `keys` of the Secret that holds its credential. A `connection` SHALL be made from the kind, the name and the parameters alone. No answer of the server, in any version, SHALL contain a value of a Secret.
+In `2026-12-25`, the Capacity that an inspection returns SHALL have, for an attachable kind, a member `connection` with the `host` and the `port` of the service inside the cluster, and an attachment SHALL have a member `connection` with `secret`: the `namespace`, the `name` and the `keys` of the Secret that holds its credential. The list and the receipts SHALL NOT have one.
 
 #### Scenario: Service
 - **WHEN** the owner inspects `redis.orders`
@@ -28,20 +28,31 @@ In `2026-12-25`, a Capacity of an attachable kind SHALL have a member `connectio
 - **WHEN** the owner inspects the attachment `team-a-cache`
 - **THEN** `connection.secret` has the namespace `a2p-ns-team-a`, the name `a2p-att-cache` and the keys `host`, `port`, `username`, `password`, `url` and `rotation`, and no value
 
+### Requirement: A connection is a reference
+A `connection` SHALL be made from the kind, the name and the parameters alone, without reading anything. No answer of the server, in any version, SHALL contain a value of a Secret.
+
+#### Scenario: Before the Capacity is ready
+- **WHEN** the owner inspects an attachment that is `requested`
+- **THEN** it has the same `connection` as when it is `ready`
+
 #### Scenario: Other kinds
 - **WHEN** the owner inspects a namespace or a cache
 - **THEN** the Capacity has no `connection`
+
+#### Scenario: List and receipt
+- **WHEN** the owner lists its Capacities, or gets the receipt of a request for a `redis`
+- **THEN** no entry and no receipt has a `connection`
 
 ### Requirement: What a kind says in 2026-12-25
 In `2026-12-25`, `GET /kinds` SHALL also give: for a parameter with listed values, `values`, those this agent may use; for a parameter that a change cannot change, `immutable` with the value `true`; and for a kind that an attachment can name, `attachable` with the value `true`.
 
 #### Scenario: Plans of the agent
-- **WHEN** an agent whose policy allows the plan `small` of `redis` lists the kinds with a client of `2026-12-25`
-- **THEN** the parameter `plan` has the values `["small"]`, is `immutable`, and its description states the memory and the storage of each plan
+- **WHEN** an agent whose policy allows the plan `small` of `redis`, and whose profile declares `2026-12-25`, lists the kinds
+- **THEN** `redis` is `attachable`, its parameter `plan` has the values `["small"]` and is `immutable`, and its description states the memory and the storage of each plan
 
-#### Scenario: Former client
-- **WHEN** the same agent lists the kinds with a client of `2026-12-24`
-- **THEN** `redis` and `attachment` are not in the list, and no parameter has `values` or `immutable`
+#### Scenario: Former version
+- **WHEN** the profile of the same agent declares `2026-12-24` only
+- **THEN** `redis` and `attachment` are not in the list, and no kind or parameter has `values`, `immutable` or `attachable`
 
 ## MODIFIED Requirements
 
@@ -56,12 +67,38 @@ Under the endpoint its profile declares, the server SHALL offer: `GET /kinds`, `
 - **WHEN** a client validates the answers of the former operations against the schemas it had
 - **THEN** they are valid: no answer has a field it does not know
 
-#### Scenario: Client of the former version beside later kinds
-- **WHEN** a client of `2026-12-24` uses every operation while the same agent has a `redis` and an attachment
+#### Scenario: Former version beside later kinds
+- **WHEN** an agent whose profile declares `2026-12-24` only uses every operation while it has a `redis` and an attachment
 - **THEN** every answer is valid against the schemas of `2026-12-24`
 
+### Requirement: Kinds
+`GET /kinds` SHALL list the kinds of the negotiated version that the calling agent may request, each with its description, its provisioner and its parameters: name, type, whether it is required, and the minimum and maximum that apply to this agent.
+
+#### Scenario: Limits of the agent
+- **WHEN** an agent whose policy allows at most 1000 millicores for `namespace` lists the kinds
+- **THEN** the parameter `cpu_millicores` has the maximum 1000
+
+#### Scenario: Kind not allowed
+- **WHEN** an agent's policy does not name a kind
+- **THEN** that kind is not in its list
+
+#### Scenario: Kind of a later version
+- **WHEN** an agent whose policy names `redis` lists the kinds while its profile declares `2026-12-24` only
+- **THEN** `redis` is not in its list
+
+### Requirement: List the agent's Capacities
+`GET /capacities` SHALL list the Capacities of the calling agent, of the kinds of the negotiated version, that are on `main`, and those whose creation is open, each with its id, kind, name, parameters and whether it is on `main`. It SHALL NOT report a phase: that is what an inspection is for.
+
+#### Scenario: Another agent's Capacity
+- **WHEN** a Capacity belongs to another agent
+- **THEN** it is not in the list
+
+#### Scenario: Kind of a later version
+- **WHEN** the agent has a `redis` and its profile declares `2026-12-24` only
+- **THEN** the `redis` is not in the list
+
 ### Requirement: Change a Capacity
-`PUT /capacities/{id}` with the complete `parameters` SHALL submit a change of a Capacity that is on `main`, and be answered like a request. A parameter that is missing SHALL be refused, not kept. A change of an immutable parameter SHALL be refused with `invalid_parameters` at that parameter.
+`PUT /capacities/{id}` with the complete `parameters` SHALL submit a change of a Capacity that is on `main`, and be answered like a request. A parameter that is missing SHALL be refused, not kept. A change of an immutable parameter SHALL be refused with `invalid_parameters` at that parameter, once the policy allowed the new value: the policy is checked first, as for every change.
 
 #### Scenario: Accepted change
 - **WHEN** the owner of a Capacity on `main` sends different valid parameters
@@ -74,6 +111,10 @@ Under the endpoint its profile declares, the server SHALL offer: `GET /kinds`, `
 #### Scenario: Immutable parameter
 - **WHEN** the owner of an attachment sends a change with another `alias`
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.alias` and nothing is written
+
+#### Scenario: Immutable and not allowed
+- **WHEN** an agent whose policy lists the plan `small` only sends a change of its `redis` to the plan `medium`
+- **THEN** the outcome is `limit_exceeded`
 
 ### Requirement: Business outcomes
 When the request was understood and cannot be satisfied, the answer SHALL be 200 with a UCP envelope whose status is `error` and messages with a type, a code, a content and a severity. The codes are `not_found`, `invalid_parameters`, `limit_exceeded`, `name_unavailable`, `change_in_progress`, `no_change`, `already_released`, `too_many_changes` and `capabilities_incompatible`, and in `2026-12-25` also `in_use`.

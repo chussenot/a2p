@@ -17,7 +17,7 @@ A quarter of the memory SHALL be the InnoDB buffer pool, and the connections SHA
 - **THEN** `innodb_buffer_pool_size` is 134217728 and `max_connections` is 30
 
 ### Requirement: File of a mysql
-The desired state SHALL be `platform/a2p-mysql/<name>.json`, one Argo CD Application named `a2p-mysql-<name>` that installs the chart `platform/mysql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+The desired state SHALL be `platform/a2p-mysql/<name>.json`, one Argo CD Application named `a2p-mysql-<name>` that installs the chart `platform/mysql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed, and SHALL give the namespace it makes the owner's annotation.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `mysql` is requested and released
@@ -31,10 +31,14 @@ The chart SHALL install the namespace `a2p-mysql-<name>` and one MySQL with a vo
 - **THEN** its data is there, and a credential that an attachment delivered before still works
 
 ### Requirement: A mysql needs a credential
-A `mysql` SHALL serve only users that an attachment delivered. Its only administrator SHALL be `root@localhost`, which has no password and can connect from inside the pod only; no account without a password SHALL be reachable from the network.
+A `mysql` SHALL serve only users that an attachment delivered. Its only administrator SHALL be `root@localhost`, which has no password and can connect from inside the pod only; no account without a password SHALL be reachable from the network, and the pod SHALL listen on port 3306 only.
 
 #### Scenario: No credential
 - **WHEN** a pod of the cluster connects as `root`, with or without a password
+- **THEN** the connection is refused
+
+#### Scenario: Other ports
+- **WHEN** a pod of the cluster connects to another port of the pod of a `mysql` than that of its Service, as 33060
 - **THEN** the connection is refused
 
 ### Requirement: Stated limits of a mysql
@@ -45,11 +49,15 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **THEN** the description says these four things
 
 ### Requirement: Attachment to a mysql
-An attachment that names a `mysql` SHALL deliver an account named like the attachment, for every host, with all privileges on `app` and none elsewhere. An attachment whose name has more than 32 characters, the limit of MySQL, SHALL be refused with `invalid_parameters` at `$.name`. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
+An attachment that names a `mysql` SHALL deliver an account named like the attachment, for every host, with all privileges on `app` and none elsewhere. A `mysql` limits the name of its attachments to 32 characters, the limit of MySQL for an account: a longer one SHALL have the outcome `invalid_parameters` with the path `$.name`, as `capacity-attachment` allows a kind to do. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 
 #### Scenario: Used from the agent's namespace
 - **WHEN** an attachment to a `mysql` is `ready`, and a pod of the agent's namespace takes the Secret as its environment
 - **THEN** it creates a table in `app`, inserts a row and reads it
+
+#### Scenario: Name of 33 characters
+- **WHEN** an agent requests an attachment to a `mysql` whose namespace and alias give a name of 33 characters
+- **THEN** the outcome is `invalid_parameters` with the path `$.name`, and its message states 32
 
 #### Scenario: Limits of the user
 - **WHEN** the user of an attachment runs `CREATE USER`, or reads the database `mysql`

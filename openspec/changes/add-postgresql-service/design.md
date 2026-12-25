@@ -21,7 +21,7 @@ The memory is the limit of the pod. One heavy service runs at a time on the mach
 
 ## Attachment
 
-The chart `attachment` gets one file of commands for `postgresql`: make or alter the user, verify a login, drop the user. For the statement that has the password, the job SHALL turn off the logging of statements and of failed statements in its own session.
+The chart `attachment` gets one file of commands for `postgresql`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. For the statement that has the password, the job SHALL turn off the logging of statements and of failed statements in its own session.
 
 The Secret has the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 
@@ -32,6 +32,6 @@ that keeps a removed service removed covers `a2p-pg-*`.
 
 ## Proof
 
-`scripts/e2e.sh postgresql`, with two agents, follows the eight steps of the scenario `redis`. A pod in the agent's namespace, with `psql` and the Secret as its environment, creates a table, inserts and reads; a wrong password and the superuser are refused from there. After the release of the
+`scripts/e2e.sh postgresql`, with two agents, follows the nine steps of the scenario `redis`. A pod in the agent's namespace, with `psql` and the Secret as its environment, creates a table, inserts and reads; a wrong password and the superuser are refused from there. After the release of the
 attachment the service has no connection of that user; after the release of the service its namespace and its volume are gone. The
 passwords are searched in GitLab, the database, the answers and the server's log, and found nowhere.

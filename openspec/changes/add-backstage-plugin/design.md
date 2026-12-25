@@ -34,8 +34,8 @@ An empty catalog that was read well removes them.
 | a Capacity `<kind>.<name>` | `Resource` named `<kind>.<name>` in the namespace `default`, `spec.type` the kind |
 | its owner, an agent | `Group` named like the agent's id in the namespace `a2p`, `spec.type` `agent`, and `spec.owner` of the Resource |
 | what it depends on | `spec.dependsOn`, as references to the other Resources |
-| phase, reason, time of observation, plan, provisioner, merge request | annotations `a2p.chussenot.github.io/...`, and the merge request as a link |
-| `connection` | annotations with the host and the port, or the namespace, the name and the keys of the Secret |
+| phase, reason, time of observation, plan, provisioner, merge request, on `main` | annotations `a2p.chussenot.github.io/phase`, `reason`, `observed-at`, `plan`, `provisioner`, `merge-request`, `on-main`; the merge request also as a link |
+| `connection` | annotations `host` and `port`, or `secret-namespace`, `secret-name` and `secret-keys`, the keys in one value with commas |
 
 Each entity has the two location annotations of Backstage, with the address of the catalog, so that it is clear where it comes from.
 The provider makes no relation to a Component.

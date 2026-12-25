@@ -11,7 +11,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 2. The entity provider
 
 - [ ] 2.1 The module: configuration, token from a file, paging, the mapping of the design, full replacement
-- [ ] 2.2 Tests: the mapping of each kind, a failed reading keeps the entities, an invalid answer is refused, no token in a log; samples validated against `docs/catalog/v1/catalog.json`
+- [ ] 2.2 Tests: the mapping of each kind with the names of the annotations, a failed reading and a 401 keep the entities, an invalid answer is refused, no token in a log; samples validated against `docs/catalog/v1/catalog.json`
 - Proof: `mise run test`
 
 ## 3. The card

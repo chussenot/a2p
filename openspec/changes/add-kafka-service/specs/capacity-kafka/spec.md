@@ -17,7 +17,7 @@ Half of the memory SHALL be the heap of the broker.
 - **THEN** the broker runs with a heap of 384 MB
 
 ### Requirement: File of a kafka
-The desired state SHALL be `platform/a2p-kafka/<name>.json`, one Argo CD Application named `a2p-kafka-<name>` that installs the chart `platform/kafka` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+The desired state SHALL be `platform/a2p-kafka/<name>.json`, one Argo CD Application named `a2p-kafka-<name>` that installs the chart `platform/kafka` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed, and SHALL give the namespace it makes the owner's annotation.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `kafka` is requested and released
@@ -31,11 +31,15 @@ The chart SHALL install the namespace `a2p-kafka-<name>` and one Kafka broker th
 - **THEN** its data is there, and a credential that an attachment delivered before still works
 
 ### Requirement: A kafka needs a credential
-A `kafka` SHALL serve only users that an attachment delivered. Its only administrator SHALL be the tools of Kafka inside the pod, on a listener that is bound to `localhost`; the listener of the Service SHALL accept `SCRAM-SHA-512` only, and a user without a rule SHALL be allowed nothing.
+A `kafka` SHALL serve only users that an attachment delivered. Its only administrator SHALL be the tools of Kafka inside the pod, on a listener that is bound to `localhost`, like every listener but that of the Service, the controller's included; the listener of the Service SHALL accept `SCRAM-SHA-512` only, and a user without a rule SHALL be allowed nothing.
 
 #### Scenario: No credential
 - **WHEN** a pod of the cluster produces to a topic without a credential, or with a user that was never delivered
 - **THEN** it is refused
+
+#### Scenario: Other ports
+- **WHEN** a pod of the cluster connects to another port of the pod of a `kafka` than that of its Service
+- **THEN** the connection is refused
 
 ### Requirement: Stated limits of a kafka
 The description of the kind and the documentation SHALL say that every pod of the cluster can reach the port, that a2p does not encrypt the connection, that the password is the only protection, and that the service is one pod with one volume and no backup.

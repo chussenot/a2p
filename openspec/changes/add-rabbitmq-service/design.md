@@ -17,11 +17,11 @@ The memory is the limit of the pod. One heavy service runs at a time on the mach
 
 ## What the spike saw
 
-114 MiB at rest. `rabbitmqctl add_user` and `authenticate_user` took the password on standard input; a wrong password and a deleted user were refused. The image has no AMQP client of its own: the proof uses the Erlang client that RabbitMQ ships, or the build says what it used instead.
+114 MiB at rest. `rabbitmqctl add_user` and `authenticate_user` took the password on standard input; a wrong password and a deleted user were refused. The image has no command-line AMQP client, and it has the Erlang client `amqp_client` among its plugins: a script of some lines for `escript` reached the broker from another pod with it, and the proof uses that.
 
 ## Attachment
 
-The chart `attachment` gets one file of commands for `rabbitmq`: make or alter the user, verify a login, drop the user. The password SHALL reach `rabbitmqctl` on standard input, never as an argument.
+The chart `attachment` gets one file of commands for `rabbitmq`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. The password SHALL reach `rabbitmqctl` on standard input, never as an argument.
 
 The Secret has the keys `host`, `port`, `username`, `password`, `vhost`, `url` and `rotation`.
 
@@ -32,6 +32,6 @@ that keeps a removed service removed covers `a2p-rmq-*`.
 
 ## Proof
 
-`scripts/e2e.sh rabbitmq`, with two agents, follows the eight steps of the scenario `redis`. A pod in the agent's namespace, with the Secret as its environment, declares a queue over AMQP, publishes and gets the message; `guest` and a wrong password are refused from there. After the release of the
+`scripts/e2e.sh rabbitmq`, with two agents, follows the nine steps of the scenario `redis`. A pod in the agent's namespace, with the image of RabbitMQ, the Secret as its environment and that script, declares a queue over AMQP, publishes and gets the message; `guest` and a wrong password are refused from there. After the release of the
 attachment the service has no connection of that user; after the release of the service its namespace and its volume are gone. The
 passwords are searched in GitLab, the database, the answers and the server's log, and found nowhere.

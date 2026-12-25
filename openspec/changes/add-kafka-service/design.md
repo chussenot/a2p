@@ -21,7 +21,7 @@ With a heap of 192 MB the broker ran out of memory at its start; with 384 MB it 
 
 ## Attachment
 
-The chart `attachment` gets one file of commands for `kafka`: make or alter the user, verify a login, drop the user. The password SHALL reach the pod on standard input, be written to a file in memory that is removed at once, and the output of the tool that reads it SHALL be discarded: on a refusal, that tool prints the password.
+The chart `attachment` gets one file of commands for `kafka`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. The password SHALL reach the pod on standard input, be written to a file in memory that is removed at once, and the output of the tool that reads it SHALL be discarded: on a refusal, that tool prints the password.
 
 The Secret has the keys `host`, `port`, `bootstrap`, `username`, `password`, `mechanism`, `protocol` and `rotation`.
 
@@ -32,6 +32,6 @@ that keeps a removed service removed covers `a2p-kafka-*`.
 
 ## Proof
 
-`scripts/e2e.sh kafka`, with two agents, follows the eight steps of the scenario `redis`. A pod in the agent's namespace, with the tools of Kafka and the Secret as its environment, creates a topic, produces and consumes; no credential and a wrong password are refused from there. After the release of the
+`scripts/e2e.sh kafka`, with two agents, follows the nine steps of the scenario `redis`. A pod in the agent's namespace, with the tools of Kafka and the Secret as its environment, creates a topic, produces and consumes; no credential and a wrong password are refused from there. After the release of the
 attachment the service has no connection of that user; after the release of the service its namespace and its volume are gone. The
 passwords are searched in GitLab, the database, the answers and the server's log, and found nowhere.

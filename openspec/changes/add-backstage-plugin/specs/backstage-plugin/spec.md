@@ -14,7 +14,7 @@ The entity provider SHALL give Backstage one `Resource` for each Capacity of the
 - **THEN** its Resource is gone
 
 #### Scenario: Reading that fails
-- **WHEN** a2p does not answer, or its answer is not valid against the schema of the catalog
+- **WHEN** a2p does not answer, answers 401 as after the reader was revoked, or gives an answer that is not valid against the schema of the catalog
 - **THEN** the entities stay as they were, and the error is logged without the token
 
 ### Requirement: What a Resource shows
@@ -23,6 +23,13 @@ A Resource of a2p SHALL carry, as annotations and links, the phase, its reason, 
 #### Scenario: Attachment
 - **WHEN** the Resource of an attachment is read
 - **THEN** it names the Secret and its keys, and has no password
+
+### Requirement: Names of the annotations
+The annotations SHALL begin with `a2p.chussenot.github.io/` and be `phase`, `reason`, `observed-at`, `provisioner`, `plan`, `merge-request`, `on-main`, and for a connection `host` and `port`, or `secret-namespace`, `secret-name` and `secret-keys`, the keys in one value with commas between them. One that has no value SHALL be absent. The annotation of a Component SHALL be `a2p.chussenot.github.io/namespace`.
+
+#### Scenario: Attachment to a redis
+- **WHEN** the Resource of the attachment `team-a-cache` is read
+- **THEN** `secret-namespace` is `a2p-ns-team-a`, `secret-name` is `a2p-att-cache`, `secret-keys` is `host,port,username,password,url,rotation`, and it has no `host`
 
 ### Requirement: The card
 The frontend plugin SHALL have one card. On a Resource of a2p it SHALL show kind, plan, phase, reason, age of the observation, owner, connection, what it depends on and what depends on it. On a Component with the annotation `a2p.chussenot.github.io/namespace` it SHALL show the namespace of that name and the attachments into it, with their services. A phase that is `unknown`, or whose observation is older than three minutes, SHALL be shown as stale.
@@ -48,7 +55,7 @@ The provider SHALL call a2p with `GET` on the catalog only, with a reader's toke
 
 #### Scenario: Agent's token given by mistake
 - **WHEN** the provider is given an agent's token
-- **THEN** a2p answers 401 and Backstage shows no Capacity
+- **THEN** a2p answers 401, no Capacity is added, and former entities stay, as for a reading that fails
 
 ### Requirement: Agents work without Backstage
 Nothing of a2p SHALL call Backstage or need it. TypeScript SHALL exist in `backstage/` only, and its checks SHALL run inside the existing mise tasks.

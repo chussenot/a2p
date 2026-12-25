@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Business profile
-`GET /.well-known/ucp` SHALL answer, without authentication, with a business profile that is valid against the official schema of UCP 2026-08-25. It SHALL declare the version `2026-08-25`, one service `io.github.chussenot.platform` with the transport `rest`, one capability `io.github.chussenot.platform.capacity` with one entry for each version the server has, `2026-12-24` and `2026-12-25`, and an empty `payment_handlers`.
+`GET /.well-known/ucp` SHALL answer, without authentication, with a business profile that is valid against the official schema of UCP 2026-08-25. It SHALL declare the version `2026-08-25`, one service `io.github.chussenot.platform` with the transport `rest`, one capability `io.github.chussenot.platform.capacity`, each with one entry for each version the server has, `2026-12-24` and `2026-12-25`, and an empty `payment_handlers`. The entries of the service SHALL have the same endpoint.
 
 #### Scenario: Discovery
 - **WHEN** a client requests `/.well-known/ucp`
@@ -15,7 +15,7 @@
 
 #### Scenario: Two versions
 - **WHEN** the profile is read
-- **THEN** the capability has two entries, and each names the schema and the specification of its own version
+- **THEN** the service and the capability have two entries each, every entry names the schema and the specification of its own version, and the two entries of the service have one endpoint
 
 ### Requirement: Authority of the declared schemas
 The service and each version of the capability SHALL declare their `schema` and `spec` under `https://chussenot.github.io/a2p/`, whose reversed host is the prefix of their names. The files SHALL be in this repository, one directory per version, where the documentation site publishes them. Every answer of the server SHALL be valid against the files of the version that was negotiated, and the files of a version SHALL NOT change once it was released.
@@ -43,11 +43,11 @@ The server SHALL compare exact versions. When the platform's `ucp.version` is no
 - **WHEN** the platform's profile declares only `dev.ucp.shopping.checkout`
 - **THEN** the answer is 200 with the status `error`, empty `capabilities` and the code `capabilities_incompatible`
 
-#### Scenario: Former client
+#### Scenario: Former version
 - **WHEN** the platform's profile declares the capability in `2026-12-24` only
 - **THEN** the envelope names `2026-12-24`, and the answer is valid against the schemas of that version
 
-#### Scenario: Client of both
+#### Scenario: Both versions
 - **WHEN** the platform's profile declares the capability in `2026-12-24` and in `2026-12-25`
 - **THEN** the envelope names `2026-12-25`
 

@@ -10,11 +10,11 @@ The kind `redis` SHALL belong to the version `2026-12-25` of the capability, be 
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.plan`
 
 #### Scenario: Change of plan
-- **WHEN** the owner of a `redis` of the plan `small` sends a change with the plan `medium`
+- **WHEN** the owner of a `redis` of the plan `small`, whose policy allows both plans, sends a change with the plan `medium`
 - **THEN** the outcome is `invalid_parameters`, its message says that the plan cannot be changed, and nothing is written
 
 ### Requirement: File of a redis
-The desired state SHALL be `platform/a2p-redis/<name>.json`, one Argo CD Application named `a2p-redis-<name>` that installs the chart `platform/redis` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+The desired state SHALL be `platform/a2p-redis/<name>.json`, one Argo CD Application named `a2p-redis-<name>` that installs the chart `platform/redis` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed, and SHALL give the namespace it makes the owner's annotation.
 
 #### Scenario: Reviewer reads the merge request
 - **WHEN** a `redis` of the plan `small` is requested
@@ -36,15 +36,26 @@ The chart SHALL install the namespace `a2p-redis-<name>`, one Redis with a volum
 - **THEN** the keys are there, and a credential that an attachment delivered before still works
 
 ### Requirement: A redis needs a credential
-A `redis` SHALL refuse every command of a connection that did not authenticate as a user. Its only users SHALL be those of its attachments and one administrator whose password is made at each start of the pod, is kept in the pod's memory, and is in no Secret, file of the repository or log. The description of the kind and the documentation SHALL say that every pod of the cluster can reach the port, that the connection is not encrypted, and that the password is the only protection.
+A `redis` SHALL refuse every command of a connection that did not authenticate as a user. Its only users SHALL be those of its attachments and one administrator whose password is made at each start of the pod and kept in the pod's memory: the users' file on the volume has its digest only, and no Secret, file of the repository or log has it.
 
 #### Scenario: No password
 - **WHEN** a pod of the cluster sends `PING` to a `redis` without authenticating
 - **THEN** the answer is `NOAUTH`
 
+#### Scenario: Users' file
+- **WHEN** the users' file on the volume of a `redis` is read
+- **THEN** every password in it is a digest
+
 #### Scenario: User of an attachment
 - **WHEN** the user of an attachment sends `ACL LIST` or `CONFIG SET`
 - **THEN** the answer is `NOPERM`
+
+### Requirement: Stated limits of a redis
+The description of the kind and the documentation SHALL say that every pod of the cluster can reach the port, that a2p does not encrypt the connection, that the password is the only protection, and that the service is one pod with one volume and no backup.
+
+#### Scenario: Agent reads the kinds
+- **WHEN** an agent allowed to request a `redis` lists the kinds
+- **THEN** the description says these four things
 
 ### Requirement: Evidence for a ready redis
 A `redis` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, its health is `Healthy`, and its namespace is active. The rules of execution of a cache SHALL apply, with `a2p-redis` as the Application that delivers.

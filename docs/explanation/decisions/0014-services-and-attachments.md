@@ -24,19 +24,25 @@ only, and its repository is public. NetworkPolicy has no effect on the cluster, 
   `attachment`: a service, a `namespace` Capacity and an alias, all of one agent. The registry, the outbox, the observer and the history are
   the existing ones.
 - **The provisioning side makes the credentials.** An attachment is one Argo CD Application. It declares, in the agent's namespace, a Secret
-  without data, and a Role that allows one ServiceAccount to read and change that Secret only. After each synchronization a job of that
+  without data, and a Role that allows one ServiceAccount to read and change that Secret only. After each complete synchronization a job of that
   ServiceAccount, in the namespace of the service, makes a password, creates or alters the user inside the service's pod, checks that the
-  login works, and writes host, port, user and password into the Secret.
+  login works through the Service, and writes host, port, user and password into the Secret.
 - **Local administration, no administrator password to keep.** The job reaches the service with `kubectl exec`, and the secret goes on
   standard input. Inside its pod each service trusts the local administrator: a socket for postgresql and mysql, the Erlang cookie for
   rabbitmq, a listener on `localhost` for kafka, and for redis a password that is made at each start and stays in the pod's memory.
 - **The server holds references only.** It never reads a Secret and has no right to. Git, the database, the events, the API, the logs and
   Backstage have the name of the Secret and of its keys, and nothing else.
 - **A rotation is a change request.** The parameter `rotation` is a whole number. It is an annotation of the Secret, so a new one is a
-  difference, Argo CD synchronizes, and the job makes a new password. The former one works until the new one is in the Secret.
+  difference, Argo CD synchronizes, and the job makes a new password. A service has one password for a user: the former one is refused from the
+  alteration, some seconds before the Secret has the new one.
 - **A release revokes.** Deleting the Application removes the Secret and the Roles, then a `PostDelete` job drops the user. The Application
   is gone only when that job succeeded, and only then is the attachment `released`.
 - **A service in use cannot be released**, and neither can a namespace: the request is refused while an attachment names it.
+- **The cluster keeps agents apart, not only the server.** An admission policy refuses an object of an attachment in a namespace whose
+  owner annotation is another's or missing, and a second one refuses what a repair would make again while an attachment is deleted. The server checks owners when it accepts a request; the policy holds when a merge request or a file is
+  handled without it.
+- **Only a complete synchronization proves a delivery.** Argo CD repairs a resource without running the job, so the server calls an
+  attachment `ready` only when its last operation synchronized everything, and `degraded` after a repair, until another rotation.
 - **One chart per service and one for attachments**, in `platform/`, like `cache`. One small image with `kubectl` runs the jobs.
 
 ## What was observed
@@ -47,13 +53,15 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
 |---|---|
 | Does the credential reach the other namespace? | Yes, in 11 seconds. A pod there read and wrote with it, and was refused without it. |
 | Is the application ready when Argo CD says `Synced` and `Healthy`? | No: both are true while the job still runs. The operation must have succeeded for the same source. |
-| Does a rotation leave a gap? | No: the Secret kept the former password until the job replaced it. Pods that read it at start must start again. |
+| Does a rotation leave a gap? | The Secret kept the former password until the job replaced it, but the service refuses it from the alteration: some seconds in which a new login fails. Pods that read the Secret at start must start again. |
 | Is the password anywhere else? | With `ignoreDifferences` on the Secret, Argo CD copied its data into the `last-applied-configuration` annotation. Without it, and with a Secret that has no data in Git, the annotation has none, and the data is not a difference. |
 | Can the job keep one name? | No. With one name, a second synchronization took the former job for the new one, and the Application could not be deleted. A generated name, deleted before a retry, worked. |
-| What if the job fails? | Argo CD retries with the source it started with, and a deletion waits for the retries: 17 minutes with 20 of them. |
-| What if the Secret is deleted by hand? | Argo CD puts back an empty one and runs no job: a repair is a partial synchronization. The next rotation fills it. |
+| What if the job fails? | Argo CD retries with the source it started with, and a deletion waits for the retries: 17 minutes with 20 of them. A job that failed for a moment succeeded at the retry. |
+| What if the Secret is deleted by hand? | Argo CD puts back an empty one and runs no job: a repair is an operation that names the resources it synchronizes. The next rotation fills it. |
 | Does the release revoke? | Yes, in 9 seconds: user, Secret and Roles were gone. |
 | What if the service is deleted first, by hand? | The attachment cannot be deleted: its job has no namespace. Argo CD reports `DeletionError`. |
+| Can the cluster refuse an object of one agent in the namespace of another? | Yes: an admission policy that compares the owner annotations refused a Secret, a Role and a Job of an attachment there and in a namespace without an owner, and a change of the annotation; an object that is not of an attachment was not concerned. |
+| Can it refuse what a repair makes again during a deletion? | Yes: a policy like the cache's refused a Secret of an attachment whose Application was being deleted, and let through that of another. |
 
 ## Alternatives not kept
 
@@ -70,10 +78,12 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
 
 ## Consequences
 
-- The ServiceAccount of an attachment can run commands in the pod of its service: it is an administrator of that one service. It exists in
-  the namespace of the service, where no agent starts pods.
+- The ServiceAccount of an attachment can run commands in the pod of its service, and in no other pod: it is an administrator of that one
+  service. It exists in the namespace of the service, where no agent starts pods.
 - Whoever can read Secrets in the agent's namespace has the credential. a2p gives no right there and takes none away.
-- `ready` says that the job delivered the credential of this rotation. It does not say that the Secret still has it.
+- `ready` says that the job delivered the credential of this rotation. A Secret that someone deletes is noticed, because Argo CD repairs
+  it; data that someone changes is not, because nobody reads it.
+- A harmless repair, of a Role that someone edited, also makes an attachment `degraded` until a rotation.
 - The connection is not encrypted by a2p, and any pod can reach the port: the password is the only protection. No plan promises backups or
   high availability; a service is one pod and one volume.
-- A file removed from GitLab by hand, without the server, can leave an attachment that only an operator can remove.
+- A service that never works again, or whose file was removed from GitLab by hand, leaves an attachment that only an operator can remove.

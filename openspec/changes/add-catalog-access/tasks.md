@@ -4,7 +4,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. Readers in the registry
 
-- [ ] 1.1 The migration: readers and their credentials, apart from agents; events of their administration
+- [ ] 1.1 The migration: readers and their credentials, apart from agents, which the server's role cannot change; events of their administration
 - [ ] 1.2 `a2p reader create | list | inspect | rotate-token | revoke`, with tests that run the built command
 - Proof: `mise run test`
 
@@ -12,7 +12,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [ ] 2.1 `docs/catalog/v1/`: schema and OpenAPI; samples validated in the tests
 - [ ] 2.2 The two operations, paging, `depends_on`, the three-minute rule; the read-only transaction
-- [ ] 2.3 Tests: a reader on the agents' operations, an agent on the catalog, every other method, a statement that writes in a reader's transaction, an upstream that fails every call
+- [ ] 2.3 Tests: a reader on the agents' operations, an agent on the catalog, every other method, a statement that writes in a reader's transaction, an upstream that fails every call, the profile without the catalog, the request log with the reader
 - Proof: `mise run test`
 
 ## 3. Proof on the cluster

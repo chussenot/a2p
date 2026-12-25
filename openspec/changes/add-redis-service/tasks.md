@@ -6,41 +6,41 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [ ] 1.1 `docs/ucp/2026-12-25/`: schemas and OpenAPI with `values`, `immutable`, `attachable`, `connection` and `in_use`; `2026-12-24` unchanged, by a test that compares its files with their digests
 - [ ] 1.2 The profile declares both versions; negotiation takes the latest common one; the envelope names it
-- [ ] 1.3 A kind has its version; lists and operations hide later kinds from a client of a former version
-- [ ] 1.4 Samples and schema tests once per version; a test with a client of `2026-12-24` while Capacities of later kinds exist
+- [ ] 1.3 A kind has its version; lists and operations hide later kinds from an agent whose profile has a former version, a replay included
+- [ ] 1.4 Samples and schema tests once per version; a test with an agent whose profile declares `2026-12-24` only while it has Capacities of later kinds
 - Proof: `mise run test`
 
 ## 2. Listed values, immutable parameters and plans
 
-- [ ] 2.1 `values` and `immutable` in the model of a kind; the table of plans; the description made from it
-- [ ] 2.2 Allowed values in a policy, in `GET /kinds`, and `limit_exceeded`; a change of an immutable parameter is `invalid_parameters`
+- [ ] 2.1 `values`, `immutable` and `attachable` in the model of a kind; the table of plans; the description made from it
+- [ ] 2.2 Allowed values in a policy, refused when they cannot be set; in `GET /kinds`; `limit_exceeded`; a change of an immutable parameter is `invalid_parameters`, after the policy
 - Proof: `mise run test`
 
 ## 3. The kind redis
 
-- [ ] 3.1 Render and read `platform/a2p-redis/<name>.json`; its observation; the text of its release
+- [ ] 3.1 Render and read `platform/a2p-redis/<name>.json`; its `connection`; its observation; the text of its release
 - [ ] 3.2 The chart `platform/redis`, the Application `a2p-redis`, the admission policy for `a2p-redis-*`
-- [ ] 3.3 Tests of the chart in `scripts/platform_test.sh`: pinned image, no privilege, the users' file kept over a restart
+- [ ] 3.3 Tests of the chart in `scripts/platform_test.sh`: pinned image, no privilege, the users' file kept over a restart and with digests only
 - Proof: `mise run check`
 
 ## 4. The kind attachment
 
-- [ ] 4.1 Render and read `platform/a2p-attachments/<name>.json`; the name rule; `connection`
-- [ ] 4.2 The image `a2p/attach`, the chart `platform/attachment` with the commands for redis, the Application `a2p-attachments`
-- [ ] 4.3 Its observation: the operation of the desired source; the table of the design, one test per row
+- [ ] 4.1 Render and read `platform/a2p-attachments/<name>.json`; the name rule; `connection`; the text of its release
+- [ ] 4.2 The image `a2p/attach`, the chart `platform/attachment` with the commands for redis and the rights by name, the Application `a2p-attachments`, the admission policy of owners
+- [ ] 4.3 Its observation: a whole synchronization of the desired source, a repair is `degraded`; the table of the design, one test per row
 - Proof: `mise run check`
 
 ## 5. References and use
 
 - [ ] 5.1 The two files read on `main` before the request is recorded; the two checks in the transaction
-- [ ] 5.2 `in_use` for an agent's release and for an administrator's; 403 for a client of `2026-12-24`
+- [ ] 5.2 `in_use` for an agent's release and for an administrator's; 403 for an agent whose profile declares `2026-12-24` only
 - [ ] 5.3 Tests with two agents, and with a release and an attachment that compete
 - Proof: `mise run test`
 
 ## 6. Proof on the cluster
 
-- [ ] 6.1 The scenario `redis` of `scripts/e2e.py`, the eight steps of the design, in `scripts/e2e.sh all`
-- [ ] 6.2 The search for the passwords in GitLab, the database, the answers and the log
+- [ ] 6.1 The scenario `redis` of `scripts/e2e.py`, the nine steps of the design, in `scripts/e2e.sh all`
+- [ ] 6.2 The search for the passwords in GitLab, the database, the answers, the logs, the annotations and the Application; the rights of the job's token; the admission policy with an object of another owner
 - Proof: `scripts/e2e.sh redis`, then `scripts/e2e.sh all` with more checks than before and none removed
 
 ## 7. Documentation

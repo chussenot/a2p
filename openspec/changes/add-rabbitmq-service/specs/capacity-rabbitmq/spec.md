@@ -17,7 +17,7 @@ RabbitMQ SHALL stop accepting messages when it uses 40 percent of the plan's mem
 - **THEN** the memory high watermark is 40 percent of 384 MiB
 
 ### Requirement: File of a rabbitmq
-The desired state SHALL be `platform/a2p-rabbitmq/<name>.json`, one Argo CD Application named `a2p-rmq-<name>` that installs the chart `platform/rabbitmq` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+The desired state SHALL be `platform/a2p-rabbitmq/<name>.json`, one Argo CD Application named `a2p-rmq-<name>` that installs the chart `platform/rabbitmq` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed, and SHALL give the namespace it makes the owner's annotation.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `rabbitmq` is requested and released
@@ -31,10 +31,14 @@ The chart SHALL install the namespace `a2p-rmq-<name>` and one RabbitMQ with a v
 - **THEN** its data is there, and a credential that an attachment delivered before still works
 
 ### Requirement: A rabbitmq needs a credential
-A `rabbitmq` SHALL serve only users that an attachment delivered. Its only administrator SHALL be the command `rabbitmqctl` inside the pod, which needs no password there; the default user `guest` SHALL NOT exist once the service is ready.
+A `rabbitmq` SHALL serve only users that an attachment delivered. Its only administrator SHALL be the command `rabbitmqctl` inside the pod, which needs no password there. The Erlang cookie SHALL be made at the first start and kept on the volume only, the ports of Erlang SHALL be bound to `localhost`, and the default user `guest` SHALL NOT exist once the service is ready.
 
 #### Scenario: No credential
 - **WHEN** a pod of the cluster opens an AMQP connection as `guest`, or with a user that was never delivered
+- **THEN** the connection is refused
+
+#### Scenario: Other ports
+- **WHEN** a pod of the cluster connects to another port of the pod of a `rabbitmq` than that of its Service
 - **THEN** the connection is refused
 
 ### Requirement: Stated limits of a rabbitmq

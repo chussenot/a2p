@@ -33,4 +33,4 @@ one language and one process.
 ## Consequences
 
 - Two toolchains to pin and to check. The second one is confined to one directory, and deleting that directory removes it.
-- The schemas of `docs/ucp/` are the contract between the two. The plugin validates what it reads against them in its tests.
+- The schema of `docs/catalog/` is the contract between the two. The plugin validates what it reads against it in its tests.

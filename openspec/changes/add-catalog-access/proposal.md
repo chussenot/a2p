@@ -20,7 +20,8 @@ the database. A caller is needed that reads everything and can change nothing, w
 
 ### Modified Capabilities
 
-None.
+- `agent-access`: who reads a Capacity over HTTP beside its owner.
+- `serve-command`: the request log names a reader.
 
 ## Scope
 

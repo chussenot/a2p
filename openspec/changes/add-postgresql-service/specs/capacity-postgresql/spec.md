@@ -17,7 +17,7 @@ A quarter of the memory SHALL be the shared buffers, and the connections SHALL b
 - **THEN** `SHOW shared_buffers` answers 64MB and `SHOW max_connections` answers 30
 
 ### Requirement: File of a postgresql
-The desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Application named `a2p-pg-<name>` that installs the chart `platform/postgresql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+The desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Application named `a2p-pg-<name>` that installs the chart `platform/postgresql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed, and SHALL give the namespace it makes the owner's annotation.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `postgresql` is requested and released
@@ -31,10 +31,14 @@ The chart SHALL install the namespace `a2p-pg-<name>` and one PostgreSQL with a 
 - **THEN** its data is there, and a credential that an attachment delivered before still works
 
 ### Requirement: A postgresql needs a credential
-A `postgresql` SHALL serve only users that an attachment delivered. Its only administrator SHALL be the superuser `postgres`, which can connect through the socket inside the pod only: its password is made at the first start and kept nowhere, and a connection from the network needs a password with `scram-sha-256`.
+A `postgresql` SHALL serve only users that an attachment delivered. Its only administrator SHALL be the superuser `postgres`, which can connect through the socket inside the pod only: its password is made at the first start and kept nowhere, a connection from the network needs a password with `scram-sha-256`, and the pod listens on port 5432 only.
 
 #### Scenario: No credential
 - **WHEN** a pod of the cluster connects to `app` without a password, or as `postgres` with any password
+- **THEN** the connection is refused
+
+#### Scenario: Other ports
+- **WHEN** a pod of the cluster connects to another port of the pod of a `postgresql` than that of its Service
 - **THEN** the connection is refused
 
 ### Requirement: Stated limits of a postgresql
@@ -67,11 +71,15 @@ For the statement that has the password, the job SHALL turn off the logging of s
 - **THEN** the log of PostgreSQL has no password
 
 ### Requirement: End of an attachment to a postgresql
-The release of an attachment to a `postgresql` SHALL run a job that forbids the role to log in, ends its sessions and drops it. The tables it created stay, owned by `app_owner`.
+The release of an attachment to a `postgresql` SHALL run a job that forbids the role to log in, ends its sessions, gives what it owns to `app_owner`, and drops it. What it created stays.
 
 #### Scenario: Released
 - **WHEN** the attachment is `released`
 - **THEN** a login with its last password is refused, the service has no connection of that user after a minute, and the data is there
+
+#### Scenario: Role that left its group
+- **WHEN** a session of the user ran `RESET ROLE`, created a table that the role itself owns, and the attachment is released
+- **THEN** the table belongs to `app_owner` and the role is dropped
 
 ### Requirement: Evidence for a ready postgresql
 A `postgresql` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, its health is `Healthy`, and its namespace is active. The rules of execution of a cache SHALL apply, with `a2p-postgresql` as the Application that delivers.

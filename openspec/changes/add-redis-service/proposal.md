@@ -9,12 +9,13 @@ and a script each, and nothing to the model.
 
 ## What Changes
 
-- Version `2026-12-25` of the capability, served beside `2026-12-24`: listed values and immutability of a parameter, a `connection`
-  reference in a Capacity, the outcome `in_use`. A client of `2026-12-24` sees no later kind and no new field.
+- Version `2026-12-25` of the capability, served beside `2026-12-24`: listed values and immutability of a parameter, whether a kind is attachable,
+  a `connection` reference in a Capacity, the outcome `in_use`. A client of `2026-12-24` sees no later kind and no new field.
 - The kind `redis`: one Redis with a volume and users, in a namespace of its own, with the plans `small` and `medium`.
 - The kind `attachment`: a credential for one service in one `namespace` Capacity of the same agent, under an alias; a rotation by a
   change request; a revocation by its release.
 - A service or a namespace that an attachment names cannot be released.
+- The cluster refuses an object of an attachment in a namespace of another agent.
 - `cache` does not change.
 
 ## Capabilities
@@ -27,6 +28,7 @@ and a script each, and nothing to the model.
 ### Modified Capabilities
 
 - `ucp-discovery`: two versions of the capability, and which one is negotiated.
+- `capacity-requests`: a replay under another version; which refusals rest on the registry.
 - `capacity-api`: kinds belong to a version; `values`, `immutable` and `attachable` of a kind; `connection`; `in_use`.
 - `agent-access`: a policy lists the values an agent may ask for; no credential of a service reaches the server.
 
