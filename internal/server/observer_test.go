@@ -746,6 +746,7 @@ func TestImportEndsAnother(t *testing.T) {
 	w.want(w.create("bob", 2), 202, "")
 	w.gitlab.merge(2)
 	w.follow()
+	w.observe() // his file is on main
 	w.want(w.release("bob", 3), 202, "")
 	w.gitlab.merge(3)
 	w.follow()
@@ -756,7 +757,7 @@ func TestImportEndsAnother(t *testing.T) {
 	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
 	w.taken()
 	w.observe()
-	if got := w.query("SELECT concat_ws(' ', r.status, c.phase, c.reason, c.ended_at IS NULL) FROM request r JOIN capacity c ON c.uid = r.capacity_uid WHERE r.merge_request = 3"); got != "merged released place_taken f" {
+	if got := w.query("SELECT concat_ws(' ', r.status, c.phase, c.reason, c.ended_at IS NULL, c.observation->>'on_main') FROM request r JOIN capacity c ON c.uid = r.capacity_uid WHERE r.merge_request = 3"); got != "merged released place_taken f false" {
 		t.Errorf("bob's release: %s", got)
 	}
 	w.wantPhase("ready observed")
