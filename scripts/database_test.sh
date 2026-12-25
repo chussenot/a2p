@@ -154,6 +154,7 @@ rm "$dir/former.url"
 run admin operator || fail "admin operator"
 works admin.url || fail "operator's new credential is not in admin.url"
 before="$(roles)"
+[ "$(q postgres "SELECT rolconnlimit FROM pg_roles WHERE rolname = 'a2p_server'")" = 50 ] || fail "the server's role can take every connection"
 for name in postgres template1; do
   if docker exec "$CONTAINER" psql -U a2p_server -d "$name" -c 'SELECT 1' >"$tmp/out" 2>&1; then fail "the server's role can connect to $name"; fi
 done

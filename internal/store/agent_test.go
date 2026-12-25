@@ -605,10 +605,6 @@ func TestServerCannotStopAdministrators(t *testing.T) {
 	if err := store.SetAgentStatus(t.Context(), admin, "alicia", store.Revoked); err != nil {
 		t.Error(err)
 	}
-	var limit int
-	if err := admin.QueryRow(t.Context(), "SELECT rolconnlimit FROM pg_roles WHERE rolname = 'a2p_server'").Scan(&limit); err != nil || limit != 50 {
-		t.Errorf("limit of connections: %d, %v", limit, err)
-	}
 }
 
 // An act and its event are one: when the event cannot be written, the act does not happen.
