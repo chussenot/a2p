@@ -20,8 +20,14 @@ CREATE TABLE credential (
   created_at   timestamptz NOT NULL DEFAULT now(),
   created_by   text NOT NULL DEFAULT session_user,
   expires_at   timestamptz,
-  revoked_at   timestamptz,
-  last_used_at timestamptz
+  revoked_at   timestamptz
+);
+
+-- Apart from credential: who may write to a row may also lock it, and the server must not be able
+-- to hold up a revocation.
+CREATE TABLE credential_use (
+  credential_id text PRIMARY KEY REFERENCES credential,
+  last_used_at  timestamptz
 );
 
 CREATE TABLE policy (
@@ -83,8 +89,8 @@ $$;
 CREATE TRIGGER event_append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON event
   FOR EACH STATEMENT EXECUTE FUNCTION event_append_only();
 
-GRANT SELECT ON agent, credential, policy, event TO a2p_server;
+GRANT SELECT ON agent, credential, credential_use, policy, event TO a2p_server;
 -- Not the id, whose next values it could take away from everybody, nor the time.
 GRANT INSERT (type, category, actor_type, actor_id, recorded_by, agent_id, capacity_uid, request_id, correlation_id,
   source, previous_state, new_state, outcome, error_class, data) ON event TO a2p_server;
-GRANT UPDATE (last_used_at) ON credential TO a2p_server;
+GRANT UPDATE (last_used_at) ON credential_use TO a2p_server;

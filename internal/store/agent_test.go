@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -543,6 +544,27 @@ func TestServerCannotManageAgents(t *testing.T) {
 	}
 	if accepted(t, server, token) == nil {
 		t.Error("the agent changed")
+	}
+}
+
+// Whatever the server's role holds a lock on, an administrator can revoke.
+func TestServerCannotDelayRevocation(t *testing.T) {
+	_, admin, server := registry(t)
+	create(t, admin, "alice")
+	for _, table := range []string{"agent", "credential", "policy", "event"} {
+		refused(t, "server", server, "SELECT FROM "+table+" FOR KEY SHARE")
+		refused(t, "server", server, "DO $$ BEGIN LOCK TABLE "+table+" IN ROW EXCLUSIVE MODE; END $$")
+	}
+	tx, err := server.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if tag, err := tx.Exec(t.Context(), "SELECT FROM credential_use FOR UPDATE"); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("%v, %v", tag, err)
+	}
+	if err := store.SetAgentStatus(t.Context(), admin, "alice", store.Revoked); err != nil {
+		t.Error(err)
 	}
 }
 

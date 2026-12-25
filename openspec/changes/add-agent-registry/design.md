@@ -7,6 +7,7 @@ erDiagram
     agent ||--o{ credential : has
     agent ||--|{ policy : "versions of"
     agent ||--o{ event : concerns
+    credential ||--|| credential_use : "last used"
     agent {
         text id PK "agt-<32 hex>, never changes"
         text name UK "can change"
@@ -27,6 +28,9 @@ erDiagram
         text created_by
         timestamptz expires_at "null: until revoked"
         timestamptz revoked_at
+    }
+    credential_use {
+        text credential_id PK
         timestamptz last_used_at "to the minute"
     }
     policy {
@@ -65,7 +69,8 @@ erDiagram
 - The document of a policy is today's object: `{"max_open_changes": 5, "kinds": {"namespace": {"max": {...}}}}`, checked by
   the same code. A policy for an organisation would be one more place to look before this one.
 
-The server's role may read these tables, insert events that are not of the category `administration`, and set `credential.last_used_at`. It cannot change an
+The server's role may read these tables, insert events that are not of the category `administration`, and set `credential_use.last_used_at`, a table of
+its own because who may write to a row may also lock it, and could hold up a revocation. It cannot change an
 agent, a credential or a policy: PostgreSQL refuses, so no fault of the server lets an agent widen its rights.
 
 ## Tokens
