@@ -72,7 +72,16 @@ requested again at once.
 
 ## Phases
 
-Decided at each read from GitLab and from the live resources, never from memory.
+The server observes every Capacity by itself, in GitLab and in the live resources: every 5 seconds after a change,
+then less and less often, up to once a minute. An answer is the last observation, and `observed_at` says when it began. Reading more often than that
+shows nothing new.
+
+The server learns of a merge within about 5 seconds. From then on the phase is `provisioning` or `releasing`, until an observation has seen more: `ready` with
+`change.state` `merged` means the merged parameters.
+
+When GitLab does not answer, the last observation stays. After 3 minutes the phase is `unknown` with the reason `observation_stale`, and each condition is
+`Unknown`, with its last status in the message; the parameters and the resources stay as last seen. When Kubernetes does not answer, the phase is `unknown`
+with the reason `kubernetes_unavailable`.
 
 | Phase | Means |
 |---|---|
@@ -86,7 +95,7 @@ Decided at each read from GitLab and from the live resources, never from memory.
 | `failed` | Execution failed or canceled. `partially_applied`: some resources match. `release_failed`: some are left |
 | `releasing` | The removal is merged, and something is left or not executed |
 | `released` | The removal was executed and nothing is left |
-| `unknown` | A system did not answer, or the execution is not known |
+| `unknown` | A system did not answer, the execution is not known, the last observation is too old (`observation_stale`), or there is none yet (`not_observed`) |
 
 `failed` is not final: the phase follows the evidence when the owner runs the job again. A change or
 a release that is not merged leaves the phase as it is: see `change`.

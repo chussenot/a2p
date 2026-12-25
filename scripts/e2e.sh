@@ -12,6 +12,8 @@
 #                               and revoked, while the server runs
 #   scripts/e2e.sh recovery     what was accepted is never lost, doubled or without an owner:
 #                               servers killed, answers lost, GitLab and the database away
+#   scripts/e2e.sh observe      what became of a Capacity is known when nobody asks, dated, and
+#                               never guessed: tools, servers, GitLab and Kubernetes away
 #   scripts/e2e.sh rebuild      deletes the cluster with GitLab and all it has, and makes it
 #                               again; then takes GitLab's volume away. Alone
 #

@@ -92,7 +92,7 @@ Accepted requests stay in GitLab. They do not go to GitHub, and `scripts/gitlab.
 ## Run several servers
 
 Start each with the same database and the same GitLab project. They share the work by the database: any of them answers any agent, and
-finishes what another one left. Nothing else is to be configured.
+finishes what another one left, within two minutes when it was killed. Nothing else is to be configured.
 
 ## When a request does not reach GitLab
 
@@ -130,6 +130,18 @@ For a server from before a2p recorded requests. Its Capacities are on GitLab's `
 4. Start the server. Owners, open requests and keys are as before.
 
 [What the import takes](run-the-database.md#after-a-restore), and what it leaves.
+
+## When an agent sees an old state
+
+The server looks at every Capacity by itself, at least once a minute. When `observed_at` stays behind, or the phase is `unknown` with the reason
+`observation_stale`, look in the log:
+
+| Log line | Means |
+|---|---|
+| `observation`, with the Capacity | GitLab did not answer (or refused the server's token). The last state stays, and the server looks again within a minute |
+| `observer` | The database did not answer |
+
+One server looks at 4 Capacities at a time and keeps up with several hundred. If `observed_at` lags for all of them, start another server.
 
 ## Repair a Capacity that failed
 
