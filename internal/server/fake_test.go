@@ -303,7 +303,7 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 	case path == "/pipelines":
 		list := []any{}
 		for _, p := range slices.Backward(g.pipelines) {
-			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit)})
+			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id)})
 		}
 		return 200, list
 	case strings.HasSuffix(path, "/jobs"):
@@ -667,6 +667,22 @@ func (w *world) deliver(n int) {
 	}
 	if w.server.deliverNext(w.t.Context()) {
 		w.t.Fatal("one more request was due")
+	}
+}
+
+// observe lets the server observe each Capacity that lives, or was never observed, without the
+// pauses.
+func (w *world) observe() {
+	w.t.Helper()
+	w.exec("UPDATE capacity SET next_observation_at = now(), observation_lease_until = NULL WHERE next_observation_at IS NOT NULL")
+	for {
+		found, err := w.server.observeNext(w.t.Context())
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		if !found {
+			return
+		}
 	}
 }
 

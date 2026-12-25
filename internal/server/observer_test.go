@@ -1,0 +1,446 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chussenot/a2p/internal/capacity"
+)
+
+// seen is the phase of the living Capacity, or else of the last that ended, as it is recorded.
+func (w *world) seen() string {
+	w.t.Helper()
+	return w.query("SELECT concat_ws(' ', phase, reason, CASE WHEN ended_at IS NOT NULL THEN 'ended' END) FROM capacity ORDER BY ended_at DESC NULLS FIRST LIMIT 1")
+}
+
+// wantSeen fails unless an observation gives this phase, and the requests are in these states.
+func (w *world) wantSeen(phase, requests string) {
+	w.t.Helper()
+	w.observe()
+	if got := w.seen(); got != phase {
+		w.t.Fatalf("the phase is %q, want %q", got, phase)
+	}
+	if got := w.query("SELECT string_agg(concat_ws(' ', status, reason), ', ' ORDER BY created_at) FROM request"); got != requests {
+		w.t.Fatalf("the requests are %q, want %q", got, requests)
+	}
+}
+
+// phases are the transitions in the events, each with whose word it was.
+func (w *world) phases() string {
+	w.t.Helper()
+	return w.query("SELECT string_agg(concat(new_state, ' ', data->>'reason', ' ', source), ', ' ORDER BY id) FROM event WHERE type = 'capacity.phase_changed'")
+}
+
+func (w *world) events(eventType string) string {
+	w.t.Helper()
+	return w.query("SELECT count(*)::text FROM event WHERE type LIKE $1", eventType)
+}
+
+// The server that runs does it all by itself: nobody reads.
+func TestNobodyAsks(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.gitlab.merge(1)
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	ctx, stop := context.WithCancel(t.Context())
+	_, ended := w.serving(ctx)
+	writes := w.writes()
+	for range 100 {
+		if w.query("SELECT status FROM request") == "succeeded" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	stop()
+	if err := <-ended; err != nil {
+		t.Error(err)
+	}
+	if got := w.seen(); got != "ready observed" || w.query("SELECT status FROM request") != "succeeded" {
+		t.Errorf("the phase is %s", got)
+	}
+	if age := w.query("SELECT (now() - observed_at < interval '1 minute')::text FROM capacity"); age != "true" {
+		t.Error("the time is not that of the observation")
+	}
+	w.wantWrites(writes) // it only reads
+}
+
+func TestTransitionsOfAGroup(t *testing.T) {
+	w := newGroupWorld(t)
+	w.want(w.send("alice", http.MethodPost, capacities, createGroup, 1), 202, "")
+	w.wantSeen("requested awaiting_merge", "submitted")
+	w.argo(argo{compared: 1})
+	w.gitlab.merge(1)
+	w.follow()
+	w.wantSeen("provisioning awaiting_execution", "merged") // a merge is no success
+	w.argo(argo{compared: 2, own: "Synced", phase: "Succeeded", operation: 2, result: "Synced"})
+	w.crossplane("Data team", 1, 0, "True", "True")
+	w.wantSeen("reconciling awaiting_provider", "merged")
+	w.crossplane("Data team", 1, 1, "True", "True")
+	w.wantSeen("ready observed", "succeeded")
+
+	// Overnight.
+	w.crossplane("Data team", 1, 1, "False", "False")
+	w.wantSeen("degraded provider_error", "succeeded")
+	w.crossplane("Data team", 1, 1, "True", "True")
+	w.wantSeen("ready observed", "succeeded")
+	if got, want := w.phases(), "requested awaiting_merge gitlab, provisioning awaiting_execution argocd, reconciling awaiting_provider crossplane, "+
+		"ready observed crossplane, degraded provider_error crossplane, ready observed crossplane"; got != want {
+		t.Errorf("the transitions are %s", got)
+	}
+	if n := w.query("SELECT count(*)::text FROM event WHERE type = 'capacity.phase_changed' AND data->>'observed_at' IS NOT NULL"); n != "5" {
+		t.Errorf("%s transitions have the time of an observation", n)
+	}
+	if got := w.query("SELECT string_agg(DISTINCT source, ' ' ORDER BY source) FROM event WHERE type = 'capacity.observed'"); got != "argocd crossplane gitlab" {
+		t.Errorf("the sources are %s", got)
+	}
+
+	// Nothing happens for long.
+	events := w.events("%")
+	for range 20 {
+		w.wantSeen("ready observed", "succeeded")
+	}
+	if got := w.events("%"); got != events {
+		t.Errorf("%s events, after %s", got, events)
+	}
+}
+
+func TestTerraformInPart(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.gitlab.edit(func() { w.gitlab.apply = "failed" })
+	w.gitlab.merge(1)
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	w.kube.edit(func() { delete(w.kube.objects, quotaPath) })
+	w.follow()
+	w.wantSeen("failed partially_applied", "failed partially_applied")
+	pipeline := func(want string) {
+		t.Helper()
+		if got := w.query("SELECT concat_ws(' ', pipeline_id, pipeline_url) FROM request"); got != want {
+			t.Errorf("the pipeline is %s", got)
+		}
+	}
+	pipeline("1 " + w.gitlab.URL + "/root/a2p/-/pipelines/1")
+	// The owner runs it again.
+	w.gitlab.edit(func() { w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{2, w.gitlab.head, "success"}) })
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	w.wantSeen("ready observed", "succeeded")
+	pipeline("2 " + w.gitlab.URL + "/root/a2p/-/pipelines/2")
+	if a, b := w.events("request.failed"), w.events("request.succeeded"); a != "1" || b != "1" {
+		t.Errorf("%s times failed, %s times succeeded", a, b)
+	}
+}
+
+// The owner merges between two calls of an observation, at each of them.
+func TestMergedDuringTheObservation(t *testing.T) {
+	for _, action := range []string{capacity.Create, capacity.Change, capacity.Release} {
+		for call := 1; ; call++ {
+			w := newWorld(t)
+			number := 1
+			if action == capacity.Create {
+				w.want(w.create("alice", 1), 202, "")
+			} else {
+				w.ready()
+				w.follow()
+				number = 2
+				w.wantSeen("ready observed", "succeeded")
+				if action == capacity.Change {
+					w.want(w.change("alice", 2), 202, "")
+				} else {
+					w.want(w.release("alice", 2), 202, "")
+				}
+			}
+			w.exec("UPDATE capacity SET next_observation_at = now()")
+			calls := 0
+			w.gitlab.set(func(*http.Request) int {
+				if calls++; calls == call {
+					w.gitlab.merge(number)
+					if action == capacity.Release { // and Terraform is quick
+						w.kube.remove()
+					} else {
+						w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+					}
+				}
+				return 0
+			}, nil)
+			if _, err := w.server.observeNext(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			w.gitlab.set(nil, nil)
+			if calls < call { // there are no more
+				if call < 3 {
+					t.Errorf("%s: %d calls", action, calls)
+				}
+				break
+			}
+			if got := w.query("SELECT string_agg(status, ' ' ORDER BY created_at) FROM request"); got != map[bool]string{true: "submitted", false: "succeeded submitted"}[number == 1] {
+				t.Errorf("%s, call %d: the requests are %s", action, call, got)
+			}
+			if w.events("capacity.ended") != "0" || strings.Contains(w.phases(), "released") && action != capacity.Release {
+				t.Errorf("%s, call %d: %s", action, call, w.phases())
+			}
+			w.follow()
+			switch action {
+			case capacity.Create:
+				w.wantSeen("ready observed", "succeeded")
+			case capacity.Change:
+				w.kube.provision(w.id("alice"), "1", "1Gi", "5")
+				w.wantSeen("ready observed", "succeeded, succeeded")
+			default:
+				w.wantSeen("released resources_gone ended", "succeeded, succeeded")
+			}
+			if n := w.events("desired_state.changed"); n != "0" {
+				t.Errorf("%s, call %d: a merge is taken for a change by hand", action, call)
+			}
+		}
+	}
+}
+
+// One server is killed, or stands still, in the middle of an observation.
+func TestObservedByTheOther(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	second := w.start()
+	reached, goOn, done := make(chan bool), make(chan bool), make(chan error)
+	first := true
+	w.kube.fail(500) // what the first one sees
+	w.gitlab.set(nil, func(r *http.Request) int {
+		if first && strings.HasSuffix(r.URL.Path, "/merge_requests/1") { // the last call
+			first = false
+			close(reached)
+			<-goOn
+		}
+		return 0
+	})
+	go func() { _, err := w.server.observeNext(t.Context()); done <- err }()
+	<-reached
+	w.kube.fail(0)
+	if found, err := second.observeNext(t.Context()); found || err != nil {
+		t.Errorf("a second one observes at the same time: %v", err)
+	}
+	if got := w.query("SELECT (observation_lease_until - now() BETWEEN interval '50 seconds' AND interval '1 minute')::text FROM capacity"); got != "true" {
+		t.Error("the lease is not one of a minute")
+	}
+	w.exec("UPDATE capacity SET observation_lease_until = now()")
+	if found, err := second.observeNext(t.Context()); !found || err != nil {
+		t.Errorf("the second one does not take over: %v", err)
+	}
+	events := w.events("%")
+	close(goOn)
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	if got := w.phases(); !strings.HasSuffix(got, "ready observed kubernetes") || strings.Count(got, "ready") != 1 || w.seen() != "ready observed" || w.events("%") != events {
+		t.Errorf("what came late counts: %s", got)
+	}
+}
+
+func TestObservationsWithoutGitLab(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.wantSeen("ready observed", "succeeded")
+	before, events := w.query("SELECT concat(observation, observed_at) FROM capacity"), w.events("%")
+	w.kube.fail(500)
+	for _, status := range []int{500, cut, 429, 401} {
+		w.gitlab.set(func(*http.Request) int { return status }, nil)
+		w.observe()
+		if got := w.query("SELECT concat(observation, observed_at) FROM capacity"); got != before || w.events("%") != events || w.seen() != "ready observed" {
+			t.Errorf("%d: %s", status, got)
+		}
+	}
+	if got := w.query("SELECT concat(observation_failures, ' ', observation_error) FROM capacity"); got != "4 upstream_refused" {
+		t.Errorf("the failures are %s", got)
+	}
+	if n := len(w.logs.lines(t, "observation")); n != 2 { // one for each reason
+		t.Errorf("%d lines in the log", n)
+	}
+	if got := w.logs.String(); strings.Contains(got, "a body with details") {
+		t.Error("the log has the body of an answer")
+	}
+	w.gitlab.set(nil, nil)
+	w.wantSeen("unknown kubernetes_unavailable", "succeeded") // which is an observation
+	w.kube.fail(0)
+	w.wantSeen("ready observed", "succeeded")
+	if n := w.query("SELECT observation_failures::text FROM capacity"); n != "0" {
+		t.Errorf("%s failures", n)
+	}
+}
+
+// Each call of an observation can be the one that fails.
+func TestObservationsWithAFailure(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.want(w.change("alice", 2), 202, "")
+	w.wantSeen("ready observed", "succeeded, submitted")
+	w.gitlab.edit(func() {
+		w.gitlab.head++
+		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{2, w.gitlab.head, "failed"})
+	})
+	before := w.query("SELECT observed_at::text FROM capacity")
+	for i, end := range []string{"/raw", "/repository/commits", "/pipelines", "/jobs", "/merge_requests/2", "/merge_base"} {
+		w.gitlab.set(on(http.MethodGet, end, 500), nil)
+		w.observe()
+		if got := w.query("SELECT concat(observed_at, ' ', observation_failures) FROM capacity"); got != fmt.Sprint(before, " ", i+1) {
+			t.Errorf("%s: %s", end, got)
+		}
+	}
+}
+
+func TestEndsOfACapacity(t *testing.T) {
+	t.Run("rejected", func(t *testing.T) {
+		w := newWorld(t)
+		w.want(w.create("alice", 1), 202, "")
+		w.observe()
+		w.state(1, "closed")
+		w.follow()
+		w.wantSeen("rejected closed_without_merge ended", "rejected")
+		w.want(w.create("bob", 2), 202, "")
+	})
+	t.Run("merge of the release not noticed", func(t *testing.T) {
+		w := newWorld(t)
+		w.ready()
+		w.follow()
+		w.want(w.release("alice", 2), 202, "")
+		w.gitlab.merge(2)
+		w.kube.remove()
+		w.wantSeen("released resources_gone", "merged, submitted")
+		w.follow()
+		w.wantSeen("released resources_gone ended", "superseded, succeeded")
+		if n := w.events("capacity.ended"); n != "1" {
+			t.Errorf("it ended %s times", n)
+		}
+		number := w.query("SELECT observation_number::text FROM capacity")
+		w.observe()
+		if w.query("SELECT observation_number::text FROM capacity") != number {
+			t.Error("what has ended is observed")
+		}
+		w.want(w.create("bob", 3), 202, "")
+	})
+	t.Run("taken off main by hand", func(t *testing.T) {
+		w := newWorld(t)
+		w.ready()
+		w.follow()
+		w.wantSeen("ready observed", "succeeded")
+		w.byHand("", "running")
+		w.wantSeen("releasing executing", "succeeded")
+		w.gitlab.edit(func() { w.gitlab.pipelines[1].job = "success" })
+		w.wantSeen("releasing awaiting_provider", "succeeded")
+		w.kube.remove()
+		w.wantSeen("released resources_gone ended", "succeeded")
+		if n := w.events("desired_state.changed"); n != "1" {
+			t.Errorf("%s changes by hand", n)
+		}
+		w.want(w.create("bob", 2), 202, "")
+	})
+}
+
+// byHand is a commit of the owner on main that gives team-a another file, or takes it off.
+func (w *world) byHand(content, job string) {
+	w.gitlab.edit(func() {
+		g := w.gitlab
+		g.head++
+		g.last[teamAFile] = g.head
+		if g.files[teamAFile] = content; content == "" {
+			delete(g.files, teamAFile)
+		}
+		g.pipelines = append(g.pipelines, fakePipeline{len(g.pipelines) + 1, g.head, job})
+	})
+}
+
+func TestChangedByHand(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.wantSeen("ready observed", "succeeded")
+	for i, pods := range []string{"9", "7"} {
+		w.byHand(strings.Replace(w.gitlab.files[teamAFile], `"pods": `+[]string{"5", "9"}[i], `"pods": `+pods, 1), "success")
+		w.wantSeen("drifted differs_from_main", "succeeded")
+		w.observe()
+		if got := w.query("SELECT observation->'parameters'->>'pods' FROM capacity"); got != pods {
+			t.Errorf("%s pods", got)
+		}
+		w.kube.provision(w.id("alice"), "500m", "512Mi", pods)
+		w.wantSeen("ready observed", "succeeded")
+		if n := w.events("desired_state.changed"); n != fmt.Sprint(i+1) {
+			t.Errorf("%s events", n)
+		}
+	}
+	// A request that comes after explains the next commit.
+	w.want(w.change("alice", 2), 202, "")
+	w.wantSeen("ready observed", "succeeded, submitted")
+	w.gitlab.merge(2)
+	w.follow()
+	w.kube.provision(w.id("alice"), "1", "1Gi", "5")
+	w.wantSeen("ready observed", "succeeded, succeeded")
+	if n := w.events("desired_state.changed"); n != "2" {
+		t.Errorf("%s events", n)
+	}
+}
+
+// A file that a2p does not understand, or that is another agent's, makes nothing ready.
+func TestFileThatIsNoCapacity(t *testing.T) {
+	examples := map[string]string{"namespace": small, "gitlab-group": `{"description":"Data team"}`, "cache": `{"memory_mib":64}`}
+	for _, k := range capacity.Kinds() {
+		w := newWorld(t)
+		w.policy("alice", fmt.Sprintf(`{"kinds":{%q:{}}}`, k.Name))
+		w.want(w.send("alice", http.MethodPost, capacities, fmt.Sprintf(`{"kind":%q,"name":"team-a","parameters":%s}`, k.Name, examples[k.Name]), 1), 202, "")
+		w.gitlab.merge(1)
+		w.follow()
+		good := w.gitlab.files[k.Path("team-a")]
+		for _, content := range []string{"", "[]", `{"owner":"` + w.id("alice") + `"}`, strings.Replace(good, w.id("alice"), w.id("bob"), 1)} {
+			w.gitlab.edit(func() { w.gitlab.files[k.Path("team-a")] = content })
+			w.observe()
+			if got := w.seen(); strings.HasPrefix(got, "ready") || strings.HasPrefix(got, "released") || w.query("SELECT status FROM request") != "merged" ||
+				w.query("SELECT concat(observation->>'on_main', observation->>'parameters', observation_failures) FROM capacity") != "true0" {
+				t.Errorf("%s: %s with %q", k.Name, got, content)
+			}
+		}
+	}
+}
+
+// What an observation costs GitLab.
+func TestCallsOfAnObservation(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.observe()
+	w.want(w.change("alice", 2), 202, "")
+	for name, most := range map[string]int{"open": 7, "merged": 7} {
+		if name == "merged" {
+			w.state(2, "closed")
+			w.follow()
+		}
+		w.gitlab.calls = 0
+		w.observe()
+		if w.gitlab.calls > most {
+			t.Errorf("%s: %d calls", name, w.gitlab.calls)
+		}
+	}
+	if w.gitlab.searches != 0 {
+		t.Errorf("%d searches", w.gitlab.searches)
+	}
+}
+
+// Whoever took a Capacity off the list of those that are due does not stop the others.
+func TestObserverPanics(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	k := observers["namespace"]
+	observers["namespace"] = observer{}
+	defer func() { observers["namespace"] = k }()
+	w.gitlab.merge(1)
+	if found, err := w.server.observeNext(t.Context()); err == nil || found {
+		t.Errorf("%v, %v", found, err)
+	}
+	observers["namespace"] = k
+	w.observe()
+	if got := w.seen(); got != "drifted differs_from_main" {
+		t.Errorf("the phase is %s", got)
+	}
+}

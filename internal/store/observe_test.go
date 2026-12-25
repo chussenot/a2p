@@ -366,3 +366,15 @@ func TestStale(t *testing.T) {
 		}
 	}
 }
+
+// A Capacity that the server's role has spoilt does not keep the others from being observed.
+func TestSpoiltCapacityStopsNoOther(t0 *testing.T) {
+	t := newRequestTest(t0)
+	spoilt, other := t.merged(t.ask(t.alice, capacity.Create, "team-a"), 1), t.merged(t.ask(t.alice, capacity.Create, "team-b"), 2)
+	if _, err := t.server.Exec(t.Context(), "UPDATE capacity SET observation_number = 1000000000000, observation_failures = 1000000000, next_observation_at = '2020-01-01' WHERE uid = $1", spoilt.CapacityUID); err != nil {
+		t.Fatal(err)
+	}
+	if o := t.take(t.server); o == nil || o.UID != other.CapacityUID {
+		t.Errorf("taken: %+v", o)
+	}
+}

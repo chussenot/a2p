@@ -95,6 +95,7 @@ func LeaseObservation(ctx context.Context, pool *pgxpool.Pool) (*Observed, error
 		  UPDATE capacity SET observation_lease_until = now() + $1::interval, observation_number = observation_number + 1
 		   WHERE uid = (SELECT uid FROM capacity
 		                 WHERE next_observation_at <= now() AND (observation_lease_until IS NULL OR observation_lease_until <= now())
+		                   AND observation_number < 1000000000000 -- as in the CHECK
 		                 ORDER BY next_observation_at LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED)
 		  RETURNING *)
 		SELECT `+observedColumns+` FROM c JOIN agent a ON a.id = c.agent_id`, lease)
@@ -187,7 +188,7 @@ func (o *Observed) record(ctx context.Context, tx pgx.Tx, began time.Time, s *Si
 // before stays, and the next one is due after 5, 10, 20, 40, then 60 seconds.
 func RetryObservation(ctx context.Context, pool *pgxpool.Pool, leased *Observed, errorClass string) error {
 	_, err := pool.Exec(ctx, `
-		UPDATE capacity SET observation_lease_until = NULL, observation_error = $3, observation_failures = observation_failures + 1,
+		UPDATE capacity SET observation_lease_until = NULL, observation_error = $3, observation_failures = least(observation_failures + 1, 1000000000),
 		       next_observation_at = now() + least(60, 5 * 2 ^ least(observation_failures, 4)) * interval '1 second'
 		 WHERE uid = $1 AND observation_number = $2`, leased.UID, leased.Number, errorClass)
 	return err

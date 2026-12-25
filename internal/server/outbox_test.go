@@ -548,7 +548,7 @@ func TestCalls(t *testing.T) {
 		t.Errorf("%d searches", w.gitlab.searches)
 	}
 	types := w.query("SELECT string_agg(type || ' ' || actor_type, ', ' ORDER BY id) FROM event WHERE request_id = (SELECT id FROM request WHERE action = 'create')")
-	if want := "request.accepted agent, request.branch_created server, request.submitted server, request.merged gitlab_user"; types != want {
+	if want := "request.accepted agent, capacity.phase_changed server, request.branch_created server, request.submitted server, request.merged gitlab_user"; types != want {
 		t.Errorf("events: %s", types)
 	}
 }

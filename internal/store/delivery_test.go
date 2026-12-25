@@ -650,6 +650,8 @@ func TestServerCannotStopReaders(t0 *testing.T) {
 		refusedValue(t, "UPDATE capacity SET "+column+" = 'infinity'")
 	}
 	refusedValue(t, "UPDATE capacity SET phase = 'other'")
+	refusedValue(t, "UPDATE capacity SET observation_failures = 2147483647")
+	refusedValue(t, "UPDATE capacity SET observation_number = 9223372036854775807")
 	refusedValue(t, "UPDATE capacity SET reason = 'Two words'")
 	for _, column := range []string{"attempts", "refusals"} { // one more would not be an integer
 		refusedValue(t, "UPDATE request SET "+column+" = 2147483647")

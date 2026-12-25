@@ -9,8 +9,8 @@ ALTER TABLE capacity
   ADD COLUMN observed_at timestamptz,
   ADD COLUMN next_observation_at timestamptz DEFAULT now(),
   ADD COLUMN observation_lease_until timestamptz,
-  ADD COLUMN observation_number bigint NOT NULL DEFAULT 0,
-  ADD COLUMN observation_failures integer NOT NULL DEFAULT 0,
+  ADD COLUMN observation_number bigint NOT NULL DEFAULT 0 CHECK (observation_number BETWEEN 0 AND 1000000000000),
+  ADD COLUMN observation_failures integer NOT NULL DEFAULT 0 CHECK (observation_failures BETWEEN 0 AND 1000000000),
   ADD COLUMN observation_error text,
   -- What the server writes must not stop whoever reads it, as for request.
   ADD CHECK (isfinite(phase_since) AND isfinite(observed_at) AND isfinite(next_observation_at) AND isfinite(observation_lease_until)),
