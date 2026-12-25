@@ -43,8 +43,8 @@ Tables for people, `--json` (one object per line) for programs. The same connect
 **Release by an administrator.** The request has `actor_type` `administrator` and the login's name, the owner's `agent_id`, no `project_id` (the server that delivers it sets its own), no key, and does not count
 towards the agent's limit. It is refused while the database has an open request: the command has no access to GitLab, so it does not check a stored state there, and says so. The merge request says that an administrator asks. It goes through the
 same outbox and the same review, also when the agent is revoked. The record and a trailer `A2P-Administrator` name the administrator, by which the import knows such a request, and why its record is valid without digests;
-the commit's author is that name, with `<login>@administrator.a2p.invalid` as address: an administrator of a2p has no way around Git either. If the file is not on `main`, it ends as
-`not_submitted`, `main_changed`.
+the commit's author is that name, with `<login>@administrator.a2p.invalid` as address: an administrator of a2p has no way around Git either. If the file is not on `main`, or has the id of
+another agent, it ends as `not_submitted`, `main_changed`. A file that cannot be read is let through: this is how a broken one is removed, and whoever merges sees whose it was.
 
 The login must have letters, digits, `_`, `.` and `-` only, as it becomes the author of a commit and a trailer: another one is told so. The command
 waits a second for a lock that a connection of the server's role has on the Capacity, then ends that connection, as the import does. An import
