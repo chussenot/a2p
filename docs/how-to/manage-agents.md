@@ -88,8 +88,6 @@ Neither removes what the agent obtained, and merge requests that are open stay o
 [GitLab](run-platform.md#use-gitlab) if you do not want them. Only the agent can release its Capacity through a2p. After a
 revocation, remove its files from GitLab's `main` yourself.
 
-If a command fails after 5 seconds because of a lock, a server holds the record: stop that server, and try again.
-
 ## Take over the agents of a former configuration
 
 Before the registry, agents were in the server's `config.json`. The server now refuses that file, and says so.

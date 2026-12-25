@@ -82,6 +82,22 @@ func TestConnectionStringRefused(t *testing.T) {
 	}
 }
 
+// verify-full is accepted, and means it: PostgreSQL without TLS is refused.
+func TestVerifyFull(t *testing.T) {
+	db := storetest.New(t)
+	content, err := os.ReadFile(db.ServerFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "url")
+	if err := os.WriteFile(file, []byte(strings.Replace(string(content), "sslmode=disable", "sslmode=verify-full", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Open(t.Context(), file); err == nil || !strings.Contains(err.Error(), "TLS") {
+		t.Errorf("error = %v, want that the server has no TLS", err)
+	}
+}
+
 func TestLimits(t *testing.T) {
 	db := storetest.New(t)
 	content, err := os.ReadFile(db.ServerFile)

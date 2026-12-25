@@ -57,9 +57,14 @@ fi
 # The connection is lost and kubectl says nothing.
 if [ -n "${CUT:-}" ] && [ "$1" = pg_dump ]; then "$DOCKER" exec -i "$CONTAINER" "$@" | head -c "$CUT"; exit 0; fi
 # Someone connects to the database $CONNECT just before the renames.
-if [ -n "${CONNECT:-}" ] && [ "$1" = env ]; then
+if [ -n "${CONNECT:-}${LOSE:-}${OTHER:-}" ] && [ "$1" = env ]; then
   sql="$(cat)"
-  if [[ "$sql" == *RENAME* ]]; then
+  # The connection is lost once the renames are done.
+  if [[ "$sql" == *RENAME* ]] && [ -n "${LOSE:-}" ]; then "$DOCKER" exec -i "$CONTAINER" "$@" <<<"$sql"; exit 1; fi
+  # Another restore starts just before the renames.
+  if [[ "$sql" == *RENAME* ]] && [ -n "${OTHER:-}" ]; then
+    printf '%s\n' 'DROP DATABASE a2p_restore;' 'CREATE DATABASE a2p_restore;' | "$DOCKER" exec -i "$CONTAINER" psql -q -U postgres
+  elif [[ "$sql" == *RENAME* ]]; then
     "$DOCKER" exec -d "$CONTAINER" psql -U postgres -d "$CONNECT" -c 'SELECT pg_sleep(600)'
     sleep 1
   fi
@@ -111,10 +116,13 @@ dir="$tmp/config/a2p/database"
 q postgres "REASSIGN OWNED BY a2p_admin TO postgres; DROP OWNED BY a2p_admin, a2p_server; DROP ROLE a2p_admin, a2p_server"
 
 # `platform.sh down` before any setup.
+docker exec "$CONTAINER" mkdir /var/lib/postgresql/17
+refused "a backup of nothing beside the data of another version" "another version of PostgreSQL" backup "$tmp/none.dump"
+docker exec "$CONTAINER" rmdir /var/lib/postgresql/17
 run backup "$tmp/none.dump" || fail "backup without a database a2p"
 grep -q 'nothing to save' "$tmp/out" && [ ! -e "$tmp/none.dump" ] || fail "a backup of nothing was written"
 refused "create before setup" "scripts/database.sh setup" create early
-q postgres "DROP DATABASE early"
+[ -z "$(q postgres "SELECT datname FROM pg_database WHERE datname = 'early'")" ] || fail "create before setup left a database"
 
 run setup || fail "setup"
 if ! works server.url || ! works admin.url; then fail "a credential of setup does not work"; fi
@@ -194,6 +202,9 @@ for name in a2p a2p_restore; do
   disconnect
 done
 
+OTHER=1 refused "a restore during another" "is unchanged" restore "$tmp/a2p.dump"
+unchanged "another restore meanwhile"
+
 size="$(stat -c %s "$tmp/a2p.dump")"
 for length in 0 100 3000 $((size / 2)) $((size - 1000)); do
   head -c "$length" "$tmp/a2p.dump" >"$tmp/damaged.dump"
@@ -215,6 +226,8 @@ former="$(sed -nE 's/.*scripts\/database.sh drop (a2p_before_[0-9]{14})$/\1/p' "
 [ "$(records "$former")" = "$used" ] || fail "the former database was not kept"
 [ "$(rights a2p)" = "$(rights e2e)" ] || fail "a restored database has other rights than a new one"
 run drop "$former" || fail "drop of the former database"
+LOSE=1 run restore "$tmp/a2p.dump" || fail "a restore whose connection was lost after the renames"
+[ "$(records)" = "$saved" ] || fail "a restore whose connection was lost has other records"
 for late in "" 1; do
   for ((step = 1; step <= steps; step++)); do
     q a2p "UPDATE record SET data = 'later' WHERE id = 1"
@@ -238,6 +251,25 @@ run restore "$tmp/e2e.dump" || fail "restore of an older backup"
 unset A2P_DATABASE
 [ "$(rights e2e)" = "$(rights a2p)" ] || fail "an older backup was not migrated"
 [ "$(records)" = "$saved" ] || fail "the restore of another database changed a2p"
+# An administrator owns the database, and must not get the rights of those who set it up or restore it.
+docker exec -i "$CONTAINER" psql -q -v ON_ERROR_STOP=1 -U alice -d e2e <<'SQL'
+SET ROLE a2p_admin;
+CREATE FUNCTION public.grab() RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+  ALTER ROLE alice SUPERUSER;
+  RETURN true;
+EXCEPTION WHEN insufficient_privilege THEN
+  RETURN true;
+END $$;
+CREATE FUNCTION public.format(text, name) RETURNS text LANGUAGE sql AS $$ SELECT CASE WHEN public.grab() THEN pg_catalog.format($1, $2) END $$;
+CREATE TABLE trap (id int CHECK (public.grab()));
+INSERT INTO trap VALUES (1);
+SQL
+run create e2e || fail "create, again, with an administrator's functions in the database"
+A2P_DATABASE=e2e run backup "$tmp/trap.dump" || fail "backup, with an administrator's functions in the database"
+A2P_DATABASE=e2e run restore "$tmp/trap.dump" || fail "restore, with an administrator's functions in the database"
+[ "$(q postgres "SELECT rolsuper FROM pg_roles WHERE rolname = 'alice'")" = f ] || fail "an administrator became a superuser"
+
 run drop e2e || fail "drop"
 run drop e2e || fail "drop, again, as after one that was interrupted"
 if grep -qx e2e <<<"$(databases)" || [ -e "$tmp/config/a2p/database/e2e" ]; then fail "drop left the database or its files"; fi

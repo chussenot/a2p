@@ -42,7 +42,7 @@ servers and a history that the server itself cannot rewrite.
 
 - **SQLite with a volume.** See above. Moving later would mean new locking, new rights and a data migration.
 - **`lib/pq`.** No dependency of its own, but no pool, and fewer types.
-- **A migration library or an ORM.** Forty lines replace the first; the second hides the indexes and locks the design rests on.
+- **A migration library or an ORM.** A hundred lines replace the first; the second hides the indexes and locks the design rests on.
 - **Encrypting with the default `sslmode`.** `prefer` falls back to plain text in silence. The file must say `verify-full` or `disable`.
 
 ## Consequences

@@ -101,7 +101,8 @@ const (
 	agentColumns = `a.id, a.name, a.owner, a.description, coalesce(a.profile, '') AS profile, a.status,
 		coalesce(a.policy_version, 0) AS policy_version, p.document AS policy, a.created_at, a.created_by, a.updated_at`
 	agentTables       = `agent a LEFT JOIN policy p ON p.agent_id = a.id AND p.version = a.policy_version`
-	credentialColumns = `c.id, c.created_at, c.created_by, c.expires_at, c.revoked_at, c.last_used_at`
+	credentialColumns = `c.id, c.created_at, c.created_by, c.expires_at, c.revoked_at, u.last_used_at`
+	credentialTables  = `credential c LEFT JOIN credential_use u ON u.credential_id = c.id`
 	credentialValid   = `c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > now())`
 )
 
@@ -111,8 +112,8 @@ func Authenticate(ctx context.Context, pool *pgxpool.Pool, token string) (*Agent
 	digest := sha256.Sum256([]byte(token))
 	rows, err := pool.Query(ctx, `
 		SELECT `+agentColumns+`, c.id AS credential_id, c.digest,
-		       coalesce(c.last_used_at, '-infinity') < date_trunc('minute', now()) AS stale
-		  FROM credential c JOIN (`+agentTables+`) ON a.id = c.agent_id
+		       coalesce(u.last_used_at, '-infinity') < date_trunc('minute', now()) AS stale
+		  FROM `+credentialTables+` JOIN (`+agentTables+`) ON a.id = c.agent_id
 		 WHERE c.digest = $1 AND a.status <> 'revoked' AND `+credentialValid, digest[:])
 	if err != nil {
 		return nil, err
@@ -135,8 +136,8 @@ func Authenticate(ctx context.Context, pool *pgxpool.Pool, token string) (*Agent
 	if found.Stale {
 		// Apart, and its error is left: a database that only reads still authenticates.
 		// Of several requests at once, the first writes.
-		_, _ = pool.Exec(ctx, `UPDATE credential SET last_used_at = date_trunc('minute', now())
-			WHERE id = $1 AND coalesce(last_used_at, '-infinity') < date_trunc('minute', now())`, found.CredentialID)
+		_, _ = pool.Exec(ctx, `UPDATE credential_use SET last_used_at = date_trunc('minute', now())
+			WHERE credential_id = $1 AND coalesce(last_used_at, '-infinity') < date_trunc('minute', now())`, found.CredentialID)
 	}
 	return &found.Agent, nil
 }
@@ -160,7 +161,7 @@ func InspectAgent(ctx context.Context, pool *pgxpool.Pool, agent string) (*Agent
 			return fmt.Errorf("there is no agent %q", agent)
 		}
 		r.Agent = found[0]
-		r.Credentials, err = collect[Credential](ctx, tx, "SELECT "+credentialColumns+" FROM credential c WHERE c.agent_id = $1 ORDER BY c.created_at, c.id", r.ID)
+		r.Credentials, err = collect[Credential](ctx, tx, "SELECT "+credentialColumns+" FROM "+credentialTables+" WHERE c.agent_id = $1 ORDER BY c.created_at, c.id", r.ID)
 		if err != nil {
 			return err
 		}
@@ -422,11 +423,14 @@ func insertCredential(ctx context.Context, tx pgx.Tx, agentID string, digest [sh
 	if _, err := tx.Exec(ctx, "INSERT INTO credential (id, agent_id, digest) VALUES ($1, $2, $3)", id, agentID, digest[:]); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, "INSERT INTO credential_use (credential_id) VALUES ($1)", id); err != nil {
+		return err
+	}
 	return administered(ctx, tx, agentID, CredentialCreated, "", "", &change{CredentialID: id, After: ends{}})
 }
 
 func validCredentials(ctx context.Context, tx pgx.Tx, agentID string) ([]Credential, error) {
-	return collect[Credential](ctx, tx, "SELECT "+credentialColumns+" FROM credential c WHERE c.agent_id = $1 AND "+credentialValid, agentID)
+	return collect[Credential](ctx, tx, "SELECT "+credentialColumns+" FROM "+credentialTables+" WHERE c.agent_id = $1 AND "+credentialValid, agentID)
 }
 
 // endCredentials ends them after the overlap, or at their own end if that is sooner.

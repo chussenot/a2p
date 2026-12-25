@@ -27,7 +27,8 @@ It makes the roles and the database `a2p`, applies the migrations, and writes in
 | `admin.url` | `operator`, an administrator | The `a2p` commands with `--database` |
 
 Run it again at any time: after a [migration](#migrate) was added, or when the cluster was made
-again and its address changed. Passwords and records stay.
+again and its address changed. Passwords and records stay. If the volume is gone
+with the cluster, [restore](#back-up-and-restore) the records after it.
 
 ```bash
 go run ./cmd/a2p database status --database ~/.config/a2p/database/admin.url
@@ -68,7 +69,8 @@ A restore does not touch GitLab or the cluster. Requests made after the backup a
 merge requests and files, but their records are not.
 
 `scripts/platform.sh down` first saves the database to `~/.local/state/a2p/a2p-database-TIME.dump`.
-After the next `up`, run `setup`, then `restore` with that file. It saves `a2p` only, not a former
+After the next `up`, run `setup`, then `restore` with that file. A copy has no
+roles: run `scripts/database.sh admin NAME` again for each administrator but `operator`. It saves `a2p` only, not a former
 database or one made with `create`. `scripts/kind.sh down` saves nothing.
 
 A backup has no token, only digests. Records are never removed; an event takes about 1 KB.
@@ -98,10 +100,10 @@ backup first, and after `up` run `setup`, then `restore`. This was not tried yet
 
 1. As its administrator, create the database, then run
    [`internal/store/roles.sql`](../../internal/store/roles.sql) in it.
-2. Give `a2p_server` a password and the right to log in. Create a role for each person, and grant it
-   `a2p_admin`.
+2. Give `a2p_server` a password. Create a role that can log in for each person, and grant it `a2p_admin`.
 3. Write each connection string to a file only its user can read, with `sslmode=verify-full`:
-   `postgres://a2p_server:PASSWORD@HOST:5432/a2p?sslmode=verify-full`.
+   `postgres://a2p_server:PASSWORD@HOST:5432/a2p?sslmode=verify-full`. When the service has an authority of its
+   own, add `&sslrootcert=FILE`.
 4. Run `a2p database migrate` with the string of one of these persons.
 
 Use that service's own backups.

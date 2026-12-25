@@ -4,6 +4,8 @@
 --   CREATE ROLE <name> LOGIN PASSWORD '...' IN ROLE a2p_admin;
 DO $$
 BEGIN
+  -- Who owns the database can have made functions there that this would call, with these rights.
+  PERFORM pg_catalog.set_config('search_path'::text, 'pg_catalog'::text, true);
   -- Before 15, everybody may create tables in the schema public.
   IF current_setting('server_version_num')::int < 150000 THEN
     RAISE EXCEPTION 'a2p needs PostgreSQL 15 or later';
