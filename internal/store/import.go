@@ -30,6 +30,7 @@ type Takeover struct {
 // Known is what GitLab says of a request that the registry has.
 type Known struct {
 	RequestID string
+	Status    string // when GitLab was read
 	MergeRequest
 }
 
@@ -81,26 +82,34 @@ func Import(ctx context.Context, pool *pgxpool.Pool, t Takeover, apply bool) (*T
 // patience is how long a server that runs may take to finish what it writes.
 const patience = time.Second
 
-// keepOut makes the servers wait until the end of the transaction. They should be stopped; one that
-// is not, or whoever has its password, could hold a lock for ever, so its connection is ended.
-func keepOut(ctx context.Context, pool *pgxpool.Pool, tx pgx.Tx) error {
-	watching, stop := context.WithCancel(ctx)
+// clearWay ends the connections of the server's role that conn waits for, whatever they hold, until
+// it is stopped. The servers should be stopped; one that is not, or whoever has its password, could
+// hold a lock for ever.
+func clearWay(ctx context.Context, pool *pgxpool.Pool, conn *pgx.Conn) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
 	var watch sync.WaitGroup
-	defer watch.Wait()
-	defer stop()
-	waiting := tx.Conn().PgConn().PID()
+	waiting := conn.PgConn().PID()
 	watch.Go(func() {
 		for {
 			select {
-			case <-watching.Done():
+			case <-ctx.Done():
 				return
 			case <-time.After(patience):
 			}
 			// Without its error: the lock then says that it cannot be had.
-			_, _ = pool.Exec(watching, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+			_, _ = pool.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
 				WHERE usename = 'a2p_server' AND pid = ANY (pg_blocking_pids($1))`, waiting)
 		}
 	})
+	return func() {
+		cancel()
+		watch.Wait()
+	}
+}
+
+// keepOut makes the servers wait until the end of the transaction.
+func keepOut(ctx context.Context, pool *pgxpool.Pool, tx pgx.Tx) error {
+	defer clearWay(ctx, pool, tx.Conn())()
 	// Against rows that are locked too. The server's role has no right to a lock like this one.
 	_, err := tx.Exec(ctx, "LOCK TABLE capacity, request, follower IN EXCLUSIVE MODE")
 	return err
@@ -166,6 +175,10 @@ func (i *importer) update(ctx context.Context, k Known) error {
 	if err != nil {
 		return err
 	}
+	// That there is no merge request says nothing any more once a server that runs has made it.
+	if k.UpdatedAt.IsZero() && r.Status != k.Status {
+		return nil
+	}
 	before := *r
 	if r.ProjectID != i.ProjectID {
 		// The number and the times are those of the other project.
@@ -211,6 +224,19 @@ func (i *importer) agent(ctx context.Context, p *Past) error {
 		a, err := find("a.name = $1", p.Agent)
 		if err != nil {
 			return err
+		}
+		var id string
+		if a != nil {
+			id = a.ID
+		}
+		former, err := collect[struct{ Holder string }](ctx, i.tx, `
+			SELECT DISTINCT a.id || ', now ' || coalesce(a.name, 'without a name') AS holder FROM event e JOIN agent a ON a.id = e.agent_id
+			 WHERE e.category = 'administration' AND a.id <> $2 AND e.data->'before'->>'name' = $1 ORDER BY 1`, p.Agent, id)
+		if err != nil {
+			return err
+		}
+		if len(former) > 0 {
+			return fmt.Errorf("%s: its record names the agent %q, without an id, and another agent had this name before: %v", p.source(), p.Agent, former)
 		}
 		if a == nil {
 			return fmt.Errorf("%s: its record names the agent %q, without an id, and there is none of this name: create it first", p.source(), p.Agent)
@@ -447,6 +473,14 @@ func (i *importer) file(ctx context.Context, id string) error {
 	r, err := firstRequest(ctx, i.tx, "WHERE r.id = $1", p.ID())
 	if err != nil {
 		return err
+	}
+	// The place of one that was released is that of whose file came after.
+	if living != nil && !living.isOpen() && (r == nil || r.CapacityUID != living.CapacityUID) {
+		if err := living.end(ctx, i.tx, "name_free"); err != nil {
+			return err
+		}
+		i.recorded("capacity %s: of %s, ended, since it was released and its file on main is not of it", id, living.AgentName)
+		living = nil
 	}
 	if r == nil {
 		if err := i.add(ctx, p); err != nil {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
@@ -284,7 +285,8 @@ func (s *Server) foundOnMain(ctx context.Context, r *store.Request) (bool, error
 }
 
 // commitOnMain returns the commit of a request on main, or "". It is there without a merge
-// request when somebody merged the branch in another way, or built GitLab again from a copy.
+// request when somebody merged the branch in another way, or built GitLab again from a copy. A
+// commit that came with a merge request of another branch only says that it is of the request.
 func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (string, error) {
 	k := capacity.Lookup(r.Kind)
 	if k == nil {
@@ -292,8 +294,18 @@ func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (string, er
 	}
 	commits, err := s.gitlab.FileCommits(ctx, k.Path(r.Name))
 	for _, c := range commits {
-		if capacity.IsCommitOf(c.Message, r.ID) {
-			return c.ID, err
+		if !capacity.IsCommitOf(c.Message, r.ID) {
+			continue
+		}
+		if c.ID == r.CommitSHA {
+			return c.ID, nil
+		}
+		all, err := s.gitlab.CameWith(ctx, c.ID)
+		if err != nil {
+			return "", err
+		}
+		if len(all) == 0 || slices.ContainsFunc(all, func(m gitlab.MergeRequest) bool { return m.Merges(r.Branch) }) {
+			return c.ID, nil
 		}
 	}
 	return "", err

@@ -104,11 +104,11 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 		}
 		if r != nil && r.Branch == branch {
 			seen[r.ID] = true
-			t.Known = append(t.Known, store.Known{RequestID: r.ID, MergeRequest: s.decision(m)})
+			t.Known = append(t.Known, store.Known{RequestID: r.ID, Status: r.Status, MergeRequest: s.decision(m)})
 			continue
 		}
 		// The branch too: whoever may edit a description can copy one.
-		if !ok || !strings.HasPrefix(branch, "a2p/"+record.Kind+"/"+record.Name+"/") || record.RequestID != "" && !strings.HasSuffix(branch, "/"+record.RequestID) {
+		if !ok || !record.IsOfBranch(branch) {
 			left = append(left, fmt.Sprintf("merge request %d: its description has no record of a request for its branch", m.Number))
 			continue
 		}
@@ -135,7 +135,7 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 		if err != nil {
 			return nil, nil, err
 		}
-		t.Known = append(t.Known, store.Known{RequestID: r.ID, MergeRequest: d})
+		t.Known = append(t.Known, store.Known{RequestID: r.ID, Status: r.Status, MergeRequest: d})
 	}
 	// As the follower meets them.
 	slices.SortStableFunc(t.Known, func(a, b store.Known) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
@@ -162,7 +162,7 @@ func (s *Server) commitWith(ctx context.Context, number int, record capacity.Rec
 	found := ""
 	for _, c := range commits {
 		r, ok := capacity.ParseCommitMessage(c.Message)
-		if ok && r.CommitMessage() != record.CommitMessage() {
+		if ok && !r.Same(record) {
 			return "", err
 		}
 		if ok {
@@ -174,7 +174,8 @@ func (s *Server) commitWith(ctx context.Context, number int, record capacity.Rec
 
 // behind returns the request that brought the file of a Capacity to main, or nil: that of the last
 // commit with a record. One that came with somebody else's merge request does not count: its
-// author chose the message.
+// author chose the message. One that came with the server's counts when nothing there says that it
+// was put on the branch later; else nobody knows whose the file is.
 func (s *Server) behind(ctx context.Context, id string) (*store.Past, error) {
 	k, name := capacity.ParseID(id)
 	commits, err := s.gitlab.FileCommits(ctx, k.Path(name))
@@ -186,9 +187,15 @@ func (s *Server) behind(ctx context.Context, id string) (*store.Past, error) {
 		if !ok || record.Capacity != id {
 			continue
 		}
-		if another, err := s.gitlab.ByAnother(ctx, c.ID); err != nil {
+		all, err := s.gitlab.CameWith(ctx, c.ID)
+		if err != nil {
 			return nil, err
-		} else if another {
+		}
+		if own := slices.IndexFunc(all, func(m gitlab.MergeRequest) bool { return s.gitlab.Own(&m) }); own >= 0 {
+			if ok, err := s.vouches(ctx, &all[own], record); !ok {
+				return nil, err
+			}
+		} else if len(all) > 0 {
 			continue
 		}
 		p := &store.Past{Record: record, CommitSHA: c.ID, MergeRequest: store.MergeRequest{
@@ -209,4 +216,23 @@ func (s *Server) behind(ctx context.Context, id string) (*store.Past, error) {
 		return p, err
 	}
 	return nil, nil
+}
+
+// vouches says whether a merge request of the server is the one of a record that one of its commits
+// has. Who may push to the branch can put another commit there, and who may edit the description can
+// change that: the file on main, which the owner merged, decides between the two.
+func (s *Server) vouches(ctx context.Context, m *gitlab.MergeRequest, record capacity.Record) (bool, error) {
+	if commit, err := s.commitWith(ctx, m.Number, record); commit == "" || err != nil || !record.IsOfBranch(m.SourceBranch) {
+		return false, err
+	}
+	if described, ok := capacity.ParseDescription(m.Description); ok && described.Same(record) {
+		return true, nil
+	}
+	k := capacity.Lookup(record.Kind)
+	content, _, err := s.gitlab.File(ctx, k.Path(record.Name))
+	if err != nil {
+		return false, err
+	}
+	owner, _, err := k.Parse(record.Name, content)
+	return err == nil && owner == cmp.Or(record.AgentID, record.Agent), nil
 }

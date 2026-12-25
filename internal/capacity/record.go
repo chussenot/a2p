@@ -66,6 +66,22 @@ func (r Record) ID() string {
 	return "req-" + r.Request[:32]
 }
 
+// IsAgentID says whether an owner is an id, which no name looks like.
+func IsAgentID(owner string) bool { return strings.HasPrefix(owner, "agt-") }
+
+// Same says whether two records are of one request. The agent can have been renamed between them.
+func (r Record) Same(other Record) bool {
+	if r.AgentID != "" && r.AgentID == other.AgentID {
+		r.Agent = other.Agent
+	}
+	return r.json() == other.json()
+}
+
+// IsOfBranch says whether the server made this branch for the request.
+func (r Record) IsOfBranch(branch string) bool {
+	return strings.HasPrefix(branch, "a2p/"+r.Kind+"/"+r.Name+"/") && (r.RequestID == "" || strings.HasSuffix(branch, "/"+r.RequestID))
+}
+
 func (r Record) valid() error {
 	k, name := ParseID(r.Capacity)
 	switch {
@@ -82,7 +98,10 @@ func (r Record) valid() error {
 	case !digestPattern.MatchString(r.Request) || !digestPattern.MatchString(r.Fingerprint):
 		return errors.New("malformed digest")
 	}
-	return nil
+	if r.Action == Release {
+		return nil
+	}
+	return k.fits(r.Parameters)
 }
 
 func (r Record) json() string {

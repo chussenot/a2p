@@ -189,6 +189,127 @@ func TestNameGivenAway(t *testing.T) {
 	conflicts(2, "merged owner, submitted")
 	w.want(w.get("alice", teamA), 200, "not_found")
 	w.want(w.change("alice", 3), 200, "not_found")
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	if b := w.get("bob", teamA); b.phase() != "requested awaiting_merge" {
+		t.Errorf("bob sees alice's file: %s", b.raw)
+	}
+	if b := w.get("bob", capacities).body["capacities"].([]any)[0].(map[string]any); b["on_main"] != false {
+		t.Errorf("bob lists alice's file: %v", b)
+	}
+
+	// Bob's creation cannot be merged any more. Once it is closed, main has the last word.
+	w.state(2, "closed")
+	w.follow()
+	w.wantDecisions("merged owner, rejected owner")
+	w.wantPhase("ready observed")
+	w.want(w.release("bob", 4), 200, "not_found")
+	w.want(w.release("alice", 5), 202, "")
+}
+
+// alice's creation was closed, bob had the name and gave it back, and alice's is opened again.
+func TestNameGivenBack(t *testing.T) {
+	for _, seen := range []string{"followed", "unseen", "taken off by hand", "imported"} {
+		t.Run(seen, func(t *testing.T) {
+			w := newWorld(t)
+			w.want(w.create("alice", 1), 202, "")
+			w.state(1, "closed")
+			w.follow()
+			w.want(w.create("bob", 2), 202, "")
+			w.gitlab.merge(2)
+			w.follow()
+			if seen == "taken off by hand" {
+				w.gitlab.edit(func() { delete(w.gitlab.files, teamAFile) })
+			} else {
+				w.want(w.release("bob", 3), 202, "")
+				w.gitlab.merge(3)
+				w.follow()
+			}
+			w.state(1, "opened")
+			if seen == "followed" {
+				w.follow()
+				w.wantPhase("requested awaiting_merge")
+			}
+			w.gitlab.merge(1)
+			w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+			if seen == "imported" {
+				w.wantLeft(w.taken())
+			} else {
+				w.follow()
+			}
+			w.wantPhase("ready observed")
+			w.want(w.get("bob", teamA), 200, "not_found")
+			w.want(w.release("bob", 4), 200, "not_found")
+			w.want(w.release("alice", 5), 202, "")
+		})
+	}
+}
+
+// What the owner decided before is no reason to take the name from who has it.
+func TestOldMergeTakesNothing(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.want(w.create("bob", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.gitlab.edit(func() {
+		m := w.gitlab.requests[0]
+		m.state, m.merged, m.sha = "merged", m.created, sha(1)
+	})
+	w.follow()
+	w.wantDecisions("merged owner, merged owner")
+	if a, b := w.listed("alice"), w.listed("bob"); a != "" || b != "team-a" {
+		t.Errorf("alice lists %q, bob %q", a, b)
+	}
+}
+
+// One agent: the first creation is opened again and merged, and the second cannot be made any more.
+func TestFirstCreationMerged(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.gitlab.set(on(http.MethodPost, commitCall, cut), nil)
+	w.want(w.create("alice", 2), 503, "outcome_unknown")
+	w.gitlab.set(nil, nil)
+	w.state(1, "opened")
+	w.gitlab.merge(1)
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	w.follow()
+	w.expire()
+	w.deliver(1)
+	if got := w.query("SELECT string_agg(concat_ws(' ', status, reason), ', ' ORDER BY created_at) FROM request"); got != "merged, not_submitted main_changed" {
+		t.Errorf("the requests are %q", got)
+	}
+	w.wantPhase("ready observed")
+	w.want(w.release("alice", 3), 202, "")
+}
+
+// GitLab refuses some of the calls that a page needs, always: what comes before is recorded.
+func TestPageWithFailures(t *testing.T) {
+	w := newWorld(t)
+	w.policy("bob", `{"max_open_changes":100,"kinds":{"namespace":{}}}`)
+	for i := range 12 {
+		w.want(w.send("bob", http.MethodPost, capacities, with(fmt.Sprint("team-", i), small), i+1), 202, "")
+		w.state(i+1, "closed")
+	}
+	n := 0
+	w.gitlab.set(func(r *http.Request) int {
+		if r.URL.Query().Has("source_branch") {
+			if n++; n%5 == 0 {
+				return 429
+			}
+		}
+		return 0
+	}, nil)
+	f := w.follower()
+	for i, want := range []string{"4", "8", "12"} {
+		err := f.round(t.Context())
+		if got := w.query("SELECT count(*)::text FROM request WHERE status = 'rejected'"); got != want || (err == nil) != (i == 2) {
+			t.Errorf("round %d: %s are recorded, want %s: %v", i, got, want, err)
+		}
+	}
 }
 
 // The delivery was cut off after the merge request was made: the follower can be first.

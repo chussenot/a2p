@@ -229,15 +229,9 @@ func (p *Project) CommitsOf(ctx context.Context, number int) ([]ListedCommit, er
 	return list[ListedCommit](ctx, p, "/merge_requests/"+strconv.Itoa(number)+"/commits", url.Values{})
 }
 
-// ByAnother says whether a commit came to GitLab with a merge request that is not the server's.
-func (p *Project) ByAnother(ctx context.Context, sha string) (bool, error) {
-	found, err := list[MergeRequest](ctx, p, "/repository/commits/"+url.PathEscape(sha)+"/merge_requests", url.Values{})
-	for i := range found {
-		if p.Own(&found[i]) {
-			return false, err
-		}
-	}
-	return len(found) > 0, err
+// CameWith returns the merge requests, of any account, that brought a commit to GitLab.
+func (p *Project) CameWith(ctx context.Context, sha string) ([]MergeRequest, error) {
+	return list[MergeRequest](ctx, p, "/repository/commits/"+url.PathEscape(sha)+"/merge_requests", url.Values{})
 }
 
 // PageSize is the number of merge requests on a full page.

@@ -898,3 +898,156 @@ func TestOnlyAnAdministratorImports(t *testing.T) {
 		}
 	}
 }
+
+// The server delivers a request while the import, which read that it has no merge request, goes on.
+func TestImportOfWhatIsBeingDelivered(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.set(on(http.MethodPost, commitCall, cut), nil)
+	w.want(w.create("alice", 1), 503, "outcome_unknown")
+	once := false
+	w.gitlab.set(func(r *http.Request) int {
+		if strings.HasSuffix(r.URL.Path, "/repository/tree") && !once { // after the merge requests
+			once = true
+			w.deliver(1)
+		}
+		return 0
+	}, nil)
+	if _, err := w.importing(t.Context(), true); err != nil || !once {
+		t.Fatal(err)
+	}
+	w.gitlab.set(nil, nil)
+	w.wantImported("submitted")
+	w.want(w.create("bob", 2), 200, "name_unavailable")
+}
+
+// Somebody puts a commit that names alice on the branch of bob's request, and it is merged. Then the
+// database is lost.
+func TestForgedCommit(t *testing.T) {
+	for _, how := range []string{"added", "added, with the file", "in its place", "from another branch"} {
+		w := newWorld(t)
+		w.want(w.create("bob", 1), 202, "")
+		w.gitlab.edit(func() {
+			m := w.gitlab.requests[0]
+			original := m.commits[0]
+			forged := strings.ReplaceAll(strings.ReplaceAll(m.commits[0], w.id("bob"), w.id("alice")), `"agent":"bob"`, `"agent":"alice"`)
+			if !strings.HasPrefix(how, "added") {
+				m.commits = nil
+			}
+			if how == "from another branch" {
+				forged = strings.ReplaceAll(original, w.query("SELECT id FROM request"), "req-"+strings.Repeat("0", 32))
+				m.description = strings.ReplaceAll(m.description, w.query("SELECT id FROM request"), "req-"+strings.Repeat("0", 32))
+			}
+			m.commits = append(m.commits, forged)
+			b := w.gitlab.branches[m.branch]
+			if how == "added, with the file" {
+				b.content = strings.ReplaceAll(b.content, w.id("bob"), w.id("alice"))
+			}
+			b.message = forged
+			w.gitlab.branches[m.branch] = b
+		})
+		w.gitlab.merge(1)
+		forget(w)
+		w.wantLeft(w.taken(), "merge request 1: its description ", "namespace.team-a is on main, and no commit there")
+		if n := w.query("SELECT count(*)::text FROM capacity"); n != "0" {
+			t.Errorf("%s: %s Capacities", how, n)
+		}
+		w.want(w.create("alice", 2), 200, "name_unavailable")
+	}
+}
+
+func TestRenamedBeforeTheMergeRequest(t *testing.T) {
+	w := waiting(t, capacity.Create)
+	name := "carol"
+	if _, err := store.UpdateAgent(t.Context(), w.admin, "alice", store.AgentChanges{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	w.deliver(1)
+	storetest.Exec(t, w.database.URL, "SET session_replication_role = replica; DELETE FROM request; DELETE FROM capacity; DELETE FROM event WHERE category <> 'administration'")
+	w.wantLeft(w.taken())
+	w.wantImported("submitted")
+	if got := w.listed("alice"); got != "team-a" { // by her token
+		t.Errorf("carol lists %q", got)
+	}
+}
+
+// A record from before the registry has only the name of its agent, which two agents had.
+func TestNameOfTwoAgents(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.merge(w.former("alice", "create", "team-a", small, 1, 1))
+	alice, bob := w.id("alice"), w.id("bob")
+	stops := func(want string) {
+		t.Helper()
+		before := w.records()
+		if _, err := w.importing(t.Context(), true); err == nil || !strings.Contains(err.Error(), want) || w.records() != before {
+			t.Errorf("error = %v, want %s in it", err, want)
+		}
+	}
+	rename := func(from, to string) {
+		t.Helper()
+		if _, err := store.UpdateAgent(t.Context(), w.admin, from, store.AgentChanges{Name: &to}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename("alice", "carol")
+	stops(alice + ", now carol")
+	rename("carol", "alice") // which settles it
+	if _, err := w.importing(t.Context(), false); err != nil {
+		t.Error(err)
+	}
+	rename("alice", "carol")
+	rename("bob", "alice")
+	stops(alice + ", now carol")
+	if w.id("alice") != bob {
+		t.Error("bob is not alice")
+	}
+}
+
+// One record that the database would refuse does not stop the others.
+func TestForgedParameters(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("bob", 1), 202, "")
+	w.want(w.send("bob", http.MethodPost, capacities, with("team-b", small), 2), 202, "")
+	w.want(w.send("bob", http.MethodPost, capacities, with("team-c", small), 3), 202, "")
+	w.gitlab.edit(func() {
+		for i, forged := range [][2]string{{`"pods"`, `"PODS"`}, {`"pods":5`, `"pods":1000000000000000000`}} {
+			m := w.gitlab.requests[i]
+			m.commits[0], m.description = strings.ReplaceAll(m.commits[0], forged[0], forged[1]), strings.ReplaceAll(m.description, forged[0], forged[1])
+		}
+	})
+	forget(w)
+	w.wantLeft(w.taken(), "merge request 1: its description has no record", "merge request 2: its description has no record")
+	w.wantImported("submitted")
+}
+
+// The database lacks the request whose file is on main, and has the Capacity that had the name
+// before, which was released.
+func TestImportAfterTheRelease(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.want(w.create("bob", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.want(w.release("bob", 3), 202, "")
+	w.gitlab.merge(3)
+	w.follow()
+	storetest.Exec(t, w.database.URL, `SET session_replication_role = replica; DELETE FROM event WHERE agent_id = '`+w.id("alice")+`' AND request_id IS NOT NULL;
+		DELETE FROM request WHERE agent_id = '`+w.id("alice")+`'; DELETE FROM capacity WHERE agent_id = '`+w.id("alice")+"'")
+	w.state(1, "opened")
+	w.gitlab.merge(1)
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	w.wantLeft(w.taken(), "merge request 1: its create of namespace.team-a by alice was merged, and is recorded as past")
+	w.wantPhase("ready observed")
+	w.want(w.release("bob", 4), 200, "not_found")
+
+	// Released, and put back by hand: it is the same Capacity still.
+	w.want(w.release("alice", 5), 202, "")
+	content := w.gitlab.files[teamAFile]
+	w.gitlab.merge(4)
+	w.follow()
+	w.gitlab.edit(func() { w.gitlab.files[teamAFile] = content })
+	if taken := w.taken(); len(taken.Recorded) != 0 || len(taken.Left) != 0 {
+		t.Errorf("recorded %q, left %q", taken.Recorded, taken.Left)
+	}
+}

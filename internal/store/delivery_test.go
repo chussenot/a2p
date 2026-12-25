@@ -404,12 +404,12 @@ func TestFollower(t0 *testing.T) {
 	record := func(next time.Time, seen ...store.MergeRequest) ([]store.Unsettled, error) {
 		return store.RecordDecisions(t.Context(), t.server, project, next, seen...)
 	}
-	if since := time.Since(from(project)); since < time.Minute || since > 2*time.Minute {
+	if since := time.Since(from(project)); since < time.Hour || since > time.Hour+time.Minute {
 		t.Errorf("without a request: from %v ago", since)
 	}
 	a, b := t.accept(t.ask(t.alice, capacity.Create, "team-a")), t.accept(t.ask(t.alice, capacity.Create, "team-b"))
 	t.sql("UPDATE request SET created_at = '2026-12-01T09:00:00Z' WHERE id = '" + a.ID + "'")
-	if since := from(project); !since.Equal(gitlabTime(-61)) {
+	if since := from(project); !since.Equal(gitlabTime(-120)) {
 		t.Errorf("before the first call: %v", since)
 	}
 
@@ -641,6 +641,10 @@ func TestServerCannotStopReaders(t0 *testing.T) {
 			refusedValue(t, "UPDATE request SET "+column+" = '"+at+"'")
 		}
 	}
+	for _, column := range []string{"attempts", "refusals"} { // one more would not be an integer
+		refusedValue(t, "UPDATE request SET "+column+" = 2147483647")
+		refusedValue(t, "UPDATE request SET "+column+" = -1")
+	}
 	refusedValue(t, "UPDATE capacity SET ended_at = 'infinity'")
 	refusedValue(t, "UPDATE follower SET since = '-infinity'")
 	for i, value := range []string{`[1]`, `"x"`, `1`, `null`, `{"a": 1.5}`, `{"a": 1.0}`, `{"a": 1e30}`, `{"a": null}`, `{"a": {"b": 1}}`, `{"a": [1]}`, `{"a": true}`, `{"a": 1, "b": {}}`,
@@ -709,5 +713,18 @@ func TestServerCannotStopImport(t0 *testing.T) {
 	}
 	if got := value(t.T, t.admin, "SELECT count(*)::text FROM request WHERE actor_type = 'import'"); got != "1" {
 		t.Errorf("%s requests were imported", got)
+	}
+}
+
+// One request that the server's role has spoilt does not keep the others from GitLab.
+func TestOneRequestCannotStopTheOthers(t0 *testing.T) {
+	t := newRequestTest(t0)
+	spoilt, other := t.accept(t.ask(t.alice, capacity.Create, "team-a")), t.accept(t.ask(t.alice, capacity.Create, "team-b"))
+	t.leaseEnds()
+	if _, err := t.server.Exec(t.Context(), "UPDATE request SET attempts = 1000000000, next_attempt_at = '2020-01-01' WHERE id = $1", spoilt.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := t.lease(t.server, project, ""); r == nil || r.ID != other.ID {
+		t.Errorf("leased %+v", r)
 	}
 }
