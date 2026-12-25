@@ -4,7 +4,7 @@ CREATE TABLE capacity (
   name       text NOT NULL,
   agent_id   text NOT NULL REFERENCES agent,
   created_at timestamptz NOT NULL DEFAULT now(),
-  ended_at   timestamptz,
+  ended_at   timestamptz CHECK (isfinite(ended_at)),
   UNIQUE (uid, agent_id)
 );
 CREATE UNIQUE INDEX capacity_living ON capacity (kind, name) WHERE ended_at IS NULL;
@@ -52,7 +52,13 @@ CREATE TABLE request (
   FOREIGN KEY (agent_id, policy_version) REFERENCES policy,
   CHECK (actor_type <> 'agent' OR actor_id = agent_id),
   CHECK ((action = 'release') = (parameters IS NULL)),
-  CHECK (status <> 'submitted' OR merge_request IS NOT NULL)
+  CHECK (status <> 'submitted' OR merge_request IS NOT NULL),
+  -- What the server writes must not stop whoever reads it: a time is not infinity, and parameters
+  -- are texts and whole numbers.
+  CHECK (isfinite(gitlab_updated_at) AND isfinite(submitted_at) AND isfinite(decided_at) AND isfinite(refused_since) AND
+         isfinite(next_attempt_at) AND isfinite(lease_until) AND isfinite(updated_at)),
+  CHECK (parameters::text ~ '^\{("[a-z0-9_]+": ("([^"\\]|\\.)*"|-?[0-9]{1,18})(, )?)*\}$'),
+  CHECK (previous_parameters::text ~ '^\{("[a-z0-9_]+": ("([^"\\]|\\.)*"|-?[0-9]{1,18})(, )?)*\}$')
 );
 -- These three hold between servers. The code only says in words what they refuse.
 CREATE UNIQUE INDEX request_open ON request (capacity_uid) WHERE status IN ('queued', 'submitted');
@@ -64,7 +70,7 @@ CREATE INDEX request_branch ON request (branch);
 -- From when each project's merge requests are still to be read, in GitLab's time.
 CREATE TABLE follower (
   project_id bigint PRIMARY KEY,
-  since      timestamptz NOT NULL
+  since      timestamptz NOT NULL CHECK (isfinite(since))
 );
 
 ALTER TABLE event

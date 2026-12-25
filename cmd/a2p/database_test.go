@@ -45,6 +45,6 @@ func TestDatabase(t *testing.T) {
 	}
 
 	check("migrate", db.AdminFile, 0, "nothing to apply", "")
-	check("status", db.AdminFile, 0, "schema_migration: 3 records", "")
+	check("status", db.AdminFile, 0, "schema_migration: 4 records", "")
 	check("status", db.ServerFile, 1, "", "a2p_server is not an administrator")
 }

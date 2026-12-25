@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -80,7 +81,8 @@ type fakeRequest struct {
 	sha, squash                string
 	plan, mergeStatus          string
 
-	shown   string // the state GitLab told last
+	commits []string // their messages
+	shown   string   // the state GitLab told last
 	updated time.Time
 }
 
@@ -91,7 +93,10 @@ type fakeCommit struct {
 	moreCommits, moreFiles []any
 }
 
-type fakeListed struct{ path, id, message string }
+type fakeListed struct {
+	path, id, message string
+	committed         time.Time
+}
 
 type fakePipeline struct {
 	id, commit int
@@ -207,11 +212,30 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 		if q.Get("per_page") != "1" {
 			for _, c := range slices.Backward(g.history) {
 				if c.path == q.Get("path") {
-					list = append(list, map[string]any{"id": c.id, "message": c.message})
+					list = append(list, map[string]any{"id": c.id, "message": c.message, "committed_date": c.committed})
 				}
 			}
 		} else if n := g.last[q.Get("path")]; n > 0 {
 			list = append(list, map[string]any{"id": sha(n)})
+		}
+		return 200, list
+	case strings.HasPrefix(path, "/repository/commits/") && strings.HasSuffix(path, "/merge_requests"):
+		list := []any{}
+		for _, m := range g.requests {
+			if path == "/repository/commits/"+m.sha+"/merge_requests" {
+				list = append(list, g.describe(m))
+			}
+		}
+		return 200, list
+	case path == "/repository/tree":
+		list := []any{map[string]any{"name": "README.md", "type": "blob"}, map[string]any{"name": "old.json", "type": "tree"}}
+		for _, name := range slices.Sorted(maps.Keys(g.files)) {
+			if name, ok := strings.CutPrefix(name, q.Get("path")+"/"); ok && q.Get("ref") == "main" {
+				list = append(list, map[string]any{"name": name, "type": "blob"})
+			}
+		}
+		if len(list) == 2 {
+			return 404, nil
 		}
 		return 200, list
 	case path == "/repository/commits/main":
@@ -250,8 +274,21 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 			return 200, g.updatedAfter(q)
 		}
 		for _, m := range slices.Backward(g.requests) {
-			if m.branch == q.Get("source_branch") && m.author == q.Get("author_username") {
+			if (m.branch == q.Get("source_branch") || q.Get("order_by") == "created_at") && m.author == q.Get("author_username") {
 				list = append(list, g.describe(m))
+			}
+		}
+		if q.Get("order_by") == "created_at" && q.Get("sort") == "asc" {
+			slices.Reverse(list)
+		}
+		return 200, list
+	case strings.HasPrefix(path, "/merge_requests/") && strings.HasSuffix(path, "/commits"):
+		list := []any{}
+		for _, m := range g.requests {
+			for i, message := range m.commits {
+				if path == fmt.Sprintf("/merge_requests/%d/commits", m.number) {
+					list = append(list, map[string]any{"id": fmt.Sprintf("commit %d of %s", i, m.branch), "message": message})
+				}
 			}
 		}
 		return 200, list
@@ -379,6 +416,7 @@ func (g *fakeGitLab) open(body []byte) (int, any) {
 	g.requests = append(g.requests, &fakeRequest{
 		number: n, state: "opened", branch: m.SourceBranch, description: m.Description, author: "a2p-server",
 		created: time.Date(2026, 12, 24, 10, n, 0, 5e6, time.UTC), sha: "unmerged", plan: "success", mergeStatus: "mergeable",
+		commits: []string{g.branches[m.SourceBranch].message},
 	})
 	return 201, g.describe(g.requests[n-1])
 }
@@ -404,7 +442,7 @@ func (g *fakeGitLab) push(branch string) {
 		g.files[c.path] = c.content
 	}
 	g.last[c.path] = g.head
-	g.history = append(g.history, fakeListed{c.path, sha(g.head), c.message})
+	g.history = append(g.history, fakeListed{c.path, sha(g.head), c.message, time.Date(2026, 12, 24, 10, len(g.requests), 0, 0, time.UTC)})
 }
 
 func (g *fakeGitLab) edit(f func()) {

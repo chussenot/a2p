@@ -200,6 +200,10 @@ func (s *Server) attempt(ctx context.Context, log *slog.Logger, r *store.Request
 	return s.delivered(ctx, r, s.decision(&m))
 }
 
+func errUnknownKind(kind string) error {
+	return fmt.Errorf("this program does not know the kind %q", kind)
+}
+
 // written returns what GitLab gets for a request.
 func written(r *store.Request) (capacity.Record, gitlab.Commit, error) {
 	record := capacity.Record{
@@ -209,7 +213,7 @@ func written(r *store.Request) (capacity.Record, gitlab.Commit, error) {
 	}
 	k := capacity.Lookup(r.Kind)
 	if k == nil {
-		return record, gitlab.Commit{}, fmt.Errorf("this server does not know the kind %q", r.Kind)
+		return record, gitlab.Commit{}, errUnknownKind(r.Kind)
 	}
 	commit := gitlab.Commit{
 		Branch: r.Branch, Message: record.CommitMessage(), AuthorName: r.AgentName, AuthorEmail: r.AgentID + "@a2p.invalid",
@@ -282,20 +286,30 @@ func (s *Server) foundOnMain(ctx context.Context, r *store.Request) (bool, error
 // commitOnMain returns the commit of a request on main, or "". It is there without a merge
 // request when somebody merged the branch in another way, or built GitLab again from a copy.
 func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (string, error) {
-	return s.gitlab.FindCommit(ctx, capacity.Lookup(r.Kind).Path(r.Name), func(message string) bool {
-		return capacity.IsCommitOf(message, r.ID)
-	})
+	k := capacity.Lookup(r.Kind)
+	if k == nil {
+		return "", errUnknownKind(r.Kind)
+	}
+	commits, err := s.gitlab.FileCommits(ctx, k.Path(r.Name))
+	for _, c := range commits {
+		if capacity.IsCommitOf(c.Message, r.ID) {
+			return c.ID, err
+		}
+	}
+	return "", err
 }
 
-// mergeRequestOf returns the merge request of a branch, or nil. GitLab makes several when the
-// answer to the first was lost, and to merge one merges all: the merged one counts, else the
-// open one, else the first that was made. Its update is the last of them all: the answer is as new
-// as that, also when another one counted before.
+// mergeRequestOf returns the merge request of a branch, or nil.
 func (s *Server) mergeRequestOf(ctx context.Context, branch string) (*gitlab.MergeRequest, error) {
 	all, err := s.gitlab.MergeRequestsOf(ctx, branch)
-	if err != nil {
-		return nil, err
-	}
+	return theOne(all), err
+}
+
+// theOne returns the merge request that counts of those of a branch, or nil. GitLab makes several
+// when the answer to the first was lost, and to merge one merges all: the merged one counts, else
+// the open one, else the first that was made. Its update is the last of them all: the answer is as
+// new as that, also when another one counted before.
+func theOne(all []gitlab.MergeRequest) *gitlab.MergeRequest {
 	rank := map[capacity.ChangeState]int{capacity.Merged: 2, capacity.Open: 1}
 	var counts *gitlab.MergeRequest
 	var updated time.Time
@@ -311,7 +325,7 @@ func (s *Server) mergeRequestOf(ctx context.Context, branch string) (*gitlab.Mer
 	if counts != nil {
 		counts.UpdatedAt = updated
 	}
-	return counts, nil
+	return counts
 }
 
 func stateOf(m *gitlab.MergeRequest) capacity.ChangeState {
@@ -352,30 +366,15 @@ func (s *Server) settle(ctx context.Context, log *slog.Logger, open []store.Requ
 		if err != nil {
 			return false, err
 		}
-		if m == nil { // gone, or made with an account that the server had before
-			byNumber, err := s.gitlab.MergeRequest(ctx, r.MergeRequest)
-			if err != nil && !errors.Is(err, upstream.ErrNotFound) {
-				return false, err
-			}
-			if err == nil && byNumber.Merges(r.Branch) {
-				m = &byNumber
-			}
-		}
+		var d store.MergeRequest
 		if m != nil {
-			if stateOf(m) != capacity.Open {
-				decided = append(decided, s.decision(m))
-			}
-			continue
-		}
-		sha, err := s.commitOnMain(ctx, r)
-		if err != nil {
+			d = s.decision(m)
+		} else if d, err = s.unlisted(ctx, r); err != nil {
 			return false, err
 		}
-		gone := store.MergeRequest{Branch: r.Branch, State: capacity.Merged, MergedSHA: sha}
-		if sha == "" {
-			gone.State, gone.Reason = capacity.Closed, mergeRequestGone
+		if d.State != capacity.Open {
+			decided = append(decided, d)
 		}
-		decided = append(decided, gone)
 	}
 	if len(decided) == 0 {
 		return false, nil
@@ -385,6 +384,27 @@ func (s *Server) settle(ctx context.Context, log *slog.Logger, open []store.Requ
 		s.logConflict(log, u)
 	}
 	return true, databaseError(err)
+}
+
+// unlisted is what became of a submitted request whose branch has no merge request of the server.
+// For a queued one that is not on main it says closed, which the registry does not record.
+func (s *Server) unlisted(ctx context.Context, r *store.Request) (store.MergeRequest, error) {
+	d := store.MergeRequest{Branch: r.Branch, State: capacity.Closed, Reason: mergeRequestGone}
+	if r.MergeRequest != 0 {
+		// Made with an account that the server had before?
+		m, err := s.gitlab.MergeRequest(ctx, r.MergeRequest)
+		if err != nil && !errors.Is(err, upstream.ErrNotFound) {
+			return d, err
+		}
+		if err == nil && m.Merges(r.Branch) {
+			return s.decision(&m), nil
+		}
+	}
+	sha, err := s.commitOnMain(ctx, r)
+	if sha != "" {
+		d.State, d.Reason, d.MergedSHA = capacity.Merged, "", sha
+	}
+	return d, err
 }
 
 func (s *Server) logConflict(log *slog.Logger, u store.Unsettled) {

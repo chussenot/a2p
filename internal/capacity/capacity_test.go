@@ -192,6 +192,12 @@ func TestRecord(t *testing.T) {
 			t.Errorf("the commit is of %q: %v", id, !want)
 		}
 	}
+	other := former // whose key makes its id
+	other.Request = strings.Repeat("e", 64)
+	if record().ID() != record().RequestID || former.ID() != "req-"+former.Request[:32] || !IsCommitOf(former.CommitMessage(), former.ID()) ||
+		IsCommitOf(former.CommitMessage(), other.ID()) || IsCommitOf(former.CommitMessage(), "") || IsCommitOf(message, former.ID()) {
+		t.Errorf("the former request has the id %s", former.ID())
+	}
 	if !strings.Contains(release.Description(), "Merging destroys the namespace") || strings.Contains(record().Description(), "destroys") {
 		t.Error("only a release says what it destroys")
 	}
