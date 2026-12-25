@@ -75,7 +75,9 @@ func readConfig(file string) (*pgxpool.Config, error) {
 	if err == nil {
 		settings, err = url.ParseQuery(address.RawQuery)
 	}
-	if err != nil || !slices.Contains([]string{"postgres", "postgresql"}, address.Scheme) {
+	// A password with a / or a # that is not encoded ends up after the host, and pgx quotes that.
+	if err != nil || !slices.Contains([]string{"postgres", "postgresql"}, address.Scheme) ||
+		strings.Contains(address.EscapedPath(), "@") || address.Fragment != "" {
 		// The cause is left out: it quotes the string.
 		return nil, fmt.Errorf("%s: must have one address, postgres://user:password@host:port/database?sslmode=verify-full, with special characters percent-encoded", file)
 	}
