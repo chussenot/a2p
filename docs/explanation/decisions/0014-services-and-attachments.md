@@ -64,6 +64,8 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
 | Does the release revoke? | Yes, in 9 seconds: user, Secret and Roles were gone. |
 | Does the release run under a parent Application? | Only when the file lists the two finalizers of the hook: the parent removed those that Argo CD had added, and the child was deleted without its job. |
 | Does the policy against a repair during a deletion let the release job through? | Only with an exception for what has Argo CD's hook annotation: without it the job's ServiceAccount was refused and the Application stayed with `DeletionError`; with it the job ran, and a Secret of the same attachment without that annotation was still refused. |
+| Do the rights of a job, by the name of the service's pod, hold after the pod was replaced? | Yes for the pod of a StatefulSet, which keeps its name: the job's account ran a command in the new pod, and was refused another pod of the namespace and a list of pods. A Deployment's pod has a generated name. |
+| What does Argo CD say of a StatefulSet whose pod does not start? | `Progressing`, for the three minutes of crashes that were watched: the phase stays `reconciling`, where a cache becomes `degraded` after its deadline. |
 | Does the cluster enforce the size of a volume? | No: a claim of 16 MiB took 64 MiB. The storage of a plan is what is asked of the storage class, and this cluster's does not enforce it. |
 | Does a role of PostgreSQL that holds grants drop? | Not after `REASSIGN OWNED` alone: "privileges for table". With `DROP OWNED` in between it does, and the tables stay with `app_owner`. |
 | Does a release that cannot end hold up the others? | No: the parent's operation succeeded, and it applied the next commit, which added another child, within 30 seconds. |
@@ -97,8 +99,10 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
   high availability; a service is one pod and one volume.
 - The storage of a plan is what is asked of the cluster's storage class. Where the class does not enforce it, as on the cluster of this
   repository, a service can fill the node's disk, which stops every service: production needs a class that enforces sizes.
-- A service whose users were lost by hand keeps `ready` attachments until their next whole synchronization, whose job finds that the
-  login fails and delivers again; a rotation does it at once.
+- A service is a StatefulSet of one pod, so that the rights of a job can name its pod. A pod that does not start therefore shows
+  `reconciling`, not `degraded`, until it starts or the service is released.
+- A service whose users were lost by hand, its namespace intact, keeps `ready` attachments until their next whole synchronization, whose job finds the
+  credential refused and delivers again; a rotation does it at once.
 - A service that never works again, is gone or came to another agent leaves an attachment that only an operator can end, with a
   documented procedure. `released` then proves what the operator did; a user left in a service that returns is dropped by hand.
 - Whoever writes `main` by hand is trusted, as the owner of the platform is. A file whose owner is changed there moves a namespace

@@ -21,8 +21,8 @@ which is then no longer `ready`, and an attachment to it that is released stays 
 not answer, until an operator enlarges or empties the volume. The proof uses `small`: two services of that plan run together from its
 step 4, and no other heavy service at that time.
 
-The pod is that of a Deployment that replaces it rather than adding one, with one volume claim and a progress deadline of two minutes,
-as `add-redis-service` decides for every service: so a pod that does not start is `degraded`, as a cache's.
+The pod is that of a StatefulSet of one pod, `kafka-0`, with a volume claim, as `add-redis-service` decides for every service: its name does not
+change, which the rights of the jobs need, and a pod that does not start stays `reconciling` with Argo CD's message.
 
 ## What the spike saw
 
@@ -48,6 +48,6 @@ that keeps a removed service removed covers `a2p-kafka-*`.
 `scripts/e2e.sh kafka`, with two agents, follows the first nine steps of the scenario `redis`. A pod in the agent's namespace, with the tools of Kafka and the Secret as its environment, creates a topic, produces and consumes; no credential and a wrong password are refused from there. After the release of the
 attachment the service has no connection of that user; after the release of the service its namespace and its volume are gone. The
 passwords are searched in GitLab, the database, the answers, the server's log, the logs of the jobs and the log of the service, and
-found nowhere. A command that the service refuses is provoked once, by the image's script run with a user name that the service refuses; the script
-that ends a user is run for one that was never made and for one already dropped; another port of the pod is tried from a pod of the cluster, and the pod is deleted
+found nowhere. A command that has a password is made to fail once, with the chart's file of commands run as the job runs it (the tool pointed at a node that does not answer); the
+commands that end a user are run for one that was never made and for one already dropped; another port of the pod is tried from a pod of the cluster, and the pod is deleted
 once: its successor serves the delivered credential. The synchronization policy of the Application is that of a cache.

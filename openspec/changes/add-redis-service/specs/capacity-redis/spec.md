@@ -51,11 +51,11 @@ A `redis` SHALL refuse every command of a connection that did not authenticate a
 - **THEN** the answer is `NOPERM`, and `KEYS` and `FLUSHALL` are served: the data is the agent's
 
 ### Requirement: Stated limits of a redis
-The description of the kind and the documentation SHALL say that every pod of the cluster can reach the port, that a2p does not encrypt the connection, that the password is the only protection, and that the service is one pod with one volume and no backup.
+The description of the kind and the documentation SHALL say that every pod of the cluster can reach the port, that a2p does not encrypt the connection, that the password is the only protection, that the service is one pod with one volume and no backup, and that a pod which does not start shows `reconciling` until it starts or the service is released. The documentation SHALL also say that this cluster's storage class does not enforce the size of a volume.
 
 #### Scenario: Agent reads the kinds
 - **WHEN** an agent allowed to request a `redis` lists the kinds
-- **THEN** the description says these four things
+- **THEN** the description says these five things
 
 ### Requirement: Evidence for a ready redis
 A `redis` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, and its health is `Healthy`: the observation is that of a cache. The rules of execution of a cache SHALL apply, with `a2p-redis` as the Application that delivers.
@@ -69,8 +69,8 @@ A `redis` SHALL be `ready` only when its Application has the desired source, val
 - **THEN** the phase is `provisioning` with the reason `awaiting_execution`
 
 #### Scenario: Pod that does not start
-- **WHEN** the first pod of a `redis` does not start within two minutes and Argo CD reports the Application `Degraded`
-- **THEN** the phase is `degraded` with the reason `provider_error`, as for a cache
+- **WHEN** the pod of a `redis` does not start, or stops, and Argo CD reports the Application `Progressing`
+- **THEN** the phase is `reconciling` with Argo CD's message for as long as it lasts, unlike a cache; a start or a release ends it
 
 ### Requirement: End of a release of a redis
 A `redis` SHALL be `released` when both its Application and its namespace are gone. Its keys, its volume and its users are destroyed, nothing of them can be restored, and the merge request of the release SHALL say so. While its Application is being deleted, the cluster SHALL refuse to create its namespace, as for a cache.

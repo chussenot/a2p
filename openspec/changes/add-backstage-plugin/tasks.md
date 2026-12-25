@@ -22,7 +22,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. Proof against a running server
 
-- [ ] 4.1 The scenario `backstage` of `scripts/e2e.py`, the five steps of the design, with the screenshot; in `scripts/e2e.sh all`
+- [ ] 4.1 The scenario `backstage` of `scripts/e2e.py`, which installs the dependencies from the lock file first, the five steps of the design, with the screenshot; in `scripts/e2e.sh all`
 - Proof: `scripts/e2e.sh backstage`, then `scripts/e2e.sh all` with more checks than before and none removed
 
 ## 5. Documentation

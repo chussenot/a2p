@@ -18,8 +18,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 3. The kind redis
 
-- [ ] 3.1 Render and read `platform/a2p-redis/<name>.json`; its `connection`; its observation; the text of its release; the four limits in its description; through the server, with `redis`: `values` in `GET /kinds`, a plan that the policy does not allow, a change of `plan`, and an agent whose profile declares `2026-12-24` only while it has a `redis`: lists, operations and a replay hide it
-- [ ] 3.2 The chart `platform/redis`, the Application `a2p-redis`, the cache's admission policy extended to `a2p-redis-*`; a Deployment that replaces its pod, a volume claim, a progress deadline of two minutes; probes that open the port; `a2p-redis` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
+- [ ] 3.1 Render and read `platform/a2p-redis/<name>.json`; its `connection`; its observation; the text of its release; the five limits in its description; through the server, with `redis`: `values` in `GET /kinds`, a plan that the policy does not allow, a change of `plan`, and an agent whose profile declares `2026-12-24` only while it has a `redis`: lists, operations and a replay hide it
+- [ ] 3.2 The chart `platform/redis`, the Application `a2p-redis`, the cache's admission policy extended to `a2p-redis-*`; a StatefulSet of one pod, whose name the rights of the jobs use, with a volume claim; probes that open the port; `a2p-redis` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
 - [ ] 3.3 Tests of the chart in `scripts/platform_test.sh`: pinned image, no privilege; of the start script: the lines of `default` and `a2p_admin` are replaced wherever they are, those of the attachments stay, digests only
 - Proof: `mise run check`
 
@@ -41,12 +41,12 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 6. Proof on the cluster
 
 - [ ] 6.1 The scenario `redis` of `scripts/e2e.py`, the ten steps of the design, in `scripts/e2e.sh all`
-- [ ] 6.2 The search for the passwords in GitLab, the database, the answers, the logs, the annotations and the Application, the log of each job followed while it runs; `ACL LIST`, `CONFIG SET`, `SHUTDOWN`, `DEBUG` and `MONITOR` refused to the delivered user, `KEYS` and `FLUSHALL` served; a login that fails makes the job deliver again at the same rotation; the pod of the service deleted after a release, and the user still gone; the rights of the job's token; the admission policies with an object of another owner and with a Secret of an attachment that is being deleted; a command of the job that the service refuses, whose log has no password; a release while the service does not answer, made so by the test with `CLIENT PAUSE`, as the administrator, for longer than the deadline of the job: it ends by itself afterwards, and the user is gone
+- [ ] 6.2 The search for the passwords in GitLab, the database, the answers, the logs, the annotations and the Application, the log of each job followed while it runs; `ACL LIST`, `CONFIG SET`, `SHUTDOWN`, `DEBUG` and `MONITOR` refused to the delivered user, `KEYS` and `FLUSHALL` served; a credential that the service refuses makes the job deliver again at the same rotation, and a service that does not answer makes it fail without altering the user; the pod of the service deleted after a release, and the user still gone; the rights of the job's token; the admission policies with an object of another owner and with a Secret of an attachment that is being deleted; a command of the job that the service refuses, whose log has no password; a release while the service does not answer, made so by the test with `CLIENT PAUSE`, as the administrator, for longer than the deadline of the job: it ends by itself afterwards, and the user is gone
 - Proof: `scripts/e2e.sh redis`, then `scripts/e2e.sh all` with more checks than before and none removed
 
 ## 7. Documentation
 
-- [ ] 7.1 Reference of the API and of the two kinds; how to use a service from a pod, rotate and release; what an operator does with an attachment that cannot be removed
+- [ ] 7.1 Reference of the API and of the two kinds; that the storage class of this cluster does not enforce the size of a volume; how to use a service from a pod, rotate and release; what an operator does with an attachment that cannot be removed
 - [ ] 7.2 `docs-curator`
 - Proof: `mise run check-docs && mise run docs-build`
 

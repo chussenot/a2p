@@ -86,7 +86,7 @@ The desired state SHALL be `platform/a2p-attachments/<name>.json`, one Argo CD A
 - **THEN** no Application but `a2p-attachments` and its own changes, and the Application of the service does not change
 
 ### Requirement: The credential is made in the cluster
-After each complete synchronization of an attachment, a job in the namespace of the service SHALL do nothing when the Secret's data has the rotation of the file and a login with it succeeds, and otherwise SHALL make a password, 32 random bytes as 64 hexadecimal digits, create or alter the user `att_<name>` of the attachment inside the service's pod, verify a login through the address of the Service, and then write the Secret `a2p-att-<alias>` in the namespace `a2p-ns-<namespace>`.
+After each complete synchronization of an attachment, a job in the namespace of the service SHALL deliver, unless `The job delivers only when it must` says otherwise: it SHALL make a password, 32 random bytes as 64 hexadecimal digits, create or alter the user `att_<name>` of the attachment inside the service's pod, verify a login through the address of the Service, and then write the Secret `a2p-att-<alias>` in the namespace `a2p-ns-<namespace>`.
 
 #### Scenario: Delivered
 - **WHEN** an attachment to a `redis` is `ready`
@@ -99,6 +99,21 @@ After each complete synchronization of an attachment, a job in the namespace of 
 #### Scenario: Job that fails after it altered the user
 - **WHEN** the job stops between the alteration of the user and the writing of the Secret
 - **THEN** its next run makes another password and delivers that one
+
+### Requirement: The job delivers only when it must
+The job SHALL do nothing when the Secret's data has the rotation of the file and a login with its credential succeeds. When that login fails for another cause than the credential, as a service that does not answer or has no connection left, it SHALL fail without altering the user. It SHALL deliver in every other case: another rotation, no data, or a credential that the service refuses.
+
+#### Scenario: Synchronized again at the same rotation
+- **WHEN** an attachment that is `ready` is synchronized whole at its rotation, as after a change of the chart
+- **THEN** the job changes nothing, and the delivered password works
+
+#### Scenario: Service that does not answer at an unchanged rotation
+- **WHEN** an attachment is synchronized whole at its rotation while its service does not answer, or has no connection left
+- **THEN** the job fails, the user is not altered, and the delivered password works once the service answers
+
+#### Scenario: Service made again, empty
+- **WHEN** the namespace of a service was deleted by hand, Argo CD made the service again without its users, and then synchronizes the attachment whole
+- **THEN** the job finds that the login of the Secret fails and delivers a new password: the attachment is not `ready` with a user that does not exist
 
 ### Requirement: Rights of the jobs
 The ServiceAccount of the job SHALL be allowed, in the namespace of the service, to `get` the service's pod and to `create` its `pods/exec`, by the name of that pod, and, in the agent's namespace, to `get` and `patch` the Secret of the attachment, by its name. The ServiceAccount of the job that ends an attachment SHALL have the first two rights only. Neither SHALL have another right.
@@ -172,10 +187,6 @@ The phase of an attachment SHALL be the first of these that applies: what the ru
 
 ### Requirement: A repair is not a delivery
 An operation that synchronized some resources only, as Argo CD makes to repair one, runs no job: whether it succeeded or failed, the attachment SHALL NOT be `ready` after it, as `Phase of an attachment` says. Another rotation SHALL be the remedy of every `degraded` attachment whose service and namespace are there and its owner's; no reason is added to those of `capacity-lifecycle`.
-
-#### Scenario: Service made again, empty
-- **WHEN** the namespace of a service was deleted by hand, Argo CD made the service again without its users, and then synchronizes the attachment whole
-- **THEN** the job finds that the login of the Secret fails and delivers a new password: the attachment is not `ready` with a user that does not exist
 
 #### Scenario: Secret deleted by hand
 - **WHEN** someone deletes the Secret of a `ready` attachment

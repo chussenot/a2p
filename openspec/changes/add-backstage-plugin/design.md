@@ -70,7 +70,8 @@ The dependencies are a few hundred megabytes on disk. `mise run trim` removes th
 ## Proof
 
 `scripts/e2e.sh backstage`, on the machine, with the server of the cluster's scenarios and the test application started from the
-repository, which gets the certificate of that server with `NODE_EXTRA_CA_CERTS`:
+repository, which gets the certificate of that server with `NODE_EXTRA_CA_CERTS`. The scenario first runs `yarn install --immutable` in
+`backstage/`; no scenario but this one needs Node:
 
 1. The scenario makes a namespace, a redis and an attachment, and releases them at its end. The catalog of Backstage has a Resource
    for each, the attachment depends on the two others, and each is owned by the Group of its agent.

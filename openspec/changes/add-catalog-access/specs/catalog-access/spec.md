@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Readers
-A reader SHALL be a caller that is neither an agent nor an administrator, with an id that begins with `rdr-` and never changes, a unique name that begins with neither `rdr-` nor `agt-`, and no policy, profile or Capacity. Only an administrator SHALL make, list, inspect, rotate or revoke readers, with `a2p reader`. A revocation SHALL be final, as an agent's. `list` and `inspect` SHALL print what `a2p agent` prints of an agent, without policy and profile, revoked readers included.
+A reader SHALL be a caller that is neither an agent nor an administrator, with an id that begins with `rdr-` and never changes, a unique name that begins with neither `rdr-` nor `agt-`, and no policy, profile or Capacity. Only an administrator SHALL make, list, inspect, rotate or revoke readers, with `a2p reader`. A revocation SHALL be final, as an agent's. `list` and `inspect` SHALL print what `a2p agent` prints of an agent, without owner, policy, profile and last use, revoked readers included.
 
 #### Scenario: Created
 - **WHEN** an administrator runs `a2p reader create --name backstage`

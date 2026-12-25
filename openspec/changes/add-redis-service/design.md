@@ -56,9 +56,12 @@ Prefix `redis`. File `platform/a2p-redis/<name>.json`: an Application `a2p-redis
 `name`, `owner`, `plan`, `memoryMiB` and `storageMiB`, the owner as an annotation, and the finalizer. Its parent is the Application
 `a2p-redis`, like `a2p-caches`.
 
-The chart installs the namespace `a2p-redis-<name>`, a volume claim, a Deployment of one pod that replaces its pod rather than adding
-one, as the cache's, with a progress deadline of two minutes, and the Service `redis` on port 6379. Every service is made so: a pod
-that does not start is then `degraded` by the rules of a cache, where a StatefulSet would stay `reconciling` without end. The storage
+The chart installs the namespace `a2p-redis-<name>`, a StatefulSet of one pod with a volume claim, and the Service `redis` on port 6379.
+Every service is made so, because the pod of a StatefulSet keeps its name, `redis-0`, and the rights of the jobs are by that name: the
+spike saw the right hold after the pod was replaced, and refuse another pod of the namespace and a list of pods. A Deployment's pod
+has a generated name. The price: Argo CD reports a StatefulSet whose pod does not start as `Progressing`, three minutes of crashes in
+the spike, so the phase stays `reconciling` with Argo CD's message, where a cache becomes `degraded` after its deadline. A start or a
+release ends it, and the description of the kind says so. The storage
 is the size asked for the claim: this cluster's storage class does not enforce it (a claim of 16 MiB took 64 MiB), which the
 documentation says; for a redis the memory of the plan bounds the data all the same.
 The memory limit of the pod is that of a cache: the plan's memory, half of it more, and 32 MiB, so 128 MiB for `small`. Its readiness
@@ -105,10 +108,11 @@ What the chart installs, each with the owner's annotation:
 | of the service | a `PostDelete` job `a2p-att-0end-<name>` with its own ServiceAccount, Role and RoleBinding of that name, which no object of another attachment can have, as no name begins with a digit, which have the same two rights and none in the agent's namespace; all four are deleted when the job succeeded | drops the user and closes its connections |
 
 The job does nothing when the key `rotation` of the Secret's data has this rotation and a login with the Secret's username and
-password, sent on standard input, succeeds through the Service: so a service that was made again without its users gets a new
-password at the next whole synchronization. A rotation lower than the one on `main` is `invalid_parameters` at
-`$.parameters.rotation`, reported with every immutable parameter that the change would change; an equal one alone is `no_change`. Without that rule, a rotation that failed after the alteration of
-the user, followed by a request for the number the Secret still has, would be `ready` with a password that the service refuses. Otherwise it makes 32 random bytes into a password of 64 hexadecimal digits, which needs no escaping in an address, sends the commands of
+password, sent on standard input, succeeds through the Service. When the service refuses that credential, the job makes a new password: so a service that was made again
+without its users is delivered again at the next whole synchronization. When the login fails for another cause, the service does not
+answer or has no connection left, the job fails and alters nothing: a password that works is never replaced without a request. A rotation lower than the one on `main` is `invalid_parameters` at
+`$.parameters.rotation`, reported with every immutable parameter that the change would change; an equal one alone is `no_change`. So each accepted rotation is a number that the
+Secret never had, and delivers a new password. Otherwise it makes 32 random bytes into a password of 64 hexadecimal digits, which needs no escaping in an address, sends the commands of
 the service's kind to the pod on standard input, logs in with the new password through the address of the Service, not through a
 socket that trusts everyone, and patches the Secret with `host`, `port`, `username`, `password`, `url` and `rotation`; the `url` is
 `redis://<username>:<password>@<host>:6379`. A service has one
@@ -198,7 +202,9 @@ has no `in_use`.
 | The namespace or the service is not there yet | `degraded` with the refusal of Kubernetes | they exist before the five retries end; after that, the remedy is a new rotation |
 | The job fails, the service being down | `reconciling` with the failure while Argo CD retries, then `degraded`; the former credential is as it was | a new rotation |
 | The job stops after it altered the user | `reconciling`, `degraded` after the last attempt; logins fail | Argo CD's next attempt runs the job again, which makes another password; after the last attempt, a new rotation |
-| The service was made again without its users, or a user was dropped by hand | `ready` until the next whole synchronization of the attachment, whose job finds that the login fails and delivers again | a new rotation at any time |
+| The users of the service were lost, its namespace intact: its volume lost, or a user dropped by hand | `ready` until the next whole synchronization of the attachment, whose job finds the credential refused and delivers again | a new rotation at any time |
+| The namespace of the service was deleted by hand and made again | as the Secret deleted by hand: the Role and the ServiceAccount of the job went with it, and Argo CD repairs them | as above |
+| A whole synchronization at an unchanged rotation while the service does not answer | `reconciling`, then `degraded`; the delivered password is as it was | the service answers; then a new rotation, or the next synchronization |
 | The Secret is deleted by hand | `degraded` where Argo CD made an empty one by a repair; `ready` with a new password where it synchronized everything | a new rotation, where it is `degraded` |
 | The data of the Secret is changed by hand | `ready`: nobody reads the Secret | a new rotation. The documentation says so |
 | The service or the namespace came to another agent, or the service is gone, as after a rejected request that the owner reopened | `degraded`, with the refusal; nothing is delivered, and a rotation does not help | the release of the attachment; when the service is concerned, the operator's procedure |

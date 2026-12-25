@@ -23,7 +23,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 4. Proof on the cluster
 
 - [ ] 4.1 The scenario `kafka` of `scripts/e2e.py`, in `scripts/e2e.sh all`, with the search for the passwords, the logs of the jobs and of the service included
-- [ ] 4.2 In that scenario: a command of the job that the service refuses shows no password; another port of the pod is refused from a pod of the cluster; the pod is deleted, and its successor serves the delivered credential and the data; the script of the image that makes a user is run by the test, in the pod of the service, with a name that the service refuses, and its output has no password; the script that ends one is run for a user that was never made and for one already dropped, and succeeds
+- [ ] 4.2 In that scenario: a command of the job that the service refuses shows no password; another port of the pod is refused from a pod of the cluster; the pod is deleted, and its successor serves the delivered credential and the data; the chart's file of commands for the kind is run by the test as the job runs it: a command that has a password is made to fail (the tool pointed at a node that does not answer), and neither its output nor the log of the service has the password; the commands that end a user are run for one that was never made and for one already dropped, and succeed; a credential that the service refuses is delivered again; the pod is deleted after a release, and the user is still gone
 - Proof: `scripts/e2e.sh kafka`, then `scripts/e2e.sh all` with more checks than before and none removed
 
 ## 5. Documentation
