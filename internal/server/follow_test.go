@@ -187,9 +187,12 @@ func TestNameGivenAway(t *testing.T) {
 	conflicts(1, "rejected owner, submitted")
 	w.gitlab.merge(1)
 	conflicts(2, "merged owner, submitted")
-	w.want(w.get("alice", teamA), 200, "not_found")
+	if a := w.get("alice", teamA); a.phase() != "rejected closed_without_merge" { // as hers ended
+		t.Errorf("alice sees %s", a.raw)
+	}
 	w.want(w.change("alice", 3), 200, "not_found")
 	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	w.observe()
 	if b := w.get("bob", teamA); b.phase() != "requested awaiting_merge" {
 		t.Errorf("bob sees alice's file: %s", b.raw)
 	}
@@ -237,8 +240,11 @@ func TestNameGivenBack(t *testing.T) {
 				w.follow()
 			}
 			w.wantPhase("ready observed")
-			w.want(w.get("bob", teamA), 200, "not_found")
-			w.want(w.release("bob", 4), 200, "not_found")
+			if b := w.get("bob", teamA); b.phase() != "released resources_gone" { // as his ended
+				t.Errorf("bob sees %s", b.raw)
+			}
+			w.want(w.change("bob", 4), 200, "already_released")
+			w.want(w.release("bob", 6), 200, "already_released")
 			w.want(w.release("alice", 5), 202, "")
 		})
 	}
@@ -259,6 +265,7 @@ func TestOldMergeTakesNothing(t *testing.T) {
 	})
 	w.follow()
 	w.wantDecisions("merged owner, merged owner")
+	w.observe()
 	if a, b := w.listed("alice"), w.listed("bob"); a != "" || b != "team-a" {
 		t.Errorf("alice lists %q, bob %q", a, b)
 	}

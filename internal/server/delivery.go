@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"regexp"
 	"slices"
 
@@ -59,12 +60,12 @@ func applicationPath(name string) string {
 // the operation is the whole Application's, and the next one can be for somebody else.
 //
 // The table is in the design of add-capacity-crossplane, first match first.
-func delivered(ctx context.Context, s *Server, r request, t *target, accepted, parent, kind, namespace string) (capacity.Execution, string, error) {
+func delivered(ctx context.Context, s *Server, log *slog.Logger, t *target, accepted, parent, kind, namespace string) (capacity.Execution, string, error) {
 	const unknown = "Argo CD does not say whether it applied it."
 	var app application
 	switch ok, err := s.kube.Get(ctx, applicationPath(parent), &app); {
 	case err != nil:
-		r.log.Warn("kubernetes", "error", err.Error())
+		log.Warn("kubernetes", "error", err.Error())
 		return capacity.NotKnown, "Argo CD's Application " + parent + " could not be read.", nil
 	case !ok:
 		return capacity.NotKnown, "Argo CD has no Application " + parent + ".", nil
@@ -73,7 +74,7 @@ func delivered(ctx context.Context, s *Server, r request, t *target, accepted, p
 	// Argo CD's own words can name another agent's Capacity: they are for the log.
 	failed := func(own, theirs string) (capacity.Execution, string, error) {
 		if own == "" {
-			r.log.Warn("argocd", "application", parent, "message", theirs)
+			log.Warn("argocd", "application", parent, "message", theirs)
 			own = "Argo CD could not apply what is on main. The owner has its message."
 		}
 		return capacity.NotExecuted, own, nil

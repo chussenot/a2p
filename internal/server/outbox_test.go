@@ -548,7 +548,7 @@ func TestCalls(t *testing.T) {
 		t.Errorf("%d searches", w.gitlab.searches)
 	}
 	types := w.query("SELECT string_agg(type || ' ' || actor_type, ', ' ORDER BY id) FROM event WHERE request_id = (SELECT id FROM request WHERE action = 'create')")
-	if want := "request.accepted agent, request.branch_created server, request.submitted server, request.merged gitlab_user"; types != want {
+	if want := "request.accepted agent, capacity.phase_changed server, request.branch_created server, request.submitted server, request.merged gitlab_user, capacity.phase_changed server, request.succeeded server"; types != want {
 		t.Errorf("events: %s", types)
 	}
 }
@@ -569,6 +569,7 @@ func TestOwnerInAFile(t *testing.T) {
 		t.Errorf("bob's list: %s", a.raw)
 	}
 	// Nor does it stay in the hands of alice, whose Capacity it is, while it names somebody else.
+	w.observe()
 	w.want(w.get("alice", teamA), 200, "not_found")
 	if a := w.get("alice", capacities); len(a.body["capacities"].([]any)) != 0 {
 		t.Errorf("alice's list: %s", a.raw)

@@ -379,3 +379,11 @@ func TestSameRecord(t *testing.T) {
 		t.Error("two actions are the same")
 	}
 }
+
+// A file that a2p did not understand has no parameters, which is not the same as an empty set.
+func TestNoParameters(t *testing.T) {
+	var read struct{ None, Empty Parameters }
+	if err := json.Unmarshal([]byte(`{"none":null,"empty":{}}`), &read); err != nil || read.None != nil || read.Empty == nil {
+		t.Errorf("%v, %v, %v", read.None, read.Empty, err)
+	}
+}

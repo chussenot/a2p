@@ -334,7 +334,7 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 		if err := i.yield(ctx, living, NameUnavailable); err != nil {
 			return err
 		}
-		if err := living.end(ctx, i.tx, "name_free"); err != nil {
+		if err := living.end(ctx, i.tx, nameFree); err != nil {
 			return err
 		}
 		ended = status == Rejected
@@ -489,7 +489,7 @@ func (i *importer) file(ctx context.Context, id string) error {
 	}
 	// The place of one that was released is that of whose file came after.
 	if living != nil && !living.isOpen() && (r == nil || r.CapacityUID != living.CapacityUID) {
-		if err := living.end(ctx, i.tx, "name_free"); err != nil {
+		if err := living.end(ctx, i.tx, nameFree); err != nil {
 			return err
 		}
 		i.recorded("capacity %s: of %s, ended, since it was released and its file on main is not of it", id, living.AgentName)
@@ -524,7 +524,7 @@ func (i *importer) file(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if _, err := i.tx.Exec(ctx, "UPDATE capacity SET ended_at = NULL WHERE uid = $1", r.CapacityUID); err != nil {
+	if err := r.revive(ctx, i.tx); err != nil {
 		return err
 	}
 	i.recorded("capacity %s: of %s, living again, since its file is on main", id, r.AgentName)

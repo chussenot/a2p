@@ -303,7 +303,7 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 	case path == "/pipelines":
 		list := []any{}
 		for _, p := range slices.Backward(g.pipelines) {
-			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit)})
+			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id)})
 		}
 		return 200, list
 	case strings.HasSuffix(path, "/jobs"):
@@ -671,6 +671,22 @@ func (w *world) deliver(n int) {
 	}
 }
 
+// observe lets the server observe each Capacity that lives, or was never observed, without the
+// pauses.
+func (w *world) observe() {
+	w.t.Helper()
+	w.exec("UPDATE capacity SET next_observation_at = now(), observation_lease_until = NULL WHERE next_observation_at IS NOT NULL")
+	for {
+		found, err := w.server.observeNext(w.t.Context())
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		if !found {
+			return
+		}
+	}
+}
+
 // once fails unless GitLab has one branch and one merge request.
 func (w *world) once() {
 	w.t.Helper()
@@ -803,8 +819,10 @@ func (w *world) want(a reply, status int, code string) {
 	}
 }
 
+// wantPhase fails unless alice reads this phase of team-a after an observation.
 func (w *world) wantPhase(phase string) {
 	w.t.Helper()
+	w.observe()
 	if got := w.get("alice", teamA); got.phase() != phase {
 		w.t.Fatalf("phase %q, want %q: %s", got.phase(), phase, got.raw)
 	}

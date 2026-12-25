@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math/big"
 	"regexp"
-	"slices"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
@@ -16,15 +16,14 @@ import (
 
 // observer reads what became of a Capacity after the merge.
 type observer struct {
-	executes, provides string // the sources of the conditions Applied and Available
-	execution          func(ctx context.Context, s *Server, r request, t *target, accepted string) (capacity.Execution, string, error)
-	resources          func(ctx context.Context, s *Server, r request, t *target) []capacity.Resource
+	execution func(ctx context.Context, s *Server, log *slog.Logger, t *target, accepted string) (capacity.Execution, string, error)
+	resources func(ctx context.Context, s *Server, log *slog.Logger, t *target) []capacity.Resource
 }
 
 var observers = map[string]observer{
-	"namespace":    {"gitlab", "kubernetes", terraformExecution, namespaceResources},
-	"gitlab-group": {"argocd", "crossplane", groupExecution, groupResources},
-	"cache":        {"argocd", "argocd", cacheExecution, cacheResources},
+	"namespace":    {terraformExecution, namespaceResources},
+	"gitlab-group": {groupExecution, groupResources},
+	"cache":        {cacheExecution, cacheResources},
 }
 
 const (
@@ -35,7 +34,7 @@ const (
 // terraformExecution looks for an apply of a commit that contains the accepted one. Each
 // apply covers all of main, so one success is enough, whatever came later. Otherwise an apply
 // that runs counts before one that waits, and both before those that ended.
-func terraformExecution(ctx context.Context, s *Server, _ request, _ *target, accepted string) (capacity.Execution, string, error) {
+func terraformExecution(ctx context.Context, s *Server, _ *slog.Logger, t *target, accepted string) (capacity.Execution, string, error) {
 	pipelines, err := s.gitlab.Pipelines(ctx)
 	if err != nil {
 		return "", "", err
@@ -62,6 +61,7 @@ func terraformExecution(ctx context.Context, s *Server, _ request, _ *target, ac
 		case "":
 			continue // this push did not touch Terraform
 		case "success":
+			t.pipeline = &p
 			return capacity.Executed, fmt.Sprintf("Pipeline %d applied it.", p.ID), nil
 		case "running", "canceling":
 			e, rank = capacity.Executing, 3
@@ -71,6 +71,7 @@ func terraformExecution(ctx context.Context, s *Server, _ request, _ *target, ac
 			e, rank = capacity.Canceled, 1
 		}
 		if rank > found {
+			t.pipeline = &p
 			state, message, found = e, fmt.Sprintf("The job \"%s\" of pipeline %d is %s.", applyJob, p.ID, status), rank
 		}
 	}
@@ -93,12 +94,12 @@ type object struct {
 
 // observe reads one resource. matches is asked only when main wants the resource: whatever
 // is left after a release differs from what main asks for.
-func (s *Server) observe(ctx context.Context, r request, t *target, kind, name, path string, into any, matches func() bool) capacity.Resource {
+func (s *Server) observe(ctx context.Context, log *slog.Logger, t *target, kind, name, path string, into any, matches func() bool) capacity.Resource {
 	resource := capacity.Resource{Kind: kind, Name: name, State: capacity.Different, Health: capacity.Working}
 	ok, err := s.kube.Get(ctx, path, into)
 	switch {
 	case err != nil:
-		r.log.Warn("kubernetes", "error", err.Error())
+		log.Warn("kubernetes", "error", err.Error())
 		resource.State, resource.Err, resource.Message = capacity.Unread, err, "Kubernetes refused the server's request."
 		if errors.Is(err, upstream.ErrUnavailable) {
 			resource.Message = "Kubernetes did not answer."
@@ -111,17 +112,17 @@ func (s *Server) observe(ctx context.Context, r request, t *target, kind, name, 
 	return resource
 }
 
-func namespaceResources(ctx context.Context, s *Server, r request, t *target) []capacity.Resource {
+func namespaceResources(ctx context.Context, s *Server, log *slog.Logger, t *target) []capacity.Resource {
 	name := t.kind.ResourceName(t.name)
 	path := "/api/v1/namespaces/" + name
 	var namespace, quota, limits object
 	return []capacity.Resource{
-		s.observe(ctx, r, t, "Namespace", name, path, &namespace, func() bool {
+		s.observe(ctx, log, t, "Namespace", name, path, &namespace, func() bool {
 			return namespace.Status.Phase == "Active" &&
 				namespace.Metadata.Labels["app.kubernetes.io/managed-by"] == "terraform" &&
 				namespace.Metadata.Annotations[capacity.OwnerAnnotation] == t.owner
 		}),
-		s.observe(ctx, r, t, "ResourceQuota", "capacity", path+"/resourcequotas/capacity", &quota, func() bool {
+		s.observe(ctx, log, t, "ResourceQuota", "capacity", path+"/resourcequotas/capacity", &quota, func() bool {
 			memory := fmt.Sprintf("%vMi", t.parameters["memory_mib"])
 			return maps.EqualFunc(quota.Spec.Hard, map[string]string{
 				"requests.cpu":    fmt.Sprintf("%vm", t.parameters["cpu_millicores"]),
@@ -130,7 +131,7 @@ func namespaceResources(ctx context.Context, s *Server, r request, t *target) []
 				"pods":            fmt.Sprint(t.parameters["pods"]),
 			}, sameQuantity)
 		}),
-		s.observe(ctx, r, t, "LimitRange", "defaults", path+"/limitranges/defaults", &limits, func() bool { return true }),
+		s.observe(ctx, log, t, "LimitRange", "defaults", path+"/limitranges/defaults", &limits, func() bool { return true }),
 	}
 }
 
@@ -166,5 +167,3 @@ func quantity(s string) *big.Rat {
 	}
 	return v.Mul(v, power)
 }
-
-func sortedKeys(m map[string]any) []string { return slices.Sorted(maps.Keys(m)) }

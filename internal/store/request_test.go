@@ -164,6 +164,9 @@ func (t *requestTest) events(r *store.Request) []string {
 		coalesce(previous_state, '-') || '>' || coalesce(new_state, '-'), error_class) FROM event WHERE request_id = '`+r.ID+`' ORDER BY id`)
 }
 
+// nowRequested is what follows of each creation that is accepted.
+const nowRequested = "capacity.phase_changed lifecycle server S gitlab ->requested"
+
 func (t *requestTest) wantEvents(r *store.Request, want ...string) {
 	t.Helper()
 	if got := t.events(r); !slices.Equal(got, want) {
@@ -214,9 +217,11 @@ func TestFromIntentToMerge(t0 *testing.T) {
 	}
 	t.wantEvents(r,
 		"request.accepted intent agent A a2p ->queued",
+		nowRequested,
 		"request.branch_created gitlab_write server S a2p ->-",
 		"request.submitted gitlab_write server S a2p queued>submitted",
-		"request.merged gitlab_observation gitlab_user owner gitlab submitted>merged")
+		"request.merged gitlab_observation gitlab_user owner gitlab submitted>merged",
+		"capacity.phase_changed lifecycle server S gitlab requested>provisioning")
 	data := strings.Join(list(t.T, t.admin, "SELECT data::text FROM event WHERE request_id IS NOT NULL ORDER BY id"), "\n")
 	for _, want := range []string{`"cpu_millicores": 500`, `"policy_version": 1`, `"commit": "c0"`, `"merge_request": 3`, r.Branch, `"commit": "sha-3"`} {
 		if !strings.Contains(data, want) {
@@ -559,11 +564,14 @@ func TestOwnership(t0 *testing.T) {
 	t := newRequestTest(t0)
 	own := func(agent *store.Agent, name string) *store.Request {
 		t.Helper()
-		r, err := store.OwnRequest(t.Context(), t.server, agent.ID, "namespace", name)
+		o, err := store.OwnCapacity(t.Context(), t.server, agent.ID, "namespace", name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return r
+		if o == nil {
+			return nil
+		}
+		return o.Latest()
 	}
 	created := t.merged(t.ask(t.alice, capacity.Create, "team-a"), 1)
 	if r := own(t.alice, "team-a"); r == nil || r.ID != created.ID || r.EndedAt != nil {
@@ -592,12 +600,12 @@ func TestOwnership(t0 *testing.T) {
 	t.wantState(released, "merged living") // until its resources are gone
 	living := func(agent *store.Agent) (ids string) {
 		t.Helper()
-		found, err := store.LivingRequests(t.Context(), t.server, agent.ID)
+		found, err := store.LivingCapacities(t.Context(), t.server, agent.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, r := range found {
-			ids += r.ID + " "
+			ids += r.Latest().ID + " "
 		}
 		return ids
 	}
@@ -621,6 +629,7 @@ func TestOwnership(t0 *testing.T) {
 		"request.accepted intent agent A a2p ->queued",
 		"request.submitted gitlab_write server S a2p queued>submitted",
 		"request.merged gitlab_observation gitlab_user owner gitlab submitted>merged",
+		"capacity.phase_changed lifecycle server S gitlab provisioning>releasing",
 		"capacity.ended lifecycle server S a2p living>ended")
 
 	// Taken off main by hand: there is no release, only what was read.

@@ -211,7 +211,7 @@ func TestSlowUpstream(t *testing.T) {
 	free := make(chan struct{})
 	defer close(free)
 	w.gitlab.set(func(*http.Request) int { <-free; return 500 }, nil)
-	w.want(w.get("alice", teamA), 503, "upstream_unavailable")
+	w.want(w.get("alice", teamA), 200, "") // which does not ask it
 	// The second waits for the first, and does not wait longer than itself.
 	done := make(chan reply, 2)
 	for i := range 2 {
@@ -434,6 +434,7 @@ func TestSilenceAndRefusalOfKubernetes(t *testing.T) {
 	w.ready()
 	for status, message := range map[int]string{500: "Kubernetes did not answer.", 401: "Kubernetes refused the server's request."} {
 		w.kube.fail(status)
+		w.observe()
 		if a := w.get("alice", teamA); a.phase() != "unknown kubernetes_unavailable" || !strings.Contains(a.raw, message) {
 			t.Errorf("%d: %s", status, a.raw)
 		}

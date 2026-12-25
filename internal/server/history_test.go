@@ -14,20 +14,22 @@ import (
 func TestHistories(t *testing.T) {
 	// The later ones left a file on main without its owner before: a thousand others found no more.
 	for _, seed := range []uint64{1, 2, 3, 4, 5, 6, 48, 62, 66, 93, 102, 196, 246, 292} {
-		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			t.Parallel()
-			history(t, seed)
-		})
+		for _, observed := range []bool{false, true} {
+			t.Run(fmt.Sprint(seed, observed), func(t *testing.T) {
+				t.Parallel()
+				history(t, seed, observed)
+			})
+		}
 	}
 }
 
-func history(t *testing.T, seed uint64) {
+func history(t *testing.T, seed uint64, observed bool) {
 	w := newWorld(t)
 	for _, agent := range []string{"alice", "bob"} {
 		w.policy(agent, `{"max_open_changes":100,"kinds":{"namespace":{}}}`)
 	}
 	second := w.start()
-	r := rand.New(rand.NewPCG(seed, 1))
+	r, now := rand.New(rand.NewPCG(seed, 1)), rand.New(rand.NewPCG(seed, 2))
 	var done []string
 	did := func(format string, args ...any) { done = append(done, fmt.Sprintf(format, args...)) }
 	defer func() {
@@ -47,6 +49,10 @@ func history(t *testing.T, seed uint64) {
 		return s.deliverNext(t.Context())
 	}
 	for k := range 30 {
+		if observed && now.IntN(3) == 0 {
+			w.observe()
+			did("observe")
+		}
 		agent, s := []string{"alice", "bob"}[r.IntN(2)], []*Server{w.server, second}[r.IntN(2)]
 		switch op := r.IntN(12); op {
 		case 0, 1, 2, 3, 4:
@@ -102,6 +108,9 @@ func history(t *testing.T, seed uint64) {
 	for deliver(w.server) {
 	}
 	w.follow()
+	if observed {
+		w.observe()
+	}
 	branches := map[string]bool{}
 	for _, m := range w.gitlab.requests {
 		if branches[m.branch] {
@@ -111,7 +120,7 @@ func history(t *testing.T, seed uint64) {
 		want := map[string]string{"opened": "submitted", "merged": "merged", "closed": "rejected"}[m.state]
 		got := w.query("SELECT status FROM request WHERE branch = $1", m.branch)
 		conflict := w.query("SELECT count(*)::text FROM event e JOIN request r ON r.id = e.request_id WHERE r.branch = $1 AND e.type = 'request.conflict'", m.branch) != "0"
-		if got != want && (want != "merged" || got != "superseded") && (want != "submitted" || got != "rejected" || !conflict) {
+		if got != want && (want != "merged" || got != "superseded" && got != "succeeded" && got != "failed") && (want != "submitted" || got != "rejected" || !conflict) {
 			t.Errorf("merge request %d is %s, and its request %s", m.number, m.state, got)
 		}
 	}
@@ -137,7 +146,9 @@ func history(t *testing.T, seed uint64) {
 		}
 	}
 	w.follow()
-	did("close all")
+	if did("close all"); observed {
+		w.observe()
+	}
 	wantOwner("at the end", "false")
 	w.wantLeft(w.taken())
 	wantOwner("after an import", "false")

@@ -78,6 +78,7 @@ func newCacheWorld(t *testing.T) *world {
 
 func (w *world) cache(phase string) reply {
 	w.t.Helper()
+	w.observe()
 	a := w.get("alice", cacheX)
 	if a.phase() != phase {
 		w.t.Fatalf("phase %q, want %q: %s", a.phase(), phase, a.raw)

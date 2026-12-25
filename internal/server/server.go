@@ -105,8 +105,8 @@ func (s *Server) httpServer() *http.Server {
 	}
 }
 
-// Run serves, delivers what was accepted before and follows what the owner decides, until ctx is
-// done. Then it finishes the requests under way.
+// Run serves, delivers what was accepted before, follows what the owner decides and observes the
+// Capacities, until ctx is done. Then it finishes the requests under way.
 func (s *Server) Run(ctx context.Context) error {
 	server := s.httpServer()
 	if s.config.TLS != nil {
@@ -129,6 +129,9 @@ func (s *Server) Run(ctx context.Context) error {
 		background.Go(func() { s.deliverDue(ctx) })
 	}
 	background.Go(func() { s.follow(ctx) })
+	for range observing {
+		background.Go(func() { s.observeDue(ctx) })
+	}
 	ended := make(chan error, 1)
 	go func() {
 		if s.config.TLS != nil {
