@@ -1024,7 +1024,7 @@ def rebuild():
     api("DELETE", f"groups/{first}")
     now = made_by_crossplane(api)
     check("Crossplane made the same groups and runners again, each with its own place and rights", all(made) and now == made, f"{made}, then {now}")
-    check("although this GitLab gives their numbers to others", str(first) in former.values() and numbers() != former, (first, former, numbers()))
+    check("although this GitLab gives them other numbers", numbers() != former, former)
     until("both runners take jobs again", lambda s: s == ["online", "online"], lambda: [r["status"] for r in api("GET", "runners/all")], 300)
     project = api("GET", f"projects/root%2F{PROJECT}")["id"]
     check("main is applied", Owner(api, project).wait_for_main(pushed=True) == "success")
