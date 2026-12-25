@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -50,12 +51,16 @@ Usage:
   a2p agent revoke <agent>     Refuse its requests for ever and end its tokens
   a2p agent import --config <file>
                                Record the agents of a former configuration of a2p serve
+  a2p registry import --config <file> [--apply]
+                               Print what GitLab has and the registry lacks, for the server of
+                               this configuration, and record it with --apply
   a2p version                  Print the version and exit
   a2p --version                Same as version
   a2p --help                   Print this help
 
-An <agent> is a name or an id. The commands of database and agent also need --database <file>,
-or the variable A2P_DATABASE_URL_FILE: the file has an administrator's connection string.
+An <agent> is a name or an id. The commands of database, agent and registry also need
+--database <file>, or the variable A2P_DATABASE_URL_FILE: the file has an administrator's
+connection string.
 `
 
 func main() {
@@ -74,6 +79,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "agent" {
 		return agent(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "registry" {
+		return registry(args[1:], stdout, stderr)
 	}
 	if len(args) != 1 {
 		fmt.Fprint(stderr, usage)
@@ -151,6 +159,46 @@ func database(args []string, stdout, stderr io.Writer) int {
 	}
 	return administer(*file, stderr, func(ctx context.Context, pool *pgxpool.Pool) error {
 		return command(ctx, pool, stdout)
+	})
+}
+
+// registry is a2p registry import. What was not taken goes to stderr, and is no failure: running
+// it again would not change that.
+func registry(args []string, stdout, stderr io.Writer) int {
+	flags, file := administratorFlags()
+	path, apply := flags.String("config", "", ""), flags.Bool("apply", false, "")
+	names, err := parse(flags, args)
+	if err != nil || *file == "" || *path == "" || !slices.Equal(names, []string{"import"}) {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	return administer(*file, stderr, func(ctx context.Context, pool *pgxpool.Pool) error {
+		config, err := server.LoadConfig(*path)
+		if err != nil {
+			return err
+		}
+		if err := store.CheckSchema(ctx, pool); err != nil {
+			return err
+		}
+		taken, err := server.Import(ctx, config, pool, *apply)
+		if err != nil {
+			return err
+		}
+		for _, line := range taken.Left {
+			fmt.Fprintf(stderr, "not as in GitLab: %s\n", line)
+		}
+		for _, line := range taken.Recorded {
+			fmt.Fprintln(stdout, line)
+		}
+		switch {
+		case len(taken.Recorded) == 0:
+			fmt.Fprintln(stdout, "nothing to record")
+		case *apply:
+			fmt.Fprintln(stdout, "recorded")
+		default:
+			fmt.Fprintln(stdout, "nothing was recorded: --apply does it")
+		}
+		return nil
 	})
 }
 

@@ -130,8 +130,28 @@ func TestReads(t *testing.T) {
 				fmt.Fprint(w, `[{"id":"old","message":"wanted"},{"id":"older","message":"wanted"}]`)
 			default:
 				w.Header().Set("X-Next-Page", "2")
-				fmt.Fprint(w, `[{"id":"abc","message":"other"}]`)
+				fmt.Fprint(w, `[{"id":"abc","message":"other","committed_date":"2026-12-24T11:00:00.000+01:00"}]`)
 			}
+		case "/api/v4/projects/7/repository/tree":
+			switch {
+			case q.Get("ref") != "main" || q.Get("path") != "dir":
+				w.WriteHeader(http.StatusNotFound)
+			case q.Get("page") == "2":
+				fmt.Fprint(w, `[{"name":"b.json","type":"blob"}]`)
+			default:
+				w.Header().Set("X-Next-Page", "2")
+				fmt.Fprint(w, `[{"name":"sub","type":"tree"},{"name":"a.json","type":"blob"}]`)
+			}
+		case "/api/v4/projects/7/merge_requests/4/commits":
+			fmt.Fprint(w, `[{"id":"c1","message":"hello"}]`)
+		case "/api/v4/projects/7/repository/commits/pushed/merge_requests":
+			fmt.Fprint(w, `[]`)
+		case "/api/v4/projects/7/repository/commits/ours/merge_requests":
+			fmt.Fprint(w, `[{"iid":1,"target_branch":"main","author":{"username":"mallory"}},{"iid":2,"target_branch":"main","author":{"username":"a2p-server"}}]`)
+		case "/api/v4/projects/7/repository/commits/theirs/merge_requests":
+			fmt.Fprint(w, `[{"iid":1,"target_branch":"main","author":{"username":"mallory"}}]`)
+		case "/api/v4/projects/7/repository/commits/elsewhere/merge_requests":
+			fmt.Fprint(w, `[{"iid":1,"target_branch":"other","author":{"username":"a2p-server"}}]`)
 		case "/api/v4/projects/7/repository/compare":
 			if q.Get("from") != "main" || q.Get("to") != "a2p/namespace/x/1" {
 				w.WriteHeader(http.StatusNotFound)
@@ -162,6 +182,18 @@ func TestReads(t *testing.T) {
 					{"iid":1,"target_branch":"main","author":{"username":"a2p-server"},"updated_at":"2026-12-24T10:00:00.005Z","closed_by":{"username":"owner"}}]`)
 				return
 			}
+			if q.Get("order_by") == "created_at" {
+				if want := "author_username=a2p-server&order_by=created_at&page=" + q.Get("page") + "&per_page=100&scope=all&sort=asc&state=all"; q.Encode() != want {
+					t.Errorf("query %s, want %s", q.Encode(), want)
+				}
+				if q.Get("page") == "2" {
+					fmt.Fprint(w, `[{"iid":2}]`)
+					return
+				}
+				w.Header().Set("X-Next-Page", "2")
+				fmt.Fprint(w, `[{"iid":1}]`)
+				return
+			}
 			if q.Get("author_username") != "a2p-server" || q.Get("source_branch") != "b" || q.Get("target_branch") != "main" ||
 				q.Get("state") != "all" || q.Get("scope") != "all" || q.Has("search") {
 				t.Errorf("query %v", q)
@@ -182,9 +214,28 @@ func TestReads(t *testing.T) {
 	if _, ok, err := p.File(ctx, "dir/none.json"); err != nil || ok {
 		t.Errorf("File that does not exist: %v, %v", ok, err)
 	}
-	for message, want := range map[string]string{"wanted": "old", "other": "abc", "none": ""} {
-		if sha, err := p.FindCommit(ctx, "dir/a.json", func(m string) bool { return m == message }); err != nil || sha != want {
-			t.Errorf("FindCommit of %s: %q, %v", message, sha, err)
+	if cs, err := p.FileCommits(ctx, "dir/a.json"); err != nil || len(cs) != 3 || cs[0].ID != "abc" || cs[1].ID != "old" || cs[1].Message != "wanted" || cs[2].ID != "older" ||
+		!cs[0].CommittedAt.Equal(time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("FileCommits: %v, %v", cs, err)
+	}
+	if cs, err := p.FileCommits(ctx, "dir/none.json"); err != nil || len(cs) != 0 {
+		t.Errorf("FileCommits of nothing: %v, %v", cs, err)
+	}
+	if names, err := p.Files(ctx, "dir"); err != nil || !slices.Equal(names, []string{"a.json", "b.json"}) {
+		t.Errorf("Files: %v, %v", names, err)
+	}
+	if names, err := p.Files(ctx, "none"); err != nil || len(names) != 0 {
+		t.Errorf("Files of nothing: %v, %v", names, err)
+	}
+	if ms, err := p.MergeRequests(ctx); err != nil || len(ms) != 2 || ms[0].Number != 1 || ms[1].Number != 2 {
+		t.Errorf("MergeRequests: %v, %v", ms, err)
+	}
+	if cs, err := p.CommitsOf(ctx, 4); err != nil || len(cs) != 1 || cs[0].ID != "c1" || cs[0].Message != "hello" {
+		t.Errorf("CommitsOf: %v, %v", cs, err)
+	}
+	for commit, want := range map[string]bool{"pushed": false, "ours": false, "theirs": true, "elsewhere": true} {
+		if got, err := p.ByAnother(ctx, commit); err != nil || got != want {
+			t.Errorf("ByAnother(%s): %v, %v", commit, got, err)
 		}
 	}
 	if sha, err := p.LastCommit(ctx, "dir/a.json"); err != nil || sha != "abc" {

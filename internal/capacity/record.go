@@ -57,6 +57,15 @@ var (
 	idsPattern    = regexp.MustCompile(`^agt-[0-9a-f]{32} req-[0-9a-f]{32}$`)
 )
 
+// ID is that of the request. One from before the registry has none: its key, which was used once,
+// gives it always the same.
+func (r Record) ID() string {
+	if r.RequestID != "" {
+		return r.RequestID
+	}
+	return "req-" + r.Request[:32]
+}
+
 func (r Record) valid() error {
 	k, name := ParseID(r.Capacity)
 	switch {
@@ -107,6 +116,9 @@ const requestTrailer = "A2P-Request-Id: "
 
 // IsCommitOf says whether a commit was made for the request with this id.
 func IsCommitOf(message, requestID string) bool {
+	if r, ok := ParseCommitMessage(message); ok && r.RequestID == "" {
+		return r.ID() == requestID
+	}
 	return slices.Contains(strings.Split(strings.ReplaceAll(message, "\r\n", "\n"), "\n"), requestTrailer+requestID)
 }
 

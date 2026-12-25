@@ -85,6 +85,18 @@ func pages(query url.Values, fetch func() (http.Header, int, error)) error {
 	return nil
 }
 
+// list returns all pages of a list.
+func list[T any](ctx context.Context, p *Project, path string, query url.Values) ([]T, error) {
+	var all []T
+	err := pages(query, func() (http.Header, int, error) {
+		var page []T
+		header, err := p.get(ctx, path, query, &page)
+		all = append(all, page...)
+		return header, len(page), err
+	})
+	return all, err
+}
+
 // LastCommit returns the last commit of main that git lists for a file, or "".
 func (p *Project) LastCommit(ctx context.Context, path string) (string, error) {
 	var commits []struct{ ID string }
@@ -95,21 +107,31 @@ func (p *Project) LastCommit(ctx context.Context, path string) (string, error) {
 	return commits[0].ID, nil
 }
 
-// FindCommit returns the last commit of main that git lists for a file and whose message is
-// wanted, or "".
-func (p *Project) FindCommit(ctx context.Context, path string, wanted func(message string) bool) (string, error) {
-	query, id := url.Values{"ref_name": {mainBranch}, "path": {path}}, ""
-	err := pages(query, func() (http.Header, int, error) {
-		var commits []struct{ ID, Message string }
-		header, err := p.get(ctx, "/repository/commits", query, &commits)
-		for _, c := range commits {
-			if id == "" && wanted(c.Message) {
-				id = c.ID
-			}
+// ListedCommit is a commit as GitLab lists it.
+type ListedCommit struct {
+	ID          string    `json:"id"`
+	Message     string    `json:"message"`
+	CommittedAt time.Time `json:"committed_date"`
+}
+
+// FileCommits returns the commits of main that git lists for a file, the last one first.
+func (p *Project) FileCommits(ctx context.Context, path string) ([]ListedCommit, error) {
+	return list[ListedCommit](ctx, p, "/repository/commits", url.Values{"ref_name": {mainBranch}, "path": {path}})
+}
+
+// Files returns the names of the files in a directory of main. One that does not exist has none.
+func (p *Project) Files(ctx context.Context, directory string) ([]string, error) {
+	entries, err := list[struct{ Name, Type string }](ctx, p, "/repository/tree", url.Values{"ref": {mainBranch}, "path": {directory}})
+	if errors.Is(err, upstream.ErrNotFound) {
+		return nil, nil
+	}
+	var names []string
+	for _, e := range entries {
+		if e.Type == "blob" {
+			names = append(names, e.Name)
 		}
-		return header, len(commits), err
-	})
-	return id, err
+	}
+	return names, err
 }
 
 // ErrUnknownCommit means that GitLab does not have the commit.
@@ -191,6 +213,31 @@ func (p *Project) MergeRequestsOf(ctx context.Context, branch string) ([]MergeRe
 // Own says whether the server made it, to merge into main.
 func (p *Project) Own(m *MergeRequest) bool {
 	return m.Author.Username == p.username && m.TargetBranch == mainBranch
+}
+
+// MergeRequests returns every merge request of the server, the oldest first. Some can turn out not
+// to be Own.
+func (p *Project) MergeRequests(ctx context.Context) ([]MergeRequest, error) {
+	// By their creation, which does not change while the pages are read.
+	return list[MergeRequest](ctx, p, "/merge_requests", url.Values{
+		"scope": {"all"}, "state": {"all"}, "author_username": {p.username}, "order_by": {"created_at"}, "sort": {"asc"},
+	})
+}
+
+// CommitsOf returns the commits of a merge request, which GitLab keeps when the branch is gone.
+func (p *Project) CommitsOf(ctx context.Context, number int) ([]ListedCommit, error) {
+	return list[ListedCommit](ctx, p, "/merge_requests/"+strconv.Itoa(number)+"/commits", url.Values{})
+}
+
+// ByAnother says whether a commit came to GitLab with a merge request that is not the server's.
+func (p *Project) ByAnother(ctx context.Context, sha string) (bool, error) {
+	found, err := list[MergeRequest](ctx, p, "/repository/commits/"+url.PathEscape(sha)+"/merge_requests", url.Values{})
+	for i := range found {
+		if p.Own(&found[i]) {
+			return false, err
+		}
+	}
+	return len(found) > 0, err
 }
 
 // PageSize is the number of merge requests on a full page.
