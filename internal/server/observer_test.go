@@ -363,6 +363,11 @@ func TestChangedByHand(t *testing.T) {
 	w.wantSeen("ready observed", "succeeded")
 	for i, pods := range []string{"9", "7"} {
 		w.byHand(strings.Replace(w.gitlab.files[teamAFile], `"pods": `+[]string{"5", "9"}[i], `"pods": `+pods, 1), "success")
+		if i == 1 { // by way of a merge request of the owner
+			w.gitlab.edit(func() {
+				w.gitlab.requests = append(w.gitlab.requests, &fakeRequest{number: 9, state: "merged", branch: "mine", author: "owner", sha: sha(w.gitlab.head)})
+			})
+		}
 		w.gitlab.set(on(http.MethodGet, "/merge_requests", 500), nil) // with which one the commit came
 		w.wantSeen("ready observed", "succeeded")
 		w.gitlab.set(nil, nil)
@@ -378,6 +383,7 @@ func TestChangedByHand(t *testing.T) {
 		}
 	}
 	// A request that comes after explains the next commit.
+	w.gitlab.edit(func() { w.gitlab.requests = w.gitlab.requests[:1] })
 	w.want(w.change("alice", 2), 202, "")
 	w.wantSeen("ready observed", "succeeded, submitted")
 	w.gitlab.merge(2)
@@ -569,12 +575,51 @@ func TestLockedMergeRequest(t *testing.T) {
 	}
 }
 
+// The commit is read, and what is seen after it is that of the next merge.
+func TestMergedAfterTheCommitWasRead(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.gitlab.edit(func() { w.gitlab.apply = "running" })
+	w.gitlab.merge(1)
+	w.follow()
+	w.wantSeen("provisioning executing", "merged")
+	w.want(w.change("alice", 2), 202, "")
+	w.gitlab.set(func(r *http.Request) int {
+		if strings.HasSuffix(r.URL.Path, "/pipelines") && len(w.gitlab.pipelines) == 1 {
+			w.gitlab.edit(func() { w.gitlab.apply = "failed" })
+			w.gitlab.merge(2)
+			w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "canceled" })
+		}
+		return 0
+	}, nil)
+	w.wantSeen("failed execution_failed", "merged, submitted")
+}
+
+// GitLab gives a merge another commit than the registry has, or the registry has none.
+func TestMergeOfAnotherCommit(t *testing.T) {
+	for commit, listed := range map[string]bool{"'" + sha(1) + "'": true, "NULL": false} {
+		w := newWorld(t)
+		w.ready()
+		w.follow()
+		w.exec("UPDATE request SET merged_sha = " + commit)
+		if !listed {
+			w.gitlab.edit(func() { w.gitlab.requests[0].sha = "none" })
+		}
+		w.wantSeen("ready observed", "succeeded")
+		if n := w.events("desired_state.changed"); n != "0" {
+			t.Errorf("%s: %s changes by hand", commit, n)
+		}
+	}
+}
+
 // What is seen became of what was merged, not of a later request that was not.
 func TestEventsAreOfTheMergedRequest(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
 	w.follow()
+	w.gitlab.set(on(http.MethodGet, "/merge_requests", 500), nil) // nobody asks where a known commit came from
 	w.wantSeen("ready observed", "succeeded")
+	w.gitlab.set(nil, nil)
 	w.want(w.change("alice", 2), 202, "")
 	w.state(2, "closed")
 	w.follow()
@@ -634,12 +679,19 @@ func TestPlaceTakenWithoutALook(t *testing.T) {
 	w.follow()
 	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
 	w.wantPhase("ready observed")
-	w.want(w.release("alice", 3), 202, "")
+	w.want(w.change("alice", 3), 202, "")
+	w.state(3, "closed")
+	w.follow()
+	w.want(w.release("alice", 4), 202, "")
 	w.gitlab.edit(func() { w.gitlab.apply = "failed" })
-	w.gitlab.merge(3)
+	w.gitlab.merge(4)
 	w.follow()
 	w.wantPhase("failed release_failed")
 	w.state(1, "opened")
+	w.follow()
+	w.observe()
+	w.state(3, "opened") // which changes nothing of that
+	w.gitlab.merge(3)
 	w.follow()
 	w.observe()
 	a := w.get("alice", teamA)
@@ -652,7 +704,7 @@ func TestPlaceTakenWithoutALook(t *testing.T) {
 		said != "Accepted False not_on_main gitlab, Applied Unknown place_taken gitlab, Available Unknown place_taken kubernetes, " {
 		t.Errorf("alice sees %s", a.raw)
 	}
-	if got := w.query("SELECT status FROM request WHERE action = 'release'"); got != "failed" {
+	if got := w.query("SELECT concat(r.status, ' ', c.observation->>'on_main') FROM request r JOIN capacity c ON c.uid = r.capacity_uid WHERE action = 'release'"); got != "superseded false" {
 		t.Errorf("the release is %s", got)
 	}
 }
@@ -683,6 +735,46 @@ func TestPlaceTakenInAnImport(t *testing.T) {
 			t.Errorf("lost%s: bob has %q", lost, got)
 		}
 	}
+}
+
+// The name was released, and the import finds that the file on main is another's.
+func TestImportEndsAnother(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.want(w.create("bob", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.observe() // his file is on main
+	w.want(w.release("bob", 3), 202, "")
+	w.gitlab.merge(3)
+	w.follow()
+	lost := " WHERE agent_id = '" + w.id("alice") + "'"
+	storetest.Exec(t, w.database.URL, "SET session_replication_role = replica; DELETE FROM request"+lost+"; DELETE FROM capacity"+lost)
+	w.state(1, "opened")
+	w.gitlab.merge(1)
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	w.taken()
+	w.observe()
+	if got := w.query("SELECT concat_ws(' ', r.status, c.phase, c.reason, c.ended_at IS NULL, c.observation->>'on_main') FROM request r JOIN capacity c ON c.uid = r.capacity_uid WHERE r.merge_request = 3"); got != "merged released place_taken f false" {
+		t.Errorf("bob's release: %s", got)
+	}
+	w.wantPhase("ready observed")
+}
+
+// One that was refused is known to have left nothing.
+func TestImportOfARejectedCreation(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.want(w.create("bob", 2), 202, "")
+	w.gitlab.merge(2)
+	forget(w)
+	w.taken()
+	w.observe()
+	w.wantPhase("rejected closed_without_merge")
 }
 
 // An import notices a merge as the follower does.
@@ -728,6 +820,16 @@ func TestSilentKubernetesIsAskedOnce(t *testing.T) {
 		if got := w.query("SELECT string_agg(r->>'state', ' ') FROM capacity, jsonb_array_elements(observation->'resources') r"); got != "unknown unknown unknown" {
 			t.Errorf("%d: the resources are %s", tt.status, got)
 		}
+	}
+	w := newGroupWorld(t) // Kubernetes knows its execution too
+	w.want(w.send("alice", http.MethodPost, capacities, createGroup, 1), 202, "")
+	w.gitlab.merge(1)
+	w.follow()
+	w.kube.fail(503)
+	w.kube.edit(func() { w.kube.calls = 0 })
+	w.wantSeen("unknown kubernetes_unavailable", "merged")
+	if w.kube.calls != 1 {
+		t.Errorf("a group: %d calls", w.kube.calls)
 	}
 }
 
