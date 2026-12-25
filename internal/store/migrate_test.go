@@ -170,6 +170,9 @@ func TestRecordsKept(t *testing.T) {
 				earlier[name] = all[name]
 			}
 			migrate(t, pool, earlier)
+			if version >= 2 { // the registry
+				create(t, pool, "alice")
+			}
 			records := map[string][]string{}
 			for _, table := range list(t, pool, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'") {
 				records[table] = list(t, pool, "SELECT to_jsonb(r)::text FROM "+table+" r")

@@ -1,11 +1,11 @@
 // Package server is a2p serve: the HTTP server through which agents discover, request,
-// inspect, change and release Capacity. It keeps no state: GitLab and Kubernetes are read
-// for each request.
+// inspect, change and release Capacity. It keeps no state: the registry of agents, GitLab and
+// Kubernetes are read for each request.
 package server
 
 import (
 	"bytes"
-	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2" // v1 takes "Max" for "max"
 	"errors"
 	"fmt"
@@ -15,8 +15,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-
-	"github.com/chussenot/a2p/internal/capacity"
 )
 
 // Config is the configuration file. docs/reference/cli.md describes it.
@@ -26,8 +24,11 @@ type Config struct {
 	TLS        *TLS       `json:"tls"`
 	GitLab     GitLab     `json:"gitlab"`
 	Kubernetes Kubernetes `json:"kubernetes"`
+	Database   Database   `json:"database"`
 	LogLevel   slog.Level `json:"log_level"`
-	Agents     []*Agent   `json:"agents"`
+
+	// Agents is where the agents were before the registry: only to say what to do.
+	Agents jsontext.Value `json:"agents"`
 }
 
 // TLS names the server's certificate.
@@ -51,24 +52,13 @@ type Kubernetes struct {
 	TokenFile string `json:"token_file"`
 }
 
-// Agent is one client and what it may do.
-type Agent struct {
-	Name           string            `json:"name"`
-	TokenSHA256    string            `json:"token_sha256"`
-	Profile        string            `json:"profile"`
-	MaxOpenChanges *int              `json:"max_open_changes"`
-	Kinds          map[string]Policy `json:"kinds"`
+// Database is where the agents and their policies are.
+type Database struct {
+	URLFile string `json:"url_file"`
 }
-
-// Policy limits a kind for an agent.
-type Policy struct {
-	Max map[string]int `json:"max"`
-}
-
-const defaultOpenChanges = 5
 
 // LoadConfig reads the file and refuses anything it does not understand: a typing error in
-// a limit must not lift it.
+// a field must not go unnoticed.
 func LoadConfig(path string) (*Config, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -85,10 +75,14 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 func (c *Config) check() error {
+	if c.Agents != nil {
+		return errors.New("agents are no longer in this file: a2p agent import --config <file> records them, then remove them from it")
+	}
 	for name, value := range map[string]string{
 		"listen": c.Listen, "public_url": c.PublicURL,
 		"gitlab.url": c.GitLab.URL, "gitlab.username": c.GitLab.Username, "gitlab.token_file": c.GitLab.TokenFile,
 		"kubernetes.url": c.Kubernetes.URL, "kubernetes.ca_file": c.Kubernetes.CAFile, "kubernetes.token_file": c.Kubernetes.TokenFile,
+		"database.url_file": c.Database.URLFile,
 	} {
 		if value == "" {
 			return fmt.Errorf("%s is missing", name)
@@ -96,9 +90,6 @@ func (c *Config) check() error {
 	}
 	if c.GitLab.ProjectID < 1 {
 		return errors.New("gitlab.project_id is missing")
-	}
-	if len(c.Agents) == 0 {
-		return errors.New("agents is missing")
 	}
 	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -123,56 +114,6 @@ func (c *Config) check() error {
 			return err
 		} else if len(bytes.TrimSpace(content)) == 0 {
 			return fmt.Errorf("%s is empty", file)
-		}
-	}
-	seen := map[string]bool{}
-	for _, a := range c.Agents {
-		if err := a.check(); err != nil {
-			return fmt.Errorf("agent %q: %w", a.Name, err)
-		}
-		for _, value := range []string{a.Name, a.TokenSHA256, a.Profile} {
-			if seen[value] {
-				return fmt.Errorf("agent %q: %q is used twice", a.Name, value)
-			}
-			seen[value] = true
-		}
-	}
-	return nil
-}
-
-func (a *Agent) check() error {
-	if !capacity.ValidAgent(a.Name) {
-		return errors.New("the name must have 1 to 39 lower-case letters, digits and hyphens, and start with a letter")
-	}
-	if b, err := hex.DecodeString(a.TokenSHA256); err != nil || len(b) != 32 {
-		return errors.New("token_sha256 must have 64 hexadecimal digits")
-	}
-	a.TokenSHA256 = strings.ToLower(a.TokenSHA256)
-	if u, err := url.Parse(a.Profile); err != nil || u.Scheme != "https" || u.Host == "" {
-		return errors.New("profile must be an https address")
-	}
-	if a.MaxOpenChanges == nil {
-		a.MaxOpenChanges = new(defaultOpenChanges)
-	}
-	if *a.MaxOpenChanges < 1 {
-		return errors.New("max_open_changes must be at least 1")
-	}
-	if len(a.Kinds) == 0 {
-		return errors.New("kinds is missing")
-	}
-	for name, policy := range a.Kinds {
-		k := capacity.Lookup(name)
-		if k == nil {
-			return fmt.Errorf("there is no kind %q", name)
-		}
-		for parameter, limit := range policy.Max {
-			i := slices.IndexFunc(k.Parameters, func(p capacity.Parameter) bool { return p.Name == parameter && p.Type == "integer" })
-			if i < 0 {
-				return fmt.Errorf("%s has no number %q", name, parameter)
-			}
-			if limit < k.Parameters[i].Minimum {
-				return fmt.Errorf("%s: the limit of %s is below its minimum, %d", name, parameter, k.Parameters[i].Minimum)
-			}
 		}
 	}
 	return nil

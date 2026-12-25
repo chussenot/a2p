@@ -56,6 +56,8 @@ func TestConnectionStringRefused(t *testing.T) {
 		"empty":                {"", "must have one address"},
 		"keywords":             {"host=127.0.0.1 password=s3cret sslmode=disable", "must have one address"},
 		"password not encoded": {"postgres://u:s3cret#/%@127.0.0.1/a2p?sslmode=disable", "must have one address"},
+		"slash not encoded":    {"postgres://u:1/s3cret@127.0.0.1/a2p?sslmode=disable", "must have one address"},
+		"hash not encoded":     {"postgres://u:1#s3cret@127.0.0.1/a2p?sslmode=disable", "must have one address"},
 		"setting not encoded":  {"postgres://u:s3cret@127.0.0.1/a2p?sslmode=disable&sslrootcert=%", "must have one address"},
 		"wrong limit":          {"postgres://u:s3cret@127.0.0.1/a2p?sslmode=disable&pool_max_conns=many", "pool_max_conns"},
 		"wrong port":           {"postgres://u:s3cret@127.0.0.1:99999/a2p?sslmode=disable", "invalid port"},

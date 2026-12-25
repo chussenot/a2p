@@ -84,7 +84,7 @@ type Resolver struct {
 	now    func() time.Time
 
 	mu sync.Mutex
-	// shortcut: never evicted, bound it if addresses the configuration does not name are ever accepted
+	// shortcut: never evicted, bound it if addresses the registry of agents does not name are ever accepted
 	profiles map[string]*cached
 }
 
