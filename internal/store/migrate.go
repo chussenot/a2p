@@ -52,9 +52,7 @@ func readMigrations(files fs.FS) ([]migration, error) {
 }
 
 // applied returns the checksum of each version the database has: none before the first migration.
-func applied(ctx context.Context, db interface {
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-}) (map[int]string, error) {
+func applied(ctx context.Context, db querier) (map[int]string, error) {
 	sums := map[int]string{}
 	var version int
 	var sum string

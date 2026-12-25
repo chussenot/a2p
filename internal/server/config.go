@@ -53,19 +53,12 @@ type Kubernetes struct {
 
 // Agent is one client and what it may do.
 type Agent struct {
-	Name           string            `json:"name"`
-	TokenSHA256    string            `json:"token_sha256"`
-	Profile        string            `json:"profile"`
-	MaxOpenChanges *int              `json:"max_open_changes"`
-	Kinds          map[string]Policy `json:"kinds"`
+	Name           string                     `json:"name"`
+	TokenSHA256    string                     `json:"token_sha256"`
+	Profile        string                     `json:"profile"`
+	MaxOpenChanges *int                       `json:"max_open_changes"`
+	Kinds          map[string]capacity.Limits `json:"kinds"`
 }
-
-// Policy limits a kind for an agent.
-type Policy struct {
-	Max map[string]int `json:"max"`
-}
-
-const defaultOpenChanges = 5
 
 // LoadConfig reads the file and refuses anything it does not understand: a typing error in
 // a limit must not lift it.
@@ -152,30 +145,10 @@ func (a *Agent) check() error {
 		return errors.New("profile must be an https address")
 	}
 	if a.MaxOpenChanges == nil {
-		a.MaxOpenChanges = new(defaultOpenChanges)
+		a.MaxOpenChanges = new(capacity.DefaultOpenChanges)
 	}
-	if *a.MaxOpenChanges < 1 {
-		return errors.New("max_open_changes must be at least 1")
-	}
-	if len(a.Kinds) == 0 {
-		return errors.New("kinds is missing")
-	}
-	for name, policy := range a.Kinds {
-		k := capacity.Lookup(name)
-		if k == nil {
-			return fmt.Errorf("there is no kind %q", name)
-		}
-		for parameter, limit := range policy.Max {
-			i := slices.IndexFunc(k.Parameters, func(p capacity.Parameter) bool { return p.Name == parameter && p.Type == "integer" })
-			if i < 0 {
-				return fmt.Errorf("%s has no number %q", name, parameter)
-			}
-			if limit < k.Parameters[i].Minimum {
-				return fmt.Errorf("%s: the limit of %s is below its minimum, %d", name, parameter, k.Parameters[i].Minimum)
-			}
-		}
-	}
-	return nil
+	policy := capacity.Policy{MaxOpenChanges: *a.MaxOpenChanges, Kinds: a.Kinds}
+	return policy.Check()
 }
 
 // checkURL accepts a scheme and a host, and nothing after them.
