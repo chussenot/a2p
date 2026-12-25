@@ -289,7 +289,7 @@ class Stage:
         self.log = self.dir / "server.log"
         self.server = self.profiles = None
         self.renamed = False
-        self.keys, self.kills = [], 0
+        self.keys, self.kills = [], 0  # kills: those that a call was waiting for
         self.database = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "a2p/database/e2e"
 
     def __enter__(self):
@@ -379,7 +379,8 @@ class Stage:
     def profile(self, agent):
         return f"https://127.0.0.1:{self.profiles.server_port}/{agent}.json"
 
-    def start(self):
+    def start(self, status=200):
+        """Until /readyz has this status: 503 when one of the systems is away."""
         with self.log.open("a") as log:
             self.server = subprocess.Popen(
                 ["dist/a2p", "serve", "--config", str(self.dir / "config.json")], stderr=log,
@@ -390,7 +391,7 @@ class Stage:
                 return request("GET", f"{self.url}/readyz", {}, context=self.trust)[0]
             except OSError:
                 return self.server.poll()
-        until("the server is ready", lambda status: status == 200, ready, 30, 0.2)
+        until(f"the server serves, and /readyz says {status}", lambda s: s == status, ready, 30, 0.2)
 
     @contextlib.contextmanager
     def second(self):
@@ -416,13 +417,13 @@ class Stage:
             other.send_signal(signal.SIGTERM)
             check("the second server stops with 0", other.wait(60) == 0)
 
-    def restart(self, **changes):
+    def restart(self, status=200, **changes):
         """The server again, with another configuration."""
         self.stop()
         for name, change in changes.items():
             self.config[name] = self.config[name] | change
         (self.dir / "config.json").write_text(json.dumps(self.config))
-        self.start()
+        self.start(status)
 
     def api_answers(self):
         try:
@@ -1644,7 +1645,6 @@ def observe(stage):
     before = {i: len(seen(i)["events"]) for i in (x, a, g)}
     with stage.second():
         time.sleep(5)
-        stage.kills += 1
         stage.server.kill()
         stage.server.wait()
         start = time.monotonic()
@@ -1655,7 +1655,9 @@ def observe(stage):
 
     say("--- Kubernetes cannot be reached")
     kubernetes = stage.config["kubernetes"]["url"]
-    stage.restart(kubernetes={"url": "https://127.0.0.1:1"})
+    stage.restart(503, kubernetes={"url": "https://127.0.0.1:1"})
+    systems = json.loads(request("GET", f"{stage.url}/readyz", {}, context=stage.trust)[1])
+    check("the server serves, and says which system is away", systems == {"database": "ok", "gitlab": "ok", "kubernetes": "unavailable"}, systems)
     stage.reaches(x, "unknown (kubernetes_unavailable)", 120)
     check("the desired state is still known", stage.capacity(x)["parameters"]["memory_mib"] == 48)
     stage.restart(kubernetes={"url": kubernetes})

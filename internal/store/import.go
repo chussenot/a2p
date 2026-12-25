@@ -25,8 +25,10 @@ type Takeover struct {
 	// Files has the files on main by the id of their Capacity, with the request that brought them,
 	// or nil while nobody looked.
 	Files map[string]*Past
-	// Owners has whom each of these files names, unless it cannot be read.
+	// Owners has whom each of these files names, by id or by name, or "" when it cannot be read.
 	Owners map[string]string
+	// Looked is the Unexplained for which Files was filled: what was recorded since is newer than Files.
+	Looked map[string]string
 	// Named has the ids of the agents that an administrator gives for names in records without an id.
 	Named map[string]string
 }
@@ -49,8 +51,9 @@ type Past struct {
 type Taken struct {
 	Recorded []string // one line each
 	Left     []string // what cannot be as GitLab has it, and why
-	// The Capacities whose file on main nothing explains, and that have no request in Files.
-	Unexplained []string
+	// The Capacities whose file on main nothing explains, and that have no request in Files, each with
+	// the last request of its name and the state of that.
+	Unexplained map[string]string
 }
 
 // AllRequests returns every request, the oldest first.
@@ -63,7 +66,7 @@ var errNotApplied = errors.New("not applied")
 // Import brings the requests of the registry to their state in GitLab and adds those that it
 // lacks, all or none. Without apply it does the same and takes it back.
 func Import(ctx context.Context, pool *pgxpool.Pool, t Takeover, apply bool) (*Taken, error) {
-	i := importer{Takeover: t, agents: map[string]Agent{}, made: map[string]bool{}}
+	i := importer{Takeover: t, agents: map[string]Agent{}, made: map[string]bool{}, taken: Taken{Unexplained: map[string]string{}}}
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if err := keepOut(ctx, pool, tx); err != nil {
 			return err
@@ -144,7 +147,15 @@ func (i *importer) run(ctx context.Context) error {
 	}
 	all := slices.Clone(i.Unknown)
 	for _, id := range slices.Sorted(maps.Keys(i.Files)) {
-		if p := i.Files[id]; p != nil {
+		p := i.Files[id]
+		if p == nil {
+			continue
+		}
+		known, err := firstRequest(ctx, i.tx, "WHERE r.id = $1", p.ID())
+		if err != nil {
+			return err
+		}
+		if known == nil { // else the registry says whose it is, whatever the agent is called now
 			all = append(all, *p)
 		}
 	}
@@ -518,13 +529,23 @@ func (i *importer) file(ctx context.Context, id string) error {
 	}
 	// Not one that was released, or not accepted yet, or of another agent than the file names.
 	owner := i.Owners[id]
-	explained := living != nil && (!capacity.IsAgentID(owner) || owner == living.AgentID) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
+	if a, ok := i.agents[owner]; ok { // a name, from before the registry
+		owner = a.ID
+	}
+	explained := living != nil && (owner == "" || owner == living.AgentID || owner == living.AgentName) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
 	if explained {
 		return nil
 	}
+	last := ""
+	if living != nil {
+		last = living.ID + " " + living.Status
+	}
 	p := i.Files[id]
 	if p == nil {
-		i.taken.Unexplained = append(i.taken.Unexplained, id)
+		i.taken.Unexplained[id] = last
+		return nil
+	}
+	if i.Looked[id] != last { // by a server meanwhile
 		return nil
 	}
 	r, err := firstRequest(ctx, i.tx, "WHERE r.id = $1", p.ID())
@@ -553,6 +574,8 @@ func (i *importer) file(ctx context.Context, id string) error {
 	if living != nil {
 		if living.CapacityUID != r.CapacityUID {
 			i.left("%s: its file on main is of %s, and the name belongs to %s", id, r.AgentName, living.AgentName)
+		} else if capacity.IsAgentID(owner) && owner != living.AgentID {
+			i.left("%s: its file on main names %s, and the name belongs to %s: nobody can use it", id, owner, living.AgentName)
 		}
 		return nil
 	}

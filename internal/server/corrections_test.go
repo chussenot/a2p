@@ -394,3 +394,206 @@ func TestNameThatTwoLostAgentsHad(t *testing.T) {
 		t.Errorf("team-a is of %s, and was of %s", got, first)
 	}
 }
+
+// owner is the name of the agent whose namespace.team-a lives.
+func (w *world) owner() string {
+	return w.query("SELECT coalesce(string_agg(a.name, ' '), 'nobody') FROM capacity c JOIN agent a ON a.id = c.agent_id WHERE c.name = 'team-a' AND ended_at IS NULL")
+}
+
+// With the former server alice's creation was closed, bob's merged and its file taken off by hand, and alice's
+// opened again and merged. The file names alice by her name.
+func TestUpgradeWithAnOvertakenCreation(t *testing.T) {
+	w := newWorld(t)
+	w.state(w.former("alice", "create", "team-a", small, 1, 1), "closed")
+	w.gitlab.merge(w.former("bob", "create", "team-a", small, 2, 2))
+	w.gitlab.edit(func() { delete(w.gitlab.files, teamAFile) })
+	w.state(1, "opened")
+	w.gitlab.merge(1)
+	w.wantLeft(w.taken())
+	if got := w.owner(); got != "alice" {
+		t.Errorf("the file is of alice, the Capacity of %s", got)
+	}
+	if a := w.release("bob", 9); a.status == 202 {
+		t.Errorf("bob may release the Capacity of alice: %s", a.raw)
+	}
+}
+
+// Somebody edited alice's file so that nobody can read it. Once it is corrected it is hers, not bob's.
+func TestImportOfAnUnreadableFile(t *testing.T) {
+	w := overtaken(t, func(w *world) {
+		w.gitlab.merge(2)
+		w.follow()
+		w.gitlab.edit(func() { delete(w.gitlab.files, teamAFile) })
+	})
+	content := w.gitlab.files[teamAFile]
+	w.gitlab.edit(func() {
+		w.gitlab.files[teamAFile] = strings.Replace(w.gitlab.files[teamAFile], "{", `{"note":"by hand",`, 1)
+	})
+	forget(w)
+	if left := w.taken().Left; !strings.Contains(strings.Join(left, "\n"), "namespace.team-a: its file on main cannot be read") {
+		t.Errorf("left %q", left)
+	}
+	if a := w.release("bob", 8); a.status == 202 {
+		t.Errorf("bob may release the Capacity of alice: %s", a.raw)
+	}
+	w.gitlab.edit(func() { w.gitlab.files[teamAFile] = content })
+	w.wantLeft(w.taken())
+	if got := w.owner(); got != "alice" {
+		t.Errorf("the file is of alice, the Capacity of %s", got)
+	}
+	if a := w.release("bob", 9); a.status == 202 {
+		t.Errorf("bob may release the Capacity of alice: %s", a.raw)
+	}
+}
+
+// The commit of somebody else's merge request does not count, so it does not hide the server's either.
+func TestForeignCommitAfterTheServers(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	message := w.gitlab.requests[0].commits[0]
+	w.gitlab.merge(1)
+	w.gitlab.edit(func() {
+		w.gitlab.requests[0].description = "x" // altered
+		forged := strings.NewReplacer(w.id("alice"), w.id("bob"), `"agent":"alice"`, `"agent":"bob"`).Replace(message)
+		content := w.gitlab.files[teamAFile] // of alice still
+		w.gitlab.branches["theirs"] = fakeCommit{branch: "theirs", message: forged, action: "update", path: teamAFile, content: content}
+		w.gitlab.requests = append(w.gitlab.requests, &fakeRequest{number: 2, state: "opened", author: "mallory", branch: "theirs", commits: []string{forged}})
+	})
+	w.gitlab.merge(2)
+	forget(w)
+	_ = w.taken() // names the altered description
+	if got := w.owner(); got != "alice" {
+		t.Errorf("the file is of alice, the Capacity of %s", got)
+	}
+}
+
+// A file from before the registry was released and put back by hand.
+func TestFormerFilePutBack(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.merge(w.former("alice", "create", "team-a", small, 1, 1))
+	w.wantLeft(w.taken())
+	content := w.gitlab.files[teamAFile]
+	w.want(w.release("alice", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.gitlab.edit(func() { w.gitlab.files[teamAFile] = content })
+	w.wantLeft(w.taken())
+	w.want(w.release("alice", 3), 202, "")
+}
+
+// While the import asks GitLab about team-a, bob's file goes, and alice gets the name.
+func TestImportWhileTheNameChangesHands(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("bob", 1), 202, "")
+	w.gitlab.merge(1)
+	w.follow()
+	w.want(w.release("bob", 2), 202, "")
+	content := w.gitlab.files[teamAFile]
+	w.gitlab.merge(2)
+	w.follow()
+	// put back by hand, so that the import looks at its commits
+	w.gitlab.edit(func() { w.gitlab.files[teamAFile] = content })
+	done := false
+	w.gitlab.set(nil, func(r *http.Request) int {
+		if !done && r.URL.Query().Get("path") == teamAFile && strings.HasSuffix(r.URL.Path, "/commits") {
+			done = true
+			w.gitlab.edit(func() { delete(w.gitlab.files, teamAFile) })
+			w.want(w.create("alice", 3), 202, "")
+			w.gitlab.merge(3)
+			w.follow()
+		}
+		return 0
+	})
+	if _, err := w.importing(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	w.gitlab.set(nil, nil)
+	if got := w.owner(); got != "alice" {
+		t.Errorf("the file is of alice, the Capacity of %s", got)
+	}
+}
+
+// A branch that was merged by hand keeps the date of the server's commit. So alice's merge seems later
+// than bob's, until an import reads whom the file names.
+func TestCommitOlderThanItsMerge(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.gitlab.set(on(http.MethodPost, mergeRequestCall, cut), nil)
+	w.want(w.create("bob", 2), 503, "outcome_unknown") // its commit is made now
+	w.gitlab.set(nil, nil)
+	w.state(1, "opened")
+	w.gitlab.merge(1)
+	w.gitlab.edit(func() {
+		delete(w.gitlab.files, teamAFile) // by hand
+		w.gitlab.push(w.gitlab.made[1])   // by hand
+	})
+	w.expire()
+	w.deliver(1)
+	w.follow()
+	w.want(w.release("alice", 3), 200, "not_found")
+	w.wantLeft(w.taken())
+	if got := w.owner(); got != "bob" {
+		t.Errorf("after an import: the file is of bob, the Capacity of %s", got)
+	}
+}
+
+// After the upgrade a closed branch of the former server is merged by hand: the file has a name, not an id.
+func TestFormerBranchMergedByHand(t *testing.T) {
+	w := newWorld(t)
+	w.state(w.former("alice", "create", "team-a", small, 1, 1), "closed")
+	w.wantLeft(w.taken())
+	w.want(w.create("bob", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.gitlab.edit(func() {
+		delete(w.gitlab.files, teamAFile)
+		w.gitlab.push(w.gitlab.requests[0].branch)
+	})
+	w.wantLeft(w.taken())
+	if got := w.owner(); got != "alice" {
+		t.Errorf("the file is of alice, the Capacity of %s", got)
+	}
+	if a := w.release("bob", 9); a.status == 202 {
+		t.Errorf("bob may release the Capacity of alice")
+	}
+}
+
+// There is nothing to say and nothing to ask.
+func TestRenamedAfterTheUpgrade(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.merge(w.former("alice", "create", "team-a", small, 1, 1))
+	w.wantLeft(w.taken())
+	carol := "carol"
+	if _, err := store.UpdateAgent(t.Context(), w.admin, "alice", store.AgentChanges{Name: &carol}); err != nil {
+		t.Fatal(err)
+	}
+	if taken := w.taken(); len(taken.Left)+len(taken.Recorded) != 0 || w.owner() != "carol" {
+		t.Errorf("%q, living %s", taken, w.owner())
+	}
+}
+
+// Somebody put a commit and a file that name bob in the place of the server's, on alice's branch,
+// and the owner of the platform merged it.
+func TestReplacedCommitWithItsFile(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.gitlab.edit(func() {
+		m := w.gitlab.requests[0]
+		as := strings.NewReplacer(w.id("alice"), w.id("bob"), "A2P-Agent: alice", "A2P-Agent: bob")
+		b := w.gitlab.branches[m.branch]
+		b.message, b.content = as.Replace(b.message), as.Replace(b.content)
+		w.gitlab.branches[m.branch], m.commits = b, []string{b.message}
+	})
+	w.gitlab.merge(1)
+	w.follow()
+	w.wantLeft(w.taken(), "namespace.team-a: its file on main names "+w.id("bob")+", and the name belongs to alice: nobody can use it")
+	w.want(w.release("bob", 2), 200, "not_found")
+	w.want(w.release("alice", 3), 200, "not_found")
+	forget(w)
+	_ = w.taken() // names the description, which has another record
+	if got := w.owner(); got != "bob" {
+		t.Errorf("what was merged names bob twice, and the Capacity is of %s", got)
+	}
+}
