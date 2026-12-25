@@ -141,5 +141,15 @@ kubectl -n a2p get serviceaccount server      # until Argo CD has made it again
 scripts/a2p.sh setup
 ```
 
+**The database's password**, in `server.url`, can read every record: who the agents are, their policies and what they did, and digests of
+tokens, not tokens. It can add events, though none that says an administrator acted, and cannot change an agent, a policy or an event. Give
+the role a new one, and end the sessions that use the former:
+
+```bash
+rm ~/.config/a2p/database/server.url
+scripts/database.sh setup
+kubectl --context kind-a2p -n a2p-database delete pod a2p-database-0
+```
+
 **An agent's token** can request, change and release what that agent may, but nothing is
 applied until you merge. [Replace it](manage-agents.md#replace-a-token), without an overlap.

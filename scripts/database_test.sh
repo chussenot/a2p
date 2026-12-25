@@ -239,6 +239,7 @@ unset A2P_DATABASE
 [ "$(rights e2e)" = "$(rights a2p)" ] || fail "an older backup was not migrated"
 [ "$(records)" = "$saved" ] || fail "the restore of another database changed a2p"
 run drop e2e || fail "drop"
+run drop e2e || fail "drop, again, as after one that was interrupted"
 if grep -qx e2e <<<"$(databases)" || [ -e "$tmp/config/a2p/database/e2e" ]; then fail "drop left the database or its files"; fi
 
 # No password in an argument, the environment, an output or PostgreSQL's log.

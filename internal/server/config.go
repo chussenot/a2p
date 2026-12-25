@@ -1,6 +1,6 @@
 // Package server is a2p serve: the HTTP server through which agents discover, request,
-// inspect, change and release Capacity. It keeps no state: the registry of agents, GitLab and
-// Kubernetes are read for each request.
+// inspect, change and release Capacity. Its state is in the database: the registry of
+// agents, GitLab and Kubernetes are read for each request.
 package server
 
 import (

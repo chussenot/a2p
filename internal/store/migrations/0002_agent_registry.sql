@@ -53,14 +53,22 @@ CREATE TABLE event (
   new_state      text,
   outcome        text,
   error_class    text,
-  data           jsonb
+  data           jsonb,
+  -- A later migration that adds the types of another category lists them likewise.
+  CONSTRAINT event_type_administration CHECK ((category = 'administration') = (type IN (
+    'agent.created', 'agent.imported', 'agent.updated', 'agent.suspended', 'agent.reactivated', 'agent.revoked',
+    'policy.changed', 'credential.created', 'credential.expiring', 'credential.revoked')))
 );
 
 CREATE FUNCTION event_recorded() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   NEW.recorded_by := session_user;
-  IF NEW.category = 'administration' AND NOT pg_has_role(session_user, 'a2p_admin', 'MEMBER') THEN
-    RAISE insufficient_privilege USING MESSAGE = format('%s is not an administrator of a2p', session_user);
+  IF NEW.category = 'administration' OR NEW.actor_type = 'administrator' THEN
+    IF NOT pg_has_role(session_user, 'a2p_admin', 'MEMBER') THEN
+      RAISE insufficient_privilege USING MESSAGE = format('%s is not an administrator of a2p', session_user);
+    END IF;
+    NEW.actor_type := 'administrator';
+    NEW.actor_id := session_user;
   END IF;
   RETURN NEW;
 END
@@ -76,5 +84,7 @@ CREATE TRIGGER event_append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON event
   FOR EACH STATEMENT EXECUTE FUNCTION event_append_only();
 
 GRANT SELECT ON agent, credential, policy, event TO a2p_server;
-GRANT INSERT ON event TO a2p_server;
+-- Not the id, whose next values it could take away from everybody, nor the time.
+GRANT INSERT (type, category, actor_type, actor_id, recorded_by, agent_id, capacity_uid, request_id, correlation_id,
+  source, previous_state, new_state, outcome, error_class, data) ON event TO a2p_server;
 GRANT UPDATE (last_used_at) ON credential TO a2p_server;

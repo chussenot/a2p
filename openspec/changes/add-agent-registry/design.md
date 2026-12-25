@@ -93,7 +93,7 @@ stateDiagram-v2
 |---|---|---|
 | active | the answer | live |
 | suspended | 403 `forbidden`, "This agent is suspended." | unchanged, kept observed |
-| revoked | 401 `unauthorized`: all its credentials were revoked | unchanged; an administrator can release them |
+| revoked | 401 `unauthorized`: all its credentials were revoked | unchanged; an administrator removes their files from `main` |
 
 Nothing is cached: each request reads the credential, the agent and the policy in one query, so a change counts from
 the next request, on every server.
@@ -115,9 +115,11 @@ Every command takes `--database FILE`, or `A2P_DATABASE_URL_FILE`. An agent is n
 ## Events
 
 An event is written in the transaction of the act it describes: both or neither. A trigger refuses `UPDATE`,
-`DELETE` and `TRUNCATE` for every role, and the server's role has only `SELECT` and `INSERT`. A second trigger sets `recorded_by` to
-`session_user`, whatever was sent, and refuses the category `administration` from a login that does not belong to `a2p_admin`: a fault of the server
-cannot invent an administrator's act. (Tried on PostgreSQL 18; a restore creates triggers after the data, so it keeps the names.)
+`DELETE` and `TRUNCATE` for every role, and the server's role has only `SELECT` and `INSERT`, the latter not for `id` and `at`: it could otherwise
+use up the next ids, and no revocation could be recorded, thus none made. A second trigger sets `recorded_by` to
+`session_user`, whatever was sent. It refuses the category `administration` and the actor type `administrator` from a login that does not belong to
+`a2p_admin`, and the types below belong to that category alone: a fault of the server
+cannot invent an administrator's act. Each change that adds types lists them in a constraint. (Tried on PostgreSQL 18; a restore creates triggers after the data, so it keeps the names.)
 
 | Type | Category | `data` |
 |---|---|---|
@@ -130,8 +132,8 @@ Categories: `intent`, `administration`, `gitlab_write`, `gitlab_observation`, `p
 their types. Never in an event: a token, its digest, a header, an idempotency key or its digest. Values come from typed fields, not
 from whole requests.
 
-**Retention.** Events, policies, agents and requests are kept without limit. A purge is an act of the database's owner,
-who must first disable the trigger; a2p has no command for it. An event takes about 1 KB.
+**Retention.** Events, policies, agents and requests are kept without limit. A purge is an act of the database's owner, which every administrator is,
+and who must first disable the trigger; a2p has no command for it. An event takes about 1 KB.
 
 ## Server
 

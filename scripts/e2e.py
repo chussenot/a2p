@@ -1048,11 +1048,9 @@ def agents(stage):
     """The registry: each act of the administrator counts from the next request, with the server running."""
     path, x = "/capacities", "cache.e2e-x"
 
-    def status(agent, token=None, profile=None, release=None):
-        """What an agent gets for a simple reading, or for the release of a Capacity."""
+    def status(agent, token=None, profile=None):
+        """What an agent gets for a simple reading."""
         headers = {"Authorization": f"Bearer {token or stage.tokens[agent]}", "UCP-Agent": f'profile="{stage.profile(profile or agent)}"'}
-        if release:
-            return request("POST", f"{stage.url}/v1{path}/{release}/release", headers | {"Idempotency-Key": secrets.token_hex(16)}, context=stage.trust)[0]
         return request("GET", f"{stage.url}/v1{path}", headers, context=stage.trust)[0]
 
     def record(agent):
@@ -1085,7 +1083,7 @@ def agents(stage):
 
     say("--- suspension")
     stage.a2p("suspend", "alice")
-    check("a suspended agent is refused with 403", (status("alice"), status("alice", release=x)) == (403, 403))
+    check("a suspended agent is refused with 403", (status("alice"), stage.call("alice", "POST", f"{path}/{x}/release")[0]) == (403, 403))
     check("the other is served", status("bob") == 200)
     check("its Capacity stays", living("e2e-x")[0] is not None)
     stage.a2p("reactivate", "alice")

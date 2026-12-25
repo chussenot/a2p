@@ -60,12 +60,18 @@ stays, under the name the command prints. Remove it when you no longer need it:
 scripts/database.sh drop a2p_before_TIME
 ```
 
+**A restore also brings back rights.** A token or an agent revoked after the backup works again, and a limit lowered since is
+the former one. Before you start the server, compare `a2p agent list` and
+[`a2p agent inspect`](manage-agents.md#see-who-they-are) with what you changed, and do it again.
+
 A restore does not touch GitLab or the cluster. Requests made after the backup are still there as
 merge requests and files, but their records are not.
 
 `scripts/platform.sh down` first saves the database to `~/.local/state/a2p/a2p-database-TIME.dump`.
 After the next `up`, run `setup`, then `restore` with that file. It saves `a2p` only, not a former
 database or one made with `create`. `scripts/kind.sh down` saves nothing.
+
+A backup has no token, only digests. Records are never removed; an event takes about 1 KB.
 
 ## Migrate
 

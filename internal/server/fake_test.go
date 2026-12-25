@@ -33,9 +33,13 @@ const profileBody = `{"ucp":{"version":"2026-08-25","payment_handlers":{},"servi
 // are read only once per process.
 var profiles *httptest.Server
 
+// fetched has the path of each profile that was fetched.
+var fetched sync.Map
+
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
 		profiles = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fetched.Store(r.URL.Path, true)
 			w.Header().Set("Content-Type", "application/json")
 			if r.URL.Path == "/old" {
 				fmt.Fprint(w, strings.ReplaceAll(profileBody, "2026-12-24", "2025-01-01"))

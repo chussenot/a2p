@@ -167,6 +167,7 @@ func TestAgentCommands(t *testing.T) {
 	if out := ok("agent", "update", "alice", "--owner", "Team B"); out != "nothing to change\n" {
 		t.Errorf("stdout = %q", out)
 	}
+	fails("no such file", "agent", "update", "alice", "--policy", "") // a shell's unset variable
 	fails("cpu_milicores", "agent", "update", "alice", "--policy", write(t, `{"kinds": {"namespace": {"max": {"cpu_milicores": 500}}}}`))
 	fails(`there is no agent "nobody"`, "agent", "inspect", "nobody")
 

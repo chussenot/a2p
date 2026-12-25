@@ -57,8 +57,8 @@ type change struct {
 // state that did not change is empty.
 func administered(ctx context.Context, tx pgx.Tx, agentID, eventType, from, to string, data *change) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO event (type, category, actor_type, actor_id, recorded_by, agent_id, source, previous_state, new_state, data)
-		VALUES ($1, 'administration', 'administrator', session_user, session_user, $2, 'a2p', NULLIF($3, ''), NULLIF($4, ''), $5)`,
+		INSERT INTO event (type, category, actor_type, actor_id, agent_id, source, previous_state, new_state, data)
+		VALUES ($1, 'administration', 'administrator', session_user, $2, 'a2p', NULLIF($3, ''), NULLIF($4, ''), $5)`,
 		eventType, agentID, from, to, data)
 	return err
 }

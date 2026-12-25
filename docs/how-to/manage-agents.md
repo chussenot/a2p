@@ -44,7 +44,7 @@ wait for you at a time, 5 if you leave it out.
 The token is alone on standard output, so that it goes to the file and nowhere else. It is never shown again. Give it to
 the agent through a file or a secret store, not in a message: whoever has it can request in its name.
 
-A name and a profile belong to one agent for ever, a revoked one included.
+A name belongs to one agent for ever, a revoked one included. So does a profile, until that agent is given another.
 
 ## See who they are
 
@@ -67,11 +67,12 @@ release it, also when you no longer allow the kind. `--owner`, `--description` a
 ## Replace a token
 
 ```bash
-(umask 077; dist/a2p agent rotate-token bob >bob.token)                 # the former ones end now
-(umask 077; dist/a2p agent rotate-token bob --overlap 24h >bob.token)   # they work for one day more
+(umask 077; dist/a2p agent rotate-token bob --overlap 24h >bob.new) && mv bob.new bob.token
 ```
 
-With an overlap the agent has time to change over, 168 hours at most. If a token was stolen, use none.
+The former tokens work for one day more, so that the agent has time to change over; 168 hours at most. Without
+`--overlap` they end now: do that when a token was stolen. The first file is another one on purpose: if the command
+fails, you still have the token that works.
 
 `dist/a2p agent revoke-token bob CREDENTIAL` ends one token and keeps the others. `inspect` shows their ids and when each was
 last used.
@@ -87,13 +88,16 @@ Neither removes what the agent obtained, and merge requests that are open stay o
 [GitLab](run-platform.md#use-gitlab) if you do not want them. Only the agent can release its Capacity through a2p. After a
 revocation, remove its files from GitLab's `main` yourself.
 
+If a command fails after 5 seconds because of a lock, a server holds the record: stop that server, and try again.
+
 ## Take over the agents of a former configuration
 
 Before the registry, agents were in the server's `config.json`. The server now refuses that file, and says so.
 
-1. Record them. Their tokens keep working:
+1. Set the database up, then record them. Their tokens keep working:
 
    ```bash
+   scripts/database.sh setup
    dist/a2p agent import --config ~/.config/a2p/serve/config.json
    ```
 

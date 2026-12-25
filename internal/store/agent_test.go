@@ -490,6 +490,15 @@ func TestEventsAppendOnly(t *testing.T) {
 	}
 	const columns = "INSERT INTO event (type, category, actor_type, actor_id, recorded_by, source, agent_id) VALUES "
 	refused(t, "server", server, columns+"('agent.revoked', 'administration', 'administrator', '"+db.AdminName+"', '"+db.AdminName+"', 'a2p', '"+a.ID+"')")
+	// Nor an act under another name, nor the ids of the events to come, without which no act could be recorded.
+	if _, err := server.Exec(t.Context(), columns+"('agent.revoked', 'lifecycle', 'agent', '"+a.ID+"', 'x', 'a2p', '"+a.ID+"')"); err == nil {
+		t.Error("the server recorded a revocation under another category")
+	}
+	refused(t, "server", server, columns+"('request.accepted', 'intent', 'administrator', '"+db.AdminName+"', 'x', 'a2p', '"+a.ID+"')")
+	for column, value := range map[string]string{"id": "1000", "at": "'2001-01-01'"} {
+		refused(t, "server", server, "INSERT INTO event ("+column+", type, category, actor_type, actor_id, recorded_by, source) OVERRIDING SYSTEM VALUE VALUES ("+
+			value+", 'request.accepted', 'intent', 'agent', '"+a.ID+"', 'x', 'a2p')")
+	}
 	if after := everything(t, admin); after != before {
 		t.Errorf("events changed:\n%s\nbefore:\n%s", after, before)
 	}

@@ -140,7 +140,7 @@ case "${1:-}" in
     name="${2:?usage: scripts/database.sh drop NAME}"
     check_database "$name"
     [ "$name" != a2p ] || fail "a2p is the database in use: it is never dropped"
-    echo "DROP DATABASE \"$name\"" | sql postgres
+    echo "DROP DATABASE IF EXISTS \"$name\"" | sql postgres
     rm -rf "${dir:?}/$name"
     ;;
   backup)

@@ -548,8 +548,11 @@ func TestAudit(t *testing.T) {
 	w.want(w.send("bob", http.MethodPost, capacities, with("d", small), 7), 200, "name_unavailable")
 	// Refused before the operation starts.
 	stolen := requestOf("alice", http.MethodPut, teamA, bigger, key(8))
-	stolen.Header.Set("UCP-Agent", fmt.Sprintf(`profile="%s/bob"`, profiles.URL))
+	stolen.Header.Set("UCP-Agent", fmt.Sprintf(`profile="%s/victim"`, profiles.URL))
 	w.want(send(w.server, stolen), 403, "forbidden")
+	if _, found := fetched.Load("/victim"); found {
+		t.Error("the profile of another agent was fetched")
+	}
 	w.want(w.create("old", 9), 200, "capabilities_incompatible")
 	w.want(w.release("nobody", 10), 401, "unauthorized")
 	w.want(w.get("nobody", teamA), 401, "unauthorized") // not a write

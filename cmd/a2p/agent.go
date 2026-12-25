@@ -82,9 +82,10 @@ func agent(args []string, stdout, stderr io.Writer) int {
 		optional(flags, "owner", &changes.Owner)
 		optional(flags, "description", &changes.Description)
 		optional(flags, "profile", &changes.Profile)
-		policy := flags.String("policy", "", "")
+		var policy *string // empty is an error, not "no change": a shell's unset variable
+		optional(flags, "policy", &policy)
 		do = func(ctx context.Context, pool *pgxpool.Pool) (err error) {
-			if *policy != "" {
+			if policy != nil {
 				if changes.Policy, err = readPolicy(*policy); err != nil {
 					return err
 				}
@@ -273,7 +274,7 @@ func printRecord(stdout io.Writer, r *store.AgentRecord) error {
 	}
 	fmt.Fprintln(w, "\nEVENT\tAT\tBY\tTYPE\tDATA")
 	for _, e := range r.Events {
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", e.ID, stamp(&e.At), e.ActorID, e.Type, e.Data)
+		fmt.Fprintf(w, "%d\t%s\t%s %s\t%s\t%s\n", e.ID, stamp(&e.At), e.ActorType, e.ActorID, e.Type, e.Data)
 	}
 	return w.Flush()
 }
