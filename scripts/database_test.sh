@@ -95,10 +95,11 @@ refused() {
 q() { docker exec -i "$CONTAINER" psql -qtAX -v ON_ERROR_STOP=1 -U postgres -d "$1" -c "$2"; }
 databases() { q postgres "SELECT datname FROM pg_database ORDER BY 1"; }
 records() { q "${1:-a2p}" "SELECT count(*), sum(id), md5(string_agg(data, ',' ORDER BY id)) FROM record"; }
-# Owners and rights, of the database and of each table.
+# Owners and rights, of the database and of each table and column, without the test's own table.
 rights() {
   q "$1" "SELECT pg_get_userbyid(datdba), datacl FROM pg_database WHERE datname = current_database()"
-  q "$1" "SELECT relname, pg_get_userbyid(relowner), relacl FROM pg_class WHERE relname = 'schema_migration'"
+  q "$1" "SELECT relname, pg_get_userbyid(relowner), relacl, attname, attacl FROM pg_class JOIN pg_attribute ON attrelid = pg_class.oid
+    WHERE relnamespace = 'public'::regnamespace AND relname NOT LIKE 'record%' ORDER BY 1, 4"
 }
 roles() { q postgres "SELECT * FROM pg_authid ORDER BY oid"; q postgres "SELECT roleid, member FROM pg_auth_members ORDER BY 1, 2"; }
 # works FILE: whether PostgreSQL accepts the credential of an administrator, or of the server.
@@ -225,8 +226,9 @@ done
 kill "$watcher" || fail "nobody looked"
 [ "$(sort "$tmp/watched" | uniq -c | awk 'NF == 2 {print $2}')" = 1 ] || fail "there was a moment without a database a2p"
 
-# An older backup, of another database: the restore migrates it, and touches no other.
-q e2e "DROP TABLE schema_migration"
+# An older backup, from before the first migration, of another database: the restore migrates it,
+# and touches no other.
+q e2e "DROP OWNED BY a2p_admin"
 export A2P_DATABASE=e2e
 run backup "$tmp/e2e.dump" || fail "backup of another database"
 run restore "$tmp/e2e.dump" || fail "restore of an older backup"
