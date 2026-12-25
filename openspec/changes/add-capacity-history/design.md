@@ -23,6 +23,10 @@
 - Events of administration and the GitLab users who decided are left out: they are not about the agent's own acts. `requested_by` is
   `agent` or `administrator`; what was imported is the agent's.
 
+- What is empty is absent: a request has a `reason` when it ended without success, `parameters` unless it is a release, `change` once it has a
+  merge request. An event that records a difference has the `conditions` and `resources` that differ, as an inspection shows them.
+- `limit` or `before` out of range is `invalid_request`, 400.
+
 The operation is an addition: a client that validates the existing answers sees no difference, so the capability keeps its version.
 
 ## For an administrator

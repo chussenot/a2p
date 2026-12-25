@@ -91,6 +91,8 @@ type Request struct {
 	DecidedAt          *time.Time
 	DecidedBy          string
 	MergedSHA          string
+	PipelineID         int // whose job made or removed the resources, when Terraform does
+	PipelineURL        string
 	Attempts           int // of delivery, and the proof of the lease
 	Refusals           int // of the merge request
 	RefusedSince       *time.Time
@@ -104,7 +106,8 @@ const (
 		coalesce(r.correlation_id, '') AS correlation_id, r.key_digest, r.fingerprint, r.status, coalesce(r.reason, '') AS reason, coalesce(r.project_id, 0) AS project_id,
 		r.branch, coalesce(r.commit_sha, '') AS commit_sha, coalesce(r.merge_request, 0) AS merge_request,
 		coalesce(r.merge_request_url, '') AS merge_request_url, r.submitted_at, r.gitlab_updated_at, r.decided_at,
-		coalesce(r.decided_by, '') AS decided_by, coalesce(r.merged_sha, '') AS merged_sha, r.attempts, r.refusals, r.refused_since,
+		coalesce(r.decided_by, '') AS decided_by, coalesce(r.merged_sha, '') AS merged_sha,
+		coalesce(r.pipeline_id, 0) AS pipeline_id, coalesce(r.pipeline_url, '') AS pipeline_url, r.attempts, r.refusals, r.refused_since,
 		coalesce(r.last_error, '') AS last_error, r.created_at`
 	requestTables = `request r JOIN capacity c ON c.uid = r.capacity_uid JOIN agent a ON a.id = r.agent_id`
 	requestIsOpen = `r.status IN ('queued', 'submitted')`

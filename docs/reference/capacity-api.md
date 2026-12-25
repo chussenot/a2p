@@ -33,6 +33,7 @@ The endpoint is the one that `GET /.well-known/ucp` announces: `<public_url>/v1`
 | `GET /capacities` | Its Capacities on `main` and its open creations, without a phase | 200 `capacities` |
 | `POST /capacities` | Requests one: `kind`, `name`, `parameters` | 202 `receipt` |
 | `GET /capacities/{id}` | One Capacity with its evidence | 200 `capacity` |
+| `GET /capacities/{id}/history` | What this agent asked for under that id, and what became of it | 200 `history` |
 | `PUT /capacities/{id}` | Changes one: all the `parameters` | 202 `receipt` |
 | `POST /capacities/{id}/release` | Releases one. The body is empty or `{}` | 202 `receipt` |
 
@@ -46,6 +47,14 @@ A receipt means that a merge request exists, and nothing more: read the Capacity
 Repeat a write with the same key and the same bytes whenever its answer is missing or is 503: it
 gets the receipt of the first time, and there is still one merge request. The same key with
 another request is refused with 409. A refusal does not use up its key.
+
+### Reading the history
+
+`requests` has the latest 100 requests of this agent for the id, `events` what happened to them and to the Capacity, both the
+newest first and also after the end of the Capacity. `limit` (1 to 100, 50 when absent) is the number of events. When there
+are more, `next` is there: repeat with `before=<next>`.
+
+It has nothing of another agent that had the same name, and does not say who decided in GitLab: an administrator can.
 
 ## Kinds
 
