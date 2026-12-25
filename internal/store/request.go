@@ -331,7 +331,7 @@ func Lease(ctx context.Context, pool *pgxpool.Pool, projectID int64, id string) 
 		  FROM capacity c, agent a
 		 WHERE c.uid = r.capacity_uid AND a.id = r.agent_id AND r.id = (
 		       SELECT q.id FROM request q
-		        WHERE q.status = 'queued' AND (q.project_id = $1 OR q.project_id IS NULL)
+		        WHERE q.status = 'queued' AND q.attempts < 1000000000 AND (q.project_id = $1 OR q.project_id IS NULL)
 		          AND (q.lease_until IS NULL OR q.lease_until <= now())
 		          AND (q.id = $2 OR $2 = '' AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now()))
 		        ORDER BY coalesce(q.next_attempt_at, q.created_at) LIMIT 1 FOR UPDATE SKIP LOCKED)
@@ -383,10 +383,7 @@ func GiveUp(ctx context.Context, pool *pgxpool.Pool, leased *Request, reason str
 		if err := r.recorded(ctx, tx, act{eventType: RequestNotSubmitted, category: lifecycle, from: r.Status, to: NotSubmitted, data: details{Branch: r.Branch, Commit: r.CommitSHA, Reason: reason}}); err != nil {
 			return err
 		}
-		if r.Action != capacity.Create {
-			return nil
-		}
-		return r.end(ctx, tx, NotSubmitted)
+		return r.neverWas(ctx, tx, NotSubmitted)
 	})
 }
 
@@ -447,12 +444,13 @@ type Unsettled struct {
 	Known bool // false: no request has this branch; true: another request or agent took its place
 }
 
-// FollowFrom returns the time from which the merge requests of a project are still to be read.
+// FollowFrom returns the time from which the merge requests of a project are still to be read. The
+// first time it is by the clock of the database, and that of GitLab can be behind: hence the hour.
 func FollowFrom(ctx context.Context, pool *pgxpool.Pool, projectID int64) (time.Time, error) {
 	var since time.Time
 	err := pool.QueryRow(ctx, `
 		SELECT coalesce((SELECT since FROM follower WHERE project_id = $1),
-		       coalesce((SELECT min(r.created_at) FROM request r WHERE r.project_id = $1 AND `+requestIsOpen+`), now()) - interval '1 minute')`,
+		       coalesce((SELECT min(r.created_at) FROM request r WHERE r.project_id = $1 AND `+requestIsOpen+`), now()) - interval '1 hour')`,
 		projectID).Scan(&since)
 	return since, err
 }
@@ -536,6 +534,9 @@ func (r *Request) decide(ctx context.Context, tx pgx.Tx, m *MergeRequest) (confl
 	}
 	switch {
 	case r.Status == Rejected && m.State != capacity.Closed:
+		if err := r.takePlace(ctx, tx, m); err != nil {
+			return false, err
+		}
 		if conflict, err = r.reopen(ctx, tx, about); err != nil {
 			return false, err
 		}
@@ -561,9 +562,7 @@ func (r *Request) decide(ctx context.Context, tx pgx.Tx, m *MergeRequest) (confl
 		if err := r.decided(ctx, tx, Rejected, m, act{eventType: RequestRejected, category: gitlabObservation, data: about}); err != nil {
 			return false, err
 		}
-		if r.Action == capacity.Create {
-			return false, r.end(ctx, tx, Rejected)
-		}
+		return false, r.neverWas(ctx, tx, Rejected)
 	}
 	return conflict, nil
 }
@@ -613,6 +612,55 @@ func (r *Request) reopen(ctx context.Context, tx pgx.Tx, about details) (conflic
 		return true, nil
 	}
 	return false, err
+}
+
+// takePlace ends another Capacity that has the name of a creation that was opened again, when that
+// one was released, or when GitLab merged the creation after anything of that one: there was no file
+// on main any more.
+func (r *Request) takePlace(ctx context.Context, tx pgx.Tx, m *MergeRequest) error {
+	if r.Action != capacity.Create || r.EndedAt == nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "SELECT FROM capacity WHERE kind = $1 AND name = $2 AND ended_at IS NULL FOR NO KEY UPDATE", r.Kind, r.Name); err != nil {
+		return err
+	}
+	last, err := firstRequest(ctx, tx, `
+		WHERE c.kind = $1 AND c.name = $2 AND c.ended_at IS NULL AND r.status IN ('merged', 'succeeded', 'failed')
+		ORDER BY r.decided_at DESC`, r.Kind, r.Name)
+	if err != nil || last == nil {
+		return err
+	}
+	order := 0 // unknown
+	if m.State == capacity.Merged && !m.DecidedAt.IsZero() && last.DecidedAt != nil {
+		order = m.DecidedAt.Compare(*last.DecidedAt)
+	}
+	if order > 0 || order == 0 && last.Action == capacity.Release {
+		return last.end(ctx, tx, "name_free")
+	}
+	return nil
+}
+
+// neverWas ends the Capacity of a creation that did not get to main. The name goes back to one whose
+// creation was merged meanwhile, against this one.
+func (r *Request) neverWas(ctx context.Context, tx pgx.Tx, reason string) error {
+	if r.Action != capacity.Create {
+		return nil
+	}
+	if err := r.end(ctx, tx, reason); err != nil {
+		return err
+	}
+	merged, err := firstRequest(ctx, tx, `
+		WHERE c.kind = $1 AND c.name = $2 AND c.ended_at IS NOT NULL AND r.action = 'create' AND r.status IN ('merged', 'succeeded', 'failed')
+		  AND (SELECT max(id) FROM event WHERE request_id = r.id AND type = 'request.merged') >
+		      (SELECT max(id) FROM event WHERE capacity_uid = c.uid AND type = 'capacity.ended')
+		ORDER BY r.decided_at DESC`, r.Kind, r.Name)
+	if err != nil || merged == nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE capacity SET ended_at = NULL WHERE uid = $1", merged.CapacityUID); err != nil {
+		return err
+	}
+	return merged.recorded(ctx, tx, act{eventType: CapacityRevived, category: lifecycle, from: "ended", to: "living"})
 }
 
 // supersede marks the requests of the Capacity after which another one was merged.

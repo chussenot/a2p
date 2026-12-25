@@ -233,9 +233,14 @@ func TestReads(t *testing.T) {
 	if cs, err := p.CommitsOf(ctx, 4); err != nil || len(cs) != 1 || cs[0].ID != "c1" || cs[0].Message != "hello" {
 		t.Errorf("CommitsOf: %v, %v", cs, err)
 	}
-	for commit, want := range map[string]bool{"pushed": false, "ours": false, "theirs": true, "elsewhere": true} {
-		if got, err := p.ByAnother(ctx, commit); err != nil || got != want {
-			t.Errorf("ByAnother(%s): %v, %v", commit, got, err)
+	for commit, want := range map[string]string{"pushed": "", "ours": "false true ", "theirs": "false ", "elsewhere": "false "} {
+		ms, err := p.CameWith(ctx, commit)
+		got := ""
+		for i := range ms {
+			got += fmt.Sprint(p.Own(&ms[i]), " ")
+		}
+		if err != nil || got != want {
+			t.Errorf("CameWith(%s): own %q, %v", commit, got, err)
 		}
 	}
 	if sha, err := p.LastCommit(ctx, "dir/a.json"); err != nil || sha != "abc" {

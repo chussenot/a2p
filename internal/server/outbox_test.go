@@ -557,6 +557,7 @@ func TestCalls(t *testing.T) {
 func TestOwnerInAFile(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
+	w.follow()
 	w.gitlab.edit(func() {
 		w.gitlab.files[teamAFile] = strings.Replace(w.gitlab.files[teamAFile], w.id("alice"), w.id("bob"), 1)
 		w.gitlab.files["terraform/platform/capacity/unknown.json"] = w.gitlab.files[teamAFile]
@@ -567,12 +568,37 @@ func TestOwnerInAFile(t *testing.T) {
 	if a := w.get("bob", capacities); len(a.body["capacities"].([]any)) != 0 {
 		t.Errorf("bob's list: %s", a.raw)
 	}
-	w.wantPhase("drifted differs_from_main")
-	if got := w.get("alice", teamA).capacity()["owner"]; got != "alice" {
-		t.Errorf("the owner is %v", got)
+	// Nor does it stay in the hands of alice, whose Capacity it is, while it names somebody else.
+	w.want(w.get("alice", teamA), 200, "not_found")
+	if a := w.get("alice", capacities); len(a.body["capacities"].([]any)) != 0 {
+		t.Errorf("alice's list: %s", a.raw)
 	}
+	writes := w.writes()
 	w.want(w.release("bob", 2), 200, "not_found")
-	w.want(w.release("alice", 2), 202, "")
+	w.want(w.change("alice", 2), 200, "not_found")
+	w.want(w.release("alice", 3), 200, "not_found")
+	w.wantWrites(writes)
+	w.gitlab.edit(func() {
+		w.gitlab.files[teamAFile] = strings.Replace(w.gitlab.files[teamAFile], w.id("bob"), w.id("alice"), 1)
+	})
+	w.wantPhase("ready observed")
+	w.want(w.release("alice", 4), 202, "")
+}
+
+// A commit that says of itself that it is a request's, and came with a merge request of another
+// branch, is not the request's.
+func TestForgedTrailer(t *testing.T) {
+	w := waiting(t, capacity.Create)
+	forged := fakeCommit{branch: "mine", message: "docs: x\n\nA2P-Request-Id: " + w.query("SELECT id FROM request") + "\n", action: "create", path: teamAFile, content: "{}"}
+	w.gitlab.edit(func() {
+		w.gitlab.branches["mine"] = forged
+		w.gitlab.requests = append(w.gitlab.requests, &fakeRequest{number: 1, state: "opened", author: "mallory", branch: "mine"})
+	})
+	w.gitlab.merge(1)
+	w.deliver(1)
+	if got := w.query("SELECT status FROM request"); got != "submitted" {
+		t.Errorf("the request is %s", got)
+	}
 }
 
 func TestLatestCounts(t *testing.T) {

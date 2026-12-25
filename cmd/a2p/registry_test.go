@@ -18,7 +18,7 @@ func TestRegistryImport(t *testing.T) {
 	digest := strings.Repeat("ab", 32)
 	record := capacity.Record{
 		Capacity: "namespace.team-a", Kind: "namespace", Name: "team-a", Action: capacity.Create, Agent: "alice",
-		Parameters: capacity.Parameters{"pods": 5}, Request: digest, Fingerprint: digest,
+		Parameters: capacity.Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, Request: digest, Fingerprint: digest,
 	}
 	var status atomic.Int64
 	status.Store(http.StatusOK)

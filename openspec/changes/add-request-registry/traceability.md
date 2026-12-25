@@ -16,6 +16,7 @@ Epic: a2p-atw. The first bead implements the requirement; the others prove it en
 | capacity-requests | Replay | a2p-atw.2, a2p-atw.5 |
 | capacity-requests | The server trusts only its own records | a2p-atw.2, a2p-atw.5 |
 | capacity-requests | Traceable commits | a2p-atw.2, a2p-atw.5 |
+| database | Versioned migrations | a2p-atw.7 |
 | request-registry | A commit on main outranks a missing merge request | a2p-atw.2, a2p-atw.5 |
 | request-registry | A request is recorded before GitLab is asked | a2p-atw.2, a2p-atw.5 |
 | request-registry | Accepted requests reach GitLab | a2p-atw.2, a2p-atw.5 |

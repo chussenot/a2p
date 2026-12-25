@@ -17,6 +17,7 @@ import (
 type target struct {
 	kind   *capacity.Kind
 	name   string
+	agent  string // the id of the owner, empty when there is no request
 	action string // of the latest request, empty when there is none
 	state  capacity.ChangeState
 	merged string // its commit on main, if any
@@ -32,7 +33,7 @@ func targetOf(k *capacity.Kind, name string, latest *store.Request) *target {
 	if latest == nil {
 		return t
 	}
-	t.action, t.merged, t.parameters = latest.Action, latest.MergedSHA, latest.Parameters
+	t.agent, t.action, t.merged, t.parameters = latest.AgentID, latest.Action, latest.MergedSHA, latest.Parameters
 	if t.action == capacity.Release {
 		t.parameters = latest.PreviousParameters
 	}
@@ -48,15 +49,24 @@ func targetOf(k *capacity.Kind, name string, latest *store.Request) *target {
 }
 
 // readFile comes after the latest request was read: a merge between the two is then seen as an
-// open change of a file on main, never as a release.
+// open change of a file on main, never as a release. A file with the id of another agent is not that
+// of the Capacity: nobody may see, change or remove it as their own.
 func (s *Server) readFile(ctx context.Context, r request, t *target) error {
 	content, ok, err := s.gitlab.File(ctx, t.kind.Path(t.name))
 	if err != nil {
 		return err
 	}
 	if t.onMain = ok; ok {
+		asked := t.parameters
 		if t.owner, t.parameters, err = t.kind.Parse(t.name, content); err != nil {
 			r.log.Warn("a file on main is not one of a Capacity", "path", t.kind.Path(t.name), "error", err.Error())
+		}
+		if t.agent != "" && capacity.IsAgentID(t.owner) && t.owner != t.agent {
+			r.log.Warn("a file on main is of another agent than its Capacity", "path", t.kind.Path(t.name), "owner", t.owner)
+			t.parameters = nil
+			if t.action == capacity.Create && t.state == capacity.Open {
+				t.onMain, t.parameters = false, asked
+			}
 		}
 	}
 	return nil

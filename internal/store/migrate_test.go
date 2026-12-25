@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -229,5 +230,30 @@ func TestSchemaNewer(t *testing.T) {
 	}
 	if s, err := store.ReadStatus(t.Context(), admin); err != nil || s.Version != s.Program+2 {
 		t.Errorf("status %+v: %v", s, err)
+	}
+}
+
+// A session of the server's role that keeps a lock does not hold up an administrator who migrates,
+// whether it is the lock of the migrations or that of a table.
+func TestServerCannotStopMigrations(t *testing.T) {
+	db := storetest.New(t)
+	admin, server := openAdmin(t, db.AdminFile), open(t, db.ServerFile)
+	migrate(t, admin, with(t))
+	var later []string
+	for _, held := range []string{"SELECT pg_advisory_xact_lock(6369904)", "SELECT FROM event", "LOCK TABLE event IN ACCESS SHARE MODE"} {
+		tx, err := server.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(t.Context(), "SET idle_in_transaction_session_timeout = 0; "+held); err != nil {
+			t.Fatalf("%s: %v", held, err)
+		}
+		later = append(later, fmt.Sprintf("ALTER TABLE event ADD CONSTRAINT later_%d CHECK (true)", len(later)))
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		if done, err := store.MigrateFrom(ctx, admin, with(t, later...)); err != nil || len(done) != 1 {
+			t.Errorf("%s: %v, %v", held, done, err)
+		}
+		cancel()
+		_ = tx.Rollback(t.Context())
 	}
 }
