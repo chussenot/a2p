@@ -74,7 +74,7 @@ An answer of the catalog SHALL come from the registry alone: no call to GitLab o
 The two paths of the catalog SHALL accept `GET` only, and every other method SHALL be answered with 405, before the token is looked at, and nothing recorded. Another path under `/catalog/v1/` SHALL be answered with 404, whatever the token. Every statement for a reader SHALL run in a transaction that PostgreSQL holds read-only. The authentication of a reader SHALL write nothing.
 
 #### Scenario: Other method
-- **WHEN** a reader sends `POST`, `PUT`, `PATCH` or `DELETE` to `/catalog/v1/capacities`
+- **WHEN** a reader sends `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE` to `/catalog/v1/capacities`
 - **THEN** the answer is 405 with `Allow: GET`, with a token, with a wrong one and without one
 
 #### Scenario: Statement that writes
@@ -97,8 +97,8 @@ A reader's token SHALL be accepted under `/catalog/v1/` only, and SHALL be answe
 - **THEN** it does not name the catalog
 
 ### Requirement: Schema of the catalog
-The answers of the catalog SHALL be valid against `docs/catalog/v1/catalog.json`, which SHALL allow no member it does not name. A member more SHALL need a new version, beside `v1`. An error SHALL be a JSON object with `code` and `content`, and its codes SHALL be `invalid_request` (400), `unauthorized` (401), `not_found` (404), `method_not_allowed` (405) and `unavailable` (503).
+The answers of the catalog SHALL be valid against `docs/catalog/v1/catalog.json`, which SHALL allow no member it does not name. A member more SHALL need a new version, beside `v1`. An error SHALL be a JSON object with `code` and `content`, and its codes SHALL be `invalid_request` (400), `unauthorized` (401), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) and `unavailable` (503).
 
 #### Scenario: Samples
 - **WHEN** the answers of the tests are validated against the schema
-- **THEN** they are valid, the five errors included, and an answer with an unknown member is not
+- **THEN** they are valid, the six errors included, and an answer with an unknown member is not

@@ -10,7 +10,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. The chart
 
-- [ ] 2.1 The image on the node, pinned; the chart `platform/rabbitmq`; the Application `a2p-rabbitmq`; the admission policy for `a2p-rmq-*`
+- [ ] 2.1 The image on the node, pinned; the chart `platform/rabbitmq`; the Application `a2p-rabbitmq`; the admission policy for `a2p-rmq-*`; `a2p-rabbitmq` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
 - [ ] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
 - Proof: `mise run check`
 

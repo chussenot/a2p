@@ -25,7 +25,7 @@ In `2026-12-25`, the Capacity that an inspection returns SHALL have, for an atta
 - **THEN** `connection` is `{"host": "redis.a2p-redis-orders.svc", "port": 6379}`
 
 #### Scenario: Attachment
-- **WHEN** the owner inspects the attachment `team-a-cache`
+- **WHEN** the owner inspects an attachment whose namespace is `team-a` and whose alias is `cache`
 - **THEN** `connection.secret` has the namespace `a2p-ns-team-a`, the name `a2p-att-cache` and the keys `host`, `port`, `username`, `password`, `url` and `rotation`, and no value
 
 ### Requirement: A connection is a reference

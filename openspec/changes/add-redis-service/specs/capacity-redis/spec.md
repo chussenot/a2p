@@ -36,7 +36,7 @@ The chart SHALL install the namespace `a2p-redis-<name>` with the owner's annota
 - **THEN** the keys are there, and a credential that an attachment delivered before still works
 
 ### Requirement: A redis needs a credential
-A `redis` SHALL refuse every command of a connection that did not authenticate as a user. Its only users SHALL be those of its attachments and one administrator whose password is made at each start of the pod and kept in the pod's memory: the users' file on the volume has its digest only, and no Secret, file of the repository or log has it.
+A `redis` SHALL refuse every command of a connection that did not authenticate as a user. Its only users SHALL be those of its attachments and one administrator, `a2p_admin`, a name that no attachment can have, whose password is made at each start of the pod and kept in the pod's memory: the users' file on the volume has its digest only, and no Secret, file of the repository or log has it.
 
 #### Scenario: No password
 - **WHEN** a pod of the cluster sends `PING` to a `redis` without authenticating
@@ -47,8 +47,8 @@ A `redis` SHALL refuse every command of a connection that did not authenticate a
 - **THEN** every password in it is a digest
 
 #### Scenario: User of an attachment
-- **WHEN** the user of an attachment sends `ACL LIST` or `CONFIG SET`
-- **THEN** the answer is `NOPERM`
+- **WHEN** the user of an attachment, which has every command but those of the category `@admin`, sends `ACL LIST`, `CONFIG SET`, `SHUTDOWN`, `DEBUG` or `MONITOR`
+- **THEN** the answer is `NOPERM`, and `KEYS` and `FLUSHALL` are served: the data is the agent's
 
 ### Requirement: Stated limits of a redis
 The description of the kind and the documentation SHALL say that every pod of the cluster can reach the port, that a2p does not encrypt the connection, that the password is the only protection, and that the service is one pod with one volume and no backup.
@@ -58,7 +58,7 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **THEN** the description says these four things
 
 ### Requirement: Evidence for a ready redis
-A `redis` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, its health is `Healthy`, and its namespace is active. The rules of execution of a cache SHALL apply, with `a2p-redis` as the Application that delivers.
+A `redis` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, and its health is `Healthy`: the observation is that of a cache. The rules of execution of a cache SHALL apply, with `a2p-redis` as the Application that delivers.
 
 #### Scenario: Volume not bound yet
 - **WHEN** the Application is as desired and its pod waits for its volume

@@ -69,8 +69,8 @@ repository:
 
 1. The scenario makes a namespace, a redis and an attachment, and releases them at its end. The catalog of Backstage has a Resource
    for each, the attachment depends on the two others, and each is owned by the Group of its agent.
-2. A Component with the annotation of the namespace is registered; the card of the test application, opened in the browser of the
-   machine, shows the namespace, the attachment and the redis with their phases. A screenshot is kept with the report.
+2. A Component with the annotation of the namespace is registered; the card of the test application, opened by `@playwright/test`, pinned in the lockfile of `backstage/`, in the
+   Chromium that the machine has, shows the namespace, the attachment and the redis with their phases. A screenshot is kept with the report.
 3. The redis is released after its attachment: within two refreshes, its Resource is gone.
 4. The server is stopped: the entities stay, and the card shows them as stale after three minutes.
 5. The reader's token is in no file of the repository, no log of Backstage and no entity.

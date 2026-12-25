@@ -15,7 +15,7 @@
 
 #### Scenario: Two versions
 - **WHEN** the profile is read
-- **THEN** the service and the capability have two entries each, every entry names the schema and the specification of its own version, and the two entries of the service have one endpoint
+- **THEN** the service and the capability have two entries each, every entry names the schema of its own version, all name the one page of the specification, which says what came with each version, and the two entries of the service have one endpoint
 
 ### Requirement: Authority of the declared schemas
 The service and each version of the capability SHALL declare their `schema` and `spec` under `https://chussenot.github.io/a2p/`, whose reversed host is the prefix of their names. The files SHALL be in this repository, one directory per version, where the documentation site publishes them. Every answer of the server SHALL be valid against the files of the version that was negotiated, and the files of a version SHALL NOT change once it was released.

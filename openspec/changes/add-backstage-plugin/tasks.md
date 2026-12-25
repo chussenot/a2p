@@ -4,7 +4,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. The workspace
 
-- [ ] 1.1 Node and Yarn in `mise.toml` and `mise.lock`; `backstage/` with the minimal application; its checks inside `mise run lint`, `test`, `build`
+- [ ] 1.1 Node and Yarn in `mise.toml` and `mise.lock`; `backstage/` with the minimal application and `@playwright/test` pinned in its lockfile; its checks inside `mise run lint`, `test`, `build`
 - [ ] 1.2 `mise run trim` and the documentation of resources know the dependencies
 - Proof: `mise run check`
 

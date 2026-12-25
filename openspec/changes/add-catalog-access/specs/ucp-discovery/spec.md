@@ -12,3 +12,10 @@ Every operation of the capability on Capacity SHALL require a `UCP-Agent` header
 #### Scenario: Reader without the header
 - **WHEN** a reader lists the catalog without a `UCP-Agent` header
 - **THEN** the answer is 200, and it has no member `ucp`
+
+### Requirement: Envelope
+Every answer with the status 200 or 202 to an operation of the capability on Capacity SHALL have a member `ucp` with the version `2026-08-25`, the status `success` or `error`, and the negotiated capability with its version, or no capability when none is common.
+
+#### Scenario: Accepted request
+- **WHEN** a request is accepted
+- **THEN** `ucp.status` is `success` and `ucp.capabilities` has only `io.github.chussenot.platform.capacity`

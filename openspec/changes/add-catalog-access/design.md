@@ -33,8 +33,8 @@ Capacity that changes between two pages can be seen in its former or its new sta
 
 Every other method is 405 with `Allow: GET`, decided before the token is looked at. Another path under `/catalog/v1/` is 404,
 whatever the token. The catalog is not an operation of the capability: it has no `UCP-Agent` header and no envelope. Errors are JSON with `code` and `content`: 400
-`invalid_request` for a `limit` or a cursor that cannot be read, 401 `unauthorized`, 404 `not_found`, 405 `method_not_allowed`, 503
-`unavailable` when the database does not answer. The request log has the reader's id where it has the agent's.
+`invalid_request` for a `limit` or a cursor that cannot be read, 401 `unauthorized`, 404 `not_found`, 405 `method_not_allowed`, 500 `internal_error`, 503
+`unavailable` when the database does not answer. `HEAD` is a method like the others: 405. The request log has the reader's id where it has the agent's.
 
 ## What keeps a reader from writing
 
@@ -56,7 +56,7 @@ another, and releases them at its end:
 
 1. `a2p reader create` prints a token; the catalog lists the Capacities of both agents; the attachment depends on the redis and on the
    namespace; no answer has a value of a Secret.
-2. `POST`, `PUT`, `PATCH` and `DELETE` on both paths are 405, and nothing is recorded.
+2. `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE` on both paths are 405, and nothing is recorded.
 3. The reader's token gets 401 on every operation for agents; an agent's token gets 401 on the catalog.
 4. Paging with `limit=1` gives every Capacity once.
 5. `a2p reader revoke`: the next call is 401.

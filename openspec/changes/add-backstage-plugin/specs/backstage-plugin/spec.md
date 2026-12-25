@@ -28,7 +28,7 @@ A Resource of a2p SHALL carry, as annotations and links, the phase, its reason, 
 The annotations SHALL begin with `a2p.chussenot.github.io/` and be `phase`, `reason`, `observed-at`, `provisioner`, `plan`, `merge-request`, `on-main`, and for a connection `host` and `port`, or `secret-namespace`, `secret-name` and `secret-keys`, the keys in one value with commas between them. One that has no value SHALL be absent. The annotation of a Component SHALL be `a2p.chussenot.github.io/namespace`.
 
 #### Scenario: Attachment to a redis
-- **WHEN** the Resource of the attachment `team-a-cache` is read
+- **WHEN** the Resource of an attachment whose namespace is `team-a` and whose alias is `cache` is read
 - **THEN** `secret-namespace` is `a2p-ns-team-a`, `secret-name` is `a2p-att-cache`, `secret-keys` is `host,port,username,password,url,rotation`, and it has no `host`
 
 ### Requirement: The card

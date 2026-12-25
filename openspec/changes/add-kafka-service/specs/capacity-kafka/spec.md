@@ -82,7 +82,7 @@ The release of an attachment to a `kafka` SHALL run a job that deletes the crede
 - **THEN** a login with its last password is refused, the service has no connection of that user after a minute, and the data is there
 
 ### Requirement: Evidence for a ready kafka
-A `kafka` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, its health is `Healthy`, and its namespace is active. The rules of execution of a cache SHALL apply, with `a2p-kafka` as the Application that delivers.
+A `kafka` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, and its health is `Healthy`: the observation is that of a cache. The rules of execution of a cache SHALL apply, with `a2p-kafka` as the Application that delivers.
 
 #### Scenario: Not accepting connections yet
 - **WHEN** the Application is as desired and the pod does not answer on its port yet

@@ -49,14 +49,14 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **THEN** the description says these four things
 
 ### Requirement: Attachment to a mysql
-An attachment that names a `mysql` SHALL deliver an account named like the attachment, for every host, with all privileges on `app` and none elsewhere. A `mysql` limits the name of its attachments to 32 characters, the limit of MySQL for an account: a longer one SHALL have the outcome `invalid_parameters` with the path `$.name`, as `capacity-attachment` allows a kind to do. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
+An attachment that names a `mysql` SHALL deliver an account named like the attachment, for every host, with all privileges on `app` and none elsewhere. A `mysql` limits the name of its attachments to 32 characters, the limit of MySQL for an account: a longer one SHALL have the outcome `invalid_parameters` with the path `$.name`, checked with the parameters. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 
 #### Scenario: Used from the agent's namespace
 - **WHEN** an attachment to a `mysql` is `ready`, and a pod of the agent's namespace takes the Secret as its environment
 - **THEN** it creates a table in `app`, inserts a row and reads it
 
 #### Scenario: Name of 33 characters
-- **WHEN** an agent requests an attachment to a `mysql` whose namespace and alias give a name of 33 characters
+- **WHEN** an agent requests an attachment of 33 characters to a `mysql`
 - **THEN** the outcome is `invalid_parameters` with the path `$.name`, and its message states 32
 
 #### Scenario: Limits of the user
@@ -86,7 +86,7 @@ The release of an attachment to a `mysql` SHALL run a job that drops the account
 - **THEN** a login with its last password is refused, the service has no connection of that user after a minute, and the data is there
 
 ### Requirement: Evidence for a ready mysql
-A `mysql` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, its health is `Healthy`, and its namespace is active. The rules of execution of a cache SHALL apply, with `a2p-mysql` as the Application that delivers.
+A `mysql` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, and its health is `Healthy`: the observation is that of a cache. The rules of execution of a cache SHALL apply, with `a2p-mysql` as the Application that delivers.
 
 #### Scenario: Not accepting connections yet
 - **WHEN** the Application is as desired and the pod does not answer on its port yet
