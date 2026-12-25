@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -156,7 +155,7 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 	default:
 		var recorded bool
 		var err error
-		if recorded, sight.Unrecorded, err = s.cameWith(ctx, o, t.accepted); err != nil {
+		if recorded, sight.Unrecorded, err = s.cameWith(ctx, t.accepted); err != nil {
 			return nil, err
 		}
 		if !sight.Unrecorded {
@@ -169,19 +168,25 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 
 // cameWith says whether a merge request of the server brought a commit to main, and whether the
 // registry knows of that merge: any request can have been opened again and merged.
-func (s *Server) cameWith(ctx context.Context, o *store.Observed, commit string) (recorded, unrecorded bool, err error) {
+func (s *Server) cameWith(ctx context.Context, commit string) (recorded, unrecorded bool, err error) {
 	found, err := s.gitlab.CameWith(ctx, commit)
 	if err != nil {
 		return false, false, err
 	}
+	var branches []string
 	for i := range found {
-		m := &found[i]
-		if !s.gitlab.Own(m) || stateOf(m) == capacity.Closed { // or somebody took the commit of a refused one
-			continue
+		if m := &found[i]; s.gitlab.Own(m) && stateOf(m) != capacity.Closed { // else somebody took the commit of a refused one
+			branches = append(branches, m.SourceBranch)
 		}
-		if slices.ContainsFunc(o.Requests, func(r store.Request) bool {
-			return r.Branch == m.SourceBranch && targetOf(nil, "", &r).state == capacity.Merged
-		}) {
+	}
+	// Of any Capacity: the last commit of the file can be from another owner of the name.
+	requests, err := store.RequestsOf(ctx, s.database, int64(s.config.GitLab.ProjectID), branches)
+	if err != nil {
+		return false, false, err
+	}
+	for _, branch := range branches {
+		r, known := requests[branch]
+		if known && targetOf(nil, "", &r).state == capacity.Merged {
 			recorded = true
 		} else {
 			unrecorded = true

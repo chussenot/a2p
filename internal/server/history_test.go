@@ -272,6 +272,9 @@ func TestHistory(t *testing.T) {
 			t.Errorf("by pages of %d: %d events, want %d", limit, len(paged), len(events))
 		}
 	}
+	if _, more := w.get("alice", path+fmt.Sprint("?limit=", len(events))).body["history"].(map[string]any)["next"]; more {
+		t.Error("a page that has all says that there are more")
+	}
 	page := w.get("bob", path+"?limit=2").body["history"].(map[string]any)
 	w.state(4, "closed")
 	w.follow()
@@ -302,6 +305,23 @@ func TestHistoryWithoutGitLab(t *testing.T) {
 	w.server = w.start()
 	if after := w.get("alice", teamA+"/history").raw; after != before || !strings.Contains(after, "ready") {
 		t.Errorf("after a restart %s, before %s", after, before)
+	}
+}
+
+// What an administrator does with the registry is not for agents.
+func TestHistoryAfterAnImport(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	forget(w)
+	w.taken()
+	w.wantPhase("ready observed")
+	if n := w.query("SELECT count(*)::text FROM event WHERE category = 'administration' AND capacity_uid IS NOT NULL"); n == "0" {
+		t.Error("the import is not recorded")
+	}
+	requests, events := w.past("alice", "")
+	if all := fmt.Sprint(events); len(requests) != 1 || len(events) == 0 || strings.Contains(all, "import") {
+		t.Errorf("alice reads %v, %s", requests, all)
 	}
 }
 

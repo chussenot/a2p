@@ -988,3 +988,109 @@ func TestMergeOfTheNeverObserved(t *testing.T) {
 		t.Errorf("the phase is %s", got)
 	}
 }
+
+// The last commit of the file came with a request of the next owner of the name, which has ended since.
+func TestEndsAfterTheNextOwner(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.want(w.change("alice", 2), 202, "")
+	w.state(2, "closed")
+	w.follow()
+	w.want(w.release("alice", 3), 202, "")
+	w.gitlab.merge(3)
+	w.kube.remove()
+	w.follow()
+	w.wantSeen("released resources_gone ended", "superseded, rejected, succeeded")
+	w.want(w.create("bob", 4), 202, "")
+	w.gitlab.merge(4)
+	w.follow()
+	w.kube.provision(w.id("bob"), "500m", "512Mi", "5")
+	w.observe()
+	w.want(w.release("bob", 5), 202, "")
+	w.gitlab.merge(5)
+	w.kube.remove()
+	w.follow()
+	w.observe()
+	if n := w.query("SELECT count(*)::text FROM capacity WHERE ended_at IS NULL"); n != "0" {
+		t.Fatalf("%s live", n)
+	}
+	w.state(2, "opened") // the owner opens alice's former change again, and closes it
+	w.follow()
+	w.observe()
+	w.state(2, "closed")
+	w.follow()
+	for range 5 {
+		w.follow()
+		w.observe()
+	}
+	if n := w.query("SELECT count(*)::text FROM capacity WHERE ended_at IS NULL"); n != "0" {
+		t.Errorf("alice's Capacity lives for ever: %s", w.query("SELECT concat_ws(' ', phase, reason) FROM capacity WHERE ended_at IS NULL"))
+	}
+}
+
+// What an ended Capacity shows is its end, also before somebody looks.
+func TestEndedShowsItsEnd(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.wantSeen("ready observed", "succeeded")
+	w.byHand("", "success")
+	w.kube.remove()
+	w.want(w.create("bob", 2), 202, "")
+	w.gitlab.set(func(*http.Request) int { return 502 }, nil) // GitLab is away from now on
+	w.observe()
+	w.exec("UPDATE capacity SET observed_at = observed_at - interval '1 hour', ended_at = ended_at - interval '1 hour' WHERE ended_at IS NOT NULL")
+	if a := w.get("alice", teamA); a.phase() != "released resources_gone" {
+		t.Errorf("alice's Capacity has ended, and she reads: %s", a.raw)
+	}
+	w.gitlab.set(nil, nil)
+	if a := w.release("alice", 9); a.code() != "already_released" {
+		t.Errorf("a release: %s", a.raw)
+	}
+}
+
+// A creation that was never merged was not released.
+func TestImportOverACreation(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.want(w.create("bob", 2), 202, "")
+	w.state(2, "closed")
+	w.follow()
+	lost := " WHERE agent_id = '" + w.id("bob") + "'"
+	storetest.Exec(t, w.database.URL, "SET session_replication_role = replica; DELETE FROM request"+lost+"; DELETE FROM capacity"+lost)
+	w.state(1, "opened")
+	w.follow()
+	w.wantPhase("requested awaiting_merge")
+	w.state(2, "opened")
+	w.exec("UPDATE capacity SET created_at = '2026-12-24T09:30:00Z'")
+	storetest.Exec(t, w.database.URL, "SET session_replication_role = replica; UPDATE request SET created_at = '2026-12-24T09:30:00Z'")
+	taken := w.taken()
+	w.observe()
+	if got := w.get("alice", teamA); got.phase() != "rejected closed_without_merge" {
+		t.Errorf("alice's creation was never merged: %s (left %q)", got.raw, taken.Left)
+	}
+}
+
+// One event for each commit by hand, also when the Capacity lives again.
+func TestOneEventForACommitByHand(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.wantSeen("ready observed", "succeeded")
+	w.byHand("", "success")
+	w.kube.remove()
+	w.wantSeen("released resources_gone ended", "succeeded")
+	w.want(w.create("bob", 2), 202, "")
+	w.state(2, "closed")
+	w.follow()
+	w.observe()
+	if n := w.events("desired_state.changed"); n != "1" {
+		t.Errorf("%s events for one commit", n)
+	}
+	if strings.Contains(w.query("SELECT coalesce(string_agg(phase, ' '), '') FROM capacity WHERE ended_at IS NULL"), "released") {
+		t.Error("released and living")
+	}
+}

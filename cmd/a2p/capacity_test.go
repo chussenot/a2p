@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -162,6 +163,11 @@ func TestCapacityCommands(t *testing.T) {
 	all := show()
 	if len(all) != 2 || len(all[0].Requests) != 3 || len(all[1].Requests) != 1 || all[1].Agent != "bob" || all[1].EndedAt != nil {
 		t.Fatalf("show = %+v", all)
+	}
+	for _, c := range all {
+		if !slices.IsSortedFunc(c.Events, func(a, b store.Event) int { return cmp.Compare(a.ID, b.ID) }) {
+			t.Errorf("the events of %s are not in their order", c.UID)
+		}
 	}
 	c := all[0]
 	first, second, third := c.Requests[0], c.Requests[1], c.Requests[2]

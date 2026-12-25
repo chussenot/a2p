@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -775,13 +776,21 @@ func (r *Request) end(ctx context.Context, tx pgx.Tx, reason string) error {
 		 WHERE uid = $1`, r.CapacityUID, reason == nameFree); err != nil {
 		return err
 	}
-	if reason == placeTaken {
+	switch reason {
+	case placeTaken:
 		if err := r.losePlace(ctx, tx); err != nil {
+			return err
+		}
+	case nameFree:
+		if err := r.leaveName(ctx, tx); err != nil {
 			return err
 		}
 	}
 	return r.recorded(ctx, tx, act{eventType: CapacityEnded, category: lifecycle, from: "living", to: "ended", data: details{Reason: reason}})
 }
+
+// isFormer says whether it is from before the registry: its branch has no id.
+func (r *Request) isFormer() bool { return !strings.HasSuffix(r.Branch, "/"+r.ID) }
 
 func (r *Request) isOpen() bool { return r.Status == Queued || r.Status == Submitted }
 
