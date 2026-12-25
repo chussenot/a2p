@@ -18,7 +18,7 @@ Every Application of the platform SHALL read the branch `main` of `root/a2p` thr
 - **THEN** every Application compares with GitLab again without any other process
 
 ### Requirement: An empty cluster starts by itself
-`scripts/platform.sh up` SHALL bring an empty cluster to the state where every Application reads GitLab. It SHALL apply GitLab's manifests itself only when GitLab's Deployment does not exist, and otherwise wait for it. Argo CD SHALL then adopt those objects and be their only owner.
+`scripts/platform.sh up` SHALL bring an empty cluster to the state where every Application reads GitLab. It SHALL apply GitLab's manifests itself only when GitLab's Deployment or volume does not exist, and otherwise wait for it. Argo CD SHALL then adopt those objects and be their only owner.
 
 #### Scenario: Empty cluster
 - **WHEN** `up` runs on a cluster with nothing in it
@@ -106,7 +106,7 @@ While GitLab does not answer, or refuses the credential, no applied object SHALL
 - **THEN** the image is loaded before GitLab's `main` moves
 
 ### Requirement: A new GitLab cannot erase what was requested
-`scripts/gitlab.sh push`, alone or within `up`, SHALL NOT send to a project without `main` a commit that lacks the file of a requested resource that lives in the cluster, unless the removal is accepted explicitly. `scripts/gitlab.sh backup <file>` SHALL write GitLab's `main` to a file from which a new GitLab can be filled.
+`scripts/gitlab.sh push`, alone or within `up`, SHALL NOT send to a project without `main` a commit that lacks the file of a requested resource that lives in the cluster, unless the removal is accepted explicitly. `scripts/gitlab.sh backup <file>` SHALL write GitLab's `main` to a file from which a new GitLab can be filled. What Crossplane makes in GitLab SHALL be made again in the new one, and no object SHALL take over what belongs to another.
 
 #### Scenario: GitLab lost its volume
 - **WHEN** GitLab is built again while a requested cache and a requested namespace live, and `up` is run
@@ -119,6 +119,10 @@ While GitLab does not answer, or refuses the credential, no applied object SHALL
 #### Scenario: Filled from the backup
 - **WHEN** the backup was sent first
 - **THEN** `up` ends with 0 and neither was ever removed
+
+#### Scenario: Groups and runners in the new GitLab
+- **WHEN** the new GitLab gives to a group or a runner the number that another one had in the former
+- **THEN** every group has the same path as before, the runner that applies still takes jobs of protected branches only, and both runners take jobs without a restart by hand
 
 ### Requirement: Delivery is observed from revisions
 A change SHALL count as delivered when the revision that the parent Application compared contains the last commit of `main` that touched the Capacity's file, and as executed when Argo CD, having compared such a revision, reports the Capacity's own object as synchronised, or as gone after a removal. Containment SHALL be read from GitLab's history, not from dates.

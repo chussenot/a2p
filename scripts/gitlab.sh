@@ -154,6 +154,32 @@ missing_requests() {
   done
 }
 
+# The kinds that a2p has Crossplane make in GitLab.
+kinds="groups.groups.gitlab.m.crossplane.io runners.instance.gitlab.m.crossplane.io"
+# forget_numbers: Crossplane finds what it made by GitLab's number for it. Another GitLab gives the
+# same numbers to others, so that one object would take over what belongs to another: the runner
+# that applies, opened to every branch. Without its number, each is made again.
+forget_numbers() {
+  local crds kind objects made="" patch status namespace object
+  crds="$(k get crd -o name)"
+  for kind in $kinds; do
+    [[ "$crds" == *"/$kind"* ]] || continue
+    objects="$(k get "$kind" --all-namespaces -o json | jq -r --arg kind "$kind" '.items[].metadata | "\($kind) \(.namespace) \(.name)"')"
+    made+="$objects"$'\n'
+  done
+  # A parent's number is read again from its name, else from its status: so it goes last.
+  for patch in '{"metadata": {"annotations": {"crossplane.io/external-name": null}}}' '{"status": {"atProvider": null}}' '{"spec": {"forProvider": {"parentId": null}}}'; do
+    status=()
+    [[ "$patch" != *atProvider* ]] || status=(--subresource status)
+    while read -r kind namespace object; do
+      [ -n "$object" ] || continue
+      [[ "$patch" != *parentId* || "$kind" == groups.* ]] || continue
+      k -n "$namespace" patch "$kind" "$object" "${status[@]}" --type merge --patch "$patch" >/dev/null
+    done <<<"$made"
+  done
+  echo "secret: GitLab is not the one of before, Crossplane makes its groups and runners again"
+}
+
 # Whether the token Argo CD has works for 30 days more.
 argocd_has_token() {
   local id
@@ -179,9 +205,18 @@ case "${1:-}" in
   secret)
     url="$(address)"
     token
+    # Which GitLab this is: no two were installed at the same moment.
+    installed="$(api user | jq -r .created_at)"
+    known="$(k -n crossplane-system get secret gitlab-token --ignore-not-found -o json | jq -r '.metadata.annotations["a2p.chussenot.github.io/gitlab"] // empty')"
+    # Before the provider has a token that works: until then it can make nothing.
+    if [ -n "$known" ] && [ "$known" != "$installed" ]; then forget_numbers; fi
     # Without the newline the file ends with: the provider sends the value as a header.
-    tr -d '\n' <"$store" | k -n crossplane-system create secret generic gitlab-token \
-      --from-file=token=/dev/stdin --dry-run=client -o yaml | k apply -f - >/dev/null
+    # Server-side: a client-side apply would repeat the token in an annotation.
+    tr -d '\n' <"$store" | jq -Rs --arg installed "$installed" '{apiVersion: "v1", kind: "Secret",
+        metadata: {name: "gitlab-token", namespace: "crossplane-system", annotations: {
+          "a2p.chussenot.github.io/gitlab": $installed}},
+        data: {token: @base64}}' |
+      k apply --server-side --force-conflicts --field-manager=a2p -f - >/dev/null
     echo "secret: crossplane-system/gitlab-token holds the token"
     ;;
   groups)

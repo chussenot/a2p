@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-test of scripts/gitlab.sh push, backup and argocd, with local repositories in the place
+# Self-test of scripts/gitlab.sh push, backup, argocd and secret, with local repositories in the place
 # of GitHub and GitLab, and stand-ins for the cluster and GitLab's API.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -21,6 +21,7 @@ case "$*" in
     expires="$(grep -oE 'expires_at=[0-9-]+' <<<"$*" | cut -d= -f2)"
     jq -cn --argjson id "$id" --arg e "${expires}T00:00:00.000Z" '{id: $id, name: "argocd", username: "gitlab+deploy-token-\($id)", expires_at: $e}' >"$T/tokens/$id"
     jq -c --arg t "gldt-secret-$id" '. + {token: $t}' "$T/tokens/$id" ;;
+  *api/v4/user*) cat "$T/user" ;;
   *deploy_tokens*) [ ! -e "$T/list-down" ] || exit 22; cat "$T"/tokens/* | jq -cs . ;;
 esac
 SH
@@ -31,10 +32,12 @@ echo "kubectl $*" >>"$T/calls"
 [ ! -e "$T/cluster-down" ] || exit 1
 case "$*" in
   *"get namespaces"*) cat "$T/live/namespaces" ;;
-  *"get crd"*) [ ! -e "$T/crd-down" ] || exit 1; printf 'customresourcedefinition.apiextensions.k8s.io/%s\n' applications.argoproj.io groups.groups.gitlab.m.crossplane.io ;;
+  *"get crd"*) [ ! -e "$T/crd-down" ] || exit 1; printf 'customresourcedefinition.apiextensions.k8s.io/%s\n' applications.argoproj.io groups.groups.gitlab.m.crossplane.io runners.instance.gitlab.m.crossplane.io ;;
   *"get applications"*) cat "$T/live/applications" ;;
+  *"get runners"*) echo '{"items": [{"metadata": {"namespace": "c", "name": "runner"}}]}' ;;
+  *"get groups.groups.gitlab.m.crossplane.io --all"*) echo '{"items": [{"metadata": {"namespace": "a", "name": "parent"}}, {"metadata": {"namespace": "b", "name": "child"}}]}' ;;
   *"get groups"*) cat "$T/live/groups" ;;
-  *"get secret a2p-repository"*) cat "$T/secret" ;;
+  *"get secret a2p-repository"* | *"get secret gitlab-token"*) cat "$T/secret" ;;
   *exec*) read -r user && read -r token && echo "$user $token" >"$T/tried" && [ ! -e "$T/unreadable" ] ;;
   *"apply --server-side"*) cat >"$T/secret" ;;
 esac
@@ -220,6 +223,28 @@ rm "$tmp/tokens/6"
 echo '{"id": 99, "name": "other", "expires_at": null}' >"$tmp/tokens/99"
 run argocd --if-needed && [ "$(value password)" = gldt-secret-7 ] || fail "a revoked token was kept: $(cat "$tmp/out")"
 [ -e "$tmp/tokens/99" ] || fail "a token of someone else was deleted"
+
+# Crossplane's token, and the numbers of what it made when GitLab is another one.
+patches() { grep -oE '(patch|apply) .*' "$tmp/calls" | sed -E 's/ [a-z.]+gitlab.m.crossplane.io//; s/--type merge --patch //; s/ --force.*//' || true; }
+: >"$tmp/secret"
+for installed in first first second; do
+  echo "{\"created_at\": \"$installed\"}" >"$tmp/user"
+  : >"$tmp/calls"
+  run secret || fail "secret: $(cat "$tmp/out")"
+  [ "$(value token)" = glpat-test ] || fail "Crossplane's Secret does not have the token, or has a newline"
+  if [ "$installed" = first ]; then
+    [ "$(patches)" = "apply --server-side" ] || fail "the same GitLab: numbers were forgotten: $(patches)"
+  fi
+done
+[ "$(patches)" = 'patch parent {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
+patch child {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
+patch runner {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
+patch parent --subresource status {"status": {"atProvider": null}}
+patch child --subresource status {"status": {"atProvider": null}}
+patch runner --subresource status {"status": {"atProvider": null}}
+patch parent {"spec": {"forProvider": {"parentId": null}}}
+patch child {"spec": {"forProvider": {"parentId": null}}}
+apply --server-side' ] || fail "another GitLab: not every name, every status, every parent's number, then the token: $(patches)"
 
 if grep -qE 'gldt-|glpat-' "$tmp/calls" "$tmp/out"; then fail "a token is on a command line or in the output"; fi
 echo "gitlab_test: ok"

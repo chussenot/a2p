@@ -137,6 +137,10 @@ done
 [ "$(grep -c '/redis:' <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list Redis once"
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
+# Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
+forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
+made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
+[ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
 if grep -xE 'a2p-(caches|groups)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
@@ -210,6 +214,10 @@ platform up || fail "up without GitLab: $(tail -3 "$tmp/out")"
 grep -qE '^[0-9a-f]{64}$' "$tmp/password" || fail "up makes no password for the database's superuser"
 if grep -qFf "$tmp/password" "$tmp/calls" "$tmp/out"; then fail "up shows the superuser's password"; fi
 called "apply -f $tmp/scripts/../platform/gitlab" || fail "up did not install the first GitLab"
+reset
+: >"$tmp/volume"
+platform up || fail "up without GitLab's volume: $(tail -3 "$tmp/out")"
+[ "$(line 'delete deployment gitlab')" -lt "$(line "apply -f $tmp/scripts/../platform/gitlab")" ] || fail "up left a Deployment that waits for a volume nobody makes"
 for step in push argocd; do
   reset
   touch "$tmp/fail-$step"

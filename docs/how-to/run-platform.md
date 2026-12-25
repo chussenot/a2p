@@ -260,6 +260,8 @@ GITLAB_MAIN=main.bundle scripts/gitlab.sh push
 scripts/platform.sh up
 ```
 
+The groups and the runners are made again. What people put in GitLab by hand is not: projects, members, issues, merge requests.
+
 If the backup is older than a request, `push` names the files it lacks. Either send a commit that adds them on top of the backup, or give up those
 resources with `scripts/gitlab.sh push --accept-removal`. Users, merge requests and their comments are not in the backup.
 
