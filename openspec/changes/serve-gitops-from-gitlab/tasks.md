@@ -14,7 +14,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - [x] 2.1 `platform/root.yaml` and `platform/apps/*.yaml` read GitLab's `main`; so does `CacheSource`, and the message of `delivery.go` names no command
 - [x] 2.2 `scripts/platform.sh up` in the order of the design, also with `--no-wait`; `repair-gitlab`; GitLab's volume out of Argo CD's reach and saved by `down`; `status` with the expiry and old comparisons; the former platform migrated
 - [x] 2.3 The daemon, its Service, EndpointSlice, link and process are gone from `up` and `down`
-- [x] 2.4 `scripts/platform_test.sh` requires the new source and refuses any mention of the former
+- [x] 2.4 `scripts/platform_test.sh` requires the new source, and runs `up` and `down` against stand-ins
 - Proof: `scripts/platform_test.sh`, `mise run test`, `scripts/platform.sh up` on the running platform, then all Applications `Synced` from GitLab
 
 ## 3. End to end from GitLab (a2p-yxe.3)

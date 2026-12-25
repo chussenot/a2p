@@ -33,8 +33,8 @@ In order, `up`:
    ([`platform/a2p-caches/`](../../platform/a2p-caches/)).
 
 GitLab takes about 3 minutes for its first start, after 70 seconds to pull and load its image in a
-new session. On a platform that already runs, `up` changes nothing and takes 8 seconds. Run it again after a restart
-of the machine. Memory and disk used:
+new session. On a platform that already runs, `up` takes about 10 seconds: it sends what is new and waits until it is
+applied. Run it again after a restart of the machine. Memory and disk used:
 [Session machine](../reference/harness.md#session-machine).
 
 ```bash
@@ -142,6 +142,8 @@ stays `origin`, and is where this repository's pull requests are merged.
 
 - GitLab's `main` keeps what it has of its own: when both sides moved, `push` makes a merge commit in GitLab.
   Nothing goes back to GitHub, and your work tree is not touched.
+- If somebody merges in GitLab meanwhile, `main` does not move and `push` says so: run it again.
+- If only your branch or a tag is refused, because it was rewritten, `main` is sent all the same, with a warning.
 - On a conflict it sends nothing and names the files. Merge `gitlab/main` into a branch, resolve it, and send
   that branch with `GITLAB_MAIN=BRANCH scripts/gitlab.sh push`.
 - Images and packages that the commit needs are loaded before `main` moves.
@@ -232,11 +234,13 @@ Argo CD reads the correction from GitLab, which does not answer. From a checkout
 
 ```bash
 scripts/platform.sh repair-gitlab     # stops Argo CD and applies platform/gitlab/ of the checkout
-scripts/gitlab.sh push                # sends the correction, once GitHub's main has it
+scripts/gitlab.sh push                # sends the correction, once GitHub's main has it (below)
 scripts/platform.sh repair-gitlab     # GitLab's main has the same files: starts Argo CD again
 ```
 
-Until the last command, `up` refuses to run, since it would start Argo CD again.
+If the bad commit was made in GitLab and is not on GitHub, `push` has nothing to correct it with: revert it in GitLab,
+which answers again, instead of the second command. Until the last command, `up` refuses to run, since it would start
+Argo CD again.
 
 ### Save and restore GitLab's main
 
@@ -307,9 +311,15 @@ groups go, while the provider and GitLab still answer. An `up --no-wait` still a
 
 Removing everything took 2 min 36 s, and the next `up` 7 min 23 s while other checks ran
 on the machine. That GitLab is new, and has GitHub's `main`. To have the former requests again,
-[send the backup](#save-and-restore-gitlabs-main) first. `down` stops when it cannot save; `--no-backup` goes on without.
+start it from the backup:
 
-It also removes the registry container. `scripts/kind.sh down` alone does not: run
+```bash
+GITLAB_MAIN=~/.local/state/a2p/gitlab-main-TIME.bundle scripts/platform.sh up
+```
+
+`down` stops when it cannot save, for example because GitLab does not run; `--no-backup` goes on without.
+
+`down` also removes the registry container. `scripts/kind.sh down` alone does not: run
 `scripts/platform.sh down` first, or `docker rm --force a2p-registry` after.
 
 ## What does not work in a cloud session

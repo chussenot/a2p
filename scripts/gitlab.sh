@@ -35,6 +35,7 @@ name="${KIND_CLUSTER:-a2p}"
 store="${XDG_CONFIG_HOME:-$HOME/.config}/a2p/gitlab-token"
 # Argo CD's address of the project, as in platform/root.yaml.
 source=http://gitlab.gitlab.svc/root/a2p.git
+from="$PWD" # what a relative file name is relative to
 cd "$(dirname "$0")/.."
 k() { kubectl --context "kind-$name" "$@"; }
 
@@ -138,12 +139,14 @@ prepare_main() {
 
 # The files of what agents requested and that lives in the cluster, when COMMIT lacks them.
 missing_requests() {
-  local live path
+  local live path crds
   live="$(k get namespaces -o name | sed -n 's,^namespace/a2p-ns-,terraform/platform/capacity/,p')"
-  if [ -n "$(k get crd applications.argoproj.io --ignore-not-found -o name)" ]; then
+  # Not inside a test: a call that failed is not "none".
+  crds="$(k get crd -o name)"
+  if [[ "$crds" == *"/applications.argoproj.io"* ]]; then
     live+=$'\n'"$(k -n argocd get applications.argoproj.io -o name | sed -n 's,.*/a2p-cache-,platform/a2p-caches/,p')"
   fi
-  if [ -n "$(k get crd groups.groups.gitlab.m.crossplane.io --ignore-not-found -o name)" ]; then
+  if [[ "$crds" == *"/groups.groups.gitlab.m.crossplane.io"* ]]; then
     live+=$'\n'"$(k -n a2p-groups get groups.groups.gitlab.m.crossplane.io -o name | sed -n 's,.*/a2p-group-,platform/a2p-groups/,p')"
   fi
   for path in $live; do
@@ -208,16 +211,22 @@ case "${1:-}" in
     api projects/root%2Fa2p --request PUT --data merge_method=ff --data squash_option=never >/dev/null
     remote
     main="${GITLAB_MAIN:-refs/remotes/origin/main}"
-    if [ -f "$main" ]; then
-      git fetch --quiet "$main" refs/remotes/gitlab/main
+    if file="$(cd "$from" && realpath -e "$main" 2>/dev/null)" && [ -f "$file" ]; then
+      git fetch --quiet "$file" refs/remotes/gitlab/main
       main=FETCH_HEAD
     fi
-    prepare_main "$(git rev-parse --verify "$main^{commit}")" "${2:-}"
-    refs=("$target:refs/heads/main")
-    branch="$(git branch --show-current)"
-    if [ -n "$branch" ] && [ "$branch" != main ]; then refs+=("refs/heads/$branch:refs/heads/$branch"); fi
+    sent="$(git rev-parse --verify "$main^{commit}")"
+    prepare_main "$sent" "${2:-}"
     # push.negotiate, set on a cloud machine, fails against an empty repository.
-    git -c push.negotiate=false push --tags gitlab "${refs[@]}"
+    # Never forced: a request merged in GitLab since prepare_main read its main refuses this.
+    git -c push.negotiate=false push gitlab "$target:refs/heads/main" ||
+      { echo "GitLab's main was not moved. If somebody merged there meanwhile, run this again" >&2; exit 1; }
+    branch="$(git branch --show-current)"
+    if [ -n "$branch" ] && [ "$branch" != main ]; then
+      # What the cluster runs does not depend on it.
+      git -c push.negotiate=false push --tags gitlab "refs/heads/$branch" ||
+        echo "warning: main was sent, but not the branch $branch or a tag: see above" >&2
+    fi
     echo "pushed to $url/root/a2p (remote: gitlab)"
     ;;
   main)
@@ -227,11 +236,12 @@ case "${1:-}" in
     gitlab_main
     ;;
   backup)
-    file="${2:?usage: scripts/gitlab.sh backup FILE}"
+    file="$(cd "$from" && realpath "${2:?usage: scripts/gitlab.sh backup FILE}")"
     url="$(address)"
     token
     remote
-    if [ -z "$(gitlab_main)" ]; then
+    commit="$(gitlab_main)" # not inside the test: a failure is not "none"
+    if [ -z "$commit" ]; then
       echo "GitLab has no main: nothing to save"
       exit 0
     fi
@@ -262,7 +272,8 @@ case "${1:-}" in
         annotations: {"a2p.chussenot.github.io/deploy-token": (.id | tostring), "a2p.chussenot.github.io/expires-at": .expires_at}},
       data: ({type: "git", url: $url, username: .username, password: .token} | map_values(@base64))}' <<<"$made" |
       k apply --server-side --force-conflicts --field-manager=a2p -f - >/dev/null
-    for former in $(api 'projects/root%2Fa2p/deploy_tokens?active=true&per_page=100' | jq --argjson id "$id" '.[] | select(.name == "argocd" and .id != $id) | .id'); do
+    former_tokens="$(api 'projects/root%2Fa2p/deploy_tokens?active=true&per_page=100' | jq --argjson id "$id" '.[] | select(.name == "argocd" and .id != $id) | .id')"
+    for former in $former_tokens; do
       api "projects/root%2Fa2p/deploy_tokens/$former" --request DELETE >/dev/null
     done
     echo "argocd: a new token, read_repository only, until $(jq -r '.expires_at[:10]' <<<"$made")"

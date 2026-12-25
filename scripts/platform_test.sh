@@ -130,4 +130,84 @@ grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/p
 if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
+# up and down, with stand-ins for the cluster and GitLab.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/bin" "$tmp/scripts"
+cp scripts/platform.sh "$tmp/scripts/"
+ln -s "$PWD/platform" "$PWD/.gitlab-ci.yml" "$tmp/"
+cat >"$tmp/bin/kubectl" <<'SH'
+#!/bin/bash
+if [ "$1" = kustomize ]; then exec "$KUBECTL" "$@"; fi
+shift 2 # --context NAME
+echo "kubectl $*" >>"$T/calls"
+[[ "$*" != *"-f -"* ]] || cat >/dev/null
+case "$*" in
+  *"get deployment gitlab"*) cat "$T/deployment" ;;
+  *"get pvc gitlab"*) [ ! -e "$T/down" ] && cat "$T/volume" ;;
+  *"get statefulset"*) cat "$T/annotations" ;;
+  *"get application "*sync.revision*) echo "Synced/Healthy http://gitlab.gitlab.svc/root/a2p.git $(head -1 "$T/revisions")"; sed -i '1{$!d}' "$T/revisions" ;;
+esac
+SH
+printf '#!/bin/sh\necho "docker $*" >>"$T/calls"; case "$*" in *State.Running*) echo true ;; *IPAddress*) echo 192.0.2.2 ;; port*) echo 127.0.0.1:5000 ;; esac\n' >"$tmp/bin/docker"
+printf '#!/bin/sh\n' | tee "$tmp/bin/curl" "$tmp/bin/sleep" "$tmp/bin/pkill" >"$tmp/scripts/kind.sh"
+printf '#!/bin/sh\necho "gitlab.sh $*" >>"$T/calls"; [ "$1" != main ] || echo new; [ ! -e "$T/fail-$1" ]\n' >"$tmp/scripts/gitlab.sh"
+chmod +x "$tmp/bin/"* "$tmp/scripts/"*
+KUBECTL="$(command -v kubectl)"
+export KUBECTL T="$tmp"
+# platform COMMAND...: with the answers of the cluster in the files above.
+platform() {
+  : >"$tmp/calls"
+  PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" "$tmp/scripts/platform.sh" "$@" >"$tmp/out" 2>&1
+}
+called() { grep -qF -- "$1" "$tmp/calls"; }
+# line TEXT: where the first call with this text is.
+line() { grep -nF -m1 -- "$1" "$tmp/calls" | cut -d: -f1; }
+reset() {
+  rm -f "$tmp/down" "$tmp"/fail-*
+  echo deployment.apps/gitlab >"$tmp/deployment"
+  echo persistentvolumeclaim/gitlab >"$tmp/volume"
+  echo '{}' >"$tmp/annotations"
+  echo new >"$tmp/revisions"
+}
+
+reset
+mkdir -p "$tmp/state/a2p"
+echo 'platform: up failed' >"$tmp/state/a2p/platform.log"
+printf 'old\nold\nnew\n' >"$tmp/revisions"
+platform up || fail "up: $(tail -3 "$tmp/out")"
+if called "apply -f $tmp/scripts/../platform/gitlab"; then fail "up applied GitLab's manifests over a GitLab that exists"; fi
+[ "$(grep -c 'get application platform ' "$tmp/calls")" = 3 ] || fail "up took the comparison with a former commit for that of GitLab's main"
+[ ! -e "$tmp/state/a2p/platform.log" ] || fail "after an up that worked, status still tells the failure of an earlier one"
+: >"$tmp/deployment"
+platform up || fail "up without GitLab: $(tail -3 "$tmp/out")"
+called "apply -f $tmp/scripts/../platform/gitlab" || fail "up did not install the first GitLab"
+for step in push argocd; do
+  reset
+  touch "$tmp/fail-$step"
+  if platform up; then fail "up ended with 0 although gitlab.sh $step failed"; fi
+  if called root.yaml; then fail "up went on to the Applications although gitlab.sh $step failed"; fi
+done
+reset
+echo '{"a2p.chussenot.github.io/stopped-by": "repair-gitlab"}' >"$tmp/annotations"
+if platform up || called apply; then fail "up ran during a repair"; fi
+
+reset
+platform down || fail "down: $(tail -3 "$tmp/out")"
+[ "$(line 'gitlab.sh backup')" -lt "$(line delete)" ] || fail "down removed something before the backup"
+for case in "the backup failed" "GitLab's Deployment is missing" "the cluster did not answer"; do
+  reset
+  touch "$tmp/fail-backup"
+  case "$case" in *Deployment*) : >"$tmp/deployment" ;; *cluster*) touch "$tmp/down" ;; esac
+  if platform down || called delete; then fail "down removed something although $case"; fi
+done
+reset
+touch "$tmp/fail-backup"
+platform down --no-backup || fail "down --no-backup: $(tail -3 "$tmp/out")"
+# Nothing to save: a cluster without GitLab.
+reset
+touch "$tmp/fail-backup"
+: >"$tmp/volume"
+platform down || fail "down without a volume: $(tail -3 "$tmp/out")"
+
 echo "platform_test: ok"
