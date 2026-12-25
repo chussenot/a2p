@@ -289,7 +289,7 @@ class Stage:
         self.log = self.dir / "server.log"
         self.server = self.profiles = None
         self.renamed = False
-        self.keys, self.kills = [], 0
+        self.keys, self.kills = [], 0  # kills: those that a call was waiting for
         self.database = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "a2p/database/e2e"
 
     def __enter__(self):
@@ -1645,7 +1645,6 @@ def observe(stage):
     before = {i: len(seen(i)["events"]) for i in (x, a, g)}
     with stage.second():
         time.sleep(5)
-        stage.kills += 1
         stage.server.kill()
         stage.server.wait()
         start = time.monotonic()
