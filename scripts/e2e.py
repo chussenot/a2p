@@ -167,7 +167,7 @@ class Owner:
     def __init__(self, api, project):
         self.api, self.path = api, f"projects/{project}"
 
-    def merge(self, number):
+    def merge(self, number, squash=False):
         """As the owner merges: once the plan has passed, after a rebase when main has moved."""
         path = f"{self.path}/merge_requests/{number}"
 
@@ -179,7 +179,7 @@ class Owner:
             self.api("PUT", f"{path}/rebase")
             until(f"merge request {number} is rebased", lambda m: not m["rebase_in_progress"] and m["detailed_merge_status"] == "mergeable",
                   lambda: self.api("GET", f"{path}?include_rebase_in_progress=true"))
-        self.api("PUT", f"{path}/merge")
+        self.api("PUT", f"{path}/merge", {"squash": squash})
         say(f"    the owner merged merge request {number}")
 
     def correct(self, path, old, new):
@@ -1476,7 +1476,7 @@ def recovery(stage):
 
     say("--- the database is lost as well, without a backup: main is all there is")
     alice = identity("alice")
-    stage.owner.merge(max(merge_requests_of("e2e-m")))
+    stage.owner.merge(max(merge_requests_of("e2e-m")), squash=True)  # another commit than the server's
     stage.reaches("cache.e2e-m", "ready")
     check("the server stops with 0", stage.stop() == 0)
     run("scripts/database.sh", "drop", "e2e")
