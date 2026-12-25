@@ -28,6 +28,7 @@ process only. And since an agent's name is the owner, no agent can be renamed.
 - `capacity-requests`: locks, keys, replays and completion rest on the registry.
 - `agent-access`: ownership by id; the server's account needs no exemption any more.
 - `audit-trail`: events of requests.
+- `capacity-api`: the answer when GitLab refuses the server after a request was recorded.
 
 ## Scope
 

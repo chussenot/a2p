@@ -12,7 +12,7 @@ erDiagram
         text name UK "can change"
         text owner "who answers for it"
         text description
-        text profile UK "address of its UCP profile"
+        text profile UK "address of its UCP profile; null only after a recovery"
         text status "active, suspended, revoked"
         int policy_version
         timestamptz created_at
@@ -43,6 +43,7 @@ erDiagram
         text category
         text actor_type
         text actor_id
+        text recorded_by "the login, set by PostgreSQL"
         text agent_id
         text capacity_uid
         text request_id
@@ -64,7 +65,7 @@ erDiagram
 - The document of a policy is today's object: `{"max_open_changes": 5, "kinds": {"namespace": {"max": {...}}}}`, checked by
   the same code. A policy for an organisation would be one more place to look before this one.
 
-The server's role may read these tables, insert events and set `credential.last_used_at`. It cannot change an
+The server's role may read these tables, insert events that are not of the category `administration`, and set `credential.last_used_at`. It cannot change an
 agent, a credential or a policy: PostgreSQL refuses, so no fault of the server lets an agent widen its rights.
 
 ## Tokens
@@ -114,7 +115,9 @@ Every command takes `--database FILE`, or `A2P_DATABASE_URL_FILE`. An agent is n
 ## Events
 
 An event is written in the transaction of the act it describes: both or neither. A trigger refuses `UPDATE`,
-`DELETE` and `TRUNCATE` for every role, and the server's role has only `SELECT` and `INSERT`.
+`DELETE` and `TRUNCATE` for every role, and the server's role has only `SELECT` and `INSERT`. A second trigger sets `recorded_by` to
+`session_user`, whatever was sent, and refuses the category `administration` from a login that does not belong to `a2p_admin`: a fault of the server
+cannot invent an administrator's act. (Tried on PostgreSQL 18; a restore creates triggers after the data, so it keeps the names.)
 
 | Type | Category | `data` |
 |---|---|---|

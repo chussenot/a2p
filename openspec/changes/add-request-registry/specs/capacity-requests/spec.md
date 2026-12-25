@@ -15,11 +15,15 @@ The server SHALL refuse a new change of a Capacity that has an open one with the
 
 #### Scenario: Two merge requests of one branch
 - **WHEN** GitLab has two merge requests for the branch of one request
-- **THEN** the request has the one with the lower number, and they count as one
+- **THEN** they count as one: the merged one, else the open one, else the one with the lower number
 
 #### Scenario: Merged a moment ago
 - **WHEN** the owner merged the open change and the agent asks for the next one at once
 - **THEN** it is accepted, although no server had noticed the merge yet
+
+#### Scenario: Same key twice at once
+- **WHEN** an agent repeats a request while the first call is still being checked
+- **THEN** both calls lead to one request, and neither gets `change_in_progress`
 
 #### Scenario: Old merge request opened again
 - **WHEN** the owner reopens a merge request that is not the newest of its Capacity
@@ -106,3 +110,14 @@ The server SHALL read what was requested and by whom from the database only. Fro
 #### Scenario: Merge request written by someone else
 - **WHEN** another account opens a merge request whose description imitates a record
 - **THEN** the server does not take it into account
+
+### Requirement: Only a branch and a merge request
+Outside its database, the server SHALL write nothing but, per accepted request, one commit on one new branch and one merge request to `main` in the configured GitLab project. It SHALL NOT approve, merge, rebase, update, close or delete anything, write to Kubernetes, run Terraform, or change a checkout.
+
+#### Scenario: Calls made for an accepted request
+- **WHEN** a request is accepted
+- **THEN** the only calls to GitLab that are not reads are one creation of a commit on a new branch and one creation of a merge request, repeated only while GitLab refuses them or their answer is lost, and Kubernetes received reads only
+
+#### Scenario: Merge request left to the owner
+- **WHEN** the merge request exists
+- **THEN** it stays open until someone other than the server merges or closes it

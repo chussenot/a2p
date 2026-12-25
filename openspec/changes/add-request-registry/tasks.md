@@ -30,7 +30,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 5. End to end
 
 - [ ] 5.1 The relay in front of GitLab in `scripts/e2e.py`
-- [ ] 5.2 `scripts/e2e.sh recovery`: same key, other payload, one name from two agents through two servers, lost answers, server killed before the commit, after the commit and after the merge request, GitLab stopped, database stopped, agent revoked meanwhile, decisions taken while no server ran, restore followed by the import
+- [ ] 5.2 `scripts/e2e.sh recovery`: same key, other payload, one name from two agents through two servers, lost answers, server killed before the commit, after the commit and after the merge request, GitLab stopped, database stopped, agent revoked meanwhile, merged before its number was recorded, decisions taken while no server ran, a merge request deleted, restore followed by the import
 - [ ] 5.3 `scripts/e2e.sh terraform crossplane argocd` still passes
 - Proof: those two commands, exit 0
 

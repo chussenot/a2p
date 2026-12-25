@@ -26,7 +26,7 @@ A recorded request SHALL become a merge request without any further action of th
 
 #### Scenario: GitLab down
 - **WHEN** GitLab stops answering after the request was recorded
-- **THEN** the agent is answered 503 `outcome_unknown`, and the merge request exists soon after GitLab is back
+- **THEN** the agent is answered 503 `outcome_unknown`, and the merge request exists within 75 seconds of GitLab's return
 
 #### Scenario: Agent never returns
 - **WHEN** the agent got 503 and never repeats its request
@@ -42,6 +42,14 @@ Whatever is interrupted, and however many servers try, a request SHALL have at m
 #### Scenario: Killed after GitLab accepted
 - **WHEN** the server is killed after GitLab made the merge request and before the number was recorded
 - **THEN** another attempt records that number
+
+#### Scenario: Merged before it was recorded
+- **WHEN** the same happens, and the owner merges the merge request, which deletes the branch, before another attempt
+- **THEN** the request is `merged` with its number, its Capacity has its owner, and nothing was written again
+
+#### Scenario: GitLab made two
+- **WHEN** GitLab made two merge requests for the branch, and the owner closes one and merges the other
+- **THEN** the request is `merged`
 
 #### Scenario: Two servers
 - **WHEN** two servers run while a request waits
@@ -67,11 +75,11 @@ A request SHALL be in one state: `queued`, `submitted`, `rejected`, `not_submitt
 - **THEN** the request is `not_submitted` with the reason `gitlab_refused`, and the same key can be used for a new request
 
 ### Requirement: The owner's decision is recorded
-The server SHALL notice a merge, a closure and a reopening within 15 seconds while GitLab answers, with one call for all requests, and record who decided, when, and the commit on `main`. This SHALL work after any stop, however long.
+The server SHALL notice a merge, a closure and a reopening within 30 seconds while GitLab answers, with one call for all requests, and record who decided, when, and the commit on `main`. This SHALL work after any stop, however long. An older answer of GitLab SHALL NOT replace a newer one.
 
 #### Scenario: Merged while no server ran
 - **WHEN** merge requests were merged and closed while every server was stopped
-- **THEN** each is `merged` or `rejected`, with the name of who decided, soon after a server starts
+- **THEN** each is `merged` or `rejected`, with the name of who decided, within 30 seconds of a server's start
 
 #### Scenario: Branch and merge request gone
 - **WHEN** the branch is deleted, or the project's merge requests are lost, after the decision was recorded
@@ -81,12 +89,20 @@ The server SHALL notice a merge, a closure and a reopening within 15 seconds whi
 - **WHEN** a closed merge request is reopened and nothing else took its place
 - **THEN** its request is `submitted` again
 
+#### Scenario: Reopened and merged unseen
+- **WHEN** a closed creation is reopened and merged while no server ran
+- **THEN** its request is `merged` and its agent owns the Capacity
+
+#### Scenario: Merge request deleted
+- **WHEN** the merge request of a `submitted` request no longer exists in a project that answers
+- **THEN** the request is `rejected` with the reason `merge_request_gone`, and the agent can make a new one
+
 #### Scenario: Reopened after the name was given away
 - **WHEN** a closed creation is reopened after another agent requested the name
 - **THEN** the other agent stays the owner, an event `request.conflict` is recorded, and the log has an error
 
 ### Requirement: Ownership by agent id
-A Capacity SHALL belong to the id of the agent that requested it, as recorded in the database at that time. Ownership SHALL NOT be derived from a file, a branch, a commit, a merge request or a field of a request. Every query for an agent SHALL be limited to that id.
+A Capacity SHALL belong to the id of the agent that requested it, as recorded in the database at that time. Ownership SHALL NOT be derived from a file, a branch, a commit, a merge request or a field of a request, except by an administrator's import of what the database lacks. Every query for an agent SHALL be limited to that id.
 
 #### Scenario: Agent renamed
 - **WHEN** an agent is renamed
@@ -101,7 +117,7 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 - **THEN** each agent sees its own Capacity only
 
 ### Requirement: What GitLab knows can be taken over
-`a2p registry import` SHALL list the Capacities and requests that GitLab has and the database lacks, and with `--apply` record them all or none, by an administrator. A second run SHALL find nothing. It SHALL change no record that exists.
+`a2p registry import` SHALL list the Capacities and requests that GitLab has and the database lacks, and with `--apply` record them all or none, by an administrator. It SHALL first bring the requests that exist to their state in GitLab, and change nothing else that exists. A second run SHALL find nothing.
 
 #### Scenario: Upgrade
 - **WHEN** Capacities were requested with the former server, and the import is applied
@@ -111,6 +127,10 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 - **WHEN** a backup is restored that is older than some requests, and the import is applied
 - **THEN** those requests are recorded with their agent, and new requests for their names are refused as before
 
+#### Scenario: Merged, then changed again, after the backup
+- **WHEN** a request that is `submitted` in the backup was merged since and another one was opened for the same Capacity
+- **THEN** the import records the merge and the new request
+
 #### Scenario: Agent newer than the backup
 - **WHEN** a record names an agent id that the database lacks
-- **THEN** that agent exists again with that id, `suspended` and without a credential
+- **THEN** that agent exists again with that id, `suspended`, without a credential, and cannot be reactivated before it has a profile and a policy

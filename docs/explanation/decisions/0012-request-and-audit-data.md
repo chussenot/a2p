@@ -32,7 +32,7 @@ nobody will know which is right.
 - **Ownership never comes from Git.** Whoever maintains the project can edit a file or a description; that must not move a Capacity to
   another agent.
 - **Events are appended in the transaction of what they describe**, typed and by category. A trigger refuses changes to everyone, and the server's
-  role has no right to them. Only the owner of the database could, by removing the trigger.
+  role has no right to them. PostgreSQL stamps each with the login that recorded it. Only the owner of the database could, by removing the trigger.
 - **Refusals stay in the log.** They change nothing, and an agent in a loop could otherwise fill the database of all.
 - **Records are kept without limit.** They hold no secret, about 1 KB each.
 
@@ -45,6 +45,7 @@ nobody will know which is right.
 
 ## Consequences
 
+- A restored backup also restores rights that were withdrawn since. Reviewing them is a step of the procedure.
 - Losing the database loses the history; `a2p registry import` finds Capacities, owners and requests again from Git, not policies, tokens or
   observations.
 - The id in Git is what makes that recovery possible, and why it is there.

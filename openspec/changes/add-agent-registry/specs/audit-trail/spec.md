@@ -20,6 +20,10 @@ An event SHALL be written in the transaction of what it describes. No role SHALL
 - **WHEN** an `UPDATE`, `DELETE` or `TRUNCATE` of events is sent as the server or as an administrator
 - **THEN** the database refuses
 
+#### Scenario: Forged act
+- **WHEN** the server's role inserts an event of the category `administration`, or one that names an administrator as its recorder
+- **THEN** the database refuses the first and records the server's role for the second
+
 #### Scenario: Act that fails
 - **WHEN** the transaction of an act is rolled back
 - **THEN** there is no event of it, and there is never an act without its event

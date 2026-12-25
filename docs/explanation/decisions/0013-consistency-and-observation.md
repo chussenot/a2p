@@ -17,9 +17,9 @@ its answer arriving, at any point. Several servers may run.
 
 - **Record, then deliver.** The request is committed as `queued` before GitLab is asked for anything. The row is the outbox: a server takes a
   lease on it, at once for the agent that waits, or later for one that does not.
-- **Every step can be repeated.** The branch has the request's id, so GitLab makes it once; the merge request is looked up by its branch before
-  a second attempt. Wherever it was interrupted, the next attempt ends at the same place.
-- **Leases, not locks.** 60 seconds, with a deadline of 45 for the work, and a counter that every write must match. A server that dies holds nothing up for
+- **Every step can be repeated.** The branch has the request's id, so GitLab makes it once; every attempt after the first begins by looking for the
+  merge request by that branch, in any state. Wherever it was interrupted, the next attempt ends at the same place.
+- **Leases, not locks.** 60 seconds, with a deadline of 45 for the work, and a counter that every write must match. Decisions carry GitLab's own time, and an older one is ignored. A server that dies holds nothing up for
   longer than that.
 - **PostgreSQL decides between competitors**, by unique indexes, not the branch name.
 - **One call follows all merge requests**, every 5 seconds, by the time of their last change. After any stop, it goes on from where it was.
@@ -40,4 +40,4 @@ its answer arriving, at any point. Several servers may run.
 
 - A request that was answered 503 `outcome_unknown` is delivered anyway. The same key gives its receipt.
 - A state can be up to a minute late, where it was live. The date is in the answer.
-- A server paused for more than its lease at the worst instant could still cause a second merge request for the same branch. It has the same commit, and the lower number counts.
+- GitLab can still make two merge requests for one branch, when it is slower than the server's patience. They have the same commit; the merged one counts, else the open one.

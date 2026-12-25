@@ -35,6 +35,10 @@ The server SHALL connect with a role that owns no table and cannot delete, trunc
 - **WHEN** a `DELETE`, `TRUNCATE`, `DROP` or `ALTER` is sent with the server's role on any table of a2p
 - **THEN** PostgreSQL refuses
 
+#### Scenario: Reserved name
+- **WHEN** an administrator named `a2p_server` is asked for
+- **THEN** the command exits with 1 and no right changed
+
 ### Requirement: Versioned migrations
 `a2p database migrate` SHALL apply the migrations of the binary in order, each once and each whole, and record its version, checksum, time and administrator. Two runs at once SHALL give the result of one. A migration SHALL NOT remove or rewrite a record of a Capacity, a request or an event.
 
@@ -55,22 +59,26 @@ The server SHALL connect with a role that owns no table and cannot delete, trunc
 - **THEN** every record is still there and unchanged
 
 ### Requirement: Schema and program agree
-A program SHALL refuse to work on a schema older than its own, naming both versions and the command to run. It SHALL work on a newer one. `a2p database status` SHALL show the version, whether a migration is missing, and the number of records of each table.
+A program SHALL refuse to work on a schema older than its own, naming both versions and the command to run. It SHALL work on the schema of the next release. `a2p database status` SHALL show the version, whether a migration is missing, and the number of records of each table.
 
 #### Scenario: Server newer than the schema
 - **WHEN** a command that needs the schema runs before the migration
 - **THEN** it exits with 1 and names `a2p database migrate`
 
 #### Scenario: Previous program on a new schema
-- **WHEN** the schema has a version the program does not know
+- **WHEN** the schema has the migrations of the next release
 - **THEN** the program works
 
 ### Requirement: Local database from the repository
-Argo CD SHALL install the local database from GitLab. Neither Argo CD, GitLab nor their start SHALL need it. Its secrets SHALL be made by the setup and never be in git. Removing the Application SHALL NOT remove the volume.
+Argo CD SHALL install the local database from GitLab. Neither Argo CD, GitLab nor their start SHALL need it. Its secrets SHALL be made by the setup and never be in git. No act of Argo CD SHALL remove the volume.
 
 #### Scenario: Empty cluster
 - **WHEN** `scripts/platform.sh up` and `scripts/database.sh setup` run on an empty cluster
 - **THEN** the database answers with the current schema, and running the setup again changes no record
+
+#### Scenario: Application removed
+- **WHEN** the Application `a2p-database` is deleted and installed again
+- **THEN** every record is still there
 
 #### Scenario: Pod replaced
 - **WHEN** the database's pod is deleted
@@ -81,7 +89,11 @@ One command SHALL write a consistent copy while servers work, and one SHALL rest
 
 #### Scenario: Restore
 - **WHEN** a backup is restored
-- **THEN** each table has the records it had at the time of the backup, and the role rights are the same
+- **THEN** each table has the records it had at the time of the backup, each role has the rights of a new database, and a later migration works
+
+#### Scenario: Interrupted restore
+- **WHEN** a restore is killed at any point and run again
+- **THEN** there was a database `a2p` at every moment, and the second run ends with 0
 
 #### Scenario: Damaged file
 - **WHEN** the file is cut off

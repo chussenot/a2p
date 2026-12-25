@@ -21,7 +21,7 @@
   the fact that they exist. No own Capacity: the outcome `not_found`, as for an inspection.
 - The latest 100 requests, and the events page by page; `next` is absent on the last page.
 - Events of administration and the GitLab users who decided are left out: they are not about the agent's own acts. `requested_by` is
-  `agent` or `administrator`.
+  `agent` or `administrator`; what was imported is the agent's.
 
 The operation is an addition: a client that validates the existing answers sees no difference, so the capability keeps its version.
 
@@ -37,8 +37,9 @@ The operation is an addition: a client that validates the existing answers sees 
 Tables for people, `--json` (one object per line) for programs. The same connection and identity as `a2p agent`.
 
 **Release by an administrator.** The request has `actor_type` `administrator` and the login's name, the owner's `agent_id`, no key, and does not count
-towards the agent's limit. It is refused while a request is open. The merge request says that an administrator asks. It goes through the
-same outbox and the same review: an administrator of a2p has no way around Git either. If the file is not on `main`, it ends as
+towards the agent's limit. It is refused while the database has an open request: the command has no access to GitLab, so it does not check a stored state there, and says so. The merge request says that an administrator asks. It goes through the
+same outbox and the same review, also when the agent is revoked. The record and a trailer `A2P-Administrator` name the administrator, by which the import knows such a request;
+the commit's author is that name: an administrator of a2p has no way around Git either. If the file is not on `main`, it ends as
 `not_submitted`, `main_changed`.
 
 Reading is not recorded as an event: PostgreSQL's log can do it (`log_statement`), and the documentation says how.

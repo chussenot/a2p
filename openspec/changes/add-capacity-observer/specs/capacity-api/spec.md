@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Inspect a Capacity
-`GET /capacities/{id}` SHALL return the Capacity as last observed (`capacity-observation`): id, kind, name, owner, provisioner, parameters, phase, reason, conditions, resources, latest change and `observed_at`, the time of the observation. The latest change SHALL be the state known to the registry.
+`GET /capacities/{id}` SHALL return the Capacity as last observed (`capacity-observation`): id, kind, name, owner, provisioner, parameters, phase, reason, conditions, resources, latest change and `observed_at`, the time of the observation. The latest change SHALL be the latest request that has a merge request, as the registry knows it.
 
 #### Scenario: Parameters shown
 - **WHEN** a Capacity is on `main` and a change of its parameters is open
@@ -28,5 +28,5 @@ Any other failure SHALL use its HTTP status with a JSON object that has a `code`
 - **THEN** the answer is 503 `upstream_unavailable` with a `Retry-After` header
 
 #### Scenario: GitLab refuses the server
-- **WHEN** GitLab answers the server's own credential with 401 or 403
-- **THEN** the answer is 502 `upstream_refused`, and the log names the operation that was refused
+- **WHEN** GitLab answers the server's own credential with 401 or 403 while a request is checked
+- **THEN** the answer is 502 `upstream_refused`, and the log names the operation that was refused; for a request that was recorded already it is 503 `outcome_unknown`

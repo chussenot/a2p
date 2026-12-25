@@ -21,7 +21,8 @@ GitLab already holds what was decided, and runs in the same cluster.
   Argo CD, which owns GitLab from then on.
 - `scripts/gitlab.sh push` merges GitHub's `main` into GitLab's instead of refusing when GitLab has
   accepted requests. `scripts/gitlab.sh argocd` makes and rotates the deploy token.
-  `scripts/gitlab.sh backup` keeps a copy of GitLab's `main`.
+  `scripts/gitlab.sh backup` keeps a copy of GitLab's `main`, and `platform.sh down` makes one.
+- `scripts/platform.sh repair-gitlab`, for a commit that broke GitLab. Argo CD can no longer remove GitLab's volume.
 - **Removed**: the `git daemon`, the Service and EndpointSlice `checkout`, the served link, and
   `scripts/gitlab.sh pull`.
 
@@ -39,6 +40,7 @@ GitLab already holds what was decided, and runs in the same cluster.
 ### Modified Capabilities
 
 - `capacity-requests`: accepted requests no longer return to GitHub.
+- `capacity-cache`: one scenario named the checkout.
 
 ## Scope
 

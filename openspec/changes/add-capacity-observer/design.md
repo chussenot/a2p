@@ -12,7 +12,16 @@ New columns of `capacity`: `phase`, `reason`, `observation` (jsonb: parameters, 
 accepted commit), `observed_at`, `phase_since`, `next_observation_at`, `observation_lease_until`, `observation_number`,
 `observation_failures`, `observation_error`.
 
-A creation that was accepted writes the first observation itself: `requested`, not on `main`. An imported Capacity is due at once.
+Whoever changes what a Capacity is without observing it writes its projection in the same transaction:
+
+| Act | Phase |
+|---|---|
+| a creation is accepted, or reopened | `requested`, not on `main` |
+| a creation is rejected | `rejected`, and the Capacity ends |
+| a creation becomes `not_submitted` | none: the Capacity ends and is `not_found`, as if it had never been asked for |
+| imported, or older than this change | `unknown`, reason `not_observed`, dated by its creation; due at once, once even when it has ended |
+
+`change` in an answer is the latest request that has a merge request, and is absent when none has: the schema has no other form.
 
 ## The loop
 
@@ -31,10 +40,14 @@ flowchart LR
   A decision seen by the follower makes it due at once.
 - **Who.** Any server takes what is due with a lease of 60 seconds, does the work within 45, and writes only if
   `observation_number` is still the one it took. An older observation can never replace a newer one.
+- **In which order.** First the latest request from the database, then the file on `main`, then the resources. When that request has changed by the time of
+  writing, the observation is dropped and the Capacity is due again at once. Otherwise a merge between two reads would look like a release.
 - **When a provider does not answer.** Its condition is `Unknown` and the phase follows the existing rules. That is an observation.
 - **When GitLab does not answer**, or the observation cannot be completed: nothing replaces the last one; `observation_failures` and
   `observation_error` are set, and the next is due after 5, 10, 20, 40, then 60 seconds.
-- **After the end.** `released`, and a rejected creation, end the Capacity: it is not observed any more and keeps its last state.
+- **After the end.** `released` ends the Capacity only when its latest request is a release that was `merged` when the observation started. Until the follower has
+  recorded that merge, the phase can be `released` and the Capacity still lives, so that the request is concluded too. An ended Capacity is not observed any more
+  and keeps its last state.
 
 ## Freshness
 

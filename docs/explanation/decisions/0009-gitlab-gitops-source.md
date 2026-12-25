@@ -21,7 +21,7 @@ GitLab is itself installed by Argo CD, so Argo CD cannot read from it at first.
 
 - **One source.** Every Application reads `main` of `root/a2p` at `http://gitlab.gitlab.svc`.
 - **GitLab is applied once by hand, then adopted.** `scripts/platform.sh up` applies `platform/gitlab` with `kubectl`, as it
-  does Argo CD, while GitLab is missing or not available. Then it sends the repository, registers the credential
+  does Argo CD, only while GitLab does not exist. Then it sends the repository, registers the credential
   and hands over. Argo CD finds its own manifests and owns them from then on.
 - **A deploy token**, `read_repository` only, 90 days, in a Secret of `argocd`. Tried on GitLab 19.7.0: it fetches, a push
   is answered 403, the API 404. It is replaced in place, and the former one is deleted only once the new one works.
@@ -42,9 +42,10 @@ GitLab is itself installed by Argo CD, so Argo CD cannot read from it at first.
 ## Consequences
 
 - A merge is all it takes. Nothing on the machine has to run.
-- **GitLab's volume is now the only place that holds the accepted requests.** `scripts/gitlab.sh backup` copies its `main`, and a new
-  GitLab that lacks what lives in the cluster is not registered, since Argo CD would remove it.
-- While GitLab is down, nothing can be changed through Git, GitLab included. `up` is the way out.
+- **GitLab's volume is now the only place that holds the accepted requests.** Argo CD may not remove it, `scripts/gitlab.sh backup` copies
+  its `main`, and a new GitLab is not filled with a commit that lacks what lives in the cluster, since Argo CD and Terraform would remove it.
+- While GitLab is down, nothing can be changed through Git, GitLab included. `scripts/platform.sh repair-gitlab` is the way out: it
+  pauses Argo CD, which would otherwise undo the repair.
 - Argo CD says `Synced` for about 3 minutes after its credential stopped working. `platform.sh status` shows the age
   of the comparison.
-- A commit in the checkout no longer changes the cluster; it is sent with `GITLAB_MAIN=HEAD scripts/gitlab.sh push`.
+- A commit in the checkout no longer changes the cluster; it is sent with `GITLAB_MAIN=HEAD scripts/gitlab.sh push`, and taken back with a revert.

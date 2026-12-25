@@ -64,6 +64,21 @@ A merged request SHALL become `succeeded` only when an observation that started 
 - **WHEN** a request is merged and Argo CD has not compared the commit yet
 - **THEN** the request stays `merged`
 
+### Requirement: A Capacity ends only on evidence
+A Capacity SHALL end when its creation was rejected or was never submitted, or when an observation that started after the merge of its release was recorded found it `released`. The phase that an ended Capacity shows SHALL be that of its end.
+
+#### Scenario: Rejected
+- **WHEN** the merge request of a creation is closed
+- **THEN** the phase is `rejected`, and the name can be requested by another agent
+
+#### Scenario: Release executed before its merge was noticed
+- **WHEN** a release is merged and executed while no server follows the merge requests, and the Capacity is observed first
+- **THEN** it ends only after the merge was recorded, and its release is `succeeded`
+
+#### Scenario: Merged during the observation
+- **WHEN** a creation is merged between the read of its request and that of its file, or the reverse
+- **THEN** the Capacity does not end and no `released` is recorded
+
 ### Requirement: The database is not the authority
 A difference between the database and GitLab or Kubernetes SHALL be settled by the next observation in favour of the latter. No write to GitLab SHALL be decided from a stored observation alone.
 

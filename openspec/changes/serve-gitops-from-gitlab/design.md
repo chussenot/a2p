@@ -19,7 +19,7 @@ sequenceDiagram
     participant G as GitLab
     participant A as Argo CD
     U->>K: kubectl apply platform/argocd (from the checkout)
-    alt GitLab's Deployment is missing or not available
+    alt GitLab's Deployment does not exist
         U->>K: kubectl apply platform/gitlab (from the checkout)
     end
     U->>G: wait, then gitlab.sh push: project root/a2p, main
@@ -42,9 +42,17 @@ Options, best first:
 `kubectl apply` (client side, as Argo CD does) leaves the same `last-applied` annotation, so that the
 adoption changes nothing and the pod does not restart: a proof of the tasks.
 
-The apply is also the way out when a bad commit breaks GitLab, which Argo CD cannot repair since it
-reads the correction from there: `up` applies the checkout's files again when the Deployment is not
-available. It does so in no other case, so Argo CD remains the only owner of a GitLab that works.
+When the Deployment exists, `up` only waits for it: after a restart of the machine GitLab needs minutes, and another
+image than the one Argo CD wants would migrate the volume and then be put back.
+
+**When a commit breaks GitLab**, Argo CD cannot repair it, since it reads the correction from there, and would undo a repair by
+hand. `scripts/platform.sh repair-gitlab` stops Argo CD's application controller, applies the checkout's `platform/gitlab` and waits for
+GitLab's API. Then it compares `platform/gitlab` on GitLab's `main` with the checkout: when they are the same the controller
+starts again; otherwise it stays stopped, and the command says to send the correction with `gitlab.sh push` and to be run again. `status` says when the
+controller is stopped.
+
+`up --no-wait` installs Argo CD and leaves all the rest, in the same order, to a background process with the log
+`~/.local/state/a2p/platform.log`. A failure ends the log with one line that starts with `platform:`, and `status` shows it.
 
 ## GitHub, GitLab and the way between
 
@@ -60,6 +68,14 @@ GitLab's `main` is what is provisioned: GitHub's `main` plus the accepted reques
 `pull` disappears: what agents requested belongs to this cluster, not to the public repository.
 `backup FILE` writes GitLab's `main` as a git bundle, which `GITLAB_MAIN` can send to a new GitLab.
 
+- **Images first.** A node cannot pull. Before `main` moves, `push` loads the images that the manifests of the commit to
+  be sent name (`scripts/platform.sh images` on that commit), or a new version of GitLab would stop the only source.
+- **Trying a commit** that GitHub does not have, with `GITLAB_MAIN=HEAD`, puts it on the platform for good. The command says so, and that a commit
+  that reverts it is the way back, like any other change. An agent's request stays apart from it.
+- **Filling an empty GitLab** is where requests can be lost, so that is where they are protected: before the first commit is
+  sent to a project without `main`, `push` compares it with the cluster and refuses when a requested resource has no file there (below). A
+  refusal leaves the project empty: no pipeline runs, and Argo CD has nothing to compare with.
+
 ## Credential
 
 - A project deploy token `argocd`, scope `read_repository`, 90 days. In `argocd/a2p-repository`, a Secret
@@ -67,7 +83,7 @@ GitLab's `main` is what is provisioned: GitHub's `main` plus the accepted reques
   as annotations the token's id and its expiry. Applied server side, so that no annotation repeats it.
 - `gitlab.sh argocd` makes a new one, replaces the Secret, asks Argo CD to refresh `platform`, waits until
   it compared after the change without an error, then deletes the older tokens of that name. When that
-  fails, both tokens stay and the command exits with 1.
+  fails, the command puts the former Secret back, which it kept in memory, deletes the new token and exits with 1.
 - `up` runs it when the Secret is missing, its token is not active in GitLab, or it ends within 30 days.
   `status` shows the expiry, and any Application whose comparison is older than 5 minutes: the
   defect that Argo CD itself hides for 3 minutes.
@@ -90,18 +106,23 @@ shared secret, and polling anyway for what it misses. `timeout.reconciliation` s
 | GitLab down | Nothing changes in the cluster. Argo CD reports the error after its grace period and goes on by itself when GitLab returns |
 | Token revoked or expired | The same, until `gitlab.sh argocd` |
 | Machine or cluster restarted | Pods come back; no process of the machine is needed |
-| GitLab built again, cluster kept | Its deploy tokens are gone, so Argo CD can read nothing and prunes nothing. `up` refuses to register the new project while requested resources live and its `main` lacks them, and says to send a backup |
+| GitLab built again, cluster kept | Its deploy tokens are gone, so Argo CD can read nothing and prunes nothing. `push`, also within `up`, refuses to fill it with a commit that lacks a requested resource that lives, and says to send the backup |
 | Two merge requests merged together | Argo CD compares the newer `main` and applies both |
-| Bad commit breaks GitLab | `up` applies the checkout's files |
+| Bad commit breaks GitLab | `repair-gitlab`, see above |
+| GitLab's Application removed by a commit | The namespace and the volume stay: both have `Prune=false,Delete=false` |
 
 "Lacks them" is decided by names: each `a2p-cache-*` Application, each group in `a2p-groups` and each
-namespace `a2p-ns-*` must have its file on the `main` to be registered.
+namespace `a2p-ns-*` must have its file in the commit to be sent.
+
+`down` first saves GitLab's `main` to `~/.local/state/a2p/` with `backup`, and stops when it cannot, unless `--no-backup` is given. It then deletes
+the namespace itself, since Argo CD may not.
 
 ## Migration
 
 `up` on a platform of the former kind: sends `main`, registers the token, applies the root, which changes
-every Application's source, then deletes the Service and the EndpointSlice `checkout`, stops the daemon
-it finds by its base path, and removes the link. Cache files name the source of the chart. One written
+every Application's source. Once every Application in the cluster names GitLab, it deletes the Service and the EndpointSlice
+`checkout`, stops the daemon it finds by its base path, and removes the link. It refuses at the start when the commit to be sent still
+names the former source, as an `origin/main` older than this change does. Cache files name the source of the chart. One written
 before must be rewritten on GitLab's `main`; the upgrade notes give the `sed` command. None exists today.
 
 ## Security
@@ -111,7 +132,7 @@ the administrator's is not used by Argo CD, and pushes to `main` stay with Maint
 
 ## Tests
 
-`scripts/gitlab_test.sh`: the three cases of `push` and the conflict, on local bare repositories.
+`scripts/gitlab_test.sh`: the three cases of `push`, the conflict and the refusal to fill, on local bare repositories.
 `scripts/platform_test.sh`: every Application reads the GitLab address and `main`; the Secret of the test
 template has no `last-applied`; no file names the daemon. End to end: `scripts/e2e.sh gitops` below.
 
