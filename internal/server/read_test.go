@@ -24,12 +24,12 @@ func TestKinds(t *testing.T) {
 	if a, b := maximum("alice"), maximum("bob"); a != 1000.0 || b != 4000.0 {
 		t.Errorf("alice may have %v and bob %v", a, b)
 	}
-	w.server.config.Agents[0].Kinds["namespace"].Max["cpu_millicores"] = 9000
+	w.policy("alice", `{"kinds":{"namespace":{"max":{"cpu_millicores":9000}}}}`)
 	if a := maximum("alice"); a != 4000.0 {
 		t.Errorf("a policy above the limit of the kind is announced: %v", a)
 	}
-	w.server.config.Agents[0].Kinds = nil
-	if a := w.get("alice", "/v1/kinds"); len(a.body["kinds"].([]any)) != 0 {
+	w.policy("alice", otherKind)
+	if a := w.get("alice", "/v1/kinds"); len(a.body["kinds"].([]any)) != 1 || strings.Contains(a.raw, `"kind":"namespace"`) {
 		t.Errorf("a kind that is not allowed is listed: %s", a.raw)
 	}
 	if w.gitlab.calls != 0 {

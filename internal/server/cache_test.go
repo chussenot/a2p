@@ -71,8 +71,8 @@ func (w *world) parent(compared int, status string) {
 
 func newCacheWorld(t *testing.T) *world {
 	w := newWorld(t)
-	w.config = strings.ReplaceAll(w.config, `"kinds":{"namespace"`, `"kinds":{"cache":{},"namespace"`)
-	w.server = w.start()
+	w.policy("alice", `{"kinds":{"cache":{},"namespace":{"max":{"cpu_millicores":1000}}}}`)
+	w.policy("bob", `{"kinds":{"cache":{},"namespace":{}}}`)
 	return w
 }
 

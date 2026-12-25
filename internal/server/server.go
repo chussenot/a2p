@@ -3,10 +3,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/tls"
-	"encoding/hex"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -23,9 +20,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
 	"github.com/chussenot/a2p/internal/kube"
+	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/ucp"
 	"github.com/chussenot/a2p/internal/upstream"
 )
@@ -39,14 +39,16 @@ const (
 // Server answers agents.
 type Server struct {
 	config   *Config
+	database *pgxpool.Pool
 	log      *slog.Logger
 	gitlab   *gitlab.Project
 	kube     *kube.Client
 	profiles *ucp.Resolver
 	routes   http.Handler
 
-	requestLimit time.Duration // for the work on one request
-	stopLimit    time.Duration // longer, so that a stop cuts no request
+	requestLimit  time.Duration // for the work on one request
+	databaseLimit time.Duration // for the database to answer
+	stopLimit     time.Duration // longer, so that a stop cuts no request
 
 	// writing is held from the search for an earlier request to the merge request, which
 	// makes the idempotency key and the limit on open changes exact within this process.
@@ -57,22 +59,25 @@ type Server struct {
 	ready   map[string]string
 }
 
-// New prepares a server. It logs JSON lines to logs.
-func New(c *Config, logs io.Writer) (*Server, error) {
+// New prepares a server that reads the registry of agents in database. It logs JSON lines to
+// logs.
+func New(c *Config, database *pgxpool.Pool, logs io.Writer) (*Server, error) {
 	k, err := kube.New(c.Kubernetes.URL, c.Kubernetes.CAFile, c.Kubernetes.TokenFile)
 	if err != nil {
 		return nil, err
 	}
 	s := &Server{
 		config:   c,
+		database: database,
 		log:      slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: c.LogLevel})),
 		gitlab:   gitlab.New(c.GitLab.URL, c.GitLab.ProjectID, c.GitLab.Username, c.GitLab.TokenFile),
 		kube:     k,
 		profiles: ucp.NewResolver(c.loopback()),
 		writing:  make(chan struct{}, 1),
 
-		requestLimit: 45 * time.Second,
-		stopLimit:    50 * time.Second,
+		requestLimit:  45 * time.Second,
+		databaseLimit: 10 * time.Second,
+		stopLimit:     50 * time.Second,
 	}
 	profile := ucp.ProfileHandler(c.PublicURL)
 	mux := http.NewServeMux()
@@ -228,26 +233,34 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	s.readyMu.Lock()
 	defer s.readyMu.Unlock()
 	if time.Since(s.readyAt) > readyFor {
-		result := map[string]string{"gitlab": "ok", "kubernetes": "ok"}
-		errs := make([]error, 2)
+		systems := []string{"database", "gitlab", "kubernetes"}
+		errs := make([]error, len(systems))
 		var wg sync.WaitGroup
-		wg.Go(func() { errs[0] = s.gitlab.Ping(r.Context()) })
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(r.Context(), s.databaseLimit)
+			defer cancel()
+			errs[0] = s.database.Ping(ctx)
+		})
+		wg.Go(func() { errs[1] = s.gitlab.Ping(r.Context()) })
 		wg.Go(func() {
 			var namespace struct{}
-			_, errs[1] = s.kube.Get(r.Context(), "/api/v1/namespaces/default", &namespace)
+			_, errs[2] = s.kube.Get(r.Context(), "/api/v1/namespaces/default", &namespace)
 		})
 		wg.Wait()
-		for i, name := range []string{"gitlab", "kubernetes"} {
+		s.ready, s.readyAt = map[string]string{}, time.Now()
+		for i, name := range systems {
+			s.ready[name] = "ok"
 			if errs[i] != nil {
-				result[name] = "unavailable"
+				s.ready[name] = "unavailable"
 				log.Warn("not ready", "system", name, "error", errs[i].Error())
 			}
 		}
-		s.ready, s.readyAt = result, time.Now()
 	}
 	status := http.StatusOK
-	if s.ready["gitlab"] != "ok" || s.ready["kubernetes"] != "ok" {
-		status = http.StatusServiceUnavailable
+	for _, state := range s.ready {
+		if state != "ok" {
+			status = http.StatusServiceUnavailable
+		}
 	}
 	writeJSON(w, status, s.ready)
 }
@@ -255,7 +268,7 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 // request is an operation asked by an authenticated agent.
 type request struct {
 	*http.Request
-	agent *Agent
+	agent *store.Agent
 	log   *slog.Logger // names the agent
 	call  *call
 }
@@ -270,6 +283,7 @@ type answer struct {
 var (
 	errInternal     = &ucp.Error{Status: http.StatusInternalServerError, Code: "internal_error", Content: "The server failed. Its log has the request id."}
 	errUnauthorized = &ucp.Error{Status: http.StatusUnauthorized, Code: "unauthorized", Content: "A valid bearer token is required."}
+	errSuspended    = &ucp.Error{Status: http.StatusForbidden, Code: "forbidden", Content: "This agent is suspended."}
 )
 
 // operation authenticates the agent, agrees on UCP with it, and only then runs f. action is
@@ -296,12 +310,15 @@ func (s *Server) operation(action string, f func(context.Context, request) (answ
 	}
 }
 
-func (s *Server) admit(r *http.Request, c *call) (*Agent, error) {
-	a := s.authenticate(r.Header.Get("Authorization"))
-	if a == nil {
-		return nil, errUnauthorized
+func (s *Server) admit(r *http.Request, c *call) (*store.Agent, error) {
+	a, err := s.authenticate(r.Context(), r.Header.Get("Authorization"))
+	if err != nil {
+		return nil, err
 	}
 	c.agent = a.Name
+	if a.Status != store.Active {
+		return nil, errSuspended
+	}
 	profile, err := ucp.AgentProfile(r.Header)
 	if err != nil {
 		return nil, err
@@ -312,20 +329,23 @@ func (s *Server) admit(r *http.Request, c *call) (*Agent, error) {
 	return a, s.profiles.Negotiate(r.Context(), profile)
 }
 
-func (s *Server) authenticate(header string) *Agent {
+// authenticate reads the registry at each request, so that what an administrator changes counts
+// from the next one, on every server.
+func (s *Server) authenticate(ctx context.Context, header string) (*store.Agent, error) {
 	scheme, token, _ := strings.Cut(header, " ")
 	if !strings.EqualFold(scheme, "Bearer") || token == "" {
-		return nil
+		return nil, errUnauthorized
 	}
-	sum := sha256.Sum256([]byte(token))
-	digest := []byte(hex.EncodeToString(sum[:]))
-	var found *Agent
-	for _, a := range s.config.Agents {
-		if subtle.ConstantTimeCompare(digest, []byte(a.TokenSHA256)) == 1 {
-			found = a
-		}
+	ctx, cancel := context.WithTimeout(ctx, s.databaseLimit)
+	defer cancel()
+	a, err := store.Authenticate(ctx, s.database, token)
+	if errors.Is(err, store.ErrUnauthenticated) {
+		return nil, errUnauthorized
 	}
-	return found
+	if err != nil {
+		return nil, fmt.Errorf("database: %w: %w", upstream.ErrUnavailable, err)
+	}
+	return a, nil
 }
 
 // outcome is a request that was understood and cannot be satisfied: UCP answers it with 200.

@@ -102,18 +102,31 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	config, err := server.LoadConfig(*path)
-	if err == nil {
-		var s *server.Server
-		if s, err = server.New(config, stderr); err == nil {
-			err = s.Run(ctx)
-		}
-	}
-	if err != nil {
+	if err := serveFrom(ctx, *path, stderr); err != nil {
 		fmt.Fprintf(stderr, "a2p: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func serveFrom(ctx context.Context, path string, logs io.Writer) error {
+	config, err := server.LoadConfig(path)
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, config.Database.URLFile)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := store.CheckSchema(ctx, pool); err != nil {
+		return err
+	}
+	s, err := server.New(config, pool, logs)
+	if err != nil {
+		return err
+	}
+	return s.Run(ctx)
 }
 
 func database(args []string, stdout, stderr io.Writer) int {

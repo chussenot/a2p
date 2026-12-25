@@ -103,7 +103,7 @@ func TestRefusedInput(t *testing.T) {
 	w.want(send(w.server, r), 400, "invalid_request")
 	w.wantWrites(0)
 
-	w.server.config.Agents[0].Kinds = nil
+	w.policy("alice", otherKind)
 	w.want(w.create("alice", 1), 403, "forbidden")
 	w.wantWrites(0)
 }
@@ -150,11 +150,10 @@ func TestExistingCapacity(t *testing.T) {
 	w.gitlab.edit(func() { w.gitlab.requests[1].state = "closed" })
 
 	// The policy was reduced: a change is refused, a release is not.
-	kinds := w.server.config.Agents[0].Kinds
-	w.server.config.Agents[0].Kinds = nil
+	w.policy("alice", otherKind)
 	w.want(w.change("alice", 4), 403, "forbidden")
 	w.want(w.release("alice", 5), 202, "")
-	w.server.config.Agents[0].Kinds = kinds
+	w.policy("alice", limited)
 	w.gitlab.merge(3)
 	both("alice", 200, "already_released")
 	// The owner of main can also remove a file by hand.
@@ -217,7 +216,7 @@ func TestReplay(t *testing.T) {
 	same()
 	w.kube.provision("alice", "500m", "512Mi", "5")
 	same()
-	w.server.config.Agents[0].Kinds = nil // an accepted request stays accepted
+	w.policy("alice", otherKind) // an accepted request stays accepted
 	same()
 	for name, a := range map[string]reply{
 		"other operation": w.release("alice", 1),
@@ -387,7 +386,7 @@ func TestInterruptedWrites(t *testing.T) {
 	t.Run("the limit was reached meanwhile", func(t *testing.T) {
 		w := cutOff(t)
 		w.want(w.send("alice", http.MethodPost, capacities, with("other", small), 2), 202, "")
-		*w.server.config.Agents[0].MaxOpenChanges = 1
+		w.policy("alice", `{"max_open_changes":1,"kinds":{"namespace":{"max":{"cpu_millicores":1000}}}}`)
 		w.want(w.create("alice", 1), 202, "")
 	})
 	t.Run("still cut off", func(t *testing.T) {
@@ -520,7 +519,7 @@ func TestTwins(t *testing.T) {
 	if a := w.create("alice", 1); a.raw != first.raw || number() != 1.0 {
 		t.Errorf("the receipt is %s, then %s, and the change %v", first.raw, a.raw, number())
 	}
-	*w.server.config.Agents[0].MaxOpenChanges = 2 // there is one
+	w.policy("alice", `{"max_open_changes":2,"kinds":{"namespace":{"max":{"cpu_millicores":1000}}}}`) // there is one
 	w.want(w.send("alice", http.MethodPost, capacities, with("b", small), 2), 202, "")
 	w.gitlab.edit(func() { w.gitlab.requests[0].state = "closed" })
 	if w.wantPhase("requested awaiting_merge"); number() != 2.0 {
@@ -617,7 +616,7 @@ func TestSamples(t *testing.T) {
 	keep("receipt_answer", "create", w.create("alice", 1).raw)
 	outcome(w.change("alice", 2), "change_in_progress")
 	outcome(w.create("bob", 2), "name_unavailable")
-	*w.server.config.Agents[0].MaxOpenChanges = 1
+	w.policy("alice", `{"max_open_changes":1,"kinds":{"namespace":{"max":{"cpu_millicores":1000}}}}`)
 	outcome(w.send("alice", http.MethodPost, capacities, with("b", small), 2), "too_many_changes")
 	inspect("requested")
 	w.gitlab.edit(func() { w.gitlab.requests[0].plan = "" })

@@ -63,8 +63,8 @@ func (w *world) crossplane(description string, generation, observed int, synced,
 // newGroupWorld is a world where alice and bob may request groups.
 func newGroupWorld(t *testing.T) *world {
 	w := newWorld(t)
-	w.config = strings.ReplaceAll(w.config, `"kinds":{"namespace"`, `"kinds":{"gitlab-group":{},"namespace"`)
-	w.server = w.start()
+	w.policy("alice", `{"kinds":{"gitlab-group":{},"namespace":{"max":{"cpu_millicores":1000}}}}`)
+	w.policy("bob", `{"kinds":{"gitlab-group":{},"namespace":{}}}`)
 	return w
 }
 

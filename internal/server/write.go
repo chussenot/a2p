@@ -12,6 +12,7 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/ucp"
 	"github.com/chussenot/a2p/internal/upstream"
 )
@@ -346,7 +347,7 @@ func (s *Server) check(ctx context.Context, w *write, t *target) error {
 	if err != nil {
 		return err
 	}
-	if limit := *w.agent.MaxOpenChanges; len(mine) >= limit {
+	if limit := w.agent.Policy.MaxOpenChanges; len(mine) >= limit {
 		return refuse("too_many_changes", "You have %d open changes, and may have %d.", len(mine), limit)
 	}
 	return nil
@@ -357,7 +358,7 @@ func (s *Server) inProgress(c *change) error {
 }
 
 // owns says whether the agent can change or release the Capacity.
-func owns(a *Agent, t *target) error {
+func owns(a *store.Agent, t *target) error {
 	switch latest := t.latest(); {
 	case t.owner != a.Name:
 		return errNotFound
@@ -372,7 +373,7 @@ func owns(a *Agent, t *target) error {
 }
 
 func (w *write) checkPolicy() error {
-	policy, ok := w.agent.Kinds[w.kind.Name]
+	policy, ok := w.agent.Policy.Kinds[w.kind.Name]
 	if !ok {
 		return errForbidden
 	}
