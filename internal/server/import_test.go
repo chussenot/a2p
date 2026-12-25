@@ -326,7 +326,7 @@ func TestImportFromMain(t *testing.T) {
 	})
 	forget(w)
 	w.exec("INSERT INTO follower VALUES (7, now())")
-	w.wantLeft(w.taken(), "namespace.team-x is on main, and no commit there that the server made")
+	w.wantLeft(w.taken(), "namespace.team-x: its file on main cannot be read, so nobody can use it: no valid owner", "namespace.team-x is on main, and no commit there that the server made")
 	w.wantImported("merged, merged")
 	if a, b := w.listed("alice"), w.listed("bob"); a != "team-a" || b != "team-b" {
 		t.Errorf("alice has %q, bob %q", a, b)

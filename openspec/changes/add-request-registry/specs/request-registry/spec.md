@@ -176,7 +176,7 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 
 #### Scenario: File of another agent than the living owner
 - **WHEN** the file on `main` names another agent than the living owner in the database, and the last commit there with a record names the same one
-- **THEN** the import makes that agent the owner; when the file and the record disagree, nobody can use the Capacity, and the import names it
+- **THEN** the import makes that agent the owner, once the living one has no open request; when the file and the record disagree, or the file cannot be read, nobody can use the Capacity, and the import names it
 
 #### Scenario: Agent newer than the backup
 - **WHEN** a record names an agent id that the database lacks
@@ -187,8 +187,12 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 - **THEN** the request stays `submitted` and its Capacity lives
 
 #### Scenario: Commit put on the server's branch
-- **WHEN** somebody added a commit that names another agent to the branch of a request, or put it in the place of the server's, and it was merged
-- **THEN** the import gives the Capacity to nobody, and names it
+- **WHEN** somebody added a commit that names another agent to the branch of a request, or put it in the place of the server's, while the file still names the agent of the request, and it was merged
+- **THEN** the import gives the Capacity to nobody else, and names it
+
+#### Scenario: Commit and file put on the server's branch
+- **WHEN** the file that was merged names another agent too
+- **THEN** nobody can use the Capacity while the registry has the request, and the import names it; after the loss of the database it is that agent's, since the owner of the platform merged it
 
 #### Scenario: Agent renamed before the merge request
 - **WHEN** an agent was renamed after its commit was made and before its merge request was

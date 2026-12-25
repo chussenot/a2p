@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,6 +73,7 @@ func recoveries(t *testing.T, seed uint64) {
 		c, ok := w.gitlab.branches[branch]
 		return ok && w.gitlab.files[teamAFile] == map[bool]string{true: "", false: base[branch]}[c.action == "create"]
 	}
+	onlyImport := false // something was done by hand that only an import sees
 	imports := func(what string) {
 		taken, err := w.importing(t.Context(), true)
 		if err != nil {
@@ -79,6 +81,9 @@ func recoveries(t *testing.T, seed uint64) {
 			return
 		}
 		did("%s (left %d)", what, len(taken.Left))
+		if len(taken.Left) > 0 { // as while the living owner has an open request: the next one corrects it
+			onlyImport = true
+		}
 		if len(w.gitlab.requests) == 0 { // the clock of the fake
 			w.exec("UPDATE follower SET since = '2026-12-24T09:00:00Z'")
 		}
@@ -94,7 +99,6 @@ func recoveries(t *testing.T, seed uint64) {
 	}
 	removed, hasBackup := "", false
 	var byHand []string     // the branches merged by hand
-	onlyImport := false     // something was done by hand that only an import sees
 	orphan := func() bool { // one of them is of a request that was lost
 		if onlyImport {
 			return true
@@ -291,5 +295,75 @@ func recoveries(t *testing.T, seed uint64) {
 		if a := w.release(o, 99); a.status != 202 {
 			t.Errorf("%s cannot release: %s", o, a.raw)
 		}
+	}
+}
+
+// What people did with the merge requests of the server before the registry, by chance, before the
+// upgrade. That server accepted a creation when there was no file and nothing open, and the rest from
+// the owner in the file. A2P_UPGRADE_SEEDS=1-300 looks for more.
+func TestUpgrades(t *testing.T) {
+	from, to := 200, 230 // 207 and 222 found something once
+	if seeds := os.Getenv("A2P_UPGRADE_SEEDS"); seeds != "" {
+		if _, err := fmt.Sscanf(seeds, "%d-%d", &from, &to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for seed := from; seed < to; seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			r := rand.New(rand.NewPCG(uint64(seed), 4))
+			var done []string
+			did := func(f string, a ...any) { done = append(done, fmt.Sprintf(f, a...)) }
+			owner := func() string {
+				for _, a := range []string{"alice", "bob", "old"} {
+					if strings.Contains(w.gitlab.files[teamAFile], `"`+a+`"`) {
+						return a
+					}
+				}
+				return ""
+			}
+			base := map[int]string{}
+			for k := range 25 {
+				agent := []string{"alice", "bob", "old"}[r.IntN(3)]
+				open := slices.ContainsFunc(w.gitlab.requests, func(m *fakeRequest) bool { return m.state == "opened" })
+				switch op := r.IntN(10); {
+				case op < 4 && !open:
+					action := "create"
+					if owner() != "" {
+						agent, action = owner(), []string{"change", "release"}[r.IntN(2)]
+					}
+					n := w.former(agent, action, "team-a", small, k, k)
+					base[n] = w.gitlab.files[teamAFile]
+					did("%d: %s %s", n, agent, action)
+				case op < 9 && len(w.gitlab.requests) > 0:
+					n := r.IntN(len(w.gitlab.requests)) + 1
+					m := w.gitlab.requests[n-1]
+					switch {
+					case m.state == "closed":
+						w.state(n, "opened")
+						did("open %d again", n)
+					case m.state == "opened" && (op == 8 || base[n] != w.gitlab.files[teamAFile]):
+						w.state(n, "closed")
+						did("close %d", n)
+					case m.state == "opened":
+						w.gitlab.merge(n)
+						did("merge %d", n)
+					}
+				case op == 9 && owner() != "":
+					w.gitlab.edit(func() { delete(w.gitlab.files, teamAFile) })
+					did("off by hand")
+				}
+			}
+			for _, m := range w.gitlab.requests {
+				if m.state == "opened" {
+					w.state(m.number, "closed")
+				}
+			}
+			taken := w.taken()
+			if o := owner(); o != "" && w.owner() != o {
+				t.Errorf("the file is of %s, the Capacity of %s: %s; left %q", o, w.owner(), strings.Join(done, ", "), taken.Left)
+			}
+		})
 	}
 }
