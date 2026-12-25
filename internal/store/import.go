@@ -521,7 +521,11 @@ func (i *importer) file(ctx context.Context, id string) error {
 	}
 	// Not one that was released, or not accepted yet, or of another agent than the file names.
 	owner := i.Owners[id]
-	explained := living != nil && (owner == "" || owner == living.AgentID || owner == living.AgentName) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
+	who := owner
+	if a, ok := i.agents[owner]; ok { // a name, of whom the records or the administrator say
+		who = a.ID
+	}
+	explained := living != nil && (who == "" || who == living.AgentID || who == living.AgentName) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
 	if explained {
 		return nil
 	}

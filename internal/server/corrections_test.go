@@ -845,3 +845,43 @@ func TestReplacedCommitAfterARelease(t *testing.T) {
 		t.Errorf("the import said that nobody can use it, and bob released it")
 	}
 }
+
+// Nothing by hand on main. The new alice's change is opened again and closed after her release was
+// merged; then the closed creation of the first alice, now carol, is opened again and merged. The
+// requests are lost.
+func TestLossWithAReusedName(t *testing.T) {
+	w := newWorld(t)
+	w.state(w.former("alice", "create", "team-a", small, 1, 1), "closed")
+	w.wantLeft(w.taken())
+	w.rename("alice", "carol")
+	w.newAlice()
+	w.want(w.create("alice2", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.want(w.change("alice2", 3), 202, "")
+	w.state(3, "closed")
+	w.follow()
+	w.want(w.release("alice2", 4), 202, "")
+	w.gitlab.merge(4)
+	w.gitlab.edit(func() { // the fake closes a minute after the creation: the release was merged before that
+		m := w.gitlab.requests[3]
+		m.created = w.gitlab.requests[2].created.Add(10 * time.Second)
+		m.merged = m.created.Add(10 * time.Second)
+	})
+	w.follow()
+	w.state(1, "opened")
+	w.gitlab.merge(1)
+	w.follow()
+	if got := w.owner(); got != "carol" {
+		t.Fatalf("before the loss: %s", got)
+	}
+	forget(w)
+	w.named = map[string]string{"alice": w.id("carol")}
+	_ = w.taken()
+	if got := w.owner(); got != "carol" {
+		t.Errorf("the file is of carol, the Capacity of %s", got)
+	}
+	if a := w.release("alice2", 9); a.status == 202 {
+		t.Errorf("the new alice may release it")
+	}
+}

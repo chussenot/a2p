@@ -86,6 +86,7 @@ func recoveries(t *testing.T, seed uint64) {
 		return ok && w.gitlab.files[teamAFile] == map[bool]string{true: "", false: base[branch]}[c.action == "create"]
 	}
 	onlyImport := false // something was done by hand that only an import sees
+	disputed := false   // the last import named the file, whose name does not agree with the last record
 	imports := func(what string) {
 		taken, err := w.importing(t.Context(), true)
 		if err != nil {
@@ -93,6 +94,7 @@ func recoveries(t *testing.T, seed uint64) {
 			return
 		}
 		did("%s (left %d)", what, len(taken.Left))
+		disputed = strings.Contains(strings.Join(taken.Left, "\n"), "no commit there that the server made names the same agent")
 		if len(taken.Left) > 0 { // as while the living owner has an open request: the next one corrects it
 			onlyImport = true
 		}
@@ -300,6 +302,11 @@ func recoveries(t *testing.T, seed uint64) {
 		t.Log(w.logs.String())
 	}
 	imports("last import")
+	// A former file that somebody put back has only a name: it moves nothing.
+	if file := w.gitlab.files[teamAFile]; former != "" && strings.Contains(file, `"`+former+`"`) &&
+		(disputed || w.query("SELECT count(*)::text FROM capacity c JOIN agent a ON a.id = c.agent_id WHERE c.ended_at IS NULL AND a.name = $1", former) == "1") {
+		return
+	}
 	wantOwner("after an import", false)
 	if o := who(); o != "-" && !t.Failed() {
 		if suspended[o] {
