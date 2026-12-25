@@ -1,0 +1,92 @@
+# capacity-kafka Specification
+
+## ADDED Requirements
+
+### Requirement: Parameters of a kafka
+The kind `kafka` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`. `small` SHALL be 768 MiB of memory and 2048 MiB of storage, `medium` 2048 MiB and 8192 MiB. The description of the parameter SHALL state the numbers, and that no plan has backups or a second pod.
+
+#### Scenario: Unknown plan
+- **WHEN** an agent requests a `kafka` with the plan `large`
+- **THEN** the outcome is `invalid_parameters` with the path `$.parameters.plan`
+
+### Requirement: Settings of a plan of a kafka
+Half of the memory SHALL be the heap of the broker.
+
+#### Scenario: Settings of the plan
+- **WHEN** a `kafka` of the plan `small` is `ready`
+- **THEN** the broker runs with a heap of 384 MB
+
+### Requirement: File of a kafka
+The desired state SHALL be `platform/a2p-kafka/<name>.json`, one Argo CD Application named `a2p-kafka-<name>` that installs the chart `platform/kafka` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+
+#### Scenario: Beside the platform's Applications
+- **WHEN** a `kafka` is requested and released
+- **THEN** no Application but `a2p-kafka` and its own changes
+
+### Requirement: Resources of a kafka
+The chart SHALL install the namespace `a2p-kafka-<name>` and one Kafka broker that is also its own controller, with a volume of the plan's storage, and a Service `kafka` on port 9092. Topics SHALL NOT be created by a first message, and every topic has one copy, because there is one broker. It SHALL run as a user without privileges, with an image the node already has.
+
+#### Scenario: Pod started again
+- **WHEN** the pod of a `kafka` is deleted and its successor is working
+- **THEN** its data is there, and a credential that an attachment delivered before still works
+
+### Requirement: A kafka needs a credential
+A `kafka` SHALL serve only users that an attachment delivered. Its only administrator SHALL be the tools of Kafka inside the pod, on a listener that is bound to `localhost`; the listener of the Service SHALL accept `SCRAM-SHA-512` only, and a user without a rule SHALL be allowed nothing.
+
+#### Scenario: No credential
+- **WHEN** a pod of the cluster produces to a topic without a credential, or with a user that was never delivered
+- **THEN** it is refused
+
+### Requirement: Stated limits of a kafka
+The description of the kind and the documentation SHALL say that every pod of the cluster can reach the port, that a2p does not encrypt the connection, that the password is the only protection, and that the service is one pod with one volume and no backup.
+
+#### Scenario: Agent reads the kinds
+- **WHEN** an agent allowed to request a `kafka` lists the kinds
+- **THEN** the description says these four things
+
+### Requirement: Attachment to a kafka
+An attachment that names a `kafka` SHALL deliver a SCRAM user named like the attachment, allowed every operation on every topic, group and transactional id of that broker, and none on the cluster itself. Its Secret SHALL have the keys `host`, `port`, `bootstrap`, `username`, `password`, `mechanism`, `protocol` and `rotation`.
+
+#### Scenario: Used from the agent's namespace
+- **WHEN** an attachment to a `kafka` is `ready`, and a pod of the agent's namespace takes the Secret as its environment
+- **THEN** it creates a topic, produces a message and consumes it
+
+#### Scenario: Limits of the user
+- **WHEN** the user of an attachment changes the configuration of the broker or the credential of another user
+- **THEN** it is refused
+
+#### Scenario: Rotation
+- **WHEN** the rotation of the attachment changes and it is `ready` again
+- **THEN** a login with the former password is refused, one with the new password works, and the data is there
+
+### Requirement: The password of a kafka is not shown
+The password SHALL reach the pod on standard input, be written to a file in memory that is removed at once, and the output of the tool that reads it SHALL be discarded: on a refusal, that tool prints the password.
+
+#### Scenario: Failure with the password
+- **WHEN** the tool that sets a password fails
+- **THEN** the log of the job says that the step failed and has no password
+
+### Requirement: End of an attachment to a kafka
+The release of an attachment to a `kafka` SHALL run a job that deletes the credential and the rules of the user. A connection that is open SHALL have to authenticate again within a minute, and fails then. The topics and their messages stay.
+
+#### Scenario: Released
+- **WHEN** the attachment is `released`
+- **THEN** a login with its last password is refused, the service has no connection of that user after a minute, and the data is there
+
+### Requirement: Evidence for a ready kafka
+A `kafka` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, its health is `Healthy`, and its namespace is active. The rules of execution of a cache SHALL apply, with `a2p-kafka` as the Application that delivers.
+
+#### Scenario: Not accepting connections yet
+- **WHEN** the Application is as desired and the pod does not answer on its port yet
+- **THEN** the phase is `reconciling`, not `ready`
+
+### Requirement: End of a release of a kafka
+A `kafka` SHALL be `released` when both its Application and its namespace are gone. Its topics, its messages, its volume and its users are destroyed, nothing of them can be restored, and the merge request of the release SHALL say so. While its Application is being deleted, the cluster SHALL refuse to create its namespace, as for a cache.
+
+#### Scenario: Released
+- **WHEN** a `kafka` is `released`
+- **THEN** the cluster has no volume claim and no volume that was its own
+
+#### Scenario: In use
+- **WHEN** the owner releases a `kafka` that one of its attachments names
+- **THEN** the outcome is `in_use` and nothing is written

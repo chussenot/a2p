@@ -1,0 +1,92 @@
+# capacity-postgresql Specification
+
+## ADDED Requirements
+
+### Requirement: Parameters of a postgresql
+The kind `postgresql` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`. `small` SHALL be 256 MiB of memory and 1024 MiB of storage, `medium` 1024 MiB and 4096 MiB. The description of the parameter SHALL state the numbers, and that no plan has backups or a second pod.
+
+#### Scenario: Unknown plan
+- **WHEN** an agent requests a `postgresql` with the plan `large`
+- **THEN** the outcome is `invalid_parameters` with the path `$.parameters.plan`
+
+### Requirement: Settings of a plan of a postgresql
+A quarter of the memory SHALL be the shared buffers, and the connections SHALL be limited to 30 for `small` and 100 for `medium`.
+
+#### Scenario: Settings of the plan
+- **WHEN** a `postgresql` of the plan `small` is `ready`
+- **THEN** `SHOW shared_buffers` answers 64MB and `SHOW max_connections` answers 30
+
+### Requirement: File of a postgresql
+The desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Application named `a2p-pg-<name>` that installs the chart `platform/postgresql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+
+#### Scenario: Beside the platform's Applications
+- **WHEN** a `postgresql` is requested and released
+- **THEN** no Application but `a2p-postgresql` and its own changes
+
+### Requirement: Resources of a postgresql
+The chart SHALL install the namespace `a2p-pg-<name>` and one PostgreSQL with a volume of the plan's storage, one database `app`, and a Service `postgresql` on port 5432. The database SHALL belong to a role `app_owner` that cannot log in, and the role `PUBLIC` SHALL have no right on `app`, on `postgres` or on `template1`. It SHALL run as a user without privileges, with an image the node already has.
+
+#### Scenario: Pod started again
+- **WHEN** the pod of a `postgresql` is deleted and its successor is working
+- **THEN** its data is there, and a credential that an attachment delivered before still works
+
+### Requirement: A postgresql needs a credential
+A `postgresql` SHALL serve only users that an attachment delivered. Its only administrator SHALL be the superuser `postgres`, which can connect through the socket inside the pod only: its password is made at the first start and kept nowhere, and a connection from the network needs a password with `scram-sha-256`.
+
+#### Scenario: No credential
+- **WHEN** a pod of the cluster connects to `app` without a password, or as `postgres` with any password
+- **THEN** the connection is refused
+
+### Requirement: Stated limits of a postgresql
+The description of the kind and the documentation SHALL say that every pod of the cluster can reach the port, that a2p does not encrypt the connection, that the password is the only protection, and that the service is one pod with one volume and no backup.
+
+#### Scenario: Agent reads the kinds
+- **WHEN** an agent allowed to request a `postgresql` lists the kinds
+- **THEN** the description says these four things
+
+### Requirement: Attachment to a postgresql
+An attachment that names a `postgresql` SHALL deliver a role named like the attachment, a member of `app_owner` whose sessions act as `app_owner`, so that what it creates belongs to the service and stays when the attachment goes. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
+
+#### Scenario: Used from the agent's namespace
+- **WHEN** an attachment to a `postgresql` is `ready`, and a pod of the agent's namespace takes the Secret as its environment
+- **THEN** it creates a table in `app`, inserts a row and reads it
+
+#### Scenario: Limits of the user
+- **WHEN** the user of an attachment runs `CREATE ROLE`, or connects to the database `postgres`
+- **THEN** it is refused
+
+#### Scenario: Rotation
+- **WHEN** the rotation of the attachment changes and it is `ready` again
+- **THEN** a login with the former password is refused, one with the new password works, and the data is there
+
+### Requirement: The password of a postgresql is not shown
+For the statement that has the password, the job SHALL turn off the logging of statements and of failed statements in its own session.
+
+#### Scenario: Failure with the password
+- **WHEN** the statement that sets a password fails
+- **THEN** the log of PostgreSQL has no password
+
+### Requirement: End of an attachment to a postgresql
+The release of an attachment to a `postgresql` SHALL run a job that forbids the role to log in, ends its sessions and drops it. The tables it created stay, owned by `app_owner`.
+
+#### Scenario: Released
+- **WHEN** the attachment is `released`
+- **THEN** a login with its last password is refused, the service has no connection of that user after a minute, and the data is there
+
+### Requirement: Evidence for a ready postgresql
+A `postgresql` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, its health is `Healthy`, and its namespace is active. The rules of execution of a cache SHALL apply, with `a2p-postgresql` as the Application that delivers.
+
+#### Scenario: Not accepting connections yet
+- **WHEN** the Application is as desired and the pod does not answer on its port yet
+- **THEN** the phase is `reconciling`, not `ready`
+
+### Requirement: End of a release of a postgresql
+A `postgresql` SHALL be `released` when both its Application and its namespace are gone. Its database, its volume and its roles are destroyed, nothing of them can be restored, and the merge request of the release SHALL say so. While its Application is being deleted, the cluster SHALL refuse to create its namespace, as for a cache.
+
+#### Scenario: Released
+- **WHEN** a `postgresql` is `released`
+- **THEN** the cluster has no volume claim and no volume that was its own
+
+#### Scenario: In use
+- **WHEN** the owner releases a `postgresql` that one of its attachments names
+- **THEN** the outcome is `in_use` and nothing is written

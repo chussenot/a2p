@@ -110,3 +110,7 @@ nav:
           - explanation/decisions/0011-agent-identity.md
           - explanation/decisions/0012-request-and-audit-data.md
           - explanation/decisions/0013-consistency-and-observation.md
+          - explanation/decisions/0014-services-and-attachments.md
+          - explanation/decisions/0015-go-server-typescript-plugin.md
+          - explanation/decisions/0016-capability-versions.md
+          - explanation/decisions/0017-read-only-catalog-access.md

@@ -1,0 +1,69 @@
+# backstage-plugin Specification
+
+## ADDED Requirements
+
+### Requirement: Capacities are Resources of Backstage
+The entity provider SHALL give Backstage one `Resource` for each Capacity of the catalog of a2p, named like its id, with the kind as its type, the agent as its owner, and `dependsOn` for each Capacity it depends on. It SHALL give one `Group` for each agent that owns one. It SHALL replace all its entities at each reading, so that a Capacity that left the catalog leaves Backstage.
+
+#### Scenario: Attachment
+- **WHEN** the catalog has `redis.orders`, `namespace.team-a` and the attachment `team-a-cache` of one agent
+- **THEN** Backstage has three Resources, the attachment depends on the two others, and the three are owned by the Group of that agent
+
+#### Scenario: Released
+- **WHEN** a Capacity was released and the provider has read the catalog again
+- **THEN** its Resource is gone
+
+#### Scenario: Reading that fails
+- **WHEN** a2p does not answer, or its answer is not valid against the schema of the catalog
+- **THEN** the entities stay as they were, and the error is logged without the token
+
+### Requirement: What a Resource shows
+A Resource of a2p SHALL carry, as annotations and links, the phase, its reason, the time of its observation, the provisioner, the plan when the kind has one, the address of its latest merge request, and its `connection`: host and port, or the namespace, the name and the keys of a Secret. It SHALL carry no value of a Secret, and the provider SHALL have none to carry.
+
+#### Scenario: Attachment
+- **WHEN** the Resource of an attachment is read
+- **THEN** it names the Secret and its keys, and has no password
+
+### Requirement: The card
+The frontend plugin SHALL have one card. On a Resource of a2p it SHALL show kind, plan, phase, reason, age of the observation, owner, connection, what it depends on and what depends on it. On a Component with the annotation `a2p.chussenot.github.io/namespace` it SHALL show the namespace of that name and the attachments into it, with their services. A phase that is `unknown`, or whose observation is older than three minutes, SHALL be shown as stale.
+
+#### Scenario: Application
+- **WHEN** a Component names the namespace `team-a`, which has an attachment to a redis
+- **THEN** its card shows the namespace, the attachment and the redis, each with its phase
+
+#### Scenario: Name that no Capacity has
+- **WHEN** a Component names a namespace that the catalog does not have
+- **THEN** the card says that it was not found, and nothing is created
+
+#### Scenario: Server stopped
+- **WHEN** a2p has not answered for more than three minutes
+- **THEN** the card shows the last phases as stale
+
+### Requirement: The plugin can only read
+The provider SHALL call a2p with `GET` on the catalog only, with a reader's token that it reads from a file at each run. The frontend plugin SHALL call the catalog of Backstage only, and SHALL have no control that requests, changes or releases a Capacity. The annotation of a Component SHALL give no right and create no relation.
+
+#### Scenario: Token
+- **WHEN** the configuration, the logs and the entities of Backstage are searched after a run
+- **THEN** the reader's token is in none of them
+
+#### Scenario: Agent's token given by mistake
+- **WHEN** the provider is given an agent's token
+- **THEN** a2p answers 401 and Backstage shows no Capacity
+
+### Requirement: Agents work without Backstage
+Nothing of a2p SHALL call Backstage or need it. TypeScript SHALL exist in `backstage/` only, and its checks SHALL run inside the existing mise tasks.
+
+#### Scenario: Backstage absent
+- **WHEN** no Backstage runs
+- **THEN** every scenario of the services succeeds
+
+#### Scenario: One command
+- **WHEN** a contributor runs `mise run check`
+- **THEN** the types, the lint, the tests and the build of `backstage/` are part of it
+
+### Requirement: The test application is not a product
+`backstage/packages/` SHALL hold the smallest application that loads the module and the plugin, for the tests of this repository. The documentation SHALL say that it is not a Backstage to deploy, and how to add the two packages to one.
+
+#### Scenario: Reader of the documentation
+- **WHEN** someone wants a2p in their own Backstage
+- **THEN** the how-to gives the two packages, the configuration and the command that makes the reader's token

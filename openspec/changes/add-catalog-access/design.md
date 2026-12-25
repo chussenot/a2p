@@ -1,0 +1,58 @@
+# Design
+
+## The reader
+
+A reader has an id that begins with `rdr-`, a name with the rules of an agent's name, and tokens with the rules of an agent's tokens:
+256 random bits, printed once, alone on standard output, kept as a SHA-256 digest. Its tokens begin with another prefix than an
+agent's, so that a token in a wrong place is recognised by eye. The table of readers and the table of their credentials are apart from the
+agents': a reader has no policy, no profile and no Capacity, and no query for agents can return one.
+
+`a2p reader create --name <name> [--description <text>]`, `list`, `inspect <reader>`, `rotate-token <reader> [--overlap <duration>]`
+and `revoke <reader>` need an administrator's connection and are recorded as events, like those of `a2p agent`. A revocation takes
+effect at the next call.
+
+## The operations
+
+Under `/catalog/v1/`, on the listener of the server:
+
+| Operation | Answer |
+|---|---|
+| `GET /catalog/v1/capacities?limit=<n>&after=<cursor>` | `{"capacities": [...], "next": "<cursor>"}`, ordered by a key that never changes; `limit` from 1 to 500, 100 without one; `next` is absent on the last page |
+| `GET /catalog/v1/kinds` | `{"kinds": [...]}`: name, description, provisioner, whether it is attachable |
+
+A Capacity of the catalog has: `id`, `kind`, `name`, `owner` with the `id` and the `name` of the agent, `provisioner`, `parameters`,
+`phase`, `reason`, `observed_at`, `on_main`, `connection` when its kind has one, `depends_on`, the ids of the Capacities that its
+parameters name, and `merge_request`, the address of the one that last changed it. It is the row that the observer wrote, read with the
+rule of agents: a phase older than three minutes is `unknown`.
+
+The list has the living Capacities: from a creation that reached GitLab until the end was observed. A page is one selection, so a
+Capacity that changes between two pages can be seen in its former or its new state, never twice.
+
+Every other method is 405 with `Allow: GET`. Errors are JSON with `code` and `content`: 401 `unauthorized`, 404, 405, 400
+`invalid_request` for a `limit` or a cursor that cannot be read, 503 when the database does not answer.
+
+## What keeps a reader from writing
+
+1. The mux of the catalog has `GET` routes only, and authenticates readers only: a token is looked up among readers' credentials and
+   nowhere else. The mux of the agents looks among agents' credentials and nowhere else.
+2. A reader's request does all its statements in one transaction that PostgreSQL opened `READ ONLY`. A statement that writes fails there
+   with the SQLSTATE 25006, whatever the code asked for. Authentication writes nothing: no "last used" column.
+3. The handlers of the catalog get no client of GitLab or Kubernetes. A test compiles them against an upstream that fails every call.
+
+## Schema
+
+`docs/catalog/v1/catalog.json` and `docs/catalog/v1/rest.openapi.json`, closed like those of the capability: a new member is `v2`,
+beside `v1`. The samples of the tests are validated against them.
+
+## Proof
+
+`scripts/e2e.sh catalog`, on the cluster, after the scenario `redis` left a namespace, a redis and an attachment of one agent and a
+namespace of another:
+
+1. `a2p reader create` prints a token; the catalog lists the Capacities of both agents; the attachment depends on the redis and on the
+   namespace; no answer has a value of a Secret.
+2. `POST`, `PUT`, `PATCH` and `DELETE` on both paths are 405, and nothing is recorded.
+3. The reader's token gets 401 on every operation for agents; an agent's token gets 401 on the catalog.
+4. Paging with `limit=1` gives every Capacity once.
+5. `a2p reader revoke`: the next call is 401.
+6. Neither token is in a table, a log or an answer.

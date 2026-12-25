@@ -1,0 +1,69 @@
+# capacity-redis Specification
+
+## ADDED Requirements
+
+### Requirement: Parameters of a redis
+The kind `redis` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`. `small` SHALL be 64 MiB of memory and 512 MiB of storage, `medium` 256 MiB and 2048 MiB. The description of the parameter SHALL state these numbers, and that no plan has backups or a second pod.
+
+#### Scenario: Unknown plan
+- **WHEN** an agent requests a `redis` with the plan `large`
+- **THEN** the outcome is `invalid_parameters` with the path `$.parameters.plan`
+
+#### Scenario: Change of plan
+- **WHEN** the owner of a `redis` of the plan `small` sends a change with the plan `medium`
+- **THEN** the outcome is `invalid_parameters`, its message says that the plan cannot be changed, and nothing is written
+
+### Requirement: File of a redis
+The desired state SHALL be `platform/a2p-redis/<name>.json`, one Argo CD Application named `a2p-redis-<name>` that installs the chart `platform/redis` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+
+#### Scenario: Reviewer reads the merge request
+- **WHEN** a `redis` of the plan `small` is requested
+- **THEN** the file of the merge request has `"memoryMiB": 64` and `"storageMiB": 512`
+
+#### Scenario: Beside the platform's Applications
+- **WHEN** a `redis` is requested and released
+- **THEN** no Application but `a2p-redis` and its own changes
+
+### Requirement: Resources of a redis
+The chart SHALL install the namespace `a2p-redis-<name>`, one Redis with a volume of the plan's storage, and a Service `redis` on port 6379. Redis SHALL keep its data and its users on the volume, SHALL refuse writes when the plan's memory is full, and SHALL run as a user without privileges, with an image the node already has.
+
+#### Scenario: Memory of the plan
+- **WHEN** a `redis` of the plan `small` is `ready`
+- **THEN** `CONFIG GET maxmemory` answers 67108864 and `maxmemory-policy` is `noeviction`
+
+#### Scenario: Pod started again
+- **WHEN** the pod of a `redis` is deleted and its successor is working
+- **THEN** the keys are there, and a credential that an attachment delivered before still works
+
+### Requirement: A redis needs a credential
+A `redis` SHALL refuse every command of a connection that did not authenticate as a user. Its only users SHALL be those of its attachments and one administrator whose password is made at each start of the pod, is kept in the pod's memory, and is in no Secret, file of the repository or log. The description of the kind and the documentation SHALL say that every pod of the cluster can reach the port, that the connection is not encrypted, and that the password is the only protection.
+
+#### Scenario: No password
+- **WHEN** a pod of the cluster sends `PING` to a `redis` without authenticating
+- **THEN** the answer is `NOAUTH`
+
+#### Scenario: User of an attachment
+- **WHEN** the user of an attachment sends `ACL LIST` or `CONFIG SET`
+- **THEN** the answer is `NOPERM`
+
+### Requirement: Evidence for a ready redis
+A `redis` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, its health is `Healthy`, and its namespace is active. The rules of execution of a cache SHALL apply, with `a2p-redis` as the Application that delivers.
+
+#### Scenario: Volume not bound yet
+- **WHEN** the Application is as desired and its pod waits for its volume
+- **THEN** the phase is `reconciling`, not `ready`
+
+#### Scenario: Not delivered
+- **WHEN** the merge request is merged and Argo CD has not compared that revision of `a2p-redis` yet
+- **THEN** the phase is `provisioning` with the reason `awaiting_execution`
+
+### Requirement: End of a release of a redis
+A `redis` SHALL be `released` when both its Application and its namespace are gone. Its keys, its volume and its users are destroyed, nothing of them can be restored, and the merge request of the release SHALL say so. While its Application is being deleted, the cluster SHALL refuse to create its namespace, as for a cache.
+
+#### Scenario: Namespace still terminating
+- **WHEN** the Application is gone and the namespace is terminating
+- **THEN** the phase is `releasing`
+
+#### Scenario: Released
+- **WHEN** a `redis` is `released`
+- **THEN** the cluster has no volume claim and no volume that was its own

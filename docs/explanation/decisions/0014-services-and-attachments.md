@@ -1,0 +1,79 @@
+---
+title: "ADR-0014: Services and attachments are Capacities, and Argo CD makes the credentials"
+description: How a2p offers redis, postgresql, mysql, rabbitmq and kafka to agents, and how a credential reaches an agent's namespace without passing through the server or Git.
+audience: contributors
+---
+
+# ADR-0014: Services and attachments are Capacities, and Argo CD makes the credentials
+
+Status: Accepted.
+
+## Context
+
+Agents can request a namespace, a GitLab group and a `cache` without a password. They now need data services that they must log in to: redis,
+postgresql, mysql, rabbitmq and kafka. A password has to be made, has to reach the pods of the agent, has to be replaceable, and has to stop
+working when the agent gives it up.
+
+The server writes nothing but a branch and a merge request in GitLab ([ADR-0007](0007-git-only-writes.md)), reads Kubernetes with `get`
+only, and its repository is public. NetworkPolicy has no effect on the cluster, so only authentication protects a service.
+
+## Decision
+
+- **No second model.** An offering is a kind. An instance is a Capacity. A plan is a parameter `plan` with listed values, and the server
+  writes the settings of the plan into the file, so that a reviewer reads real numbers. An attachment is a Capacity of the kind
+  `attachment`: a service, a `namespace` Capacity and an alias, all of one agent. The registry, the outbox, the observer and the history are
+  the existing ones.
+- **The provisioning side makes the credentials.** An attachment is one Argo CD Application. It declares, in the agent's namespace, a Secret
+  without data, and a Role that allows one ServiceAccount to read and change that Secret only. After each synchronization a job of that
+  ServiceAccount, in the namespace of the service, makes a password, creates or alters the user inside the service's pod, checks that the
+  login works, and writes host, port, user and password into the Secret.
+- **Local administration, no administrator password to keep.** The job reaches the service with `kubectl exec`, and the secret goes on
+  standard input. Inside its pod each service trusts the local administrator: a socket for postgresql and mysql, the Erlang cookie for
+  rabbitmq, a listener on `localhost` for kafka, and for redis a password that is made at each start and stays in the pod's memory.
+- **The server holds references only.** It never reads a Secret and has no right to. Git, the database, the events, the API, the logs and
+  Backstage have the name of the Secret and of its keys, and nothing else.
+- **A rotation is a change request.** The parameter `rotation` is a whole number. It is an annotation of the Secret, so a new one is a
+  difference, Argo CD synchronizes, and the job makes a new password. The former one works until the new one is in the Secret.
+- **A release revokes.** Deleting the Application removes the Secret and the Roles, then a `PostDelete` job drops the user. The Application
+  is gone only when that job succeeded, and only then is the attachment `released`.
+- **A service in use cannot be released**, and neither can a namespace: the request is refused while an attachment names it.
+- **One chart per service and one for attachments**, in `platform/`, like `cache`. One small image with `kubectl` runs the jobs.
+
+## What was observed
+
+On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachment from a branch that was deleted afterwards:
+
+| Question | Observed |
+|---|---|
+| Does the credential reach the other namespace? | Yes, in 11 seconds. A pod there read and wrote with it, and was refused without it. |
+| Is the application ready when Argo CD says `Synced` and `Healthy`? | No: both are true while the job still runs. The operation must have succeeded for the same source. |
+| Does a rotation leave a gap? | No: the Secret kept the former password until the job replaced it. Pods that read it at start must start again. |
+| Is the password anywhere else? | With `ignoreDifferences` on the Secret, Argo CD copied its data into the `last-applied-configuration` annotation. Without it, and with a Secret that has no data in Git, the annotation has none, and the data is not a difference. |
+| Can the job keep one name? | No. With one name, a second synchronization took the former job for the new one, and the Application could not be deleted. A generated name, deleted before a retry, worked. |
+| What if the job fails? | Argo CD retries with the source it started with, and a deletion waits for the retries: 17 minutes with 20 of them. |
+| What if the Secret is deleted by hand? | Argo CD puts back an empty one and runs no job: a repair is a partial synchronization. The next rotation fills it. |
+| Does the release revoke? | Yes, in 9 seconds: user, Secret and Roles were gone. |
+| What if the service is deleted first, by hand? | The attachment cannot be deleted: its job has no namespace. Argo CD reports `DeletionError`. |
+
+## Alternatives not kept
+
+- **The server makes the password.** It would hold every credential in memory and need a right to write Secrets. Both are what
+  ADR-0007 and the limit on its Kubernetes identity exist to prevent.
+- **External Secrets Operator or Vault.** A store of secrets and an operator more to run, and something still has to create the user in
+  the service. Worth it when credentials must leave the cluster.
+- **An operator per service** (CloudNativePG, Strimzi and others). Each brings its own resources, its own image and 200 MB or more, on a
+  machine with 16 GB. A chart gives credentials, readiness and removal for one instance without one. An operator stays the answer where a
+  chart cannot: replication, backups, upgrades of a major version.
+- **A password in the values of the Application.** It would be in Git, which is public.
+- **A Job that Argo CD treats as a resource**, instead of a hook. Its health would be simpler to read, but a Job cannot be changed, so
+  each change of the chart would need a new name, and a rotation would leave jobs behind.
+
+## Consequences
+
+- The ServiceAccount of an attachment can run commands in the pod of its service: it is an administrator of that one service. It exists in
+  the namespace of the service, where no agent starts pods.
+- Whoever can read Secrets in the agent's namespace has the credential. a2p gives no right there and takes none away.
+- `ready` says that the job delivered the credential of this rotation. It does not say that the Secret still has it.
+- The connection is not encrypted by a2p, and any pod can reach the port: the password is the only protection. No plan promises backups or
+  high availability; a service is one pod and one volume.
+- A file removed from GitLab by hand, without the server, can leave an attachment that only an operator can remove.

@@ -1,0 +1,32 @@
+# Tasks
+
+Each numbered section is one bead. "Proof" is the command that must succeed before the bead closes.
+
+## 1. Readers in the registry
+
+- [ ] 1.1 The migration: readers and their credentials, apart from agents; events of their administration
+- [ ] 1.2 `a2p reader create | list | inspect | rotate-token | revoke`, with tests that run the built command
+- Proof: `mise run test`
+
+## 2. The catalog
+
+- [ ] 2.1 `docs/catalog/v1/`: schema and OpenAPI; samples validated in the tests
+- [ ] 2.2 The two operations, paging, `depends_on`, the three-minute rule; the read-only transaction
+- [ ] 2.3 Tests: a reader on the agents' operations, an agent on the catalog, every other method, a statement that writes in a reader's transaction, an upstream that fails every call
+- Proof: `mise run test`
+
+## 3. Proof on the cluster
+
+- [ ] 3.1 The scenario `catalog` of `scripts/e2e.py`, the six steps of the design, in `scripts/e2e.sh all`
+- Proof: `scripts/e2e.sh catalog`, then `scripts/e2e.sh all` with more checks than before and none removed
+
+## 4. Documentation
+
+- [ ] 4.1 Reference of the catalog and of `a2p reader`; how to give Backstage its token; `docs-curator`
+- Proof: `mise run check-docs && mise run docs-build`
+
+## 5. Review and archive
+
+- [ ] 5.1 A fresh reviewer reads the merged diff for credentials, authorization and compatibility; every finding is corrected or written as a limit
+- [ ] 5.2 The specifications are synchronized and the change is archived
+- Proof: `openspec validate --all --strict`

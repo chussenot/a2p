@@ -21,3 +21,7 @@ audience: contributors
 | [0011](0011-agent-identity.md) | Agents are records with an id, administrators are database logins | Accepted |
 | [0012](0012-request-and-audit-data.md) | What a2p records, and what it only copies | Accepted |
 | [0013](0013-consistency-and-observation.md) | Record first, deliver from the record, observe in the background | Accepted |
+| [0014](0014-services-and-attachments.md) | Services and attachments are Capacities, and Argo CD makes the credentials | Accepted |
+| [0015](0015-go-server-typescript-plugin.md) | The server stays in Go, and TypeScript is for the Backstage plugin only | Accepted |
+| [0016](0016-capability-versions.md) | A new field needs a new version of the capability, and the former one is still served | Accepted |
+| [0017](0017-read-only-catalog-access.md) | A reader sees every Capacity over HTTP and can write nothing | Accepted |
