@@ -160,19 +160,21 @@ kinds="groups.groups.gitlab.m.crossplane.io runners.instance.gitlab.m.crossplane
 # same numbers to others, so that one object would take over what belongs to another: the runner
 # that applies, opened to every branch. Without its number, each is made again.
 forget_numbers() {
-  local crds kind objects made="" patch namespace object
+  local crds kind objects made="" patch status namespace object
   crds="$(k get crd -o name)"
   for kind in $kinds; do
     [[ "$crds" == *"/$kind"* ]] || continue
     objects="$(k get "$kind" --all-namespaces -o json | jq -r --arg kind "$kind" '.items[].metadata | "\($kind) \(.namespace) \(.name)"')"
     made+="$objects"$'\n'
   done
-  # Every number, then every parent's: Crossplane reads the latter again from the former.
-  for patch in '{"metadata": {"annotations": {"crossplane.io/external-name": null}}}' '{"spec": {"forProvider": {"parentId": null}}}'; do
+  # A parent's number is read again from its name, else from its status: so it goes last.
+  for patch in '{"metadata": {"annotations": {"crossplane.io/external-name": null}}}' '{"status": {"atProvider": null}}' '{"spec": {"forProvider": {"parentId": null}}}'; do
+    status=()
+    [[ "$patch" != *atProvider* ]] || status=(--subresource status)
     while read -r kind namespace object; do
       [ -n "$object" ] || continue
       [[ "$patch" != *parentId* || "$kind" == groups.* ]] || continue
-      k -n "$namespace" patch "$kind" "$object" --type merge --patch "$patch" >/dev/null
+      k -n "$namespace" patch "$kind" "$object" "${status[@]}" --type merge --patch "$patch" >/dev/null
     done <<<"$made"
   done
   echo "secret: GitLab is not the one of before, Crossplane makes its groups and runners again"

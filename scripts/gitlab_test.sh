@@ -239,9 +239,12 @@ done
 [ "$(patches)" = 'patch parent {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
 patch child {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
 patch runner {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
+patch parent --subresource status {"status": {"atProvider": null}}
+patch child --subresource status {"status": {"atProvider": null}}
+patch runner --subresource status {"status": {"atProvider": null}}
 patch parent {"spec": {"forProvider": {"parentId": null}}}
 patch child {"spec": {"forProvider": {"parentId": null}}}
-apply --server-side' ] || fail "another GitLab: not every number, then every parent's, then the token: $(patches)"
+apply --server-side' ] || fail "another GitLab: not every name, every status, every parent's number, then the token: $(patches)"
 
 if grep -qE 'gldt-|glpat-' "$tmp/calls" "$tmp/out"; then fail "a token is on a command line or in the output"; fi
 echo "gitlab_test: ok"
