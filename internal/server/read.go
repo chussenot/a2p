@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -19,12 +20,15 @@ type target struct {
 	name   string
 	action string // of the latest request, empty when there is none
 	state  capacity.ChangeState
-	merged string // its commit on main, if any
+	merged string // the commit on main of the latest merged one, if any
 	onMain bool
 	owner  string // what the file says, for the annotations of the resources: the registry has the owner
 	// From the file, or from the latest request when there is none. Nil when a2p does not
 	// understand the file.
 	parameters capacity.Parameters
+	// From the facts: the last commit of the file, and the pipeline whose job was the evidence.
+	accepted string
+	pipeline *gitlab.Pipeline
 }
 
 func targetOf(k *capacity.Kind, name string, latest *store.Request) *target {
@@ -49,14 +53,14 @@ func targetOf(k *capacity.Kind, name string, latest *store.Request) *target {
 
 // readFile comes after the latest request was read: a merge between the two is then seen as an
 // open change of a file on main, never as a release.
-func (s *Server) readFile(ctx context.Context, r request, t *target) error {
+func (s *Server) readFile(ctx context.Context, log *slog.Logger, t *target) error {
 	content, ok, err := s.gitlab.File(ctx, t.kind.Path(t.name))
 	if err != nil {
 		return err
 	}
 	if t.onMain = ok; ok {
 		if t.owner, t.parameters, err = t.kind.Parse(t.name, content); err != nil {
-			r.log.Warn("a file on main is not one of a Capacity", "path", t.kind.Path(t.name), "error", err.Error())
+			log.Warn("a file on main is not one of a Capacity", "path", t.kind.Path(t.name), "error", err.Error())
 		}
 	}
 	return nil
@@ -64,19 +68,20 @@ func (s *Server) readFile(ctx context.Context, r request, t *target) error {
 
 // facts reads the execution, then the resources: an execution that ends in between is not
 // taken for a drift.
-func (s *Server) facts(ctx context.Context, r request, t *target) (capacity.Facts, error) {
+func (s *Server) facts(ctx context.Context, log *slog.Logger, t *target) (capacity.Facts, error) {
 	o := observers[t.kind.Name]
-	f := capacity.Facts{OnMain: t.onMain, Action: t.action, State: t.state, ExecutionSource: o.executes, AvailableSource: o.provides}
-	accepted, err := s.acceptedRevision(ctx, t)
+	f := capacity.Facts{OnMain: t.onMain, Action: t.action, State: t.state, ExecutionSource: t.kind.Executes, AvailableSource: t.kind.Provides}
+	var err error
+	t.accepted, err = s.acceptedRevision(ctx, t)
 	if err != nil {
 		return f, err
 	}
-	if accepted != "" {
-		if f.Execution, f.ExecutionMessage, err = o.execution(ctx, s, r, t, accepted); err != nil {
+	if t.accepted != "" {
+		if f.Execution, f.ExecutionMessage, err = o.execution(ctx, s, log, t, t.accepted); err != nil {
 			return f, err
 		}
 	}
-	f.Resources = o.resources(ctx, s, r, t)
+	f.Resources = o.resources(ctx, s, log, t)
 	return f, nil
 }
 
@@ -103,10 +108,10 @@ func (s *Server) acceptedRevision(ctx context.Context, t *target) (string, error
 
 func timestamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// changeURL is GitLab's path under the address agents can reach: GitLab knows itself by a
+// reachable is GitLab's path under the address agents can reach: GitLab knows itself by a
 // name that resolves only in the cluster.
-func (s *Server) changeURL(m *gitlab.MergeRequest) string {
-	u, err := url.Parse(m.WebURL)
+func (s *Server) reachable(address string) string {
+	u, err := url.Parse(address)
 	if err != nil {
 		return s.config.GitLab.URL
 	}
@@ -116,7 +121,7 @@ func (s *Server) changeURL(m *gitlab.MergeRequest) string {
 func (s *Server) describeChange(ctx context.Context, action string, m *gitlab.MergeRequest) (map[string]any, error) {
 	state := stateOf(m)
 	d := map[string]any{
-		"number": m.Number, "action": action, "state": state, "url": s.changeURL(m), "submitted_at": timestamp(m.CreatedAt),
+		"number": m.Number, "action": action, "state": state, "url": s.reachable(m.WebURL), "submitted_at": timestamp(m.CreatedAt),
 	}
 	if state == capacity.Merged && !m.MergedAt.IsZero() {
 		d["merged_at"] = timestamp(m.MergedAt)
@@ -125,31 +130,38 @@ func (s *Server) describeChange(ctx context.Context, action string, m *gitlab.Me
 	if err != nil {
 		return nil, err
 	}
-	d["plan"] = "none"
-	if full.HeadPipeline != nil {
-		switch full.HeadPipeline.Status {
-		case "skipped":
-		case "success":
-			d["plan"] = "passed"
-		case "failed", "canceled":
-			d["plan"] = "failed"
-		default:
-			d["plan"] = "running"
-		}
-	}
+	d["plan"] = planOf(&full)
 	if state == capacity.Open {
-		switch full.MergeStatus {
-		case "mergeable", "conflict":
-			d["mergeability"] = full.MergeStatus
-		case "need_rebase":
-			d["mergeability"] = "needs_rebase"
-		case "checking", "unchecked", "preparing", "approvals_syncing":
-			d["mergeability"] = "checking"
-		default:
-			d["mergeability"] = "blocked"
-		}
+		d["mergeability"] = mergeabilityOf(&full)
 	}
 	return d, nil
+}
+
+func planOf(m *gitlab.MergeRequest) string {
+	if m.HeadPipeline == nil {
+		return "none"
+	}
+	switch m.HeadPipeline.Status {
+	case "skipped":
+		return "none"
+	case "success":
+		return "passed"
+	case "failed", "canceled":
+		return "failed"
+	}
+	return "running"
+}
+
+func mergeabilityOf(m *gitlab.MergeRequest) string {
+	switch m.MergeStatus {
+	case "mergeable", "conflict":
+		return m.MergeStatus
+	case "need_rebase":
+		return "needs_rebase"
+	case "checking", "unchecked", "preparing", "approvals_syncing":
+		return "checking"
+	}
+	return "blocked"
 }
 
 func (s *Server) listKinds(_ context.Context, r request) (answer, error) {
@@ -183,7 +195,7 @@ func (s *Server) list(ctx context.Context, r request) (answer, error) {
 	for i := range living {
 		k := capacity.Lookup(living[i].Kind)
 		t := targetOf(k, living[i].Name, &living[i])
-		if err := s.readFile(ctx, r, t); err != nil {
+		if err := s.readFile(ctx, r.log, t); err != nil {
 			return answer{}, err
 		}
 		if t.onMain && t.parameters != nil || !t.onMain && t.action == capacity.Create && t.state == capacity.Open {
@@ -227,7 +239,7 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 				t.merged = m.MergedSHA()
 			}
 		}
-		if err := s.readFile(ctx, r, t); err != nil {
+		if err := s.readFile(ctx, r.log, t); err != nil {
 			return answer{}, err
 		}
 		if t.onMain && t.parameters == nil {
@@ -237,9 +249,8 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 	var f capacity.Facts
 	if !t.onMain && t.action == capacity.Create && t.state != capacity.Merged {
 		// Nothing was accepted, so there is nothing to look for.
-		o := observers[k.Name]
-		f = capacity.Facts{Action: t.action, State: t.state, ExecutionSource: o.executes, AvailableSource: o.provides}
-	} else if f, err = s.facts(ctx, r, t); err != nil {
+		f = capacity.Facts{Action: t.action, State: t.state, ExecutionSource: k.Executes, AvailableSource: k.Provides}
+	} else if f, err = s.facts(ctx, r.log, t); err != nil {
 		return answer{}, err
 	}
 	status, _ := capacity.Decide(f)

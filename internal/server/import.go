@@ -201,7 +201,7 @@ func (s *Server) behind(ctx context.Context, id string) (*store.Past, error) {
 		// There can be one, when its description was altered.
 		m, err := s.mergeRequestOf(ctx, p.Branch)
 		if m != nil {
-			p.Number, p.URL, p.SubmittedAt, p.UpdatedAt = m.Number, s.changeURL(m), m.CreatedAt, m.UpdatedAt
+			p.Number, p.URL, p.SubmittedAt, p.UpdatedAt = m.Number, s.reachable(m.WebURL), m.CreatedAt, m.UpdatedAt
 			if stateOf(m) == capacity.Merged {
 				p.DecidedBy = m.MergeUser.Username
 			}

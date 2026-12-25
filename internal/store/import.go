@@ -295,7 +295,7 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 		if err := i.yield(ctx, living, NameUnavailable); err != nil {
 			return err
 		}
-		if err := living.end(ctx, i.tx, "name_free"); err != nil {
+		if err := living.end(ctx, i.tx, nameFree); err != nil {
 			return err
 		}
 		ended = status == Rejected
@@ -477,7 +477,9 @@ func (i *importer) file(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if _, err := i.tx.Exec(ctx, "UPDATE capacity SET ended_at = NULL WHERE uid = $1", r.CapacityUID); err != nil {
+	if _, err := i.tx.Exec(ctx, `
+		UPDATE capacity SET ended_at = NULL, phase = 'unknown', reason = $2, observation = NULL, observed_at = NULL, next_observation_at = now()
+		 WHERE uid = $1`, r.CapacityUID, NotObserved); err != nil {
 		return err
 	}
 	i.recorded("capacity %s: of %s, living again, since its file is on main", id, r.AgentName)

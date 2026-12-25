@@ -85,8 +85,11 @@ type Kind struct {
 	Name        string
 	Prefix      string // of the names of its resources: a2p-<Prefix>-<name>
 	Provisioner string
-	Description string
-	Parameters  []Parameter
+	// Executes applies main, and Provides says what became of the resources: the sources of the
+	// conditions Applied and Available.
+	Executes, Provides string
+	Description        string
+	Parameters         []Parameter
 	// Loss says what a release destroys, for whoever merges it.
 	Loss string
 	// Remains says what a finished release leaves behind, if anything.
@@ -277,6 +280,8 @@ var namespace = &Kind{
 	Name:        "namespace",
 	Prefix:      "ns",
 	Provisioner: "terraform",
+	Executes:    "gitlab",
+	Provides:    "kubernetes",
 	Description: "A Kubernetes namespace with a limit on what its pods may use, and default requests for containers that state none.",
 	Parameters: []Parameter{
 		{"cpu_millicores", "integer", true, 100, 4000, "Most CPU that the pods may request together, in thousandths of a core."},
@@ -331,6 +336,8 @@ var gitlabGroup = &Kind{
 	Name:        "gitlab-group",
 	Prefix:      "group",
 	Provisioner: "crossplane",
+	Executes:    "argocd",
+	Provides:    "crossplane",
 	Description: "A private group in the platform's GitLab.",
 	Parameters: []Parameter{
 		{"description", "string", true, 1, 200, "What the group is for. Letters, digits, spaces and ,.()'_- only."},
@@ -402,6 +409,8 @@ var cache = &Kind{
 	Name:        "cache",
 	Prefix:      "cache",
 	Provisioner: "argocd",
+	Executes:    "argocd",
+	Provides:    "argocd",
 	Description: "An in-memory Redis at cache.a2p-cache-NAME.svc:6379, inside the cluster. " +
 		"It has no password and no network restriction, so every pod of the cluster can read and write it: not for secrets.",
 	Parameters: []Parameter{

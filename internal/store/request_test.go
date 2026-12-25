@@ -164,6 +164,9 @@ func (t *requestTest) events(r *store.Request) []string {
 		coalesce(previous_state, '-') || '>' || coalesce(new_state, '-'), error_class) FROM event WHERE request_id = '`+r.ID+`' ORDER BY id`)
 }
 
+// nowRequested is what follows of each creation that is accepted.
+const nowRequested = "capacity.phase_changed lifecycle server S gitlab ->requested"
+
 func (t *requestTest) wantEvents(r *store.Request, want ...string) {
 	t.Helper()
 	if got := t.events(r); !slices.Equal(got, want) {
@@ -214,6 +217,7 @@ func TestFromIntentToMerge(t0 *testing.T) {
 	}
 	t.wantEvents(r,
 		"request.accepted intent agent A a2p ->queued",
+		nowRequested,
 		"request.branch_created gitlab_write server S a2p ->-",
 		"request.submitted gitlab_write server S a2p queued>submitted",
 		"request.merged gitlab_observation gitlab_user owner gitlab submitted>merged")

@@ -341,7 +341,7 @@ func stateOf(m *gitlab.MergeRequest) capacity.ChangeState {
 // decision is what the registry keeps of a merge request.
 func (s *Server) decision(m *gitlab.MergeRequest) store.MergeRequest {
 	d := store.MergeRequest{
-		Branch: m.SourceBranch, Number: m.Number, URL: s.changeURL(m), SubmittedAt: m.CreatedAt, State: stateOf(m), UpdatedAt: m.UpdatedAt,
+		Branch: m.SourceBranch, Number: m.Number, URL: s.reachable(m.WebURL), SubmittedAt: m.CreatedAt, State: stateOf(m), UpdatedAt: m.UpdatedAt,
 	}
 	switch d.State {
 	case capacity.Merged:

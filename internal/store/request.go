@@ -283,7 +283,7 @@ func (a *Acceptance) capacity(ctx context.Context, tx pgx.Tx) (string, error) {
 		return "", &Refused{Reason: NameUnavailable}
 	}
 	if last != nil {
-		if err := last.end(ctx, tx, "name_free"); err != nil {
+		if err := last.end(ctx, tx, nameFree); err != nil {
 			return "", err
 		}
 	}
@@ -309,7 +309,7 @@ func (a *Acceptance) insert(ctx context.Context, tx pgx.Tx, uid string) (*Reques
 	if err != nil {
 		return nil, err
 	}
-	return r, r.recorded(ctx, tx, act{eventType: RequestAccepted, category: intent, to: Queued, data: struct {
+	err = r.recorded(ctx, tx, act{eventType: RequestAccepted, category: intent, to: Queued, data: struct {
 		Kind          string              `json:"kind"`
 		Name          string              `json:"name"`
 		Action        string              `json:"action"`
@@ -317,6 +317,10 @@ func (a *Acceptance) insert(ctx context.Context, tx pgx.Tx, uid string) (*Reques
 		Previous      capacity.Parameters `json:"previous_parameters"`
 		PolicyVersion int                 `json:"policy_version"`
 	}{r.Kind, r.Name, r.Action, r.Parameters, r.PreviousParameters, r.PolicyVersion}})
+	if err == nil && r.Action == capacity.Create {
+		err = r.project(ctx, tx, capacity.Open)
+	}
+	return r, err
 }
 
 // lease is how long an attempt has the request for itself. Its work must end well before.
@@ -385,6 +389,9 @@ func GiveUp(ctx context.Context, pool *pgxpool.Pool, leased *Request, reason str
 		}
 		if r.Action != capacity.Create {
 			return nil
+		}
+		if _, err := tx.Exec(ctx, "UPDATE capacity SET phase = NULL, reason = NULL WHERE uid = $1", r.CapacityUID); err != nil {
+			return err
 		}
 		return r.end(ctx, tx, NotSubmitted)
 	})
@@ -579,15 +586,27 @@ func (r *Request) decided(ctx context.Context, tx pgx.Tx, status string, m *Merg
 	return r.move(ctx, tx, status, e)
 }
 
-// move changes the state, which ends a lease.
+// move changes the state, which ends a lease and makes the Capacity due to be observed.
 func (r *Request) move(ctx context.Context, tx pgx.Tx, status string, e act) error {
 	_, err := tx.Exec(ctx, "UPDATE request SET status = $2, lease_until = NULL, next_attempt_at = NULL, last_error = NULL, updated_at = now() WHERE id = $1", r.ID, status)
 	if err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, "UPDATE capacity SET next_observation_at = now() WHERE uid = $1 AND ended_at IS NULL", r.CapacityUID); err != nil {
+		return err
+	}
 	e.from, e.to = r.Status, status
 	r.Status = status
-	return r.recorded(ctx, tx, e)
+	if err := r.recorded(ctx, tx, e); err != nil || r.Action != capacity.Create {
+		return err
+	}
+	switch {
+	case status == Rejected:
+		return r.project(ctx, tx, capacity.Closed)
+	case status == Submitted && e.from == Rejected:
+		return r.project(ctx, tx, capacity.Open)
+	}
+	return nil
 }
 
 // reopen makes a rejected request the open one again, and its Capacity a living one. When another
@@ -602,7 +621,7 @@ func (r *Request) reopen(ctx context.Context, tx pgx.Tx, about details) (conflic
 		if err := r.move(ctx, tx, Submitted, act{eventType: RequestReopened, category: gitlabObservation, user: "unknown", data: about}); err != nil {
 			return err
 		}
-		ended, err := tx.Exec(ctx, "UPDATE capacity SET ended_at = NULL WHERE uid = $1 AND ended_at IS NOT NULL", r.CapacityUID)
+		ended, err := tx.Exec(ctx, "UPDATE capacity SET ended_at = NULL, next_observation_at = now() WHERE uid = $1 AND ended_at IS NOT NULL", r.CapacityUID)
 		if err != nil || ended.RowsAffected() == 0 {
 			return err
 		}
@@ -633,9 +652,15 @@ func (r *Request) supersede(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// end ends the Capacity of a request, which frees its name.
+// nameFree is the reason of an end that no observation saw: another request found nothing left.
+const nameFree = "name_free"
+
+// end ends the Capacity of a request, which frees its name. It is not observed any more, unless its
+// phase does not say yet how it ended.
 func (r *Request) end(ctx context.Context, tx pgx.Tx, reason string) error {
-	if _, err := tx.Exec(ctx, "UPDATE capacity SET ended_at = now() WHERE uid = $1", r.CapacityUID); err != nil {
+	if _, err := tx.Exec(ctx, `
+		UPDATE capacity SET ended_at = now(), observation_lease_until = NULL, next_observation_at = CASE WHEN $2 THEN now() END
+		 WHERE uid = $1`, r.CapacityUID, reason == nameFree); err != nil {
 		return err
 	}
 	return r.recorded(ctx, tx, act{eventType: CapacityEnded, category: lifecycle, from: "living", to: "ended", data: details{Reason: reason}})

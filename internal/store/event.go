@@ -36,17 +36,23 @@ const (
 	RequestReopened       = "request.reopened"
 	RequestConflict       = "request.conflict"
 	RequestSuperseded     = "request.superseded"
+	RequestSucceeded      = "request.succeeded"
+	RequestFailed         = "request.failed"
+	CapacityPhaseChanged  = "capacity.phase_changed"
+	CapacityObserved      = "capacity.observed"
+	DesiredStateChanged   = "desired_state.changed"
 	CapacityEnded         = "capacity.ended"
 	CapacityRevived       = "capacity.revived"
 )
 
 // The categories of these events: who says it.
 const (
-	administration    = "administration"
-	intent            = "intent"
-	gitlabWrite       = "gitlab_write"
-	gitlabObservation = "gitlab_observation"
-	lifecycle         = "lifecycle"
+	administration      = "administration"
+	intent              = "intent"
+	gitlabWrite         = "gitlab_write"
+	gitlabObservation   = "gitlab_observation"
+	providerObservation = "provider_observation"
+	lifecycle           = "lifecycle"
 )
 
 // Event is one line of the history. PostgreSQL sets RecordedBy to the login that wrote it.
@@ -91,10 +97,11 @@ func administered(ctx context.Context, tx pgx.Tx, agentID, eventType, from, to s
 }
 
 // act is an event of a request. An empty user means whoever is connected, the server or an
-// administrator who imports, else it is who decided in GitLab.
+// administrator who imports, else it is who decided in GitLab. An empty source is GitLab's for what
+// was observed there, else a2p itself.
 type act struct {
 	eventType, category string
-	user                string
+	user, source        string
 	from, to            string
 	errorClass          string
 	data                any
@@ -107,8 +114,8 @@ func (r *Request) recorded(ctx context.Context, tx pgx.Tx, e act) error {
 		                   source, previous_state, new_state, error_class, data)
 		VALUES ($1::text, $2::text, CASE WHEN $2 = 'intent' THEN 'agent' WHEN $3 <> '' THEN 'gitlab_user'
 		                                 WHEN pg_has_role(session_user, 'a2p_admin', 'MEMBER') THEN 'administrator' ELSE 'server' END,
-		        CASE WHEN $2 = 'intent' THEN $4 WHEN $3 = '' THEN session_user ELSE $3 END, $4, $5, $6, NULLIF($7, ''),
-		        CASE WHEN $2 = 'gitlab_observation' THEN 'gitlab' ELSE 'a2p' END, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), $11)`,
-		e.eventType, e.category, e.user, r.AgentID, r.CapacityUID, r.ID, r.CorrelationID, e.from, e.to, e.errorClass, e.data)
+		        CASE WHEN $2 = 'intent' THEN $4 WHEN $3 = '' THEN session_user ELSE $3 END, $4, $5, NULLIF($6, ''), NULLIF($7, ''),
+		        CASE WHEN $12 <> '' THEN $12 WHEN $2 = 'gitlab_observation' THEN 'gitlab' ELSE 'a2p' END, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), $11)`,
+		e.eventType, e.category, e.user, r.AgentID, r.CapacityUID, r.ID, r.CorrelationID, e.from, e.to, e.errorClass, e.data, e.source)
 	return err
 }
