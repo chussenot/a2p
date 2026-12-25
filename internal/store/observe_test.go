@@ -98,6 +98,9 @@ func TestObservationsAreShared(t0 *testing.T) {
 		t.Fatalf("taken over: %+v", again)
 	}
 	t.record(again, sight(ready))
+	if got := value(t.T, t.admin, "SELECT (observed_at = $2)::text FROM capacity WHERE uid = $1", again.UID, again.Now); got != "true" {
+		t.Error("the time is not that of the beginning")
+	}
 	before := everything(t.T, t.admin)
 	// It was only paused: what it read is dropped, also when nobody has the lease any more.
 	if err := store.RecordObservation(t.Context(), t.server, first, sight(failed)); !errors.Is(err, store.ErrLeaseLost) {
@@ -207,6 +210,16 @@ func TestDifferencesAreEvents(t0 *testing.T) {
 	if got := value(t.T, t.admin, "SELECT data->'resources' #>> '{}' FROM event WHERE type = 'capacity.observed' ORDER BY id DESC LIMIT 1"); got != `[{"kind": "Namespace", "name": "x", "state": "absent", "previous_state": "matching"}]` {
 		t.Errorf("resources: %s", got)
 	}
+	// The same status for another reason is a difference too.
+	t.observe(failed)
+	t.observe(awaiting)
+	if got := value(t.T, t.admin, `SELECT string_agg(concat_ws(' ', c->>'type', c->>'previous_status', c->>'status', c->>'reason'), ', ')
+		FROM event, jsonb_array_elements(data->'conditions') c
+		WHERE id = (SELECT max(id) FROM event WHERE type = 'capacity.observed' AND source = 'gitlab')`); got != "Applied False False awaiting_execution" {
+		t.Errorf("conditions: %s", got)
+	}
+	t.observe(drifted)
+	from = len(t.events(r))
 	// Nobody asked for what the owner wrote on main.
 	byHand := sight(drifted)
 	byHand.ByHand, byHand.Commit = true, "c2"
@@ -286,6 +299,16 @@ func TestChangedDuringTheObservation(t0 *testing.T) {
 	t.record(o, sight(awaiting))
 	if got := t.capacity("phase, reason, ended_at IS NULL, next_observation_at"); got != "rejected closed_without_merge f" {
 		t.Errorf("rejected meanwhile: %s", got)
+	}
+
+	// Another agent got the name meanwhile, which changes no request of the first one.
+	taken := t.merged(t.ask(t.alice, capacity.Create, "team-b"), 5)
+	t.sql("UPDATE capacity SET next_observation_at = NULL WHERE uid <> '" + taken.CapacityUID + "'")
+	o = t.take(t.server)
+	t.accept(t.ask(t.bob, capacity.Create, "team-b"))
+	t.record(o, sight(ready))
+	if got := value(t.T, t.admin, "SELECT concat_ws(' ', phase, ended_at IS NULL) FROM capacity WHERE uid = $1", taken.CapacityUID); got != "provisioning f" {
+		t.Errorf("given away meanwhile: %s", got)
 	}
 }
 
