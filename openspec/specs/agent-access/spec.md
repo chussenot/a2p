@@ -29,7 +29,7 @@ An agent SHALL be able to request only the kinds that the version of its policy 
 - **THEN** the release is accepted
 
 ### Requirement: Ownership
-The agent that requested a Capacity SHALL be its owner, recorded by its id in the database; the file repeats it for people. Only the owner SHALL be able to inspect, change or release it. For any other agent the outcome SHALL be `not_found`, except that a request for a name in use has the outcome `name_unavailable`.
+The agent that requested a Capacity SHALL be its owner, recorded by its id in the database; the file repeats it for people. Only the owner SHALL be able to inspect, change or release it over HTTP; an administrator can inspect and release it from the command line (`capacity-history`). For any other agent the outcome SHALL be `not_found`, except that a request for a name in use has the outcome `name_unavailable`.
 
 #### Scenario: Another agent inspects or releases
 - **WHEN** an agent inspects, changes or releases a Capacity of another
