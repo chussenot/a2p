@@ -6,7 +6,8 @@ audience: contributors
 
 # ADR-0002: The local platform is installed from the repository by Argo CD
 
-Status: Accepted
+Status: Accepted. The point "Argo CD reads the local checkout" is superseded by
+[ADR-0009](0009-gitlab-gitops-source.md).
 
 ## Context
 

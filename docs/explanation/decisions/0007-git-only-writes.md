@@ -6,7 +6,9 @@ audience: contributors
 
 # ADR-0007: The server only writes merge requests
 
-Status: Accepted
+Status: Accepted. Superseded in part: the memory and the owner of a request by
+[ADR-0012](0012-request-and-audit-data.md), the lock by [ADR-0013](0013-consistency-and-observation.md). The
+two writes and what limits them stay.
 
 ## Context
 
