@@ -28,6 +28,21 @@ done
   select(.metadata.annotations["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false")] | length')" = 2 ] ||
   fail "Argo CD could remove GitLab's namespace or volume"
 
+# a2p's records are in a volume Argo CD does not own: the claim is made from the StatefulSet's
+# template and stays when the StatefulSet goes, and `up` makes the namespace and the Secret.
+KUBECONFIG=/dev/null kubectl annotate --local -f platform/a2p-database test=1 -o json | jq -s -e '
+  (map(.kind) | sort) == ["Service", "StatefulSet"] and all(.[]; .metadata.namespace == "a2p-database") and
+  (map(select(.kind == "Service"))[0].spec.ports | map([.port, .nodePort])) == [[5432, 30432]] and
+  (map(select(.kind == "StatefulSet"))[0].spec | .template.spec as $p | $p.containers[0] as $c |
+    (.persistentVolumeClaimRetentionPolicy.whenDeleted // "Retain") == "Retain" and
+    (.persistentVolumeClaimRetentionPolicy.whenScaled // "Retain") == "Retain" and
+    .volumeClaimTemplates[0].metadata.name == "data" and
+    any($c.volumeMounts[]; .name == "data" and .mountPath == "/var/lib/postgresql") and
+    $p.automountServiceAccountToken == false and $p.securityContext.runAsNonRoot and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.resources.requests.memory != null and $c.resources.limits.memory != null and $c.readinessProbe != null)
+' >/dev/null || fail "platform/a2p-database: Argo CD could remove the volume, or the pod has more rights than it needs"
+
 # Outside the two upstream directories, scripts/platform.sh loads the images the manifests
 # name: each must be pinned, and none may be pulled by the node.
 while read -r file; do
@@ -130,4 +145,51 @@ grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/p
 if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
+
+# `up` and `down`, with stand-ins for the cluster and the other scripts, which note each call.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/scripts" "$tmp/bin"
+cp -R platform .gitlab-ci.yml "$tmp/"
+cp scripts/platform.sh "$tmp/scripts/"
+cat >"$tmp/bin/stand-in" <<'SH'
+#!/bin/bash
+echo "$(basename "$0") $*" >>"$T/calls"
+case "$(basename "$0") $*" in
+  *"get application "*) echo "Synced/Healthy http://gitlab.gitlab.svc/root/a2p.git" ;;
+  *"get namespace a2p-database "* | *"get secret superuser "*) cat "$T/exists" ;;
+  *"create secret generic superuser "*) cat >"$T/password" ;;
+  *"get persistentvolumeclaims "*) echo persistentvolumeclaim/data-a2p-database-0 ;;
+  "database.sh backup "*) [ ! -e "$T/broken" ] ;;
+esac
+SH
+chmod +x "$tmp/bin/stand-in"
+for command in kubectl docker pkill sleep; do ln -s stand-in "$tmp/bin/$command"; done
+for script in kind gitlab database; do ln -s ../bin/stand-in "$tmp/scripts/$script.sh"; done
+touch "$tmp/exists"
+platform() {
+  : >"$tmp/calls"
+  T="$tmp" TMPDIR="$tmp" XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" "$tmp/scripts/platform.sh" "$@" >"$tmp/out" 2>&1
+}
+# line TEXT: the first call with this text.
+line() { grep -nF -m1 -- "$1" "$tmp/calls" | cut -d: -f1; }
+
+platform up || fail "up: $(cat "$tmp/out")"
+[ "$(line "create namespace a2p-database")" -lt "$(line "create secret generic superuser")" ] &&
+  [ "$(line "create secret generic superuser")" -lt "$(line "gitlab.sh push")" ] ||
+  fail "up does not make the database's namespace and Secret before Argo CD can install it"
+grep -qE '^[0-9a-f]{64}$' "$tmp/password" || fail "up makes no password for the database's superuser"
+if grep -qFf "$tmp/password" "$tmp/calls" "$tmp/out"; then fail "up shows the superuser's password"; fi
+echo found >"$tmp/exists"
+platform up || fail "up, again: $(cat "$tmp/out")"
+if grep -E 'create (namespace a2p-database|secret generic superuser)' "$tmp/calls"; then fail "up replaces the database's namespace or Secret"; fi
+
+platform down || fail "down: $(cat "$tmp/out")"
+[ "$(line "database.sh backup $tmp/state/a2p/a2p-database-")" -lt "$(line " delete ")" ] || fail "down removes something before the database is saved"
+[[ "$(grep ' delete ' "$tmp/calls" | tail -1)" == *"delete namespace a2p-database "* ]] || fail "down does not remove the database's namespace last"
+touch "$tmp/broken"
+if platform down; then fail "down goes on without a backup of the database"; fi
+if grep ' delete ' "$tmp/calls"; then fail "down removes something although the database could not be saved"; fi
+platform down --no-backup || fail "down --no-backup: $(cat "$tmp/out")"
+if grep -F 'database.sh' "$tmp/calls"; then fail "down --no-backup saves the database"; fi
 echo "platform_test: ok"

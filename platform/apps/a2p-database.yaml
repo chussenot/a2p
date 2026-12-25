@@ -1,0 +1,21 @@
+# a2p's PostgreSQL, from the manifests in platform/a2p-database/.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: a2p-database
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: http://gitlab.gitlab.svc/root/a2p.git
+    targetRevision: main
+    path: platform/a2p-database
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: a2p-database
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

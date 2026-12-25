@@ -100,10 +100,10 @@ echo "dist/a2p ($version)"
 """
 
 [tasks.test]
-description = "Run the test suite with the race detector and a PostgreSQL in Docker, then check the answers of the server against the published schemas"
+description = "Run the test suite with the race detector and a PostgreSQL in Docker, then check the answers of the server against the published schemas, and scripts/database.sh"
 # -race needs cgo, so it is switched back on for this task alone.
 env = { CGO_ENABLED = "1" }
-run = ["scripts/with-postgres.sh go test -race -count=1 ./...", "scripts/ucp_test.sh"]
+run = ["scripts/with-postgres.sh go test -race -count=1 ./...", "scripts/ucp_test.sh", "scripts/database_test.sh"]
 
 [tasks.fmt]
 description = "Format the Go code"

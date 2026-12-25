@@ -1,0 +1,88 @@
+# The PostgreSQL in which a2p keeps its records. `scripts/platform.sh up` makes the namespace and
+# the Secret `superuser`, and Kubernetes makes the volume's claim from the template below: Argo CD
+# owns none of the three, so no commit can remove a record. scripts/database.sh does the rest.
+apiVersion: v1
+kind: Service
+metadata:
+  name: a2p-database
+  namespace: a2p-database
+spec:
+  # Also on the node's own address, for the server and the administrators on the machine.
+  type: NodePort
+  selector:
+    app: a2p-database
+  ports:
+    - port: 5432
+      nodePort: 30432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: a2p-database
+  namespace: a2p-database
+spec:
+  serviceName: a2p-database
+  replicas: 1
+  selector:
+    matchLabels:
+      app: a2p-database
+  template:
+    metadata:
+      labels:
+        app: a2p-database
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # postgres in this image
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgresql
+          image: postgres:18.7-alpine # the same as in scripts/with-postgres.sh
+          imagePullPolicy: IfNotPresent # the node has no outbound network: the image is loaded
+          env:
+            - name: POSTGRES_PASSWORD_FILE
+              value: /run/secrets/superuser/password
+          ports:
+            - containerPort: 5432
+          # Over TCP: while the image prepares the database, PostgreSQL listens on its socket only.
+          # No liveness probe: it would kill a long recovery, and PostgreSQL ends when it breaks.
+          readinessProbe:
+            exec:
+              command: [pg_isready, --quiet, --host, 127.0.0.1]
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            - {name: socket, mountPath: /var/run/postgresql}
+            - {name: superuser, mountPath: /run/secrets/superuser, readOnly: true}
+      volumes:
+        - name: socket
+          emptyDir: {}
+        - name: superuser
+          secret:
+            secretName: superuser
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 2Gi

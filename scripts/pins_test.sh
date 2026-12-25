@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Two pins are written in several files, which nothing else keeps in step: the mise
-# version (mise.toml, the session hook, every workflow) and the Ponytail tag (the
-# session hook, .claude/settings.json). Fails when the copies disagree.
+# Three pins are written in several files, which nothing else keeps in step: the mise
+# version (mise.toml, the session hook, every workflow), the Ponytail tag (the
+# session hook, .claude/settings.json) and the PostgreSQL image (the tests, the cluster).
+# Fails when the copies disagree.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,4 +22,5 @@ mapfile -t with_mise < <(grep -l 'jdx/mise-action' .github/workflows/*.yml)
 same "mise version" '(min_version|MISE_VERSION)[:= ]+"[0-9.]+"' \
   mise.toml .claude/hooks/session-start.sh "${with_mise[@]}"
 same "Ponytail tag" '(ponytail#|"ref": ")v[0-9.]+' .claude/hooks/session-start.sh .claude/settings.json
+same "PostgreSQL image" 'postgres:[0-9.]+-alpine( |$)' scripts/with-postgres.sh platform/a2p-database/postgresql.yaml
 echo "pins_test: ok"
