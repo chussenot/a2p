@@ -54,7 +54,7 @@ func applicationPath(name string) string {
 	return "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/" + name
 }
 
-// delivered reads the execution of a kind that Argo CD applies from the main checkout, with
+// delivered reads the execution of a kind that Argo CD applies from GitLab's main, with
 // the Application that holds what agents requested. The Capacity's own entry comes first:
 // the operation is the whole Application's, and the next one can be for somebody else.
 //
@@ -100,7 +100,7 @@ func delivered(ctx context.Context, s *Server, r request, t *target, accepted, p
 	case !known:
 		return capacity.NotKnown, unknown, nil
 	case !compared:
-		return capacity.Awaiting, "Merged, and not in the checkout Argo CD reads yet: the owner runs scripts/gitlab.sh pull.", nil
+		return capacity.Awaiting, "Merged. Argo CD has not read it from GitLab yet: it looks every 30 seconds.", nil
 	}
 	name := t.kind.ResourceName(t.name)
 	own := func(entries []syncedResource) *syncedResource {

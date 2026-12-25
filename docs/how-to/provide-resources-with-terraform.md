@@ -61,7 +61,7 @@ This applies `main`. Until an apply has succeeded, every plan fails at `terrafor
 
 5. Merge the request in GitLab, without squashing. The pipeline of `main` applies it.
    If GitLab asks for a rebase, do it on your machine and push again: its own button makes
-   commits GitHub does not have.
+   other commits than those you will merge on GitHub.
 
 6. Check the result:
 
@@ -71,9 +71,8 @@ This applies `main`. Until an apply has succeeded, every plan fails at `terrafor
    kubectl -n capacity-demo describe resourcequota capacity
    ```
 
-7. Merge the same commits on GitHub, with a pull request from the same branch. Until then
-   GitLab's `main` is ahead of GitHub's, and `scripts/gitlab.sh push` refuses. If the branch is
-   gone, [bring the commits back](run-the-server.md#bring-accepted-requests-to-github).
+7. Merge the same commits on GitHub, with a pull request from the same branch. What is only in GitLab
+   is lost with the cluster, unless you [saved it](run-platform.md#save-and-restore-gitlabs-main).
 
 If you merge on GitHub only, nothing is applied until GitLab has the new `main`:
 `git fetch origin`, then `scripts/gitlab.sh push`.
@@ -95,7 +94,7 @@ its namespace **with everything in it**: look for `will be destroyed` in the pla
    the kind to the ClusterRole `terraform-apply`. A plan reads through Kubernetes' `view`
    role: if that does not cover the kind, give `terraform-plan` the right to read it too.
    It does not cover Secrets, on purpose.
-2. Commit it on the main checkout's branch: Argo CD, not the pipeline,
+2. Send it to GitLab's `main`: Argo CD, not the pipeline,
    [applies it](run-platform.md#change-what-runs).
 3. Add the resource to `terraform/platform/` and merge it as [above](#add-capacity).
 

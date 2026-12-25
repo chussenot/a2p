@@ -15,7 +15,7 @@ three tools create all of it, and each kind of capacity uses one of them:
 | Choose it for | What runs in the cluster: the platform itself, and what agents request there | Something with an API outside Kubernetes that must be kept in its state continuously | Something whose change should be planned and reviewed before it happens, or that only has a Terraform provider |
 | Example | GitLab, its runner, a cache | The GitLab groups | A namespace with a quota |
 | Written in | Manifests in `platform/` | Crossplane objects in `platform/`, which Argo CD applies | `terraform/platform/` |
-| Applied by | A commit on the main checkout's branch | The same | A GitLab pipeline, once the change is on `main` |
+| Applied by | Argo CD, once the change is on GitLab's `main` | The same | A GitLab pipeline, once the change is on `main` |
 | Shows the effect first | No | No | Yes, the plan in the merge request |
 | Corrects a change made by hand | Continuously | Continuously | Only when a pipeline runs |
 | How to | [Change what runs](../how-to/run-platform.md#change-what-runs) | [Add or remove a GitLab group](../how-to/manage-gitlab-groups.md) | [Provide resources with Terraform](../how-to/provide-resources-with-terraform.md) |

@@ -95,7 +95,7 @@ func TestDelivery(t *testing.T) {
 		{"comparison error", &argo{condition: "about other"}, "failed execution_failed", "False", "The owner has its message"},
 		{"compared a commit GitLab does not have", &argo{compared: 99}, "unknown execution_unknown", "Unknown", "Argo CD does not say"},
 		{"compared something that is not a commit", &argo{revision: "HEAD"}, "unknown execution_unknown", "Unknown", "Argo CD does not say"},
-		{"compared an older commit", &argo{compared: 1, phase: "Succeeded", operation: 1}, "provisioning awaiting_execution", "False", "scripts/gitlab.sh pull"},
+		{"compared an older commit", &argo{compared: 1, phase: "Succeeded", operation: 1}, "provisioning awaiting_execution", "False", "has not read it from GitLab yet"},
 		{"synchronised", &argo{compared: 3, own: "Synced", phase: "Failed", operation: 3}, "drifted differs_from_main", "True", "applied"},
 		{"refused, will retry", &argo{compared: 2, own: "OutOfSync", phase: "Running", operation: 2, result: "SyncFailed", message: "admission says no"}, "failed execution_failed", "False", "admission says no"},
 		{"changed since the operation", &argo{compared: 2, own: "OutOfSync", phase: "Succeeded", operation: 2, result: "Synced"}, "drifted differs_from_main", "True", "applied"},

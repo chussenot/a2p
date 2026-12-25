@@ -18,8 +18,15 @@ built="$(kubectl kustomize platform/argocd)" || fail "platform/argocd does not b
 for app in platform/root.yaml platform/apps/*.yaml; do
   path="$(awk '$1 == "path:" {print $2}' "$app")"
   [ -d "$path" ] || fail "$app points at '$path', which is not a directory"
-  grep -q 'repoURL: git://checkout.argocd.svc/a2p$' "$app" || fail "$app does not read the local checkout"
+  grep -q '^    repoURL: http://gitlab.gitlab.svc/root/a2p.git$' "$app" && grep -q '^    targetRevision: main$' "$app" ||
+    fail "$app does not read GitLab's main"
 done
+
+# What agents requested is in GitLab's volume: no commit may remove it.
+[ "$(KUBECONFIG=/dev/null kubectl annotate --local -f platform/gitlab test=1 -o json | jq -s '[.[] |
+  select(.kind == "Namespace" or .kind == "PersistentVolumeClaim") |
+  select(.metadata.annotations["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false")] | length')" = 2 ] ||
+  fail "Argo CD could remove GitLab's namespace or volume"
 
 # Outside the two upstream directories, scripts/platform.sh loads the images the manifests
 # name: each must be pinned, and none may be pulled by the node.
@@ -115,6 +122,10 @@ done
 [ "$(grep -c '/redis:' <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list Redis once"
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
+# Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
+forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
+made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
+[ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
 if grep -xE 'a2p-(caches|groups)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
@@ -123,4 +134,88 @@ grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/p
 if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
+# up and down, with stand-ins for the cluster and GitLab.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/bin" "$tmp/scripts"
+cp scripts/platform.sh "$tmp/scripts/"
+ln -s "$PWD/platform" "$PWD/.gitlab-ci.yml" "$tmp/"
+cat >"$tmp/bin/kubectl" <<'SH'
+#!/bin/bash
+if [ "$1" = kustomize ]; then exec "$KUBECTL" "$@"; fi
+shift 2 # --context NAME
+echo "kubectl $*" >>"$T/calls"
+[[ "$*" != *"-f -"* ]] || cat >/dev/null
+case "$*" in
+  *"get deployment gitlab"*) cat "$T/deployment" ;;
+  *"get pvc gitlab"*) [ ! -e "$T/down" ] && cat "$T/volume" ;;
+  *"get statefulset"*) cat "$T/annotations" ;;
+  *"get application "*sync.revision*) echo "Synced/Healthy http://gitlab.gitlab.svc/root/a2p.git $(head -1 "$T/revisions")"; sed -i '1{$!d}' "$T/revisions" ;;
+esac
+SH
+printf '#!/bin/sh\necho "docker $*" >>"$T/calls"; case "$*" in *State.Running*) echo true ;; *IPAddress*) echo 192.0.2.2 ;; port*) echo 127.0.0.1:5000 ;; esac\n' >"$tmp/bin/docker"
+printf '#!/bin/sh\n' | tee "$tmp/bin/curl" "$tmp/bin/sleep" "$tmp/bin/pkill" >"$tmp/scripts/kind.sh"
+printf '#!/bin/sh\necho "gitlab.sh $*" >>"$T/calls"; [ "$1" != main ] || echo new; [ ! -e "$T/fail-$1" ]\n' >"$tmp/scripts/gitlab.sh"
+chmod +x "$tmp/bin/"* "$tmp/scripts/"*
+KUBECTL="$(command -v kubectl)"
+export KUBECTL T="$tmp"
+# platform COMMAND...: with the answers of the cluster in the files above.
+platform() {
+  : >"$tmp/calls"
+  PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" "$tmp/scripts/platform.sh" "$@" >"$tmp/out" 2>&1
+}
+called() { grep -qF -- "$1" "$tmp/calls"; }
+# line TEXT: where the first call with this text is.
+line() { grep -nF -m1 -- "$1" "$tmp/calls" | cut -d: -f1; }
+reset() {
+  rm -f "$tmp/down" "$tmp"/fail-*
+  echo deployment.apps/gitlab >"$tmp/deployment"
+  echo persistentvolumeclaim/gitlab >"$tmp/volume"
+  echo '{}' >"$tmp/annotations"
+  echo new >"$tmp/revisions"
+}
+
+reset
+mkdir -p "$tmp/state/a2p"
+echo 'platform: up failed' >"$tmp/state/a2p/platform.log"
+printf 'old\nold\nnew\n' >"$tmp/revisions"
+platform up || fail "up: $(tail -3 "$tmp/out")"
+if called "apply -f $tmp/scripts/../platform/gitlab"; then fail "up applied GitLab's manifests over a GitLab that exists"; fi
+[ "$(grep -c 'get application platform ' "$tmp/calls")" = 3 ] || fail "up took the comparison with a former commit for that of GitLab's main"
+[ ! -e "$tmp/state/a2p/platform.log" ] || fail "after an up that worked, status still tells the failure of an earlier one"
+: >"$tmp/deployment"
+platform up || fail "up without GitLab: $(tail -3 "$tmp/out")"
+called "apply -f $tmp/scripts/../platform/gitlab" || fail "up did not install the first GitLab"
+reset
+: >"$tmp/volume"
+platform up || fail "up without GitLab's volume: $(tail -3 "$tmp/out")"
+[ "$(line 'delete deployment gitlab')" -lt "$(line "apply -f $tmp/scripts/../platform/gitlab")" ] || fail "up left a Deployment that waits for a volume nobody makes"
+for step in push argocd; do
+  reset
+  touch "$tmp/fail-$step"
+  if platform up; then fail "up ended with 0 although gitlab.sh $step failed"; fi
+  if called root.yaml; then fail "up went on to the Applications although gitlab.sh $step failed"; fi
+done
+reset
+echo '{"a2p.chussenot.github.io/stopped-by": "repair-gitlab"}' >"$tmp/annotations"
+if platform up || called apply; then fail "up ran during a repair"; fi
+
+reset
+platform down || fail "down: $(tail -3 "$tmp/out")"
+[ "$(line 'gitlab.sh backup')" -lt "$(line delete)" ] || fail "down removed something before the backup"
+for case in "the backup failed" "GitLab's Deployment is missing" "the cluster did not answer"; do
+  reset
+  touch "$tmp/fail-backup"
+  case "$case" in *Deployment*) : >"$tmp/deployment" ;; *cluster*) touch "$tmp/down" ;; esac
+  if platform down || called delete; then fail "down removed something although $case"; fi
+done
+reset
+touch "$tmp/fail-backup"
+platform down --no-backup || fail "down --no-backup: $(tail -3 "$tmp/out")"
+# Nothing to save: a cluster without GitLab.
+reset
+touch "$tmp/fail-backup"
+: >"$tmp/volume"
+platform down || fail "down without a volume: $(tail -3 "$tmp/out")"
+
 echo "platform_test: ok"

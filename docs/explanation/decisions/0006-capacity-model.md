@@ -6,7 +6,8 @@ audience: contributors
 
 # ADR-0006: A Capacity is a file on main, and its status is computed
 
-Status: Accepted
+Status: Accepted. Argo CD now reads GitLab's `main` too, not the main checkout
+([ADR-0009](0009-gitlab-gitops-source.md)).
 
 ## Context
 

@@ -392,7 +392,7 @@ type cacheValues struct {
 
 // CacheSource is what the Application of a cache must install.
 func CacheSource(name, owner string, p Parameters) ApplicationSource {
-	s := ApplicationSource{RepoURL: "git://checkout.argocd.svc/a2p", TargetRevision: "HEAD", Path: "platform/cache"}
+	s := ApplicationSource{RepoURL: "http://gitlab.gitlab.svc/root/a2p.git", TargetRevision: "main", Path: "platform/cache"}
 	memory, _ := p["memory_mib"].(int)
 	s.Helm.ValuesObject = cacheValues{name, owner, memory}
 	return s

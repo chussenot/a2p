@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
-# The GitLab of the kind cluster as a second remote of this repository.
+# The GitLab of the kind cluster: the source of what Argo CD installs, and a second remote of
+# this repository. Its main is GitHub's main plus what agents requested and the owner merged.
 #
 #   scripts/gitlab.sh token   make an administrator token if the kept one no longer works,
 #                             and keep it in ~/.config/a2p/gitlab-token, outside the repository
 #   scripts/gitlab.sh push    the same, then create the project root/a2p if it is missing,
-#                             point the remote `gitlab` at it, and push main, the current
-#                             branch and the tags; refused while GitLab's main has commits
-#                             GitHub's lacks
-#   scripts/gitlab.sh pull    bring what was merged in GitLab back: merge its main into the
-#                             checked-out branch, and push that branch to GitLab. A pull
-#                             request then takes it to GitHub
-#   scripts/gitlab.sh secret  the same token as the Secret crossplane-system/gitlab-token,
+#                             point the remote `gitlab` at it, load the images that the
+#                             commit needs, and push the current branch, the tags and main:
+#                             GitHub's main, merged with what GitLab's main has of its own.
+#                             GITLAB_MAIN=HEAD sends another commit, for good: a commit that
+#                             reverts it is the way back. GITLAB_MAIN=FILE sends a backup.
+#                             A new GitLab is not filled with a commit that lacks a requested
+#                             resource that lives in the cluster, which would destroy it;
+#                             `push --accept-removal` does it all the same
+#   scripts/gitlab.sh main    fetch GitLab's main and print its commit
+#   scripts/gitlab.sh backup FILE   write GitLab's main to FILE, a git bundle
+#   scripts/gitlab.sh argocd  give Argo CD a new token that can only read root/a2p, and delete
+#                             the former one (--if-needed: when it has none, or it ends within
+#                             30 days)
+#   scripts/gitlab.sh secret  the administrator's token as the Secret crossplane-system/gitlab-token,
 #                             which Crossplane's provider for GitLab reads
 #   scripts/gitlab.sh pipeline   the last pipeline of root/a2p, its jobs and the end of
 #                             their logs (BRANCH=name: the last one of that branch)
@@ -18,12 +26,16 @@
 #   scripts/gitlab.sh url     the address of GitLab from this machine
 #   scripts/gitlab.sh api PATH [curl options]   a call to GitLab's API with the kept token
 #
-# The token never goes into git, a remote's URL or a command line: git and curl read it
-# from the file. A new cluster has a new GitLab: run `push` again.
+# No token goes into git, a remote's URL or a command line: git and curl read the
+# administrator's from the file, Argo CD's goes through pipes.
 set -euo pipefail
+shopt -s inherit_errexit # a failure inside $(...) counts too
 
 name="${KIND_CLUSTER:-a2p}"
 store="${XDG_CONFIG_HOME:-$HOME/.config}/a2p/gitlab-token"
+# Argo CD's address of the project, as in platform/root.yaml.
+source=http://gitlab.gitlab.svc/root/a2p.git
+from="$PWD" # what a relative file name is relative to
 cd "$(dirname "$0")/.."
 k() { kubectl --context "kind-$name" "$@"; }
 
@@ -79,6 +91,104 @@ gitlab_main() {
   echo "$commit"
 }
 
+# prepare_main COMMIT [--accept-removal]: sets `target`, what GitLab's main becomes, and
+# makes the cluster ready for it.
+prepare_main() {
+  local sent="$1" theirs missing
+  if ! grep -q "repoURL: $source\$" <<<"$(git show "$sent:platform/root.yaml")"; then
+    echo "nothing was sent: platform/root.yaml of $sent does not read $source, and Argo CD would stop following it" >&2
+    return 1
+  fi
+  theirs="$(gitlab_main)"
+  if [ -z "$theirs" ]; then
+    missing="$(missing_requests "$sent")"
+    if [ -n "$missing" ]; then
+      echo "GitLab is empty, and the commit to send lacks what agents requested and the cluster has:" >&2
+      echo "$missing" >&2
+      if [ "${2:-}" != --accept-removal ]; then
+        echo "nothing was sent, as Argo CD and Terraform would destroy it. Send GitLab's backup (GITLAB_MAIN=FILE $0 push)," >&2
+        echo "with a commit that adds what it lacks too; or destroy it: $0 push --accept-removal" >&2
+        return 1
+      fi
+      echo "these will be destroyed" >&2
+    fi
+    target="$sent"
+  elif git merge-base --is-ancestor "$theirs" "$sent"; then
+    target="$sent"
+  elif git merge-base --is-ancestor "$sent" "$theirs"; then
+    target="$theirs"
+  else
+    local merged
+    if ! merged="$(git merge-tree --write-tree --name-only --no-messages "$theirs" "$sent")"; then
+      echo "nothing was sent: GitLab's main and the commit to send both changed" >&2
+      tail -n +2 <<<"$merged" >&2
+      return 1
+    fi
+    # GitLab's main first: the history of what is provisioned.
+    target="$(git commit-tree "$merged" -p "$theirs" -p "$sent" -m "Merge GitHub's main into GitLab's")"
+  fi
+  # The node cannot download: what Argo CD and the jobs will run must be there before they do.
+  if [ -z "$theirs" ] || ! git diff --quiet "$theirs" "$target" -- platform terraform .gitlab-ci.yml; then
+    local tree
+    tree="$(mktemp -d)"
+    git archive "$target" platform terraform .gitlab-ci.yml | tar -x -C "$tree"
+    scripts/platform.sh load "$tree"
+    rm -rf "$tree"
+  fi
+}
+
+# The files of what agents requested and that lives in the cluster, when COMMIT lacks them.
+missing_requests() {
+  local live path crds
+  live="$(k get namespaces -o name | sed -n 's,^namespace/a2p-ns-,terraform/platform/capacity/,p')"
+  # Not inside a test: a call that failed is not "none".
+  crds="$(k get crd -o name)"
+  if [[ "$crds" == *"/applications.argoproj.io"* ]]; then
+    live+=$'\n'"$(k -n argocd get applications.argoproj.io -o name | sed -n 's,.*/a2p-cache-,platform/a2p-caches/,p')"
+  fi
+  if [[ "$crds" == *"/groups.groups.gitlab.m.crossplane.io"* ]]; then
+    live+=$'\n'"$(k -n a2p-groups get groups.groups.gitlab.m.crossplane.io -o name | sed -n 's,.*/a2p-group-,platform/a2p-groups/,p')"
+  fi
+  for path in $live; do
+    git cat-file -e "$1:$path.json" 2>/dev/null || echo "$path.json"
+  done
+}
+
+# The kinds that a2p has Crossplane make in GitLab.
+kinds="groups.groups.gitlab.m.crossplane.io runners.instance.gitlab.m.crossplane.io"
+# forget_numbers: Crossplane finds what it made by GitLab's number for it. Another GitLab gives the
+# same numbers to others, so that one object would take over what belongs to another: the runner
+# that applies, opened to every branch. Without its number, each is made again.
+forget_numbers() {
+  local crds kind objects made="" patch status namespace object
+  crds="$(k get crd -o name)"
+  for kind in $kinds; do
+    [[ "$crds" == *"/$kind"* ]] || continue
+    objects="$(k get "$kind" --all-namespaces -o json | jq -r --arg kind "$kind" '.items[].metadata | "\($kind) \(.namespace) \(.name)"')"
+    made+="$objects"$'\n'
+  done
+  # A parent's number is read again from its name, else from its status: so it goes last.
+  for patch in '{"metadata": {"annotations": {"crossplane.io/external-name": null}}}' '{"status": {"atProvider": null}}' '{"spec": {"forProvider": {"parentId": null}}}'; do
+    status=()
+    [[ "$patch" != *atProvider* ]] || status=(--subresource status)
+    while read -r kind namespace object; do
+      [ -n "$object" ] || continue
+      [[ "$patch" != *parentId* || "$kind" == groups.* ]] || continue
+      k -n "$namespace" patch "$kind" "$object" "${status[@]}" --type merge --patch "$patch" >/dev/null
+    done <<<"$made"
+  done
+  echo "secret: GitLab is not the one of before, Crossplane makes its groups and runners again"
+}
+
+# Whether the token Argo CD has works for 30 days more.
+argocd_has_token() {
+  local id
+  id="$(k -n argocd get secret a2p-repository --ignore-not-found -o json |
+    jq -r '.metadata.annotations["a2p.chussenot.github.io/deploy-token"] // empty')"
+  [ -n "$id" ] && api 'projects/root%2Fa2p/deploy_tokens?active=true&per_page=100' |
+    jq -e --argjson id "$id" 'any(.[]; .id == $id and (.expires_at | sub("\\..*"; "Z") | fromdate) > now + 30 * 86400)' >/dev/null
+}
+
 case "${1:-}" in
   url)
     address
@@ -95,9 +205,18 @@ case "${1:-}" in
   secret)
     url="$(address)"
     token
+    # Which GitLab this is: no two were installed at the same moment.
+    installed="$(api user | jq -r .created_at)"
+    known="$(k -n crossplane-system get secret gitlab-token --ignore-not-found -o json | jq -r '.metadata.annotations["a2p.chussenot.github.io/gitlab"] // empty')"
+    # Before the provider has a token that works: until then it can make nothing.
+    if [ -n "$known" ] && [ "$known" != "$installed" ]; then forget_numbers; fi
     # Without the newline the file ends with: the provider sends the value as a header.
-    tr -d '\n' <"$store" | k -n crossplane-system create secret generic gitlab-token \
-      --from-file=token=/dev/stdin --dry-run=client -o yaml | k apply -f - >/dev/null
+    # Server-side: a client-side apply would repeat the token in an annotation.
+    tr -d '\n' <"$store" | jq -Rs --arg installed "$installed" '{apiVersion: "v1", kind: "Secret",
+        metadata: {name: "gitlab-token", namespace: "crossplane-system", annotations: {
+          "a2p.chussenot.github.io/gitlab": $installed}},
+        data: {token: @base64}}' |
+      k apply --server-side --force-conflicts --field-manager=a2p -f - >/dev/null
     echo "secret: crossplane-system/gitlab-token holds the token"
     ;;
   groups)
@@ -126,40 +245,76 @@ case "${1:-}" in
       api projects --data name=a2p --data visibility=private --data auto_devops_enabled=false >/dev/null
     api projects/root%2Fa2p --request PUT --data merge_method=ff --data squash_option=never >/dev/null
     remote
-    refs=()
-    main="${GITLAB_MAIN:-refs/remotes/origin/main}" # another commit: for scripts/e2e.sh
-    if git rev-parse -q --verify "$main" >/dev/null; then
-      theirs="$(gitlab_main)"
-      if [ -n "$theirs" ] && ! git merge-base --is-ancestor "$theirs" "$main"; then
-        echo "GitLab's main has commits GitHub's main lacks; nothing was pushed:" >&2
-        git --no-pager log --oneline -20 "$main..$theirs" >&2
-        echo "bring them to GitHub with 'scripts/gitlab.sh pull' and a pull request; if that is done, 'git fetch origin'" >&2
-        exit 1
-      fi
-      refs+=("$main:refs/heads/main")
+    main="${GITLAB_MAIN:-refs/remotes/origin/main}"
+    if file="$(cd "$from" && realpath -e "$main" 2>/dev/null)" && [ -f "$file" ]; then
+      git fetch --quiet "$file" refs/remotes/gitlab/main
+      main=FETCH_HEAD
     fi
-    branch="$(git branch --show-current)"
-    if [ -n "$branch" ] && [ "$branch" != main ]; then refs+=("refs/heads/$branch:refs/heads/$branch"); fi
+    sent="$(git rev-parse --verify "$main^{commit}")"
+    prepare_main "$sent" "${2:-}"
     # push.negotiate, set on a cloud machine, fails against an empty repository.
-    git -c push.negotiate=false push --tags gitlab "${refs[@]}"
+    # Never forced: a request merged in GitLab since prepare_main read its main refuses this.
+    git -c push.negotiate=false push gitlab "$target:refs/heads/main" ||
+      { echo "GitLab's main was not moved. If somebody merged there meanwhile, run this again" >&2; exit 1; }
+    branch="$(git branch --show-current)"
+    if [ -n "$branch" ] && [ "$branch" != main ]; then
+      # What the cluster runs does not depend on it.
+      git -c push.negotiate=false push --tags gitlab "refs/heads/$branch" ||
+        echo "warning: main was sent, but not the branch $branch or a tag: see above" >&2
+    fi
     echo "pushed to $url/root/a2p (remote: gitlab)"
     ;;
-  pull)
-    branch="$(git branch --show-current)"
-    case "$branch" in
-      "" | main) echo "check out a branch other than main: a pull request takes it to GitHub" >&2; exit 1 ;;
-    esac
+  main)
+    url="$(address)"
+    token >&2
+    remote
+    gitlab_main
+    ;;
+  backup)
+    file="$(cd "$from" && realpath "${2:?usage: scripts/gitlab.sh backup FILE}")"
     url="$(address)"
     token
     remote
-    theirs="$(gitlab_main)"
-    [ -n "$theirs" ] || { echo "GitLab has no main: scripts/gitlab.sh push" >&2; exit 1; }
-    git merge --ff --no-edit -m "Merge GitLab's main into $branch" "$theirs"
-    git push gitlab "refs/heads/$branch:refs/heads/$branch"
-    echo "$branch has GitLab's main, here and in GitLab: open its pull request on GitHub"
+    commit="$(gitlab_main)" # not inside the test: a failure is not "none"
+    if [ -z "$commit" ]; then
+      echo "GitLab has no main: nothing to save"
+      exit 0
+    fi
+    git bundle create --quiet "$file" refs/remotes/gitlab/main
+    echo "GitLab's main is in $file"
+    ;;
+  argocd)
+    url="$(address)"
+    token
+    if [ "${2:-}" = --if-needed ] && argocd_has_token; then
+      echo "argocd: its token works"
+      exit 0
+    fi
+    made="$(api projects/root%2Fa2p/deploy_tokens --data name=argocd --data 'scopes[]=read_repository' --data "expires_at=$(date -u -d '+90 days' +%F)")"
+    id="$(jq -r .id <<<"$made")"
+    # From where Argo CD fetches, and before it uses it: it hides a failed fetch for minutes.
+    # shellcheck disable=SC2016 # expanded by the pod's shell
+    if ! jq -r '.username, .token' <<<"$made" | k -n argocd exec -i deploy/argocd-repo-server -c argocd-repo-server -- timeout 60 sh -c '
+      read -r U && read -r P && export U P &&
+      GIT_TERMINAL_PROMPT=0 git -c credential.helper="!f() { echo username=\$U; echo password=\$P; }; f" ls-remote "$1" refs/heads/main' - "$source" >/dev/null; then
+      api "projects/root%2Fa2p/deploy_tokens/$id" --request DELETE >/dev/null
+      echo "argocd: the new token cannot read $source from Argo CD's repository server; it is deleted, and nothing changed" >&2
+      exit 1
+    fi
+    # Server-side: a client-side apply would repeat the token in an annotation.
+    jq --arg url "$source" '{apiVersion: "v1", kind: "Secret", metadata: {name: "a2p-repository", namespace: "argocd",
+        labels: {"argocd.argoproj.io/secret-type": "repository"},
+        annotations: {"a2p.chussenot.github.io/deploy-token": (.id | tostring), "a2p.chussenot.github.io/expires-at": .expires_at}},
+      data: ({type: "git", url: $url, username: .username, password: .token} | map_values(@base64))}' <<<"$made" |
+      k apply --server-side --force-conflicts --field-manager=a2p -f - >/dev/null
+    former_tokens="$(api 'projects/root%2Fa2p/deploy_tokens?active=true&per_page=100' | jq --argjson id "$id" '.[] | select(.name == "argocd" and .id != $id) | .id')"
+    for former in $former_tokens; do
+      api "projects/root%2Fa2p/deploy_tokens/$former" --request DELETE >/dev/null
+    done
+    echo "argocd: a new token, read_repository only, until $(jq -r '.expires_at[:10]' <<<"$made")"
     ;;
   *)
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

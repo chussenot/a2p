@@ -8,9 +8,9 @@ metadata:
 spec:
   project: default
   source:
-    # The local checkout, served to the cluster by scripts/platform.sh.
-    repoURL: git://checkout.argocd.svc/a2p
-    targetRevision: HEAD
+    # The cluster's own GitLab, with the token scripts/gitlab.sh argocd made.
+    repoURL: http://gitlab.gitlab.svc/root/a2p.git
+    targetRevision: main
     path: platform/apps
   destination:
     server: https://kubernetes.default.svc

@@ -1,5 +1,5 @@
-# The repository is the local checkout, so asking it for changes costs nothing:
-# Argo CD looks every 30 seconds instead of every 2 minutes.
+# The repository is the cluster's own GitLab, which can be asked often: Argo CD looks for a
+# merge every 30 seconds instead of every 2 minutes. No webhook (docs/explanation/decisions/0009-gitlab-gitops-source.md).
 apiVersion: v1
 kind: ConfigMap
 metadata:

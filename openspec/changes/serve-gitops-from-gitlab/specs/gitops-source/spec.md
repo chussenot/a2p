@@ -18,7 +18,7 @@ Every Application of the platform SHALL read the branch `main` of `root/a2p` thr
 - **THEN** every Application compares with GitLab again without any other process
 
 ### Requirement: An empty cluster starts by itself
-`scripts/platform.sh up` SHALL bring an empty cluster to the state where every Application reads GitLab. It SHALL apply GitLab's manifests itself only when GitLab's Deployment does not exist, and otherwise wait for it. Argo CD SHALL then adopt those objects and be their only owner.
+`scripts/platform.sh up` SHALL bring an empty cluster to the state where every Application reads GitLab. It SHALL apply GitLab's manifests itself only when GitLab's Deployment or volume does not exist, and otherwise wait for it. Argo CD SHALL then adopt those objects and be their only owner.
 
 #### Scenario: Empty cluster
 - **WHEN** `up` runs on a cluster with nothing in it
@@ -54,7 +54,7 @@ Argo CD SHALL authenticate with a deploy token of the project whose only scope i
 - **THEN** GitLab refuses
 
 ### Requirement: The credential is renewed without a gap
-`scripts/gitlab.sh argocd` SHALL replace the token and delete the former one only after Argo CD compared with the new one. The token SHALL expire after 90 days, `scripts/platform.sh status` SHALL show when, and `up` SHALL replace one that is missing, not active or within 30 days of its end.
+`scripts/gitlab.sh argocd` SHALL replace the token and delete the former one only after Argo CD's repository server read `main` with the new one, since Argo CD hides a failed fetch for minutes. The token SHALL expire after 90 days, `scripts/platform.sh status` SHALL show when, and `up` SHALL replace one that is missing, not active or within 30 days of its end.
 
 #### Scenario: Rotation
 - **WHEN** the command runs on a working platform
@@ -65,8 +65,8 @@ Argo CD SHALL authenticate with a deploy token of the project whose only scope i
 - **THEN** nothing in the cluster is removed, `status` shows that the comparison is old or failed, and the command makes Argo CD work again
 
 #### Scenario: New token does not work
-- **WHEN** Argo CD cannot compare with the new token within 3 minutes
-- **THEN** the command exits with 1, the new token is deleted, and Argo CD reconciles with the former one
+- **WHEN** Argo CD's repository server cannot read `main` with the new token
+- **THEN** the command exits with 1, the new token is deleted, and Argo CD still has the former one
 
 ### Requirement: A merge is applied within two minutes
 Argo CD SHALL ask GitLab for changes, without a webhook, so that a merged change is applied within 120 seconds on a platform that works. It SHALL correct what was changed by hand and remove what was removed from `main`, also when nothing requested is left.
@@ -106,7 +106,7 @@ While GitLab does not answer, or refuses the credential, no applied object SHALL
 - **THEN** the image is loaded before GitLab's `main` moves
 
 ### Requirement: A new GitLab cannot erase what was requested
-`scripts/gitlab.sh push`, alone or within `up`, SHALL NOT send to a project without `main` a commit that lacks the file of a requested resource that lives in the cluster, unless the removal is accepted explicitly. `scripts/gitlab.sh backup <file>` SHALL write GitLab's `main` to a file from which a new GitLab can be filled.
+`scripts/gitlab.sh push`, alone or within `up`, SHALL NOT send to a project without `main` a commit that lacks the file of a requested resource that lives in the cluster, unless the removal is accepted explicitly. `scripts/gitlab.sh backup <file>` SHALL write GitLab's `main` to a file from which a new GitLab can be filled. What Crossplane makes in GitLab SHALL be made again in the new one, and no object SHALL take over what belongs to another.
 
 #### Scenario: GitLab lost its volume
 - **WHEN** GitLab is built again while a requested cache and a requested namespace live, and `up` is run
@@ -119,6 +119,10 @@ While GitLab does not answer, or refuses the credential, no applied object SHALL
 #### Scenario: Filled from the backup
 - **WHEN** the backup was sent first
 - **THEN** `up` ends with 0 and neither was ever removed
+
+#### Scenario: Groups and runners in the new GitLab
+- **WHEN** the new GitLab gives to a group or a runner the number that another one had in the former
+- **THEN** every group has the same path as before, the runner that applies still takes jobs of protected branches only, and both runners take jobs without a restart by hand
 
 ### Requirement: Delivery is observed from revisions
 A change SHALL count as delivered when the revision that the parent Application compared contains the last commit of `main` that touched the Capacity's file, and as executed when Argo CD, having compared such a revision, reports the Capacity's own object as synchronised, or as gone after a removal. Containment SHALL be read from GitLab's history, not from dates.
