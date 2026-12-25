@@ -73,9 +73,9 @@ GitLab and Kubernetes. Behaviour: `openspec/`; API: `docs/reference/capacity-api
   `mise run resources` before a fleet or a cluster; builds are no faster in parallel;
   run Go through mise; give containers `--memory`; `scripts/kind.sh` for the cluster
   (`docs/how-to/manage-resources.md`, `docs/how-to/run-containers.md`).
-- **The cluster runs what is committed.** With the platform up, Argo CD applies
-  `platform/apps/` and what it points at (Crossplane, GitLab) from the main checkout's branch
-  within a minute of a commit; `platform/argocd/` needs `scripts/platform.sh up`
+- **The cluster runs GitLab's `main`**: GitHub's plus the accepted requests. After a merge on
+  GitHub, `git fetch origin && scripts/gitlab.sh push`; to try a commit,
+  `GITLAB_MAIN=HEAD scripts/gitlab.sh push`. `platform/argocd/` needs `scripts/platform.sh up`
   (`docs/how-to/run-platform.md`).
 - **Diagnose the agents regularly.** Run the `agent-diagnosis` skill when the Stop hook
   asks for it (every 60 tool calls) and after every multi-agent run.

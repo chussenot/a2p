@@ -10,8 +10,8 @@ Each group of the cluster's GitLab written by hand is one `Group` object in
 [`platform/gitlab-groups/`](../../platform/gitlab-groups/). Those that agents requested are in
 `platform/a2p-groups/`: do not edit them by hand. Argo CD applies the object;
 Crossplane's provider for GitLab creates the group. The platform must be
-[running](run-platform.md#start), and the commit must be on the branch checked out in
-the main checkout ([what Argo CD sees](run-platform.md#change-what-runs)).
+[running](run-platform.md#start), and the commit must be on GitLab's `main`
+([how to send it](run-platform.md#change-what-runs)).
 
 ## Add a group
 
@@ -57,7 +57,7 @@ If a group does not appear, read the object's conditions and events:
 kubectl -n gitlab-groups describe groups.groups.gitlab.m.crossplane.io NAME
 ```
 
-If the provider's token expired, [renew it](run-platform.md#renew-the-gitlab-token).
+If the provider's token expired, [renew it](run-platform.md#renew-the-tokens).
 
 ## Change a group
 
