@@ -7,8 +7,10 @@
 #                               passwords of these files and every record stay
 #   scripts/database.sh admin NAME   make the administrator NAME, or give it a new password, and
 #                               write admin-NAME.url (admin.url for `operator`)
-#   scripts/database.sh create NAME   make one more database, migrated, with the same roles
-#   scripts/database.sh drop NAME   remove it, or one that a restore replaced; never `a2p`
+#   scripts/database.sh create NAME   make one more database, migrated, with the same roles, and
+#                               write the two connection strings in ~/.config/a2p/database/NAME/
+#   scripts/database.sh drop NAME   remove it with its files, or one that a restore replaced;
+#                               never `a2p`
 #   scripts/database.sh backup FILE   write a copy of the database to FILE, while servers work
 #   scripts/database.sh restore FILE   replace the database by the copy, and keep the former one as
 #                               NAME_before_TIME until it is dropped. Refused while anyone is
@@ -127,12 +129,19 @@ case "${1:-}" in
     case "$name" in *_restore) fail "a restore would remove $name: choose another name" ;; esac
     make_database "$name"
     a2p migrate "$name"
+    mkdir -p "$dir/$name"
+    for role in a2p_server:server.url operator:admin.url; do
+      password="$(password_in "${role#*:}")"
+      url "${role%:*}" "$password" "$name" >"$dir/$name/${role#*:}"
+    done
+    echo "$name: $dir/$name/server.url and admin.url"
     ;;
   drop)
     name="${2:?usage: scripts/database.sh drop NAME}"
     check_database "$name"
     [ "$name" != a2p ] || fail "a2p is the database in use: it is never dropped"
     echo "DROP DATABASE \"$name\"" | sql postgres
+    rm -rf "${dir:?}/$name"
     ;;
   backup)
     file="${2:?usage: scripts/database.sh backup FILE}"

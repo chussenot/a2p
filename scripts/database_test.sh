@@ -153,6 +153,9 @@ refused "a name PostgreSQL reserves" "reserved" admin none
 
 # Other databases on the same server.
 run create e2e || fail "create"
+for file in server.url admin.url; do
+  [ "$(cat "$tmp/config/a2p/database/e2e/$file")" = "$(sed 's,/a2p?,/e2e?,' "$tmp/config/a2p/database/$file")" ] || fail "create did not write $file of the new database"
+done
 [ "$(rights e2e)" = "$(rights a2p)" ] || fail "another database has other rights"
 [ "$(roles)" = "$before" ] || fail "create touched a role"
 refused "drop a2p" "never dropped" drop a2p
@@ -236,7 +239,7 @@ unset A2P_DATABASE
 [ "$(rights e2e)" = "$(rights a2p)" ] || fail "an older backup was not migrated"
 [ "$(records)" = "$saved" ] || fail "the restore of another database changed a2p"
 run drop e2e || fail "drop"
-if grep -qx e2e <<<"$(databases)"; then fail "drop left the database"; fi
+if grep -qx e2e <<<"$(databases)" || [ -e "$tmp/config/a2p/database/e2e" ]; then fail "drop left the database or its files"; fi
 
 # No password in an argument, the environment, an output or PostgreSQL's log.
 grep -oE ':[0-9a-f]{32}@' "$tmp/urls" | tr -d ':@' | sort -u >"$tmp/passwords"
