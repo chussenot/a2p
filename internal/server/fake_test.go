@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -73,13 +75,13 @@ const cut = -1 // instead of a status: close the connection without an answer
 type fakeRequest struct {
 	number                     int
 	state, branch, description string
-	author                     string
+	author, target             string // the target is main when it is empty
 	created, merged            time.Time
 	sha, squash                string
 	plan, mergeStatus          string
 
 	shown   string // the state GitLab told last
-	touched int    // how often that changed
+	updated time.Time
 }
 
 type fakeCommit struct {
@@ -108,6 +110,7 @@ type fakeGitLab struct {
 	branches  map[string]fakeCommit
 	made      []string // the branches in their order
 	requests  []*fakeRequest
+	clock     time.Time // of the last update of a merge request
 	pipelines []fakePipeline
 	apply     string // the status of the apply job of the next pipelines
 	calls     int
@@ -243,6 +246,9 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 		if q.Has("search") { // which GitLab limits to 30 a minute
 			g.searches++
 		}
+		if q.Has("updated_after") {
+			return 200, g.updatedAfter(q)
+		}
 		for _, m := range slices.Backward(g.requests) {
 			if m.branch == q.Get("source_branch") && m.author == q.Get("author_username") {
 				list = append(list, g.describe(m))
@@ -273,15 +279,47 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 	return 404, nil
 }
 
+// touch is an update of a merge request, a minute after the one before.
+func (g *fakeGitLab) touch(m *fakeRequest) {
+	if g.clock = g.clock.Add(time.Minute); g.clock.Before(m.created) {
+		g.clock = m.created
+	}
+	m.shown, m.updated = m.state, g.clock
+}
+
+// updatedAfter is the answer to the follower.
+func (g *fakeGitLab) updatedAfter(q url.Values) []any {
+	since, err := time.Parse(time.RFC3339Nano, q.Get("updated_after"))
+	if err != nil || q.Get("order_by") != "updated_at" || q.Get("sort") != "asc" || q.Get("state") != "all" || q.Get("scope") != "all" {
+		panic(q.Encode())
+	}
+	var found []*fakeRequest
+	for _, m := range g.requests {
+		if m.state != m.shown {
+			g.touch(m)
+		}
+		if m.author == q.Get("author_username") && !m.updated.Before(since) {
+			found = append(found, m)
+		}
+	}
+	slices.SortStableFunc(found, func(a, b *fakeRequest) int { return a.updated.Compare(b.updated) })
+	size, _ := strconv.Atoi(q.Get("per_page"))
+	page, _ := strconv.Atoi(q.Get("page"))
+	list := []any{}
+	for _, m := range found[min(len(found), size*(page-1)):min(len(found), size*page)] {
+		list = append(list, g.describe(m))
+	}
+	return list
+}
+
 func (g *fakeGitLab) describe(m *fakeRequest) map[string]any {
 	if m.state != m.shown {
-		m.shown = m.state
-		m.touched++
+		g.touch(m)
 	}
 	d := map[string]any{
-		"iid": m.number, "state": m.state, "source_branch": m.branch, "target_branch": "main", "description": m.description,
+		"iid": m.number, "state": m.state, "source_branch": m.branch, "target_branch": cmp.Or(m.target, "main"), "description": m.description,
 		"author": map[string]any{"username": m.author}, "created_at": m.created, "merged_at": nil,
-		"updated_at": m.created.Add(time.Duration(m.touched) * time.Minute), "sha": m.sha,
+		"updated_at": m.updated, "sha": m.sha,
 		"squash_commit_sha": nil, "detailed_merge_status": m.mergeStatus, "head_pipeline": nil,
 		"web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/merge_requests/%d", m.number),
 	}
@@ -520,6 +558,8 @@ func newWorld(t *testing.T) *world {
 	if _, err := store.ImportAgents(t.Context(), w.admin, agents); err != nil {
 		t.Fatal(err)
 	}
+	// The clock of the fake GitLab is not that of the database, from which a first round starts.
+	w.exec("INSERT INTO follower VALUES (7, '2026-12-24T09:00:00Z')")
 	w.server = w.start()
 	return w
 }
@@ -564,17 +604,12 @@ func (w *world) id(agent string) string {
 	return r.ID
 }
 
-// follow records what the owner decided, as the follower of a2p-atw.3 will.
+// follow makes a round of the follower.
 func (w *world) follow() {
 	w.t.Helper()
-	for _, r := range w.gitlab.requests {
-		m, err := w.server.mergeRequestOf(w.t.Context(), r.branch)
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		if _, err := store.RecordDecisions(w.t.Context(), w.server.database, 7, time.Time{}, w.server.decision(m)); err != nil {
-			w.t.Fatal(err)
-		}
+	f := follower{w.server, map[int]time.Time{}}
+	if err := f.round(w.t.Context()); err != nil {
+		w.t.Fatal(err)
 	}
 }
 

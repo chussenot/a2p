@@ -169,6 +169,16 @@ func LivingRequests(ctx context.Context, pool *pgxpool.Pool, agentID string) ([]
 		                WHERE c.agent_id = $1 AND c.ended_at IS NULL ORDER BY r.capacity_uid, `+latestFirst+`)`, agentID)
 }
 
+// RequestsOf returns the requests of a project that have these branches, by branch.
+func RequestsOf(ctx context.Context, pool *pgxpool.Pool, projectID int64, branches []string) (map[string]Request, error) {
+	found, err := requests(ctx, pool, "WHERE r.project_id = $1 AND r.branch = ANY($2) ORDER BY r.created_at", projectID, branches)
+	byBranch := map[string]Request{}
+	for _, r := range found {
+		byBranch[r.Branch] = r // the last, as in RecordDecisions
+	}
+	return byBranch, err
+}
+
 // Acceptance is a request that passed every check outside the database.
 type Acceptance struct {
 	Agent                *Agent // as it was when its policy was checked

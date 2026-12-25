@@ -289,7 +289,8 @@ func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (string, er
 
 // mergeRequestOf returns the merge request of a branch, or nil. GitLab makes several when the
 // answer to the first was lost, and to merge one merges all: the merged one counts, else the
-// open one, else the first that was made.
+// open one, else the first that was made. Its update is the last of them all: the answer is as new
+// as that, also when another one counted before.
 func (s *Server) mergeRequestOf(ctx context.Context, branch string) (*gitlab.MergeRequest, error) {
 	all, err := s.gitlab.MergeRequestsOf(ctx, branch)
 	if err != nil {
@@ -297,11 +298,18 @@ func (s *Server) mergeRequestOf(ctx context.Context, branch string) (*gitlab.Mer
 	}
 	rank := map[capacity.ChangeState]int{capacity.Merged: 2, capacity.Open: 1}
 	var counts *gitlab.MergeRequest
+	var updated time.Time
 	for i := range all {
 		m := &all[i]
+		if m.UpdatedAt.After(updated) {
+			updated = m.UpdatedAt
+		}
 		if counts == nil || rank[stateOf(m)] > rank[stateOf(counts)] || rank[stateOf(m)] == rank[stateOf(counts)] && m.Number < counts.Number {
 			counts = m
 		}
+	}
+	if counts != nil {
+		counts.UpdatedAt = updated
 	}
 	return counts, nil
 }
@@ -374,7 +382,11 @@ func (s *Server) settle(ctx context.Context, log *slog.Logger, open []store.Requ
 	}
 	unsettled, err := store.RecordDecisions(ctx, s.database, project, time.Time{}, decided...)
 	for _, u := range unsettled {
-		log.Error("a decision has no place in the registry", "branch", u.Branch, "merge_request", u.Number, "state", u.State)
+		s.logConflict(log, u)
 	}
 	return true, databaseError(err)
+}
+
+func (s *Server) logConflict(log *slog.Logger, u store.Unsettled) {
+	log.Error("a merge request was opened again, and another request or agent has its place", "branch", u.Branch, "merge_request", u.Number, "state", u.State)
 }

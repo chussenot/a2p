@@ -37,8 +37,8 @@ Usage:
   a2p agent list [--json]      Print every agent
   a2p agent inspect <agent> [--json]
                                Print an agent, its credentials, its policies and its events
-  a2p agent update <agent> [--owner <text>] [--description <text>] [--profile <address>]
-                   [--policy <file>]
+  a2p agent update <agent> [--name <name>] [--owner <text>] [--description <text>]
+                   [--profile <address>] [--policy <file>]
                                Change what is given
   a2p agent rotate-token <agent> [--overlap <duration>]
                                Print a new token, once, and end the former ones, at once or

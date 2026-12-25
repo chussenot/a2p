@@ -192,9 +192,16 @@ read. One with the trailer `A2P-Request-Id` of the request: it is `merged`, with
 Every 5 seconds, each server asks GitLab once for the merge requests of its account that were updated since the last
 time (`author_username`, `updated_after`, `order_by=updated_at`, `sort=asc`, `state=all`, 100 at most). The table `follower` has, per project, the time
 to ask from. There is no lease: recording a decision twice changes nothing, and the time only moves forward (`greatest`), in the transaction
-that records the decisions. It is GitLab's own time: that of the last row less one minute of overlap, or, when the page was full, that of the last row, and the next page is asked for at once.
+that records the decisions. It is GitLab's own time: that of the last row less one minute of overlap, since GitLab can show a change after one that it dates later. It is never later than
+a minute ago, so that a clock of GitLab that was ahead for a while does not carry it along. When the page was full, the next one is asked for at once, from the time of the last row; that time stays in the server's
+memory. When the whole page has one and the same time, the following page of the same time is asked for.
 Before the first call it is that of the oldest request that is not decided, less one minute, and the import sets it to before its first read. Tried on 19.7.0: a merge, a close and a
 reopening are in the next answer.
+
+GitLab writes who decided, and when, in a transaction after the one that changes the state. A row that is merged or closed and has no time of it ends the page, once: the next round takes it as it is.
+
+When a branch has several merge requests, the rule of the delivery applies: the merged one, else the open one, else the lowest number. So those of the branch are read, one call, for a row that is closed, and for
+an open one with another number than the recorded one; nothing more is read for a merged row. `gitlab_updated_at` is then the latest update of them all: the one that counts can have been updated before another one that counted until now.
 
 | Seen | Recorded |
 |---|---|
