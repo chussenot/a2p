@@ -1100,6 +1100,7 @@ def rebuild():
     pods = json.loads(kubectl("get", "pods", "-n", "gitlab", "-l", "app=gitlab", "-o", "json"))["items"]
     check("Argo CD adopted GitLab without a restart", revision == "1" and [p["status"]["containerStatuses"][0]["restartCount"] for p in pods] == [0], revision)
 
+    run("scripts/database.sh", "setup") # as docs/how-to/recover.md: the new database knows no role
     with Stage() as stage:
         say("--- requests in the new cluster")
         contents = {}
