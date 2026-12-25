@@ -122,6 +122,14 @@ A Capacity SHALL end when its creation was rejected or was never submitted, or w
 - **WHEN** a Capacity ends since the creation of another one was opened again or merged
 - **THEN** its phase is `released` with the reason `place_taken`, `Applied` and `Available` are `Unknown`, and no request of it becomes `succeeded`
 
+#### Scenario: Name found free, and GitLab away since
+- **WHEN** a Capacity ends since another agent asks for its name, and no file or resource of it is left
+- **THEN** its phase is `released` at once, before any other observation, and a release of it answers `already_released`
+
+#### Scenario: Opened again after another owner had the name
+- **WHEN** the last commit of the file came with a request of a later owner of the name, and a former request is opened again and closed
+- **THEN** the former Capacity ends again at the next observation
+
 #### Scenario: Merged during the observation
 - **WHEN** a creation is merged between the read of its request and that of its file, or the reverse
 - **THEN** the Capacity does not end and no `released` is recorded

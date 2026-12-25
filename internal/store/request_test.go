@@ -630,6 +630,7 @@ func TestOwnership(t0 *testing.T) {
 		"request.submitted gitlab_write server S a2p queued>submitted",
 		"request.merged gitlab_observation gitlab_user owner gitlab submitted>merged",
 		"capacity.phase_changed lifecycle server S gitlab provisioning>releasing",
+		"capacity.phase_changed lifecycle server S gitlab releasing>released",
 		"capacity.ended lifecycle server S a2p living>ended")
 
 	// Taken off main by hand: there is no release, only what was read.

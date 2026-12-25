@@ -311,6 +311,11 @@ func (r *Request) differences(ctx context.Context, tx pgx.Tx, before *Observatio
 	if !s.ByHand {
 		return nil
 	}
+	var known bool // from before its end, when it lives again
+	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM event WHERE capacity_uid = $1 AND type = $2 AND new_state = $3)",
+		r.CapacityUID, DesiredStateChanged, s.Commit).Scan(&known); err != nil || known {
+		return err
+	}
 	nobodys := Request{AgentID: r.AgentID, CapacityUID: r.CapacityUID}
 	return nobodys.recorded(ctx, tx, act{eventType: DesiredStateChanged, category: gitlabObservation, from: before.Commit, to: s.Commit})
 }
@@ -423,6 +428,16 @@ func (r *Request) projectMerge(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
+// leaveName says how a Capacity ended whose name was found free: nothing is left of it.
+func (r *Request) leaveName(ctx context.Context, tx pgx.Tx) error {
+	f := capacity.Facts{Action: r.Action, State: capacity.Merged, Execution: capacity.Executed, ExecutionMessage: "Its name was found free."}
+	if k := capacity.Lookup(r.Kind); k != nil {
+		f.ExecutionSource, f.AvailableSource = k.Executes, k.Provides
+	}
+	s, _ := capacity.Decide(f)
+	return r.lastWord(ctx, tx, s)
+}
+
 // losePlace is the last word on a Capacity that ended without a look: its name is another one's, whose
 // file and resources a look would find.
 func (r *Request) losePlace(ctx context.Context, tx pgx.Tx) error {
@@ -435,10 +450,14 @@ func (r *Request) losePlace(ctx context.Context, tx pgx.Tx) error {
 	if k := capacity.Lookup(r.Kind); k != nil {
 		s.Conditions[1].Source, s.Conditions[2].Source = k.Executes, k.Provides
 	}
+	return r.lastWord(ctx, tx, s)
+}
+
+func (r *Request) lastWord(ctx context.Context, tx pgx.Tx, s capacity.Status) error {
 	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, "UPDATE capacity SET observation = $2::jsonb || coalesce(observation, '{}') || $3, next_observation_at = NULL WHERE uid = $1", r.CapacityUID,
-		Observation{Parameters: r.OnMain(), Conditions: []capacity.Condition{}}, map[string]any{"on_main": false, "resources": []capacity.Resource{}, "projected": s.Conditions})
+	_, err := tx.Exec(ctx, "UPDATE capacity SET observation = $2::jsonb || coalesce(observation, '{}') || $3, next_observation_at = CASE WHEN $4 THEN next_observation_at END WHERE uid = $1", r.CapacityUID,
+		Observation{Parameters: r.OnMain(), Conditions: []capacity.Condition{}}, map[string]any{"on_main": false, "resources": []capacity.Resource{}, "projected": s.Conditions}, s.Reason != placeTaken)
 	return err
 }

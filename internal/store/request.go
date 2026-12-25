@@ -717,8 +717,13 @@ func (r *Request) end(ctx context.Context, tx pgx.Tx, reason string) error {
 		 WHERE uid = $1`, r.CapacityUID, reason == nameFree); err != nil {
 		return err
 	}
-	if reason == placeTaken {
+	switch reason {
+	case placeTaken:
 		if err := r.losePlace(ctx, tx); err != nil {
+			return err
+		}
+	case nameFree:
+		if err := r.leaveName(ctx, tx); err != nil {
 			return err
 		}
 	}

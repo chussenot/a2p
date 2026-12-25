@@ -380,7 +380,11 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 		if err := i.yield(ctx, living, NameUnavailable); err != nil {
 			return err
 		}
-		if err := living.end(ctx, i.tx, placeTaken); err != nil {
+		reason := placeTaken
+		if living.Action == capacity.Create && !living.wasMerged() { // it was refused, and left nothing
+			reason = Rejected
+		}
+		if err := living.end(ctx, i.tx, reason); err != nil {
 			return err
 		}
 		ended = status == Rejected
