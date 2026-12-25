@@ -274,7 +274,7 @@ class Stage:
         self.log = self.dir / "server.log"
         self.server = self.profiles = None
         self.renamed = False
-        self.keys = []
+        self.keys, self.kills = [], 0
         self.database = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "a2p/database/e2e"
 
     def __enter__(self):
@@ -561,8 +561,9 @@ def no_secret_in_the_log(stage):
     log = stage.log.read_text()
     found = [s for s in [*stage.tokens.values(), *stage.former, *stage.keys, *((stage.dir / f).read_text().strip() for f in ("gitlab-token", "kubernetes-token"))] if s in log]
     lines = [json.loads(line) for line in log.splitlines()]
-    writes = [line for line in lines if line["msg"] == "write"]
-    check(f"the log has {len(lines)} lines, {len(writes)} of them the audit trail, and no token or key", not found and len(writes) == len(stage.keys), (len(writes), len(stage.keys)))
+    # A delivery in the background has a line too, and a server that was killed did not write the one of its call.
+    writes = [line for line in lines if line["msg"] == "write" and line["outcome"] != "completed"]
+    check(f"the log has {len(lines)} lines, {len(writes)} of them the audit trail, and no token or key", not found and len(writes) + stage.kills == len(stage.keys), (len(writes), stage.kills, len(stage.keys)))
 
 
 def terraform(stage):
@@ -612,7 +613,7 @@ def terraform(stage):
     check("merged was not reported as provisioned", any(p.startswith("provisioning") for p in passed), passed)
     quota = get("resourcequota", "capacity", "a2p-ns-e2e-a")["spec"]["hard"]
     check(f"the quota on the cluster is {quota}", quota == {"requests.cpu": "500m", "requests.memory": "512Mi", "limits.memory": "512Mi", "pods": "5"})
-    check("the namespace names its owner", get("namespace", "a2p-ns-e2e-a")["metadata"]["annotations"][OWNER] == "alice")
+    check("the namespace names its owner", get("namespace", "a2p-ns-e2e-a")["metadata"]["annotations"][OWNER] == json.loads(stage.a2p("inspect", "alice", "--json"))["id"])
     start = time.monotonic()
     # GitLab allows an account 30 searches in each minute, and a read is one: 61 cannot fit in the two that a run can touch.
     with ThreadPoolExecutor(4) as pool:
@@ -1233,6 +1234,7 @@ def recovery(stage):
         until("the server has seen that they are closed", lambda s: s == {"rejected"}, lambda: {requests(name)[-1]["status"] for name in names}, 30, 1)
 
     def kill():
+        stage.kills += 1
         stage.server.kill()
         stage.server.wait()
 
