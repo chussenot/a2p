@@ -204,6 +204,7 @@ case "${1:-}" in
     # A platform installed before 2026-12-26 read the checkout from a daemon on this machine.
     k -n argocd delete service,endpointslice checkout --ignore-not-found
     pkill -f "git.daemon .*--base-path=${TMPDIR:-/tmp}/a2p-checkout-$(id -u) " || true
+    rm -rf "${TMPDIR:-/tmp}/a2p-checkout-$(id -u)"
     ;;
   load) load ;;
   repair-gitlab)

@@ -94,7 +94,7 @@ gitlab_main() {
 # makes the cluster ready for it.
 prepare_main() {
   local sent="$1" theirs missing
-  if ! git show "$sent:platform/root.yaml" | grep -q "repoURL: $source\$"; then
+  if ! grep -q "repoURL: $source\$" <<<"$(git show "$sent:platform/root.yaml")"; then
     echo "nothing was sent: platform/root.yaml of $sent does not read $source, and Argo CD would stop following it" >&2
     return 1
   fi

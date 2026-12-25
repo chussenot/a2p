@@ -4,9 +4,9 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. GitLab's main and the read-only credential (a2p-yxe.1)
 
-- [ ] 1.1 `scripts/gitlab.sh push` with the three cases of the design, the images first, and the refusal to fill an empty project; `backup FILE`; `pull` removed
-- [ ] 1.2 `scripts/gitlab.sh argocd`: deploy token, Secret, check through Argo CD, removal of the former, or the former put back
-- [ ] 1.3 `scripts/gitlab_test.sh` covers fast-forward, nothing to do, merge, conflict, moved meanwhile, and that no command line has a token
+- [x] 1.1 `scripts/gitlab.sh push` with the three cases of the design, the images first, and the refusal to fill an empty project; `backup FILE`; `pull` removed
+- [x] 1.2 `scripts/gitlab.sh argocd`: deploy token, Secret, check through Argo CD, removal of the former, or the former put back
+- [x] 1.3 `scripts/gitlab_test.sh` covers fast-forward, nothing to do, merge, conflict, moved meanwhile, and that no command line has a token
 - Proof: `scripts/gitlab_test.sh`, `mise run lint-scripts`
 
 ## 2. Bootstrap from GitLab (a2p-yxe.2)
