@@ -519,12 +519,10 @@ func (i *importer) file(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	// Not one that was released, or not accepted yet, or of another agent than the file names.
+	// Not one that was released, or not accepted yet, or of another agent than the file names. A name
+	// says it of a request from before the registry only: it can be another agent's by now.
 	owner := i.Owners[id]
-	if a, ok := i.agents[owner]; ok { // a name, from before the registry
-		owner = a.ID
-	}
-	explained := living != nil && (owner == "" || owner == living.AgentID || owner == living.AgentName) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
+	explained := living != nil && (owner == "" || owner == living.AgentID || owner == living.AgentName && living.isFormer()) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
 	if explained {
 		return nil
 	}
@@ -537,12 +535,17 @@ func (i *importer) file(ctx context.Context, id string) error {
 		i.taken.Unexplained[id] = last
 		return nil
 	}
-	if i.Looked[id] != last { // by a server meanwhile
+	if i.Looked[id] != last {
+		i.left("%s: a server recorded something of it while GitLab was read: import again", id)
 		return nil
 	}
 	r, err := firstRequest(ctx, i.tx, "WHERE r.id = $1", p.ID())
 	if err != nil {
 		return err
+	}
+	if r != nil && capacity.IsAgentID(owner) && owner != r.AgentID {
+		i.left("%s: its file on main names %s, and the request that brought it is of %s: nobody can use it", id, owner, r.AgentName)
+		return nil
 	}
 	// The place is that of whose file is there.
 	if living != nil && !living.isOpen() && (r == nil || r.CapacityUID != living.CapacityUID) {
@@ -566,8 +569,6 @@ func (i *importer) file(ctx context.Context, id string) error {
 	if living != nil {
 		if living.CapacityUID != r.CapacityUID {
 			i.left("%s: its file on main is of %s, and the name belongs to %s", id, r.AgentName, living.AgentName)
-		} else if capacity.IsAgentID(owner) && owner != living.AgentID {
-			i.left("%s: its file on main names %s, and the name belongs to %s: nobody can use it", id, owner, living.AgentName)
 		}
 		return nil
 	}

@@ -41,13 +41,22 @@ func recoveries(t *testing.T, seed uint64) {
 		t.Fatal(err)
 	}
 	agents := []string{"alice", "bob", "carol"}
-	ids, names, suspended := map[string]string{}, map[string]string{}, map[string]bool{}
+	ids, suspended := map[string]string{}, map[string]bool{}
 	for _, a := range agents {
 		w.policy(a, `{"max_open_changes":100,"kinds":{"namespace":{}}}`)
-		ids[a], names[a] = w.id(a), a
+		ids[a] = w.id(a)
 	}
 	second := w.start()
 	r := rand.New(rand.NewPCG(seed, 2))
+	// Half of them begin with a Capacity from before the registry, whose file has a name.
+	former := ""
+	if seed%2 == 0 {
+		former = agents[r.IntN(3)]
+		w.gitlab.merge(w.former(former, "create", "team-a", small, 1, 1))
+		w.wantLeft(w.taken())
+		w.named = map[string]string{former: ids[former]} // else an import stops once the name is another's
+	}
+	var freed []string // names that an agent had
 	var done []string
 	did := func(format string, args ...any) { done = append(done, fmt.Sprintf(format, args...)) }
 	defer func() {
@@ -60,6 +69,9 @@ func recoveries(t *testing.T, seed uint64) {
 			if strings.Contains(w.gitlab.files[teamAFile], id) {
 				return a
 			}
+		}
+		if w.gitlab.files[teamAFile] != "" {
+			return former
 		}
 		return "-"
 	}
@@ -92,7 +104,7 @@ func recoveries(t *testing.T, seed uint64) {
 		t.Helper()
 		if file, on := w.gitlab.files[teamAFile]; on {
 			owner := w.query("SELECT coalesce((SELECT CASE WHEN " + map[bool]string{true: "EXISTS (SELECT FROM request WHERE capacity_uid = c.uid AND action = 'create' AND status = 'submitted')", false: "false"}[open] + " THEN '' ELSE agent_id END FROM capacity c WHERE ended_at IS NULL), 'nobody')")
-			if !strings.Contains(file, owner) {
+			if file != "" && owner != "" && owner != ids[who()] {
 				t.Errorf("%s: living owner %s, file of %s", when, owner, who())
 			}
 		}
@@ -189,19 +201,23 @@ func recoveries(t *testing.T, seed uint64) {
 				} else {
 					w.restore()
 					w.backdate()
-					for _, a := range agents { // names and states are those of the backup
-						names[a] = w.query("SELECT name FROM agent WHERE id = $1", ids[a])
+					for _, a := range agents { // their states are those of the backup
 						suspended[a] = w.query("SELECT status FROM agent WHERE id = $1", ids[a]) == "suspended"
 					}
 					imports("restore and import")
 				}
 			case 'n':
 				to := fmt.Sprintf("%s-%d", agent, k)
+				if n := len(freed); n > 0 && r.IntN(2) == 0 { // a former name of another one, or its own
+					if old := freed[r.IntN(n)]; w.query("SELECT count(*)::text FROM agent WHERE name = $1", old) == "0" {
+						to = old
+					}
+				}
+				freed = append(freed, w.query("SELECT name FROM agent WHERE id = $1", ids[agent]))
 				if _, err := store.UpdateAgent(t.Context(), w.admin, ids[agent], store.AgentChanges{Name: &to}); err != nil {
 					t.Fatal(err)
 				}
-				names[agent] = to
-				did("rename %s", agent)
+				did("rename %s to %s", agent, to)
 			case 's':
 				status := store.Suspended
 				if suspended[agent] {

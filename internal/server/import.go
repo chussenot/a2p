@@ -40,7 +40,7 @@ func Import(ctx context.Context, c *Config, admin *pgxpool.Pool, named map[strin
 			return nil, err
 		}
 		if t.Files[id] == nil {
-			left = append(left, fmt.Sprintf("%s is on main, and no commit there that the server made says that it is of who is in it: nobody can use the name", id))
+			left = append(left, fmt.Sprintf("%s is on main, and no commit there that the server made names the same agent as the file: nobody gets it until the file is corrected", id))
 		}
 	}
 	if taken, err = store.Import(ctx, admin, *t, apply); err != nil {
@@ -157,11 +157,14 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 				continue
 			}
 			id := capacity.ID(k.Name, name)
-			t.Files[id] = nil
-			content, _, err := s.gitlab.File(ctx, k.Path(name))
+			content, there, err := s.gitlab.File(ctx, k.Path(name))
 			if err != nil {
 				return nil, nil, err
 			}
+			if !there { // any more
+				continue
+			}
+			t.Files[id] = nil
 			owner, _, err := k.Parse(name, content)
 			if err != nil {
 				left = append(left, fmt.Sprintf("%s: its file on main cannot be read, so nobody can use it: %v. Correct it, then import again", id, err))
@@ -205,6 +208,11 @@ func (s *Server) behind(ctx context.Context, id, owner string) (*store.Past, err
 		if !ok || record.Capacity != id {
 			continue
 		}
+		// A name in the file is from before the registry, and so is the commit that brought it. A later
+		// one with the same name can be of another agent.
+		if owner != "" && !capacity.IsAgentID(owner) && record.AgentID != "" {
+			continue
+		}
 		all, err := s.gitlab.CameWith(ctx, c.ID)
 		if err != nil {
 			return nil, err
@@ -216,7 +224,7 @@ func (s *Server) behind(ctx context.Context, id, owner string) (*store.Past, err
 		} else if len(all) > 0 {
 			continue
 		}
-		if owner != "" && owner != record.AgentID && owner != record.Agent { // by its name before the registry
+		if owner != "" && owner != cmp.Or(record.AgentID, record.Agent) {
 			return nil, nil
 		}
 		p := &store.Past{Record: record, CommitSHA: c.ID, MergeRequest: store.MergeRequest{
