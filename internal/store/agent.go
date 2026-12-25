@@ -42,7 +42,8 @@ const (
 // ErrUnauthenticated is the answer to a token without a valid credential.
 var ErrUnauthenticated = errors.New("no valid credential has this token")
 
-// Agent is who may use a2p. Its ID never changes; Policy is the version in force.
+// Agent is who may use a2p. Its ID never changes; Policy is the version in force. One recovered
+// from Git is suspended, and has no Profile and no Policy until an administrator gives them.
 type Agent struct {
 	ID            string           `json:"id"`
 	Name          string           `json:"name"`
@@ -133,7 +134,9 @@ func Authenticate(ctx context.Context, pool *pgxpool.Pool, token string) (*Agent
 	}
 	if found.Stale {
 		// Apart, and its error is left: a database that only reads still authenticates.
-		_, _ = pool.Exec(ctx, "UPDATE credential SET last_used_at = date_trunc('minute', now()) WHERE id = $1", found.CredentialID)
+		// Of several requests at once, the first writes.
+		_, _ = pool.Exec(ctx, `UPDATE credential SET last_used_at = date_trunc('minute', now())
+			WHERE id = $1 AND coalesce(last_used_at, '-infinity') < date_trunc('minute', now())`, found.CredentialID)
 	}
 	return &found.Agent, nil
 }
@@ -223,6 +226,15 @@ func insertAgent(ctx context.Context, tx pgx.Tx, a *Agent, digest [sha256.Size]b
 	if err := a.check(); err != nil {
 		return err
 	}
+	if err := checkProfile(a.Profile); err != nil {
+		return err
+	}
+	if a.Policy == nil {
+		return errors.New("the policy is missing")
+	}
+	if err := a.Policy.Check(); err != nil {
+		return err
+	}
 	a.ID, a.Status, a.PolicyVersion = newID(agentPrefix), Active, 1
 	err := tx.QueryRow(ctx, `
 		INSERT INTO agent (id, name, owner, description, profile, status, policy_version)
@@ -254,9 +266,17 @@ func UpdateAgent(ctx context.Context, pool *pgxpool.Pool, agent string, c AgentC
 		newPolicy := c.Policy != nil && !samePolicy(c.Policy, a.Policy)
 		if newPolicy {
 			a.Policy = c.Policy
+			if err := a.Policy.Check(); err != nil {
+				return err
+			}
 		}
 		if err := a.check(); err != nil {
 			return err
+		}
+		if c.Profile != nil {
+			if err := checkProfile(a.Profile); err != nil {
+				return err
+			}
 		}
 		if a.fields() != before.fields() {
 			changed = true
@@ -283,6 +303,9 @@ func SetAgentStatus(ctx context.Context, pool *pgxpool.Pool, agent, status strin
 		}
 		if a.Status == status {
 			return fmt.Errorf("agent %s is already %s", a.Name, status)
+		}
+		if status == Active && (a.Profile == "" || a.Policy == nil) {
+			return fmt.Errorf("agent %s needs a profile and a policy first: a2p agent update --profile and --policy", a.Name)
 		}
 		before := a.Status
 		a.Status = status
@@ -365,7 +388,8 @@ func changeAgent(ctx context.Context, pool *pgxpool.Pool, agent string, f func(p
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-			UPDATE agent SET name = $2, owner = $3, description = $4, profile = $5, status = $6, policy_version = $7, updated_at = now()
+			UPDATE agent SET name = $2, owner = $3, description = $4, profile = NULLIF($5, ''), status = $6,
+			       policy_version = NULLIF($7, 0), updated_at = now()
 			 WHERE id = $1`, a.ID, a.Name, a.Owner, a.Description, a.Profile, a.Status, a.PolicyVersion)
 		return a.explain(err)
 	})
@@ -381,7 +405,7 @@ func insertPolicy(ctx context.Context, tx pgx.Tx, a, before *Agent) error {
 		Document *capacity.Policy `json:"document"`
 	}
 	data := change{After: version{a.PolicyVersion, a.Policy}}
-	if before != nil {
+	if before != nil && before.Policy != nil {
 		data.Before = version{before.PolicyVersion, before.Policy}
 	}
 	return administered(ctx, tx, a.ID, PolicyChanged, "", "", &data)
@@ -433,6 +457,8 @@ type fields struct {
 
 func (a *Agent) fields() fields { return fields{a.Name, a.Owner, a.Description, a.Profile} }
 
+// check leaves the profile and the policy out: an agent recovered from Git has neither, and can
+// be renamed.
 func (a *Agent) check() error {
 	if !capacity.ValidAgent(a.Name) {
 		return errors.New("the name must have 1 to 39 lower-case letters, digits and hyphens, and start with a letter")
@@ -446,13 +472,14 @@ func (a *Agent) check() error {
 	if !isText(a.Description) {
 		return errors.New("the description must have at most 200 characters, on one line")
 	}
-	if u, err := url.Parse(a.Profile); err != nil || u.Scheme != "https" || u.Host == "" {
+	return nil
+}
+
+func checkProfile(profile string) error {
+	if u, err := url.Parse(profile); err != nil || u.Scheme != "https" || u.Host == "" {
 		return errors.New("profile must be an https address")
 	}
-	if a.Policy == nil {
-		return errors.New("the policy is missing")
-	}
-	return a.Policy.Check()
+	return nil
 }
 
 func isText(s string) bool {

@@ -354,6 +354,44 @@ func TestAgentStates(t *testing.T) {
 	}
 }
 
+// An agent recovered from Git has neither profile nor policy, and there can be several.
+func TestAgentRecovered(t *testing.T) {
+	db, admin, server := registry(t)
+	storetest.Exec(t, db.URL, `INSERT INTO agent (id, name, owner, description, status)
+		VALUES ('agt-1', 'one', 'unknown', '', 'suspended'), ('agt-2', 'two', 'unknown', '', 'suspended'), ('agt-3', 'three', 'unknown', '', 'suspended')`)
+	missing := func(id string) string {
+		return value(t, admin, "SELECT concat(profile IS NULL, policy_version IS NULL) FROM agent WHERE id = $1", id)
+	}
+	for _, name := range []string{"one", "two"} {
+		update(t, admin, name, store.AgentChanges{Name: text(name + "-b"), Owner: text("Team A")})
+	}
+	setStatus(t, admin, "one-b", store.Revoked)
+	setStatus(t, admin, "three", store.Revoked)
+	for _, id := range []string{"agt-1", "agt-2", "agt-3"} {
+		if got := missing(id); got != "tt" {
+			t.Errorf("%s: profile and policy missing: %s, want tt", id, got)
+		}
+	}
+	reactivate := func(want string) {
+		t.Helper()
+		if err := store.SetAgentStatus(t.Context(), admin, "two-b", store.Active); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("reactivated without a profile or a policy: %v", err)
+		}
+	}
+	reactivate("needs a profile and a policy")
+	update(t, admin, "two-b", store.AgentChanges{Policy: cpu(500)})
+	reactivate("needs a profile and a policy")
+	if _, err := store.UpdateAgent(t.Context(), admin, "two-b", store.AgentChanges{Profile: text("")}); err == nil {
+		t.Error("an empty profile was accepted")
+	}
+	update(t, admin, "two-b", store.AgentChanges{Profile: text("https://two.example/")})
+	setStatus(t, admin, "two-b", store.Active)
+	token := rotate(t, admin, "two-b", 0)
+	if a := accepted(t, server, token); a == nil || a.ID != "agt-2" || a.PolicyVersion != 1 || a.Profile != "https://two.example/" {
+		t.Errorf("authenticated = %+v", a)
+	}
+}
+
 // Two administrators change the policy at once, many times: no change is lost, and each event
 // starts from the result of the one before.
 func TestAdministratorsAtOnce(t *testing.T) {
