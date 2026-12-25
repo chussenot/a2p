@@ -29,6 +29,7 @@ and a script each, and nothing to the model.
 
 - `ucp-discovery`: two versions of the capability, and which one is negotiated.
 - `capacity-requests`: a replay under another version; which refusals rest on the registry.
+- `capacity-lifecycle`: what the live evidence of an attachment is.
 - `capacity-api`: kinds belong to a version; `values`, `immutable` and `attachable` of a kind; `connection`; `in_use`.
 - `agent-access`: a policy lists the values an agent may ask for; no credential of a service reaches the server.
 
@@ -48,6 +49,6 @@ None. Decisions: [ADR-0014](../../../docs/explanation/decisions/0014-services-an
 
 - Code: `internal/capacity`, `internal/ucp`, `internal/server`, `internal/store`.
 - `docs/ucp/2026-12-25/`: new. `docs/ucp/2026-12-24/`: byte for byte as it is.
-- `platform/`: charts `redis` and `attachment`, their two parent Applications, the image of the jobs, the admission policy.
+- `platform/`: charts `redis` and `attachment`, their two parent Applications, the image of the jobs, two admission policies.
 - `scripts/e2e.py`: the scenario `redis`. No check of the existing scenarios is removed.
 - The server's rights in GitLab, in Kubernetes and in PostgreSQL do not grow, and `TestOnlyWrites` does not change.

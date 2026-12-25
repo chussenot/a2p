@@ -17,14 +17,14 @@ Half of the memory SHALL be the heap of the broker.
 - **THEN** the broker runs with a heap of 384 MB
 
 ### Requirement: File of a kafka
-The desired state SHALL be `platform/a2p-kafka/<name>.json`, one Argo CD Application named `a2p-kafka-<name>` that installs the chart `platform/kafka` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed, and SHALL give the namespace it makes the owner's annotation.
+The desired state SHALL be `platform/a2p-kafka/<name>.json`, one Argo CD Application named `a2p-kafka-<name>` that installs the chart `platform/kafka` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `kafka` is requested and released
 - **THEN** no Application but `a2p-kafka` and its own changes
 
 ### Requirement: Resources of a kafka
-The chart SHALL install the namespace `a2p-kafka-<name>` and one Kafka broker that is also its own controller, with a volume of the plan's storage, and a Service `kafka` on port 9092. Topics SHALL NOT be created by a first message, and every topic has one copy, because there is one broker. It SHALL run as a user without privileges, with an image the node already has.
+The chart SHALL install the namespace `a2p-kafka-<name>`, with the owner's annotation, and one Kafka broker that is also its own controller, with a volume of the plan's storage, and a Service `kafka` on port 9092. Topics SHALL NOT be created by a first message, and every topic has one copy, because there is one broker. It SHALL run as a user without privileges, with an image the node already has.
 
 #### Scenario: Pod started again
 - **WHEN** the pod of a `kafka` is deleted and its successor is working
@@ -62,6 +62,10 @@ An attachment that names a `kafka` SHALL deliver a SCRAM user named like the att
 #### Scenario: Rotation
 - **WHEN** the rotation of the attachment changes and it is `ready` again
 - **THEN** a login with the former password is refused, one with the new password works, and the data is there
+
+#### Scenario: No url
+- **WHEN** the Secret of an attachment to a `kafka` is read
+- **THEN** it has no key `url`: `bootstrap` is `<host>:9092`, `mechanism` is `SCRAM-SHA-512` and `protocol` is `SASL_PLAINTEXT`
 
 ### Requirement: The password of a kafka is not shown
 The password SHALL reach the pod on standard input, be written to a file in memory that is removed at once, and the output of the tool that reads it SHALL be discarded: on a refusal, that tool prints the password.

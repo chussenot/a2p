@@ -17,14 +17,14 @@ RabbitMQ SHALL stop accepting messages when it uses 40 percent of the plan's mem
 - **THEN** the memory high watermark is 40 percent of 384 MiB
 
 ### Requirement: File of a rabbitmq
-The desired state SHALL be `platform/a2p-rabbitmq/<name>.json`, one Argo CD Application named `a2p-rmq-<name>` that installs the chart `platform/rabbitmq` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed, and SHALL give the namespace it makes the owner's annotation.
+The desired state SHALL be `platform/a2p-rabbitmq/<name>.json`, one Argo CD Application named `a2p-rmq-<name>` that installs the chart `platform/rabbitmq` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `rabbitmq` is requested and released
 - **THEN** no Application but `a2p-rabbitmq` and its own changes
 
 ### Requirement: Resources of a rabbitmq
-The chart SHALL install the namespace `a2p-rmq-<name>` and one RabbitMQ with a volume of the plan's storage, the virtual host `/`, and a Service `rabbitmq` on port 5672 for AMQP 0-9-1. The management interface SHALL NOT be enabled. It SHALL run as a user without privileges, with an image the node already has.
+The chart SHALL install the namespace `a2p-rmq-<name>`, with the owner's annotation, and one RabbitMQ with a volume of the plan's storage, the virtual host `/`, and a Service `rabbitmq` on port 5672 for AMQP 0-9-1. The management interface SHALL NOT be enabled. It SHALL run as a user without privileges, with an image the node already has.
 
 #### Scenario: Pod started again
 - **WHEN** the pod of a `rabbitmq` is deleted and its successor is working
@@ -62,6 +62,10 @@ An attachment that names a `rabbitmq` SHALL deliver a user named like the attach
 #### Scenario: Rotation
 - **WHEN** the rotation of the attachment changes and it is `ready` again
 - **THEN** a login with the former password is refused, one with the new password works, and the data is there
+
+#### Scenario: Form of the url
+- **WHEN** the Secret of an attachment to a `rabbitmq` is read
+- **THEN** its `url` is `amqp://<username>:<password>@<host>:5672/%2F`
 
 ### Requirement: The password of a rabbitmq is not shown
 The password SHALL reach `rabbitmqctl` on standard input, never as an argument.

@@ -22,6 +22,7 @@ the database. A caller is needed that reads everything and can change nothing, w
 
 - `agent-access`: who reads a Capacity over HTTP beside its owner.
 - `serve-command`: the request log names a reader.
+- `ucp-discovery`: the catalog is not an operation of the capability.
 
 ## Scope
 

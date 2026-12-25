@@ -14,7 +14,7 @@ The kind `redis` SHALL belong to the version `2026-12-25` of the capability, be 
 - **THEN** the outcome is `invalid_parameters`, its message says that the plan cannot be changed, and nothing is written
 
 ### Requirement: File of a redis
-The desired state SHALL be `platform/a2p-redis/<name>.json`, one Argo CD Application named `a2p-redis-<name>` that installs the chart `platform/redis` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed, and SHALL give the namespace it makes the owner's annotation.
+The desired state SHALL be `platform/a2p-redis/<name>.json`, one Argo CD Application named `a2p-redis-<name>` that installs the chart `platform/redis` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
 
 #### Scenario: Reviewer reads the merge request
 - **WHEN** a `redis` of the plan `small` is requested
@@ -25,11 +25,11 @@ The desired state SHALL be `platform/a2p-redis/<name>.json`, one Argo CD Applica
 - **THEN** no Application but `a2p-redis` and its own changes
 
 ### Requirement: Resources of a redis
-The chart SHALL install the namespace `a2p-redis-<name>`, one Redis with a volume of the plan's storage, and a Service `redis` on port 6379. Redis SHALL keep its data and its users on the volume, SHALL refuse writes when the plan's memory is full, and SHALL run as a user without privileges, with an image the node already has.
+The chart SHALL install the namespace `a2p-redis-<name>` with the owner's annotation, one Redis with a volume of the plan's storage, and a Service `redis` on port 6379. Redis SHALL keep its data and its users on the volume, SHALL refuse writes when the plan's memory is full, and SHALL run as a user without privileges, with an image the node already has.
 
 #### Scenario: Memory of the plan
 - **WHEN** a `redis` of the plan `small` is `ready`
-- **THEN** `CONFIG GET maxmemory` answers 67108864 and `maxmemory-policy` is `noeviction`
+- **THEN** `CONFIG GET maxmemory` answers 67108864, `maxmemory-policy` is `noeviction`, and the memory limit of the pod is 134217728, as a cache of 64 MiB has
 
 #### Scenario: Pod started again
 - **WHEN** the pod of a `redis` is deleted and its successor is working

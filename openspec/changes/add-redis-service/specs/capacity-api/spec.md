@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A kind belongs to a version
-Each kind SHALL belong to the version of the capability that introduced it: `namespace`, `gitlab-group` and `cache` to `2026-12-24`, `redis` and `attachment` to `2026-12-25`. To a client that negotiated a former version, a later kind SHALL NOT exist: it is not in the kinds, its Capacities are not in the list, and an operation that names it, in a body or in an id, SHALL be answered exactly as one that names a kind the server does not have.
+Each kind SHALL belong to the version of the capability that introduced it: `namespace`, `gitlab-group` and `cache` to `2026-12-24`, `redis`, `attachment` and each kind whose specification says so to `2026-12-25`. To an agent that negotiated a former version, a later kind SHALL NOT exist: it is not in the kinds, its Capacities are not in the list, and an operation that names it SHALL be answered as one that names a kind the server does not have, where such a kind is refused today.
 
 #### Scenario: Former version lists
 - **WHEN** an agent that has a `redis` and a namespace lists its Capacities while its profile declares `2026-12-24` only
@@ -29,7 +29,7 @@ In `2026-12-25`, the Capacity that an inspection returns SHALL have, for an atta
 - **THEN** `connection.secret` has the namespace `a2p-ns-team-a`, the name `a2p-att-cache` and the keys `host`, `port`, `username`, `password`, `url` and `rotation`, and no value
 
 ### Requirement: A connection is a reference
-A `connection` SHALL be made from the kind, the name and the parameters alone, without reading anything. No answer of the server, in any version, SHALL contain a value of a Secret.
+A `connection` SHALL be made from the kind, the name and the parameters alone, without reading anything. Its schema SHALL give `keys` as a list of strings and name none, so that a later kind with other keys changes no schema. No answer of the server, in any version, SHALL contain a value of a Secret.
 
 #### Scenario: Before the Capacity is ready
 - **WHEN** the owner inspects an attachment that is `requested`
@@ -44,7 +44,7 @@ A `connection` SHALL be made from the kind, the name and the parameters alone, w
 - **THEN** no entry and no receipt has a `connection`
 
 ### Requirement: What a kind says in 2026-12-25
-In `2026-12-25`, `GET /kinds` SHALL also give: for a parameter with listed values, `values`, those this agent may use; for a parameter that a change cannot change, `immutable` with the value `true`; and for a kind that an attachment can name, `attachable` with the value `true`.
+In `2026-12-25`, `GET /kinds` SHALL also give: for a parameter with listed values, `values`, those this agent may use; for a parameter that a change cannot change, `immutable` with the value `true`; and for a kind that an attachment can name as its `service`, `attachable` with the value `true`.
 
 #### Scenario: Plans of the agent
 - **WHEN** an agent whose policy allows the plan `small` of `redis`, and whose profile declares `2026-12-25`, lists the kinds

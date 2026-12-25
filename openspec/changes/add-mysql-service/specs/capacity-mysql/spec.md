@@ -17,14 +17,14 @@ A quarter of the memory SHALL be the InnoDB buffer pool, and the connections SHA
 - **THEN** `innodb_buffer_pool_size` is 134217728 and `max_connections` is 30
 
 ### Requirement: File of a mysql
-The desired state SHALL be `platform/a2p-mysql/<name>.json`, one Argo CD Application named `a2p-mysql-<name>` that installs the chart `platform/mysql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed, and SHALL give the namespace it makes the owner's annotation.
+The desired state SHALL be `platform/a2p-mysql/<name>.json`, one Argo CD Application named `a2p-mysql-<name>` that installs the chart `platform/mysql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `mysql` is requested and released
 - **THEN** no Application but `a2p-mysql` and its own changes
 
 ### Requirement: Resources of a mysql
-The chart SHALL install the namespace `a2p-mysql-<name>` and one MySQL with a volume of the plan's storage, one database `app`, and a Service `mysql` on port 3306. The pod SHALL be ready only when MySQL answers on its network port, not on the socket of its first start. It SHALL run as a user without privileges, with an image the node already has.
+The chart SHALL install the namespace `a2p-mysql-<name>`, with the owner's annotation, and one MySQL with a volume of the plan's storage, one database `app`, and a Service `mysql` on port 3306. The pod SHALL be ready only when MySQL answers on its network port, not on the socket of its first start. It SHALL run as a user without privileges, with an image the node already has.
 
 #### Scenario: Pod started again
 - **WHEN** the pod of a `mysql` is deleted and its successor is working
@@ -66,6 +66,10 @@ An attachment that names a `mysql` SHALL deliver an account named like the attac
 #### Scenario: Rotation
 - **WHEN** the rotation of the attachment changes and it is `ready` again
 - **THEN** a login with the former password is refused, one with the new password works, and the data is there
+
+#### Scenario: Form of the url
+- **WHEN** the Secret of an attachment to a `mysql` is read
+- **THEN** its `url` is `mysql://<username>:<password>@<host>:3306/app`
 
 ### Requirement: The password of a mysql is not shown
 The statement that has the password SHALL reach the `mysql` client on standard input, never as an argument.

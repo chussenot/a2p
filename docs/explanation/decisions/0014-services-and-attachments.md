@@ -35,8 +35,10 @@ only, and its repository is public. NetworkPolicy has no effect on the cluster, 
 - **A rotation is a change request.** The parameter `rotation` is a whole number. It is an annotation of the Secret, so a new one is a
   difference, Argo CD synchronizes, and the job makes a new password. A service has one password for a user: the former one is refused from the
   alteration, some seconds before the Secret has the new one.
-- **A release revokes.** Deleting the Application removes the Secret and the Roles, then a `PostDelete` job drops the user. The Application
-  is gone only when that job succeeded, and only then is the attachment `released`.
+- **A release revokes.** Deleting the Application removes the Secret and the Roles, then a `PostDelete` job with a fixed name drops the
+  user. Argo CD makes that job again until it succeeds; the Application is gone only then, and only then is the attachment `released`.
+- **The operation is the live evidence.** [ADR-0006](0006-capacity-model.md) wants `ready` to rest on what was read from the live
+  system. For an attachment that is the Application's last operation, which ran the job; this decision extends ADR-0006 with it.
 - **A service in use cannot be released**, and neither can a namespace: the request is refused while an attachment names it.
 - **The cluster keeps agents apart, not only the server.** An admission policy refuses an object of an attachment in a namespace whose
   owner annotation is another's or missing, and a second one refuses what a repair would make again while an attachment is deleted. The server checks owners when it accepts a request; the policy holds when a merge request or a file is
@@ -59,6 +61,7 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
 | What if the job fails? | Argo CD retries with the source it started with, and a deletion waits for the retries: 17 minutes with 20 of them. A job that failed for a moment succeeded at the retry. |
 | What if the Secret is deleted by hand? | Argo CD puts back an empty one and runs no job: a repair is an operation that names the resources it synchronizes. The next rotation fills it. |
 | Does the release revoke? | Yes, in 9 seconds: user, Secret and Roles were gone. |
+| What if the job of the release fails? | With a fixed name, Argo CD made it again every half minute, reported `DeletionError`, and ended the Application 16 seconds after the cause was gone. With a generated name it made a new job at each look: 265 in three minutes. |
 | What if the service is deleted first, by hand? | The attachment cannot be deleted: its job has no namespace. Argo CD reports `DeletionError`. |
 | Can the cluster refuse an object of one agent in the namespace of another? | Yes: an admission policy that compares the owner annotations refused a Secret, a Role and a Job of an attachment there and in a namespace without an owner, and a change of the annotation; an object that is not of an attachment was not concerned. |
 | Can it refuse what a repair makes again during a deletion? | Yes: a policy like the cache's refused a Secret of an attachment whose Application was being deleted, and let through that of another. |
@@ -86,4 +89,7 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
 - A harmless repair, of a Role that someone edited, also makes an attachment `degraded` until a rotation.
 - The connection is not encrypted by a2p, and any pod can reach the port: the password is the only protection. No plan promises backups or
   high availability; a service is one pod and one volume.
-- A service that never works again, or whose file was removed from GitLab by hand, leaves an attachment that only an operator can remove.
+- A service that never works again, is gone or came to another agent leaves an attachment that only an operator can end, with a
+  documented procedure. `released` then proves what the operator did; a user left in a service that returns is dropped by hand.
+- Whoever writes `main` by hand is trusted, as the owner of the platform is. A file whose owner is changed there moves a namespace
+  with what is in it; the admission policy only keeps new objects of an attachment out of it.

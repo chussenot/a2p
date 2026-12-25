@@ -67,8 +67,8 @@ The dependencies are a few hundred megabytes on disk. `mise run trim` removes th
 `scripts/e2e.sh backstage`, on the machine, with the server of the cluster's scenarios and the test application started from the
 repository:
 
-1. After the scenario `redis`, the catalog of Backstage has a Resource for the namespace, the redis and the attachment, the attachment
-   depends on the two others, and each is owned by the Group of its agent.
+1. The scenario makes a namespace, a redis and an attachment, and releases them at its end. The catalog of Backstage has a Resource
+   for each, the attachment depends on the two others, and each is owned by the Group of its agent.
 2. A Component with the annotation of the namespace is registered; the card of the test application, opened in the browser of the
    machine, shows the namespace, the attachment and the redis with their phases. A screenshot is kept with the report.
 3. The redis is released after its attachment: within two refreshes, its Resource is gone.

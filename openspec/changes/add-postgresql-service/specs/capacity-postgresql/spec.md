@@ -17,14 +17,14 @@ A quarter of the memory SHALL be the shared buffers, and the connections SHALL b
 - **THEN** `SHOW shared_buffers` answers 64MB and `SHOW max_connections` answers 30
 
 ### Requirement: File of a postgresql
-The desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Application named `a2p-pg-<name>` that installs the chart `platform/postgresql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed, and SHALL give the namespace it makes the owner's annotation.
+The desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Application named `a2p-pg-<name>` that installs the chart `platform/postgresql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `postgresql` is requested and released
 - **THEN** no Application but `a2p-postgresql` and its own changes
 
 ### Requirement: Resources of a postgresql
-The chart SHALL install the namespace `a2p-pg-<name>` and one PostgreSQL with a volume of the plan's storage, one database `app`, and a Service `postgresql` on port 5432. The database SHALL belong to a role `app_owner` that cannot log in, and the role `PUBLIC` SHALL have no right on `app`, on `postgres` or on `template1`. It SHALL run as a user without privileges, with an image the node already has.
+The chart SHALL install the namespace `a2p-pg-<name>`, with the owner's annotation, and one PostgreSQL with a volume of the plan's storage, one database `app`, and a Service `postgresql` on port 5432. The database SHALL belong to a role `app_owner` that cannot log in, and the role `PUBLIC` SHALL have no right on `app`, on `postgres` or on `template1`. It SHALL run as a user without privileges, with an image the node already has.
 
 #### Scenario: Pod started again
 - **WHEN** the pod of a `postgresql` is deleted and its successor is working
@@ -62,6 +62,10 @@ An attachment that names a `postgresql` SHALL deliver a role named like the atta
 #### Scenario: Rotation
 - **WHEN** the rotation of the attachment changes and it is `ready` again
 - **THEN** a login with the former password is refused, one with the new password works, and the data is there
+
+#### Scenario: Form of the url
+- **WHEN** the Secret of an attachment to a `postgresql` is read
+- **THEN** its `url` is `postgresql://<username>:<password>@<host>:5432/app`
 
 ### Requirement: The password of a postgresql is not shown
 For the statement that has the password, the job SHALL turn off the logging of statements and of failed statements in its own session.

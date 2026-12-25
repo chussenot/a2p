@@ -26,21 +26,22 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 4. The kind attachment
 
 - [ ] 4.1 Render and read `platform/a2p-attachments/<name>.json`; the name rule; `connection`; the text of its release
-- [ ] 4.2 The image `a2p/attach`, the chart `platform/attachment` with the commands for redis and the rights by name, the Application `a2p-attachments`, the admission policy of owners
-- [ ] 4.3 Its observation: a whole synchronization of the desired source, a repair is `degraded`; the table of the design, one test per row
+- [ ] 4.2 The image `a2p/attach`, the chart `platform/attachment` with the commands for redis and the rights by name, the Application `a2p-attachments`, the two admission policies: of owners, and of an attachment that is being deleted; the `PostDelete` job with a fixed name
+- [ ] 4.3 Its observation: `reconciling` while an operation runs, a whole synchronization of the desired source, a repair is `degraded`; the table of the design, one test per row
 - Proof: `mise run check`
 
 ## 5. References and use
 
 - [ ] 5.1 The two files read on `main` before the request is recorded; the two checks in the transaction
-- [ ] 5.2 `in_use` for an agent's release and for an administrator's; 403 for an agent whose profile declares `2026-12-24` only
+- [ ] 5.2 `in_use` for an agent's release and for an administrator's, in its place among the refusals; 403 for an agent whose profile declares `2026-12-24` only
+- [ ] 5.4 `a2p registry import` with attachments on `main`: they are recorded, and their service is in use
 - [ ] 5.3 Tests with two agents, and with a release and an attachment that compete
 - Proof: `mise run test`
 
 ## 6. Proof on the cluster
 
 - [ ] 6.1 The scenario `redis` of `scripts/e2e.py`, the nine steps of the design, in `scripts/e2e.sh all`
-- [ ] 6.2 The search for the passwords in GitLab, the database, the answers, the logs, the annotations and the Application; the rights of the job's token; the admission policy with an object of another owner
+- [ ] 6.2 The search for the passwords in GitLab, the database, the answers, the logs, the annotations and the Application; the rights of the job's token; the admission policies with an object of another owner and with a Secret of an attachment that is being deleted; a release while the service is stopped, which ends by itself when it is started again
 - Proof: `scripts/e2e.sh redis`, then `scripts/e2e.sh all` with more checks than before and none removed
 
 ## 7. Documentation

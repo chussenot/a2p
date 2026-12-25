@@ -29,7 +29,7 @@ A reader's token SHALL follow the rules of an agent's token: 256 random bits, pr
 - **THEN** no token is found
 
 ### Requirement: The catalog lists every living Capacity
-`GET /catalog/v1/capacities` SHALL give a reader the living Capacities of every agent, in pages of at most 500, each with its id, kind, name, owner, provisioner, parameters, phase, reason, time of observation, whether it is on `main`, and its `connection` when it has one. `GET /catalog/v1/kinds` SHALL give the kinds with their descriptions.
+`GET /catalog/v1/capacities` SHALL give a reader the living Capacities of every agent, from the acceptance of their creation until their end was observed, in pages of at most 500, each with its id, kind, name, owner, provisioner, parameters, phase, reason, time of observation, whether it is on `main`, and its `connection` when it has one. `GET /catalog/v1/kinds` SHALL give the kinds with their descriptions.
 
 #### Scenario: Capacities of two agents
 - **WHEN** two agents each have a namespace and a reader lists the catalog
@@ -55,8 +55,8 @@ A Capacity of the catalog SHALL have `depends_on`, the ids of the Capacities tha
 - **THEN** its `depends_on` is `[]`
 
 #### Scenario: Request not delivered yet
-- **WHEN** the latest request of a Capacity has no merge request yet
-- **THEN** the Capacity has no `merge_request`
+- **WHEN** the creation of a Capacity was accepted and has no merge request yet
+- **THEN** the Capacity is in the catalog, not on `main`, without `merge_request`
 
 
 ### Requirement: The catalog is what was observed
@@ -71,7 +71,7 @@ An answer of the catalog SHALL come from the registry alone: no call to GitLab o
 - **THEN** it has the namespace, the name and the keys of the Secret, and no value
 
 ### Requirement: A reader cannot write
-The paths under `/catalog/v1/` SHALL accept `GET` only, and every other method SHALL be answered with 405, before the token is looked at, and nothing recorded. Every statement for a reader SHALL run in a transaction that PostgreSQL holds read-only. The authentication of a reader SHALL write nothing.
+The two paths of the catalog SHALL accept `GET` only, and every other method SHALL be answered with 405, before the token is looked at, and nothing recorded. Another path under `/catalog/v1/` SHALL be answered with 404, whatever the token. Every statement for a reader SHALL run in a transaction that PostgreSQL holds read-only. The authentication of a reader SHALL write nothing.
 
 #### Scenario: Other method
 - **WHEN** a reader sends `POST`, `PUT`, `PATCH` or `DELETE` to `/catalog/v1/capacities`

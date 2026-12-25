@@ -42,7 +42,7 @@ An accepted write repeated with the same key, path and body bytes SHALL get the 
 
 #### Scenario: Repeated request
 - **WHEN** an agent repeats a request, before or after the merge request was merged or closed
-- **THEN** the answer is 202 with an identical body, and there is still one merge request
+- **THEN** the answer is 202 with an identical receipt, and there is still one merge request
 
 #### Scenario: Request that was refused
 - **WHEN** a request had an outcome that wrote nothing, and is repeated with the same key
