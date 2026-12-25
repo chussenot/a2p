@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"fmt"
-	"github.com/chussenot/a2p/internal/capacity"
 	"io/fs"
 	"maps"
 	"os"
@@ -18,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/store/storetest"
 )
