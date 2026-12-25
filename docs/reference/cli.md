@@ -9,7 +9,7 @@ audience: users
 | Command | Does |
 |---|---|
 | `a2p serve --config <file>` | Serves agents until SIGTERM or SIGINT, then finishes the requests under way, for at most 50 seconds |
-| `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them. A server's connection that is in its way for a second is ended |
+| `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them. A server's connection that is in its way for 0.4 seconds is ended |
 | `a2p database status --database <file>` | Prints the schema's version, the missing migrations and the number of records of each table. Exits with 1 when one is missing |
 | `a2p agent …` | [Manages the agents](#a2p-agent) |
 | `a2p registry import --config <file> --database <file> [--agent <name>=<id>]... [--apply]` | Prints which requests and owners GitLab has and the database lacks, for the server of this configuration, and with `--apply` records them, all or none ([when](../how-to/run-the-database.md#after-a-restore)). What it cannot take goes to stderr, and is no failure. `--agent` says whose the former records are that have a name and no id, when two agents had that name |

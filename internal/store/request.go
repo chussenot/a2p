@@ -641,18 +641,18 @@ func (r *Request) takePlace(ctx context.Context, tx pgx.Tx, m *MergeRequest) err
 	if err != nil || last == nil {
 		return err
 	}
-	order := 0 // unknown
+	order := 0 // unknown. That of what was merged without a merge request is when the commit was made.
 	if m.State == capacity.Merged && !m.DecidedAt.IsZero() && last.DecidedAt != nil {
 		order = m.DecidedAt.Compare(*last.DecidedAt)
 	}
-	if order > 0 || order == 0 && last.Action == capacity.Release {
+	if order > 0 || last.Action == capacity.Release {
 		return last.end(ctx, tx, nameFree)
 	}
 	return nil
 }
 
-// neverWas ends the Capacity of a creation that did not get to main. The name goes back to one whose
-// creation was merged meanwhile, against this one.
+// neverWas ends the Capacity of a creation that did not get to main. The name goes back to the one
+// that was merged last, if that was not a release: its file can be on main.
 func (r *Request) neverWas(ctx context.Context, tx pgx.Tx, reason string) error {
 	if r.Action != capacity.Create {
 		return nil
@@ -666,11 +666,9 @@ func (r *Request) neverWas(ctx context.Context, tx pgx.Tx, reason string) error 
 		return err
 	}
 	merged, err := firstRequest(ctx, tx, `
-		WHERE c.kind = $1 AND c.name = $2 AND c.ended_at IS NOT NULL AND r.action = 'create' AND r.status IN ('merged', 'succeeded', 'failed')
-		  AND (SELECT max(id) FROM event WHERE request_id = r.id AND type = 'request.merged') >
-		      (SELECT max(id) FROM event WHERE capacity_uid = c.uid AND type = 'capacity.ended')
+		WHERE c.kind = $1 AND c.name = $2 AND r.status IN ('merged', 'succeeded', 'failed')
 		ORDER BY r.decided_at DESC`, r.Kind, r.Name)
-	if err != nil || merged == nil {
+	if err != nil || merged == nil || merged.Action == capacity.Release || merged.EndedAt == nil {
 		return err
 	}
 	if err := merged.revive(ctx, tx); err != nil {

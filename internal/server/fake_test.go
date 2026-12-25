@@ -80,6 +80,7 @@ type fakeRequest struct {
 	created, merged            time.Time
 	sha, squash                string
 	plan, mergeStatus          string
+	fork                       bool // its branch is that of another project
 
 	commits []string // their messages
 	shown   string   // the state GitLab told last
@@ -359,7 +360,11 @@ func (g *fakeGitLab) describe(m *fakeRequest) map[string]any {
 		"author": map[string]any{"username": m.author}, "created_at": m.created, "merged_at": nil,
 		"updated_at": m.updated, "sha": m.sha,
 		"squash_commit_sha": nil, "detailed_merge_status": m.mergeStatus, "head_pipeline": nil,
-		"web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/merge_requests/%d", m.number),
+		"web_url":           fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/merge_requests/%d", m.number),
+		"source_project_id": 7, "target_project_id": 7,
+	}
+	if m.fork {
+		d["source_project_id"] = 8
 	}
 	if m.squash != "" {
 		d["squash_commit_sha"] = m.squash
@@ -447,7 +452,11 @@ func (g *fakeGitLab) push(branch string) {
 		g.files[c.path] = c.content
 	}
 	g.last[c.path] = g.head
-	g.history = append(g.history, fakeListed{c.path, sha(g.head), c.message, time.Date(2026, 12, 24, 10, len(g.requests), 0, 0, time.UTC)})
+	committed := time.Date(2026, 12, 24, 10, len(g.requests), 0, 0, time.UTC)
+	if !committed.After(g.lastMerge) { // what it found on main was merged before
+		committed = g.lastMerge.Add(time.Millisecond)
+	}
+	g.history = append(g.history, fakeListed{c.path, sha(g.head), c.message, committed})
 }
 
 func (g *fakeGitLab) edit(f func()) {

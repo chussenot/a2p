@@ -103,8 +103,8 @@ GitLab has gone on since the backup. Before you start the server:
 The import records everything it prints or nothing, and only reads GitLab. Run it again whenever you like: then it says `nothing to record`. What starts with
 `not as in GitLab:` was left out, with the reason. It believes the merge requests of the server's own account whose commit has the same record, and the
 commits of `main` that nobody else's merge request brought. The rest stays without an owner, and no agent can take its name. If
-a record from before the registry names an agent that nobody is called, the import stops: `dist/a2p agent create` that agent, and run it again. If two agents had
-that name, it stops too and names them: add `--agent NAME=ID` with the id of the right one.
+a record from before the registry names an agent that nobody is called, the import stops. When that agent has another name now, add `--agent NAME=ID` with its id, which
+the later records in GitLab have; else `dist/a2p agent create` it, and run the import again. If two agents had that name, it stops too and names them: `--agent` again, with the id of the right one.
 
 ## After GitLab was made again
 

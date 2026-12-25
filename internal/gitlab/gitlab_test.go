@@ -147,11 +147,12 @@ func TestReads(t *testing.T) {
 		case "/api/v4/projects/7/repository/commits/pushed/merge_requests":
 			fmt.Fprint(w, `[]`)
 		case "/api/v4/projects/7/repository/commits/ours/merge_requests":
-			fmt.Fprint(w, `[{"iid":1,"target_branch":"main","author":{"username":"mallory"}},{"iid":2,"target_branch":"main","author":{"username":"a2p-server"}}]`)
+			fmt.Fprint(w, `[{"iid":1,"state":"merged","target_branch":"main","author":{"username":"mallory"}},{"iid":2,"state":"locked","target_branch":"main","author":{"username":"a2p-server"}},
+				{"iid":3,"state":"opened","target_branch":"main","author":{"username":"mallory"}}]`)
 		case "/api/v4/projects/7/repository/commits/theirs/merge_requests":
-			fmt.Fprint(w, `[{"iid":1,"target_branch":"main","author":{"username":"mallory"}}]`)
+			fmt.Fprint(w, `[{"iid":1,"state":"merged","target_branch":"main","author":{"username":"mallory"}}]`)
 		case "/api/v4/projects/7/repository/commits/elsewhere/merge_requests":
-			fmt.Fprint(w, `[{"iid":1,"target_branch":"other","author":{"username":"a2p-server"}}]`)
+			fmt.Fprint(w, `[{"iid":1,"state":"merged","target_branch":"other","author":{"username":"a2p-server"}}]`)
 		case "/api/v4/projects/7/repository/compare":
 			if q.Get("from") != "main" || q.Get("to") != "a2p/namespace/x/1" {
 				w.WriteHeader(http.StatusNotFound)
@@ -233,7 +234,7 @@ func TestReads(t *testing.T) {
 	if cs, err := p.CommitsOf(ctx, 4); err != nil || len(cs) != 1 || cs[0].ID != "c1" || cs[0].Message != "hello" {
 		t.Errorf("CommitsOf: %v, %v", cs, err)
 	}
-	for commit, want := range map[string]string{"pushed": "", "ours": "false true ", "theirs": "false ", "elsewhere": "false "} {
+	for commit, want := range map[string]string{"pushed": "", "ours": "false true ", "theirs": "false ", "elsewhere": ""} {
 		ms, err := p.CameWith(ctx, commit)
 		got := ""
 		for i := range ms {

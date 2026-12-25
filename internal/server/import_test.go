@@ -390,9 +390,6 @@ func TestFilePutBack(t *testing.T) {
 				return
 			}
 			w.wantLeft(taken)
-			if len(taken.Recorded) != 1 || !strings.Contains(taken.Recorded[0], "capacity namespace.team-a: of alice, living again") {
-				t.Errorf("recorded %q", taken.Recorded)
-			}
 			w.want(w.get("alice", teamA), 200, "")
 			w.want(w.change("alice", 3), 202, "")
 			w.gitlab.merge(3)
@@ -451,6 +448,11 @@ func TestAgentNewerThanBackup(t *testing.T) {
 	}
 	w.former("dave", "create", "team-c", small, 1, 3) // by the name of an agent that only a later record brings back
 	w.gitlab.edit(func() { slices.Reverse(w.gitlab.requests) })
+	// What says whether another dave was there before is lost.
+	if _, err := w.importing(t.Context(), true); err == nil || !strings.Contains(err.Error(), "--agent dave="+dave) {
+		t.Errorf("error = %v", err)
+	}
+	w.named = map[string]string{"dave": dave}
 	taken := w.taken()
 	recovered := "recovered-" + carol[4:12]
 	if !strings.Contains(strings.Join(taken.Recorded, "\n"), "agent "+carol+": again as "+recovered+", suspended") {

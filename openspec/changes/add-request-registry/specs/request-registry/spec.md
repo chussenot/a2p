@@ -174,6 +174,10 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 - **WHEN** a Capacity ended because its file was taken off `main` by hand, the file was put back, and the import is applied
 - **THEN** its former owner can inspect, change and release it, unless another agent has the name since
 
+#### Scenario: File of another agent than the living owner
+- **WHEN** the file on `main` names another agent than the living owner in the database, and the last commit there with a record names the same one
+- **THEN** the import makes that agent the owner; when the file and the record disagree, nobody can use the Capacity, and the import names it
+
 #### Scenario: Agent newer than the backup
 - **WHEN** a record names an agent id that the database lacks
 - **THEN** that agent exists again with that id, `suspended`, without a credential, and cannot be reactivated before it has a profile and a policy

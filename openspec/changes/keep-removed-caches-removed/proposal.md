@@ -26,4 +26,4 @@ The API server refuses the namespace of a cache whose Application is being delet
 ## Impact
 
 `platform/a2p/caches.yaml`; the scenario `argocd` of `scripts/e2e.py` provokes the case. When it happens, the release ends only once Argo CD has given up
-its retries, after 5 minutes at most.
+its retries, after a little more than 5 minutes. It happened by itself in two of the first runs, so it is not rare.

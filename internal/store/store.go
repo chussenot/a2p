@@ -43,6 +43,7 @@ func open(ctx context.Context, file string, afterConnect func(context.Context, *
 		return nil, err
 	}
 	config.AfterConnect = afterConnect
+	config.MaxConns = max(config.MaxConns, 2) // one watches what the other waits for
 	// Read again for each connection: a new password needs no restart.
 	config.BeforeConnect = func(_ context.Context, c *pgx.ConnConfig) error {
 		current, err := readConfig(file)

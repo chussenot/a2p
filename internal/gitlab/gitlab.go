@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -159,31 +160,33 @@ type user struct {
 
 // MergeRequest is a merge request of the server.
 type MergeRequest struct {
-	Number       int       `json:"iid"`
-	State        string    `json:"state"` // opened, merged, closed or locked
-	Description  string    `json:"description"`
-	SourceBranch string    `json:"source_branch"`
-	TargetBranch string    `json:"target_branch"`
-	WebURL       string    `json:"web_url"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	MergedAt     time.Time `json:"merged_at"`
-	MergeUser    user      `json:"merge_user"`
-	ClosedAt     time.Time `json:"closed_at"`
-	ClosedBy     user      `json:"closed_by"`
-	SHA          string    `json:"sha"`
-	SquashSHA    string    `json:"squash_commit_sha"`
-	MergeStatus  string    `json:"detailed_merge_status"`
-	Author       user      `json:"author"`
+	Number        int       `json:"iid"`
+	State         string    `json:"state"` // opened, merged, closed or locked
+	Description   string    `json:"description"`
+	SourceBranch  string    `json:"source_branch"`
+	TargetBranch  string    `json:"target_branch"`
+	SourceProject int       `json:"source_project_id"`
+	TargetProject int       `json:"target_project_id"`
+	WebURL        string    `json:"web_url"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	MergedAt      time.Time `json:"merged_at"`
+	MergeUser     user      `json:"merge_user"`
+	ClosedAt      time.Time `json:"closed_at"`
+	ClosedBy      user      `json:"closed_by"`
+	SHA           string    `json:"sha"`
+	SquashSHA     string    `json:"squash_commit_sha"`
+	MergeStatus   string    `json:"detailed_merge_status"`
+	Author        user      `json:"author"`
 	// Only in the answer for one merge request.
 	HeadPipeline *struct {
 		Status string `json:"status"`
 	} `json:"head_pipeline"`
 }
 
-// Merges says whether it is for this branch, and for main.
+// Merges says whether it is for this branch, not one of the same name in a fork, and for main.
 func (m MergeRequest) Merges(branch string) bool {
-	return m.SourceBranch == branch && m.TargetBranch == mainBranch
+	return m.SourceBranch == branch && m.SourceProject == m.TargetProject && m.TargetBranch == mainBranch
 }
 
 // MergedSHA is the commit that main got.
@@ -229,9 +232,13 @@ func (p *Project) CommitsOf(ctx context.Context, number int) ([]ListedCommit, er
 	return list[ListedCommit](ctx, p, "/merge_requests/"+strconv.Itoa(number)+"/commits", url.Values{})
 }
 
-// CameWith returns the merge requests, of any account, that brought a commit to GitLab.
+// CameWith returns the merge requests, of any account, that brought a commit to main. GitLab also
+// lists those that only contain it, for example one from main into another branch.
 func (p *Project) CameWith(ctx context.Context, sha string) ([]MergeRequest, error) {
-	return list[MergeRequest](ctx, p, "/repository/commits/"+url.PathEscape(sha)+"/merge_requests", url.Values{})
+	all, err := list[MergeRequest](ctx, p, "/repository/commits/"+url.PathEscape(sha)+"/merge_requests", url.Values{})
+	return slices.DeleteFunc(all, func(m MergeRequest) bool {
+		return m.TargetBranch != mainBranch || m.State != "merged" && m.State != "locked" // which is being merged
+	}), err
 }
 
 // PageSize is the number of merge requests on a full page.

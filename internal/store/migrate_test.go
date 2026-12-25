@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -255,5 +256,56 @@ func TestServerCannotStopMigrations(t *testing.T) {
 		}
 		cancel()
 		_ = tx.Rollback(t.Context())
+	}
+}
+
+// PostgreSQL ends whoever notices a deadlock, which could be the migration.
+func TestServerCannotDeadlockMigrations(t *testing.T) {
+	db := storetest.New(t)
+	admin, server := openAdmin(t, db.AdminFile), open(t, db.ServerFile)
+	migrate(t, admin, with(t))
+	tx, err := server.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), "SET idle_in_transaction_session_timeout = 0; SET lock_timeout = 0; SET statement_timeout = 0; SELECT FROM request"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(100 * time.Millisecond)
+		_, _ = tx.Exec(t.Context(), "SELECT FROM event")
+	}()
+	if _, err := store.MigrateFrom(t.Context(), admin, with(t, "ALTER TABLE event ADD CONSTRAINT x CHECK (true); ALTER TABLE request ADD CONSTRAINT y CHECK (true)")); err != nil {
+		t.Error(err)
+	}
+	<-done
+}
+
+func TestImportWithOneConnection(t *testing.T) {
+	db := storetest.New(t)
+	content, err := os.ReadFile(db.AdminFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := filepath.Join(t.TempDir(), "admin")
+	if err := os.WriteFile(one, []byte(strings.TrimSpace(string(content))+"&pool_max_conns=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	admin, server := openAdmin(t, one), open(t, db.ServerFile)
+	migrate(t, admin, with(t))
+	tx, err := server.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), "INSERT INTO follower VALUES (1, now())"); err != nil {
+		t.Fatal(err)
+	}
+	// Who watches the server that is in the way needs a connection too.
+	if _, err := store.Import(t.Context(), admin, store.Takeover{ProjectID: 1, Since: time.Now()}, false); err != nil {
+		t.Error(err)
 	}
 }
