@@ -17,11 +17,15 @@
    "next": 57}}
 ```
 
-- All Capacities the agent has had under that id, newest first; those of another agent under the same name do not appear, nor does
-  the fact that they exist. No own Capacity: the outcome `not_found`, as for an inspection.
+- All Capacities the agent has had under that id, newest first; those of another agent under the same name do not appear. That the
+  name was taken can be seen, as from `name_unavailable` (`capacity.ended` with the reason `name_free` or `place_taken`), but not by whom. No own Capacity: the outcome `not_found`, as for an inspection.
 - The latest 100 requests, and the events page by page; `next` is absent on the last page.
 - Events of administration and the GitLab users who decided are left out: they are not about the agent's own acts. `requested_by` is
   `agent` or `administrator`; what was imported is the agent's.
+
+- What is empty is absent: a request has a `reason` when it ended without success, `parameters` unless it is a release, `change` once it has a
+  merge request. An event that records a difference has the `conditions` and `resources` that differ, as an inspection shows them.
+- `limit` or `before` out of range is `invalid_request`, 400.
 
 The operation is an addition: a client that validates the existing answers sees no difference, so the capability keeps its version.
 
@@ -39,8 +43,14 @@ Tables for people, `--json` (one object per line) for programs. The same connect
 **Release by an administrator.** The request has `actor_type` `administrator` and the login's name, the owner's `agent_id`, no `project_id` (the server that delivers it sets its own), no key, and does not count
 towards the agent's limit. It is refused while the database has an open request: the command has no access to GitLab, so it does not check a stored state there, and says so. The merge request says that an administrator asks. It goes through the
 same outbox and the same review, also when the agent is revoked. The record and a trailer `A2P-Administrator` name the administrator, by which the import knows such a request, and why its record is valid without digests;
-the commit's author is that name, with `<login>@administrator.a2p.invalid` as address: an administrator of a2p has no way around Git either. If the file is not on `main`, it ends as
-`not_submitted`, `main_changed`.
+the commit's author is that name, with `<login>@administrator.a2p.invalid` as address: an administrator of a2p has no way around Git either. If the file is not on `main`, or has the id of
+another agent, it ends as `not_submitted`, `main_changed`. A file that cannot be read is let through: this is how a broken one is removed, and whoever merges sees whose it was.
+
+The login must have letters, digits, `_`, `.` and `-` only, as it becomes the author of a commit and a trailer: another one is told so. The command
+waits a second for a lock that a connection of the server's role has on the Capacity, then ends that connection, as the import does. An import
+records such a release as the administrator's whom its record names.
+
+`a2p capacity show --json` has the document of the policy beside its version. An argument that matches nothing gives an empty list, except for `show`.
 
 Reading is not recorded as an event: PostgreSQL's log can do it (`log_statement`), and the documentation says how.
 

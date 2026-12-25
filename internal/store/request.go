@@ -64,38 +64,44 @@ const (
 
 func (r *Refused) Error() string { return "refused: " + r.Reason }
 
-// Request is what an agent asked for a Capacity, and what became of it.
+// Request is what was asked for a Capacity, and what became of it.
 type Request struct {
-	ID                 string
-	CapacityUID        string
-	Kind, Name         string // of the Capacity
-	EndedAt            *time.Time
-	AgentID            string // the owner of the Capacity
-	AgentName          string // as it is now, like the next one
-	AgentStatus        string
-	ActorType, ActorID string
-	Action             string
-	Parameters         capacity.Parameters
-	PreviousParameters capacity.Parameters
-	PolicyVersion      int
-	CorrelationID      string
-	KeyDigest          []byte
-	Fingerprint        []byte
-	Status, Reason     string
-	ProjectID          int64
-	Branch, CommitSHA  string
-	MergeRequest       int // the first one that was seen, as in the receipt; 0: none
-	MergeRequestURL    string
-	SubmittedAt        *time.Time
-	GitLabUpdatedAt    *time.Time
-	DecidedAt          *time.Time
-	DecidedBy          string
-	MergedSHA          string
-	Attempts           int // of delivery, and the proof of the lease
-	Refusals           int // of the merge request
-	RefusedSince       *time.Time
-	LastError          string
-	CreatedAt          time.Time
+	ID                 string              `json:"id"`
+	CapacityUID        string              `json:"-"`
+	Kind               string              `json:"-"` // of the Capacity, like the next two
+	Name               string              `json:"-"`
+	EndedAt            *time.Time          `json:"-"`
+	AgentID            string              `json:"-"` // the owner of the Capacity
+	AgentName          string              `json:"-"` // as it is now, like the next one
+	AgentStatus        string              `json:"-"`
+	ActorType          string              `json:"actor_type"`
+	ActorID            string              `json:"actor_id"`
+	Action             string              `json:"action"`
+	Parameters         capacity.Parameters `json:"parameters,omitzero"`
+	PreviousParameters capacity.Parameters `json:"previous_parameters,omitzero"`
+	PolicyVersion      int                 `json:"policy_version,omitzero"`
+	CorrelationID      string              `json:"correlation_id,omitzero"`
+	KeyDigest          []byte              `json:"-"`
+	Fingerprint        []byte              `json:"-"`
+	Status             string              `json:"status"`
+	Reason             string              `json:"reason,omitzero"`
+	ProjectID          int64               `json:"project_id,omitzero"`
+	Branch             string              `json:"branch"`
+	CommitSHA          string              `json:"commit_sha,omitzero"`
+	MergeRequest       int                 `json:"merge_request,omitzero"` // the first one that was seen, as in the receipt; 0: none
+	MergeRequestURL    string              `json:"merge_request_url,omitzero"`
+	SubmittedAt        *time.Time          `json:"submitted_at,omitzero"`
+	GitLabUpdatedAt    *time.Time          `json:"-"`
+	DecidedAt          *time.Time          `json:"decided_at,omitzero"`
+	DecidedBy          string              `json:"decided_by,omitzero"`
+	MergedSHA          string              `json:"merged_sha,omitzero"`
+	PipelineID         int                 `json:"pipeline_id,omitzero"` // whose job made or removed the resources, when Terraform does
+	PipelineURL        string              `json:"pipeline_url,omitzero"`
+	Attempts           int                 `json:"-"` // of delivery, and the proof of the lease
+	Refusals           int                 `json:"-"` // of the merge request
+	RefusedSince       *time.Time          `json:"-"`
+	LastError          string              `json:"last_error,omitzero"`
+	CreatedAt          time.Time           `json:"created_at"`
 }
 
 const (
@@ -104,7 +110,8 @@ const (
 		coalesce(r.correlation_id, '') AS correlation_id, r.key_digest, r.fingerprint, r.status, coalesce(r.reason, '') AS reason, coalesce(r.project_id, 0) AS project_id,
 		r.branch, coalesce(r.commit_sha, '') AS commit_sha, coalesce(r.merge_request, 0) AS merge_request,
 		coalesce(r.merge_request_url, '') AS merge_request_url, r.submitted_at, r.gitlab_updated_at, r.decided_at,
-		coalesce(r.decided_by, '') AS decided_by, coalesce(r.merged_sha, '') AS merged_sha, r.attempts, r.refusals, r.refused_since,
+		coalesce(r.decided_by, '') AS decided_by, coalesce(r.merged_sha, '') AS merged_sha,
+		coalesce(r.pipeline_id, 0) AS pipeline_id, coalesce(r.pipeline_url, '') AS pipeline_url, r.attempts, r.refusals, r.refused_since,
 		coalesce(r.last_error, '') AS last_error, r.created_at`
 	requestTables = `request r JOIN capacity c ON c.uid = r.capacity_uid JOIN agent a ON a.id = r.agent_id`
 	requestIsOpen = `r.status IN ('queued', 'submitted')`
@@ -294,18 +301,69 @@ func (a *Acceptance) insert(ctx context.Context, tx pgx.Tx, uid string) (*Reques
 	if err != nil {
 		return nil, err
 	}
-	err = r.recorded(ctx, tx, act{eventType: RequestAccepted, category: intent, to: Queued, data: struct {
+	err = r.accepted(ctx, tx)
+	if err == nil && r.Action == capacity.Create {
+		err = r.project(ctx, tx, capacity.Open)
+	}
+	return r, err
+}
+
+func (r *Request) accepted(ctx context.Context, tx pgx.Tx) error {
+	return r.recorded(ctx, tx, act{eventType: RequestAccepted, category: intent, to: Queued, data: struct {
 		Kind          string              `json:"kind"`
 		Name          string              `json:"name"`
 		Action        string              `json:"action"`
 		Parameters    capacity.Parameters `json:"parameters"`
 		Previous      capacity.Parameters `json:"previous_parameters"`
-		PolicyVersion int                 `json:"policy_version"`
+		PolicyVersion int                 `json:"policy_version,omitempty"`
 	}{r.Kind, r.Name, r.Action, r.Parameters, r.PreviousParameters, r.PolicyVersion}})
-	if err == nil && r.Action == capacity.Create {
-		err = r.project(ctx, tx, capacity.Open)
+}
+
+// ReleaseCapacity records a release in the name of the administrator who is connected, for a server
+// to deliver, whatever the state of the owner. It says the id of the request.
+func ReleaseCapacity(ctx context.Context, pool *pgxpool.Pool, id string) (request string, err error) {
+	k, name := capacity.ParseID(id)
+	if k == nil {
+		return "", fmt.Errorf("%q is not the id of a Capacity", id)
 	}
-	return r, err
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		defer clearWay(ctx, pool, tx.Conn())()
+		var administrator string
+		if err := tx.QueryRow(ctx, "SELECT session_user").Scan(&administrator); err != nil {
+			return err
+		}
+		if !capacity.ValidAdministrator(administrator) {
+			return fmt.Errorf("the login %q cannot be the author of a commit: use one of letters, digits, '_', '.' and '-'", administrator)
+		}
+		if _, err := tx.Exec(ctx, "SELECT FROM capacity WHERE kind = $1 AND name = $2 AND ended_at IS NULL FOR NO KEY UPDATE", k.Name, name); err != nil {
+			return err
+		}
+		last, err := latest(ctx, tx, k.Name, name)
+		if err != nil {
+			return err
+		}
+		if last == nil {
+			return fmt.Errorf("there is no living Capacity %s", id)
+		}
+		if last.isOpen() {
+			return fmt.Errorf("%s has an open request, %q, to %s it, merge request %d (0: none yet). This is what the registry knows: GitLab was not asked", id, last.ID, last.Action, last.MergeRequest)
+		}
+		request = newID(requestPrefix)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO request (id, capacity_uid, agent_id, actor_type, actor_id, action, previous_parameters, status, branch)
+			VALUES ($1, $2, $3, 'administrator', session_user, 'release',
+			        (SELECT parameters FROM request WHERE capacity_uid = $2 AND status IN ('merged', 'succeeded', 'failed') AND action <> 'release'
+			          ORDER BY decided_at DESC LIMIT 1), 'queued', $4)`,
+			request, last.CapacityUID, last.AgentID, "a2p/"+k.Name+"/"+name+"/"+request); err != nil {
+			return err
+		}
+		r, err := firstRequest(ctx, tx, "WHERE r.id = $1", request)
+		if err != nil {
+			return err
+		}
+		return r.accepted(ctx, tx)
+	})
+	return request, err
 }
 
 // lease is how long an attempt has the request for itself. Its work must end well before.

@@ -22,7 +22,7 @@ flowchart LR
     T --> N[namespaces]
     S -. "reads only" .-> G
     S -. "reads only" .-> K[Kubernetes]
-    M[administrator] -- "a2p agent, a2p registry" --> D
+    M[administrator] -- "a2p agent, a2p capacity" --> D
 ```
 
 ## Five things that are easily confused
@@ -71,7 +71,7 @@ A change and a release take the same way. An administrator has no other one eith
 |---|---|---|---|
 | Agent | A token of a2p, of which the database has the digest only | Ask for the kinds in its policy, within its limits; see and release its own | See another agent's, or learn that they exist; reach GitLab |
 | Server | A GitLab account for one project; a database role; a Kubernetes identity that only reads | Create branches and merge requests; record | Merge, approve, close, write to `main`; change an agent, a policy or an event; read a Secret; write to the cluster |
-| Administrator of a2p | A database login of their own | Make, limit, suspend and revoke agents; read everything | Get around the merge request; change or remove an event, unless they first remove the trigger that refuses it |
+| Administrator of a2p | A database login of their own | Make, limit, suspend and revoke agents; read everything; ask for the release of any Capacity | Get around the merge request; change or remove an event, unless they first remove the trigger that refuses it |
 | Owner | The GitLab project | Accept or refuse; correct `main` | |
 | Argo CD, Terraform's runner | A token that reads; the runner's own rights | Apply `main` | Write to Git |
 
@@ -93,7 +93,7 @@ revoked agent is not given to another one's history.
 | Kubernetes' answer | | Accepted; the phase is `unknown` | Nothing to do |
 | The cluster | Lost | | Make it again: Argo CD and the pipeline apply `main` |
 
-The commands: [Run the platform](../how-to/run-platform.md), [Run the database](../how-to/run-the-database.md).
+The commands: [Recover from a loss](../how-to/recover.md).
 
 ## What it does not do
 

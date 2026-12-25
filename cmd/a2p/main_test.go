@@ -33,6 +33,16 @@ func TestRun(t *testing.T) {
 		{name: "agent without --database", args: []string{"agent", "list"}, wantCode: 2, wantStderr: "Usage:"},
 		{name: "agent without a required option", args: []string{"agent", "create", "--name", "alice", "--owner", "x", "--policy", "x", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
 		{name: "options after the agent", args: []string{"agent", "suspend", "alice", "--database", "absent.url"}, wantCode: 1, wantStderr: "a2p: open absent.url"},
+		{name: "capacity without a command", args: []string{"capacity", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "capacity with another command", args: []string{"capacity", "delete", "x", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "capacity without its id", args: []string{"capacity", "show", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "capacity with two ids", args: []string{"capacity", "release", "x", "y", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "capacity list with an id", args: []string{"capacity", "list", "x", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "audit with an argument", args: []string{"audit", "x", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "audit with a date", args: []string{"audit", "--since", "2026-12-24", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "audit without a limit", args: []string{"audit", "--limit", "0", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "capacity without --database", args: []string{"capacity", "list"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "audit without --database", args: []string{"audit"}, wantCode: 2, wantStderr: "Usage:"},
 		{name: "too many arguments", args: []string{"version", "extra"}, wantCode: 2, wantStderr: "Usage:"},
 	}
 	for _, tt := range tests {

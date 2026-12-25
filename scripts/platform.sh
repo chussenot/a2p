@@ -290,19 +290,20 @@ case "${1:-}" in
   down)
     # An `up --no-wait` still at work would put back what this removes.
     pkill -f 'platform\.sh up --background' || true
-    # GitLab's volume is the only place that has what agents requested.
-    volume="$(gitlab_has pvc)"
-    if [ "${2:-}" != --no-backup ] && [ -n "$volume" ]; then
-      mkdir -p "$state"
-      "$here/gitlab.sh" backup "$state/gitlab-main-$(date -u +%Y%m%dT%H%M%SZ).bundle" ||
-        { echo "nothing was removed: GitLab's main could not be saved. If GitLab does not run, scripts/platform.sh up starts it; --no-backup removes it all the same" >&2; exit 1; }
-    fi
+    # The database before GitLab: an import takes from main what was merged in between, never the reverse.
     # The volume, not the pod: without the pod the records are still there, and cannot be saved.
     volume="$(k -n a2p-database get persistentvolumeclaims -o name)"
     if [ "${2:-}" != --no-backup ] && [ -n "$volume" ]; then
       mkdir -p "$state"
       "$here/database.sh" backup "$state/a2p-database-$(date -u +%Y%m%dT%H%M%SZ).dump" ||
         { echo "nothing was removed: the database could not be saved (--no-backup removes it all the same)" >&2; exit 1; }
+    fi
+    # GitLab's volume is the only place that has what agents requested.
+    volume="$(gitlab_has pvc)"
+    if [ "${2:-}" != --no-backup ] && [ -n "$volume" ]; then
+      mkdir -p "$state"
+      "$here/gitlab.sh" backup "$state/gitlab-main-$(date -u +%Y%m%dT%H%M%SZ).bundle" ||
+        { echo "nothing was removed: GitLab's main could not be saved. If GitLab does not run, scripts/platform.sh up starts it; --no-backup removes it all the same" >&2; exit 1; }
     fi
     # Applications first, while Argo CD runs: it removes what they installed.
     if k get crd applications.argoproj.io >/dev/null 2>&1; then

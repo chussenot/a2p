@@ -233,6 +233,7 @@ platform down || fail "down: $(tail -3 "$tmp/out")"
 for saved in "gitlab.sh backup $tmp/state/a2p/gitlab-main-" "database.sh backup $tmp/state/a2p/a2p-database-"; do
   [ "$(line "$saved")" -lt "$(line ' delete ')" ] || fail "down removed something before: $saved"
 done
+[ "$(line "database.sh backup")" -lt "$(line "gitlab.sh backup")" ] || fail "down saves main before the database: what is merged in between is lost"
 [[ "$(grep ' delete ' "$tmp/calls" | tail -1)" == *"delete namespace a2p-database "* ]] || fail "down does not remove the database's namespace last"
 for case in "the database could not be saved" "the backup failed" "GitLab's Deployment is missing" "the cluster did not answer"; do
   reset

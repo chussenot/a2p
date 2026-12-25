@@ -137,6 +137,7 @@ func TestRoutes(t *testing.T) {
 	}{
 		{"DELETE", teamA, 405, "GET, PUT"},
 		{"GET", teamA + "/release", 405, "POST"},
+		{"POST", teamA + "/history", 405, "GET"},
 		{"POST", "/v1/kinds", 405, "GET"},
 		{"POST", "/.well-known/ucp", 405, "GET, HEAD"},
 		{"GET", "/", 404, ""},

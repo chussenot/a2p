@@ -21,16 +21,19 @@ const (
 // Record is what a commit and its merge request repeat of a request, for people and to
 // recover what the database lost. Those from before the registry have no ids.
 type Record struct {
-	Capacity    string     `json:"capacity"`
-	Kind        string     `json:"kind"`
-	Name        string     `json:"name"`
-	Action      string     `json:"action"`
-	Agent       string     `json:"agent"` // its name
-	AgentID     string     `json:"agent_id,omitempty"`
-	RequestID   string     `json:"request_id,omitempty"`
-	Parameters  Parameters `json:"parameters,omitempty"`
-	Request     string     `json:"request"`
-	Fingerprint string     `json:"fingerprint"`
+	Capacity   string     `json:"capacity"`
+	Kind       string     `json:"kind"`
+	Name       string     `json:"name"`
+	Action     string     `json:"action"`
+	Agent      string     `json:"agent"` // its name
+	AgentID    string     `json:"agent_id,omitempty"`
+	RequestID  string     `json:"request_id,omitempty"`
+	Parameters Parameters `json:"parameters,omitempty"`
+	// A request has the digests of its key and its content, or the login of the administrator who
+	// made it instead of the agent.
+	Request       string `json:"request,omitempty"`
+	Fingerprint   string `json:"fingerprint,omitempty"`
+	Administrator string `json:"administrator,omitempty"`
 }
 
 // RequestDigest identifies a request by its agent and its idempotency key.
@@ -54,6 +57,7 @@ func digest(parts ...[]byte) string {
 
 var (
 	digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	loginPattern  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$`)
 	idsPattern    = regexp.MustCompile(`^agt-[0-9a-f]{32} req-[0-9a-f]{32}$`)
 )
 
@@ -65,6 +69,9 @@ func (r Record) ID() string {
 	}
 	return "req-" + r.Request[:32]
 }
+
+// ValidAdministrator says whether a login of the database can be the author of a commit.
+func ValidAdministrator(login string) bool { return loginPattern.MatchString(login) }
 
 // IsAgentID says whether an owner is an id, which no name looks like.
 func IsAgentID(owner string) bool { return strings.HasPrefix(owner, "agt-") }
@@ -95,6 +102,10 @@ func (r Record) valid() error {
 		return errors.New("no such agent")
 	case r.AgentID+r.RequestID != "" && !idsPattern.MatchString(r.AgentID+" "+r.RequestID):
 		return errors.New("malformed id")
+	case r.Administrator != "":
+		if !ValidAdministrator(r.Administrator) || r.Action != Release || r.RequestID == "" || r.Request+r.Fingerprint != "" {
+			return errors.New("not a release by an administrator")
+		}
 	case !digestPattern.MatchString(r.Request) || !digestPattern.MatchString(r.Fingerprint):
 		return errors.New("malformed digest")
 	}
@@ -127,8 +138,12 @@ const commitRecord = "a2p-record: "
 
 // CommitMessage ends with the trailers, which git can read on their own.
 func (r Record) CommitMessage() string {
-	return fmt.Sprintf("%s\n\n%s%s\n\nA2P-Capacity: %s\nA2P-Action: %s\nA2P-Agent: %s\nA2P-Agent-Id: %s\n%s%s\nA2P-Request: %s\nA2P-Fingerprint: %s\n",
-		r.Title(), commitRecord, r.json(), r.Capacity, r.Action, r.Agent, r.AgentID, requestTrailer, r.RequestID, r.Request, r.Fingerprint)
+	origin := fmt.Sprintf("A2P-Request: %s\nA2P-Fingerprint: %s\n", r.Request, r.Fingerprint)
+	if r.Administrator != "" {
+		origin = fmt.Sprintf("A2P-Administrator: %s\n", r.Administrator)
+	}
+	return fmt.Sprintf("%s\n\n%s%s\n\nA2P-Capacity: %s\nA2P-Action: %s\nA2P-Agent: %s\nA2P-Agent-Id: %s\n%s%s\n%s",
+		r.Title(), commitRecord, r.json(), r.Capacity, r.Action, r.Agent, r.AgentID, requestTrailer, r.RequestID, origin)
 }
 
 const requestTrailer = "A2P-Request-Id: "
@@ -156,11 +171,17 @@ const fence = "```"
 // Description is the text of the merge request, for whoever decides, with the record in it.
 func (r Record) Description() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Agent `%s` asks to %s the Capacity `%s`, through `a2p serve`.\n", r.Agent, r.Action, r.Capacity)
+	author := "agent"
+	if r.Administrator != "" {
+		author = "administrator"
+		fmt.Fprintf(&b, "Administrator `%s` asks to %s the Capacity `%s` of the agent `%s`, with `a2p capacity release`.\n", r.Administrator, r.Action, r.Capacity, r.Agent)
+	} else {
+		fmt.Fprintf(&b, "Agent `%s` asks to %s the Capacity `%s`, through `a2p serve`.\n", r.Agent, r.Action, r.Capacity)
+	}
 	if k := Lookup(r.Kind); r.Action == Release && k != nil {
 		fmt.Fprintf(&b, "\n**Merging destroys %s.**\n", k.Loss)
 	}
-	b.WriteString("\nNothing happens until this is merged. Merge without squashing: the commit names the agent.\n")
+	fmt.Fprintf(&b, "\nNothing happens until this is merged. Merge without squashing: the commit names the %s.\n", author)
 	fmt.Fprintf(&b, "\nRecord of the request, to recover the registry from:\n\n%sjson\n%s\n%s\n", fence, r.json(), fence)
 	return b.String()
 }

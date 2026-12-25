@@ -84,6 +84,7 @@ func New(c *Config, database *pgxpool.Pool, logs io.Writer) (*Server, error) {
 	mux.Handle(prefix+"/kinds", methods{http.MethodGet: s.operation("", s.listKinds)})
 	mux.Handle(prefix+"/capacities", methods{http.MethodGet: s.operation("", s.list), http.MethodPost: s.operation(capacity.Create, s.create)})
 	mux.Handle(prefix+"/capacities/{id}", methods{http.MethodGet: s.operation("", s.inspect), http.MethodPut: s.operation(capacity.Change, s.change)})
+	mux.Handle(prefix+"/capacities/{id}/history", methods{http.MethodGet: s.operation("", s.history)})
 	mux.Handle(prefix+"/capacities/{id}/release", methods{http.MethodPost: s.operation(capacity.Release, s.release)})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, &ucp.Error{Status: http.StatusNotFound, Code: "not_found", Content: "There is no such path."})
