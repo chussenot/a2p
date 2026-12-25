@@ -17,19 +17,12 @@ The process behind `a2p serve`: how it is configured, how it reports its health 
 - **WHEN** `a2p version` is run
 - **THEN** it prints the version and exits with 0, as before
 
-### Requirement: Configuration
-The configuration SHALL be one JSON file with the fields of the design's example. An unknown field, a missing one that the design does not call optional, an unknown kind or parameter in a policy, a repeated agent, token or profile, a digest that is not 64 hexadecimal digits, or a malformed agent name SHALL prevent the start.
-
-#### Scenario: Typing error in a policy
-- **WHEN** a policy limits `cpu_milicores`
-- **THEN** the server exits with 1 and names the agent and the parameter
-
-#### Scenario: Unreadable token file
-- **WHEN** a token file does not exist or is empty at the start
-- **THEN** the server exits with 1 and names the file
-
 ### Requirement: Health and readiness
-`GET /healthz` SHALL answer 200 while the process serves. `GET /readyz` SHALL answer 200 when GitLab and Kubernetes both accept the server's credentials, and 503 otherwise, naming the one that does not. Neither needs authentication, and the result of a check SHALL be reused for 5 seconds.
+`GET /healthz` SHALL answer 200 while the process serves. `GET /readyz` SHALL answer 200 when the database, GitLab and Kubernetes accept the server's credentials, and 503 otherwise, naming the one that does not. Neither needs authentication, and the result of a check SHALL be reused for 5 seconds.
+
+#### Scenario: Database is down
+- **WHEN** the database does not answer
+- **THEN** `/healthz` answers 200 and `/readyz` 503 with `database` as `unavailable`, and both answer 200 once it is back, without a restart
 
 #### Scenario: GitLab is down
 - **WHEN** GitLab does not answer
@@ -60,9 +53,28 @@ On SIGTERM or SIGINT the server SHALL stop accepting connections, finish the req
 - **WHEN** SIGTERM arrives while a merge request is being created
 - **THEN** the agent gets its receipt before the process exits
 
-### Requirement: No state of its own
-The server SHALL keep no file, database or queue. What it holds in memory SHALL only be copies that can be read again. After a restart every Capacity, receipt and phase SHALL be the same.
+### Requirement: State in the database
+The server SHALL keep its lasting state in the database only. What it holds in memory SHALL be copies that can be read again. It SHALL NOT start without the database, nor answer an operation from memory while the database does not answer.
+
+#### Scenario: Database missing at the start
+- **WHEN** the database cannot be reached or its schema is older than the server
+- **THEN** the server exits with 1 and says which of the two
 
 #### Scenario: Restart between a request and its replay
 - **WHEN** the server is restarted after it accepted a request, and the agent repeats the request with the same key
 - **THEN** the answer is the same receipt
+
+#### Scenario: Second server
+- **WHEN** two servers use one database
+- **THEN** an agent gets the same answers from both
+
+### Requirement: Configuration file
+The configuration SHALL be one JSON file with the fields of the design's example. An unknown field, a missing one that the design does not call optional, or a former field SHALL prevent the start. Agents and policies SHALL NOT be in it.
+
+#### Scenario: Agents in the file
+- **WHEN** the configuration still has `agents`
+- **THEN** the server exits with 1 and names `a2p agent import`
+
+#### Scenario: Unreadable token file
+- **WHEN** a token file does not exist or is empty at the start
+- **THEN** the server exits with 1 and names the file

@@ -6,26 +6,15 @@ Who an agent is, which Capacity it may ask for and touch, and how little the ser
 
 ## Requirements
 
-### Requirement: Agents are authenticated
-Every operation on Capacity SHALL require `Authorization: Bearer <token>`. The configuration SHALL hold, for each agent, a name and the SHA-256 digest of its token, never the token. The digests SHALL be compared in constant time.
-
-#### Scenario: Missing or unknown token
-- **WHEN** a request has no token, or one that matches no agent
-- **THEN** the answer is 401 `unauthorized` with `WWW-Authenticate: Bearer`, and neither GitLab nor Kubernetes was called
-
-#### Scenario: Token removed from the configuration
-- **WHEN** the server is restarted without an agent
-- **THEN** that agent's token is refused, and its Capacities are unchanged
-
 ### Requirement: The agent matches its profile
-The configuration SHALL bind each agent to the address of its UCP profile. A request whose `UCP-Agent` header names another profile SHALL be refused with 403 `forbidden`.
+The registry SHALL bind each agent to the address of its UCP profile. A request whose `UCP-Agent` header names another profile SHALL be refused with 403 `forbidden`.
 
 #### Scenario: Another agent's profile
 - **WHEN** an agent authenticates with its token and names the profile of another
 - **THEN** the answer is 403 and that profile is not fetched
 
 ### Requirement: Policy per agent
-An agent SHALL be able to request only the kinds its policy names, within the limits of the policy. For any other kind, existing or not, the answer SHALL be 403 `forbidden`. A value outside the range of the kind SHALL have the outcome `invalid_parameters`, and one above the limit of the policy `limit_exceeded`, with the limit.
+An agent SHALL be able to request only the kinds that the version of its policy in force at that request names, within its limits. For any other kind, existing or not, the answer SHALL be 403 `forbidden`. A value outside the range of the kind SHALL have the outcome `invalid_parameters`, and one above the limit of the policy `limit_exceeded`, with the limit.
 
 #### Scenario: Kind not allowed
 - **WHEN** an agent requests a kind that its policy does not name
@@ -96,3 +85,18 @@ Every write, accepted or refused, SHALL produce one log line with the time, the 
 #### Scenario: Refused request
 - **WHEN** a request is refused by the policy
 - **THEN** a log line names the agent, the Capacity and the outcome `forbidden` or `limit_exceeded`
+
+### Requirement: Agents are authenticated by the registry
+Every operation on Capacity SHALL require `Authorization: Bearer <token>`. The token SHALL be that of a credential in the registry that has neither ended nor been revoked, found by its SHA-256 digest and compared in constant time.
+
+#### Scenario: Missing or unknown token
+- **WHEN** a request has no token, or one that matches no valid credential
+- **THEN** the answer is 401 `unauthorized` with `WWW-Authenticate: Bearer`, and neither GitLab nor Kubernetes was called
+
+#### Scenario: Agent suspended
+- **WHEN** the credential is valid and its agent is suspended
+- **THEN** the answer is 403 `forbidden`, and neither GitLab nor Kubernetes was called
+
+#### Scenario: Registry not answering
+- **WHEN** the database does not answer
+- **THEN** the answer is 503 `upstream_unavailable`, whatever the token
