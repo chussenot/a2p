@@ -155,7 +155,7 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 	default:
 		var recorded bool
 		var err error
-		if recorded, sight.Unrecorded, err = s.cameWith(ctx, t.accepted); err != nil {
+		if recorded, sight.Unrecorded, err = s.cameWith(ctx, o, t.accepted); err != nil {
 			return nil, err
 		}
 		if !sight.Unrecorded {
@@ -166,9 +166,9 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 	return sight, nil
 }
 
-// cameWith says whether a merge request of the server brought a commit to main, and whether the
-// registry knows of that merge: any request can have been opened again and merged.
-func (s *Server) cameWith(ctx context.Context, commit string) (recorded, unrecorded bool, err error) {
+// cameWith says whether a request for this name brought a commit to main, and whether the registry
+// lacks a merge that did: any request can have been opened again and merged.
+func (s *Server) cameWith(ctx context.Context, o *store.Observed, commit string) (recorded, unrecorded bool, err error) {
 	found, err := s.gitlab.CameWith(ctx, commit)
 	if err != nil {
 		return false, false, err
@@ -179,17 +179,17 @@ func (s *Server) cameWith(ctx context.Context, commit string) (recorded, unrecor
 			branches = append(branches, m.SourceBranch)
 		}
 	}
-	// Of any Capacity: the last commit of the file can be from another owner of the name.
+	// Of any owner: the last commit of the file can be from another one of the name.
 	requests, err := store.RequestsOf(ctx, s.database, int64(s.config.GitLab.ProjectID), branches)
 	if err != nil {
-		return false, false, err
+		return false, false, databaseError(err)
 	}
 	for _, branch := range branches {
 		r, known := requests[branch]
-		if known && targetOf(nil, "", &r).state == capacity.Merged {
-			recorded = true
-		} else {
+		if !known || targetOf(nil, "", &r).state != capacity.Merged {
 			unrecorded = true
+		} else if r.Kind == o.Kind && r.Name == o.Name { // else somebody added a commit to the request for another name
+			recorded = true
 		}
 	}
 	return recorded, unrecorded, nil

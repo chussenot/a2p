@@ -1094,3 +1094,43 @@ func TestOneEventForACommitByHand(t *testing.T) {
 		t.Error("released and living")
 	}
 }
+
+// The merge request of bob for team-b also has a commit that changes the file of team-a.
+func TestCommitWithTheRequestOfAnotherName(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.wantSeen("ready observed", "succeeded")
+	w.want(w.send("bob", http.MethodPost, capacities, strings.Replace(createA, "team-a", "team-b", 1), 2), 202, "")
+	w.gitlab.merge(2)
+	w.gitlab.edit(func() {
+		w.gitlab.last[teamAFile] = w.gitlab.head
+		w.gitlab.files[teamAFile] = strings.Replace(w.gitlab.files[teamAFile], `"pods": 5`, `"pods": 9`, 1)
+	})
+	w.follow()
+	w.observe()
+	w.observe()
+	if n := w.query("SELECT count(*)::text FROM event e JOIN capacity c ON c.uid = e.capacity_uid WHERE c.name = 'team-a' AND type = 'desired_state.changed'"); n != "1" {
+		t.Errorf("%s events say that the file of team-a changed without a request for it", n)
+	}
+}
+
+// The database fails while the observer asks it which request brought a commit.
+func TestDatabaseFailsInALook(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.wantSeen("ready observed", "succeeded")
+	w.byHand("", "success")
+	w.gitlab.set(func(r *http.Request) int {
+		if strings.Contains(r.URL.Path, "/repository/commits/") && strings.HasSuffix(r.URL.Path, "/merge_requests") {
+			storetest.Exec(t, w.database.URL, "REVOKE SELECT ON request FROM a2p_server")
+		}
+		return 0
+	}, nil)
+	w.exec("UPDATE capacity SET next_observation_at = now()")
+	_, _ = w.server.observeNext(t.Context())
+	if got := w.query("SELECT coalesce(observation_error, '') FROM capacity"); got != "upstream_unavailable" {
+		t.Errorf("the database failed, recorded %q", got)
+	}
+}
