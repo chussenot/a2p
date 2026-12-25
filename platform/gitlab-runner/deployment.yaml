@@ -1,5 +1,6 @@
-# GitLab Runner. PLAN_TOKEN and APPLY_TOKEN in the configuration are replaced at the start
-# by the tokens Crossplane wrote; the pod waits until both Secrets exist.
+# GitLab Runner. PLAN_TOKEN and APPLY_TOKEN in the configuration are replaced by the tokens
+# Crossplane wrote; the pod waits until both Secrets exist. Crossplane writes others when it has to
+# make a runner again: the configuration follows, and GitLab Runner reads it again by itself.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -69,15 +70,13 @@ spec:
           command: [/bin/sh, -ec]
           args:
             - |
-              sed -e "s|PLAN_TOKEN|$PLAN_TOKEN|" -e "s|APPLY_TOKEN|$APPLY_TOKEN|" /template/config.toml >/config/config.toml
+              configure() {
+                sed -e "s|PLAN_TOKEN|$(cat /tokens/plan/token)|" -e "s|APPLY_TOKEN|$(cat /tokens/apply/token)|" /template/config.toml >/config/next &&
+                  { cmp -s /config/next /config/config.toml || mv /config/next /config/config.toml; }
+              }
+              configure
+              while sleep 10; do configure || true; done &
               exec gitlab-runner run --config /config/config.toml --working-directory /config
-          env:
-            - name: PLAN_TOKEN
-              valueFrom:
-                secretKeyRef: {name: runner-terraform-plan, key: token}
-            - name: APPLY_TOKEN
-              valueFrom:
-                secretKeyRef: {name: runner-terraform-apply, key: token}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
@@ -86,9 +85,15 @@ spec:
             limits: {memory: 256Mi}
           volumeMounts:
             - {name: template, mountPath: /template, readOnly: true}
+            - {name: plan, mountPath: /tokens/plan, readOnly: true}
+            - {name: apply, mountPath: /tokens/apply, readOnly: true}
             - {name: config, mountPath: /config}
       volumes:
         - name: template
           configMap: {name: gitlab-runner}
+        - name: plan
+          secret: {secretName: runner-terraform-plan}
+        - name: apply
+          secret: {secretName: runner-terraform-apply}
         - name: config
           emptyDir: {medium: Memory, sizeLimit: 16Mi}

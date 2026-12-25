@@ -994,6 +994,7 @@ def rebuild():
     say("--- GitLab loses its volume while what was requested lives")
     until("GitLab answers", bool, lambda: api.status("GET", "version")[0] == 200, 600, 5)
     before = until("what was requested is there", bool, requested, 300)[-1]
+    groups = sorted(run("scripts/gitlab.sh", "groups").splitlines())
     run("scripts/gitlab.sh", "backup", str(backups / "main.bundle"))
     kubectl("delete", "deployment/gitlab", "pvc/gitlab", "-n", "gitlab", "--timeout=180s")
     code, said = platform_script("up")
@@ -1006,6 +1007,9 @@ def rebuild():
     run("scripts/gitlab.sh", "push", env=os.environ | {"GITLAB_MAIN": str(backups / "main.bundle")})
     code, said = platform_script("up")
     check("with the backup, up ends with 0", code == 0, said[-1500:])
+    # Their numbers in the former GitLab are those of other groups in this one.
+    now = sorted(run("scripts/gitlab.sh", "groups").splitlines())
+    check("Crossplane made the same groups again, each under its parent", groups and now == groups, f"{groups}, then {now}")
     project = api("GET", f"projects/root%2F{PROJECT}")["id"]
     check("main is applied", Owner(api, project).wait_for_main(pushed=True) == "success")
     check("nothing requested was removed or restarted", requested() == before)
