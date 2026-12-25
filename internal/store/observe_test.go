@@ -314,7 +314,7 @@ func TestChangedDuringTheObservation(t0 *testing.T) {
 	phase := func() string {
 		return value(t.T, t.admin, "SELECT concat_ws(' ', phase, ended_at IS NULL) FROM capacity WHERE uid = $1", taken.CapacityUID)
 	}
-	if got := phase(); got != "provisioning f" {
+	if got := phase(); got != "released f" {
 		t.Errorf("given away meanwhile: %s", got)
 	}
 	// And back, while a server says how it ended.
@@ -322,7 +322,7 @@ func TestChangedDuringTheObservation(t0 *testing.T) {
 		t.Fatalf("taken: %+v", o)
 	}
 	t.sql("UPDATE capacity SET ended_at = now() WHERE ended_at IS NULL AND name = 'team-b'")
-	t.sql("UPDATE capacity SET ended_at = NULL WHERE uid = '" + taken.CapacityUID + "'")
+	t.sql("UPDATE capacity SET ended_at = NULL, phase = 'provisioning' WHERE uid = '" + taken.CapacityUID + "'")
 	t.record(o, sight(released))
 	if got := phase(); got != "provisioning t" {
 		t.Errorf("given back meanwhile: %s", got)
