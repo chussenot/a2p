@@ -3,9 +3,9 @@
 ## Context
 
 See proposal.md for why. The data model, the write path and the ACP boundary are decided in
-[ADR-0006](../../../docs/explanation/decisions/0006-capacity-model.md),
-[ADR-0007](../../../docs/explanation/decisions/0007-git-only-writes.md) and
-[ADR-0008](../../../docs/explanation/decisions/0008-acp-boundary.md). What follows was
+[ADR-0006](../../../../docs/explanation/decisions/0006-capacity-model.md),
+[ADR-0007](../../../../docs/explanation/decisions/0007-git-only-writes.md) and
+[ADR-0008](../../../../docs/explanation/decisions/0008-acp-boundary.md). What follows was
 traced in the code and observed on the running platform on 2026-12-24, not taken from the
 documentation:
 

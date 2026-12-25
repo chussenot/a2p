@@ -3,7 +3,7 @@
 ## Why
 
 Capacity, any resource the platform can create for whoever needs it
-([definition](../../../docs/explanation/providing-resources.md)), can only be obtained
+([definition](../../../../docs/explanation/providing-resources.md)), can only be obtained
 today by a person who knows this repository: which file to edit, for which of three
 mechanisms, and where to look to learn whether it worked. An agent has no contract to
 discover, no way to ask within limits, and no honest answer to "is it ready?".
@@ -47,7 +47,7 @@ Out, on purpose:
 - Approving, merging, rebasing, closing or editing a merge request; withdrawing a request.
 - Running Terraform, writing to Kubernetes, committing to the checkout.
 - A database, a queue, a cache on disk, a second daemon, an MCP binding, webhooks.
-- ACP endpoints: [ADR-0008](../../../docs/explanation/decisions/0008-acp-boundary.md).
+- ACP endpoints: [ADR-0008](../../../../docs/explanation/decisions/0008-acp-boundary.md).
 - Running the server inside the cluster: it is a native binary next to the cluster.
 
 ## Impact
