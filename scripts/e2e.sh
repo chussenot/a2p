@@ -33,7 +33,7 @@ cd "$(dirname "$0")/.."
 usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -gt 0 ] || usage
 [ "$*" = rebuild ] || for scenario in "$@"; do
-  case "$scenario" in terraform | crossplane | argocd | gitops | agents | recovery) ;; *) usage ;; esac
+  case "$scenario" in terraform | crossplane | argocd | gitops | agents | recovery | observe) ;; *) usage ;; esac
 done
 
 if [ -n "$(git status --porcelain -- cmd internal go.mod scripts terraform platform templates .gitlab-ci.yml)" ]; then
