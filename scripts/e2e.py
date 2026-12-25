@@ -562,7 +562,7 @@ def no_secret_in_the_log(stage):
     found = [s for s in [*stage.tokens.values(), *stage.former, *stage.keys, *((stage.dir / f).read_text().strip() for f in ("gitlab-token", "kubernetes-token"))] if s in log]
     lines = [json.loads(line) for line in log.splitlines()]
     # A delivery in the background has a line too, and a server that was killed did not write the one of its call.
-    writes = [line for line in lines if line["msg"] == "write" and line["outcome"] != "completed"]
+    writes = [line for line in lines if line["msg"] == "write" and line["outcome"] not in ("completed", "agent_inactive")]
     check(f"the log has {len(lines)} lines, {len(writes)} of them the audit trail, and no token or key", not found and len(writes) + stage.kills == len(stage.keys), (len(writes), stage.kills, len(stage.keys)))
 
 
