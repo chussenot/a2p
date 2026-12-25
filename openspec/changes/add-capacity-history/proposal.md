@@ -20,6 +20,7 @@ it" without knowing the tables. And the Capacities of a revoked agent can be rel
 
 ### Modified Capabilities
 
+- `agent-access`, `capacity-requests`: an administrator can release a Capacity, as the author of the commit.
 - `capacity-api`: one operation more.
 
 ## Scope

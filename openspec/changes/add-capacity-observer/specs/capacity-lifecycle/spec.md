@@ -13,7 +13,7 @@ Every inspected Capacity SHALL report three conditions, `Accepted`, `Applied` an
 The server SHALL report exactly one phase, from the evidence of its last observation: `requested`, `rejected`, `provisioning`, `reconciling`, `ready`, `degraded`, `drifted`, `failed`, `releasing`, `released` or `unknown`. The phase SHALL come with a reason. The rules of this specification SHALL be applied in the order given in the design's phase table.
 
 #### Scenario: Requested
-- **WHEN** the file is not on `main` and the latest merge request, which creates it, is open
+- **WHEN** the file is not on `main` and the latest request, which creates it, is `queued` or `submitted`
 - **THEN** the phase is `requested`
 
 #### Scenario: Rejected
@@ -21,7 +21,7 @@ The server SHALL report exactly one phase, from the evidence of its last observa
 - **THEN** the phase is `rejected`
 
 #### Scenario: Unknown Capacity
-- **WHEN** the file is not on `main` and no merge request of the server names the Capacity
+- **WHEN** the agent has no Capacity of that name in the registry, or only one whose creation never reached GitLab
 - **THEN** the outcome is `not_found`
 
 ### Requirement: Ready needs live evidence

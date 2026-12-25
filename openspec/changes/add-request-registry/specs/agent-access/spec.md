@@ -13,6 +13,10 @@ The agent that requested a Capacity SHALL be its owner, recorded by its id in th
 - **WHEN** a Capacity is `released` and another agent requests the same name
 - **THEN** the request is accepted and that agent is the owner
 
+#### Scenario: Taken off main by hand
+- **WHEN** the owner of the platform reverted the creation on `main`, its resources are gone, and an agent requests the name
+- **THEN** the request is accepted and that agent is the owner
+
 ### Requirement: GitLab limits the server
 The server's GitLab account SHALL be a member of the one project with the role Developer, and its token SHALL be a fine-grained one with these permissions only: read the repository, commits, merge requests, pipelines and jobs, create commits, create merge requests. `main` SHALL accept pushes and merges from Maintainers only. The server SHALL make no search in GitLab, so that its account needs no exemption from a limit.
 

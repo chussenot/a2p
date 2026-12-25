@@ -19,6 +19,7 @@ its answer arriving, at any point. Several servers may run.
   lease on it, at once for the agent that waits, or later for one that does not.
 - **Every step can be repeated.** The branch has the request's id, so GitLab makes it once; every attempt after the first begins by looking for the
   merge request by that branch, in any state. Wherever it was interrupted, the next attempt ends at the same place.
+- **`main` is the last word.** A request is not given up, and its Capacity not ended, before its commit was looked for on `main`.
 - **Leases, not locks.** 60 seconds, with a deadline of 45 for the work, and a counter that every write must match. Decisions carry GitLab's own time, and an older one is ignored. A server that dies holds nothing up for
   longer than that.
 - **PostgreSQL decides between competitors**, by unique indexes, not the branch name.

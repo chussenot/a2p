@@ -65,7 +65,7 @@ A merged request SHALL become `succeeded` only when an observation that started 
 - **THEN** the request stays `merged`
 
 ### Requirement: A Capacity ends only on evidence
-A Capacity SHALL end when its creation was rejected or was never submitted, or when an observation that started after the merge of its release was recorded found it `released`. The phase that an ended Capacity shows SHALL be that of its end.
+A Capacity SHALL end when its creation was rejected or was never submitted, or when an observation found it `released` that started when no request for it was `queued` or `submitted`. The phase that an ended Capacity shows SHALL be that of its end.
 
 #### Scenario: Rejected
 - **WHEN** the merge request of a creation is closed
@@ -74,6 +74,10 @@ A Capacity SHALL end when its creation was rejected or was never submitted, or w
 #### Scenario: Release executed before its merge was noticed
 - **WHEN** a release is merged and executed while no server follows the merge requests, and the Capacity is observed first
 - **THEN** it ends only after the merge was recorded, and its release is `succeeded`
+
+#### Scenario: Taken off main by hand
+- **WHEN** the owner reverts the creation on `main` and the provider removes the resources
+- **THEN** the Capacity ends as `released`, and the name can be requested again
 
 #### Scenario: Merged during the observation
 - **WHEN** a creation is merged between the read of its request and that of its file, or the reverse

@@ -30,7 +30,7 @@ point-in-time recovery, which a managed PostgreSQL gives; scheduled backups; `se
 
 ## Dependencies
 
-None. `add-agent-registry` needs it.
+`serve-gitops-from-gitlab`, for the local database that Argo CD installs from GitLab; the code needs nothing. `add-agent-registry` needs it.
 
 ## Impact
 

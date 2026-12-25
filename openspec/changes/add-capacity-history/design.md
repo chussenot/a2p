@@ -39,7 +39,7 @@ Tables for people, `--json` (one object per line) for programs. The same connect
 **Release by an administrator.** The request has `actor_type` `administrator` and the login's name, the owner's `agent_id`, no key, and does not count
 towards the agent's limit. It is refused while the database has an open request: the command has no access to GitLab, so it does not check a stored state there, and says so. The merge request says that an administrator asks. It goes through the
 same outbox and the same review, also when the agent is revoked. The record and a trailer `A2P-Administrator` name the administrator, by which the import knows such a request;
-the commit's author is that name: an administrator of a2p has no way around Git either. If the file is not on `main`, it ends as
+the commit's author is that name, with `<login>@administrator.a2p.invalid` as address: an administrator of a2p has no way around Git either. If the file is not on `main`, it ends as
 `not_submitted`, `main_changed`.
 
 Reading is not recorded as an event: PostgreSQL's log can do it (`log_statement`), and the documentation says how.

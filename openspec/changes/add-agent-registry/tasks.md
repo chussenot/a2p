@@ -19,7 +19,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [ ] 3.1 `database.url_file` required, `agents` refused; authentication, profile, policy and the state of the agent at each request; `/readyz` with `database`
 - [ ] 3.2 Tests for each modified requirement, with the database stopped and started, and with two servers
-- [ ] 3.3 `scripts/a2p.sh setup` and `scripts/e2e.py` create their agents through the command line; `scripts/ucp_test.sh` still passes
+- [ ] 3.3 `scripts/a2p.sh setup` and `scripts/e2e.py` create their agents through the command line, the latter in a database made for the run and dropped at its end; `scripts/ucp_test.sh` still passes
 - Proof: `mise run test`, `scripts/e2e.sh agents` (create, use, limit, suspend, reactivate, rotate, revoke, search for tokens in the database and the logs)
 
 ## 4. Documentation

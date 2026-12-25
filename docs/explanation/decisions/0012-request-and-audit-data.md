@@ -21,7 +21,7 @@ nobody will know which is right.
 | Who an agent is, what it may do | database | the record |
 | Who asked for what, when, under which policy | database | the record |
 | Who owns a Capacity | database | the record; the file on `main` repeats the agent's id |
-| Which keys were used | database | a digest |
+| Which keys were used | database | a digest, also in the commit |
 | What is desired | the file on GitLab's `main` | a dated copy |
 | Whether a request was accepted, and by whom | GitLab | recorded once seen, and kept when GitLab forgets |
 | What was executed | GitLab's pipelines, Argo CD | a dated copy |

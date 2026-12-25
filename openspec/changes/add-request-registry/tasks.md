@@ -4,7 +4,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. Tables, states and leases
 
-- [ ] 1.1 Migration: `capacity`, `request`, `follower`, the four unique indexes, the grants
+- [ ] 1.1 Migration: `capacity`, `request`, `follower`, the three unique indexes, the grants
 - [ ] 1.2 `internal/store`: accept, lease, record each step of the delivery, decide, supersede, end and revive a Capacity, each with its events
 - [ ] 1.3 Tests on PostgreSQL: each transition and each forbidden one; 20 acceptances at once; a lease that ended; a write with a former `attempts`
 - Proof: `mise run test`
@@ -18,7 +18,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 3. Follow the decisions
 
-- [ ] 3.1 The follower, its lease and its place; reopening, conflict, unknown requests; `read.go` finds the changes of a Capacity in the registry
+- [ ] 3.1 The follower and its place, pages included; reopening, conflict, unknown requests; `read.go` finds the changes of a Capacity in the registry
 - [ ] 3.2 `a2p agent update --name`; the exemption leaves `scripts/a2p.sh`
 - Proof: `mise run test`
 
@@ -30,7 +30,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 5. End to end
 
 - [ ] 5.1 The relay in front of GitLab in `scripts/e2e.py`
-- [ ] 5.2 `scripts/e2e.sh recovery`: same key, other payload, one name from two agents through two servers, lost answers, server killed before the commit, after the commit and after the merge request, GitLab stopped, database stopped, agent revoked meanwhile, merged before its number was recorded, decisions taken while no server ran, a merge request deleted, restore followed by the import
+- [ ] 5.2 `scripts/e2e.sh recovery`: same key, other payload, one name from two agents through two servers, lost answers, server killed before the commit, after the commit and after the merge request, GitLab stopped, database stopped, agent revoked meanwhile, merged before its number was recorded, decisions taken while no server ran, a merge request deleted, a creation reverted on `main` and its name requested again, GitLab filled from a bundle, restore followed by the import
 - [ ] 5.3 `scripts/e2e.sh terraform crossplane argocd` still passes
 - Proof: those two commands, exit 0
 

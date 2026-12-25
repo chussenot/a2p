@@ -92,8 +92,8 @@ stateDiagram-v2
 
 The words of the goal, and where each is: *received* and *validated* come before the row, since a refusal writes
 nothing; *submitting* is `queued` with a lease; *provisioning*, *ready*, *released*, *unknown* are phases of the
-Capacity, not of a request; *partially applied* is the reason of `failed`. The last three transitions come with
-`add-capacity-observer`; until then a request stops at `merged`.
+Capacity, not of a request; *partially applied* is the reason of `failed`. The transitions marked *observed* come with
+`add-capacity-observer`; until then a request stops at `merged` or `superseded`.
 
 ## Accepting a request
 
@@ -105,8 +105,8 @@ Capacity, not of a request; *partially applied* is the reason of `failed`. The l
    GitLab or Kubernetes not answering: 503 `upstream_unavailable`, nothing recorded, the key is not used up.
 5. One transaction, with an advisory lock on the agent: step 2 is made again, for a second call with the same key that came meanwhile; the agent is still active and its policy version the same; the
    open requests are counted; the living Capacity is found or made; the request is inserted as `queued`, leased to
-   this server; event `request.accepted`. The former row of a creation is ended here when its release was merged and the
-   evidence of step 4 says the name is free.
+   this server; event `request.accepted`. The former row of a name is ended here when its latest request is neither
+   `queued` nor `submitted` and the evidence of step 4 says the name is free: a release was merged, or the owner took the file off `main` by hand.
 6. Deliver (below), within the time left of the 45 seconds.
 7. The receipt, or 503 `outcome_unknown` while it is still `queued`: "Recorded. Repeat it with the same key for the receipt."
 
@@ -122,7 +122,7 @@ same key finds out.
 ## Delivering a request
 
 The row is the outbox. Whoever delivers takes a lease: an `UPDATE` that sets `lease_until` to 60 seconds ahead where it is past or null and
-returns `attempts + 1`. All the work of a lease has a deadline of 45 seconds, so a slow server is done before another
+returns `attempts + 1`. A server takes only rows with the `project_id` of its own configuration, here and when it follows. All the work of a lease has a deadline of 45 seconds, so a slow server is done before another
 starts; every later write to the row requires the same `attempts`, so one that was paused cannot overwrite its successor.
 
 ```mermaid
@@ -157,6 +157,8 @@ interruption, at any point, arrives at the same branch and the same merge reques
 
 - GitLab not answering, a 5xx, 401 or 403: stays `queued`; next attempt after 5, 10, 20, 40, then 60 seconds, without a limit, since
   each has a cure that is not a new request. `last_error` and an event when its class changes.
+- 409 and no merge request of the server's own account: somebody opened one by hand on this branch. Tried again like the former, and the log names it. Once it is
+  closed the server makes its own; once it is merged, `main` has the commit (next section).
 - A 404, or any other answer that is neither a success nor listed here: tried again like the former.
 - The commit refused and no branch, no merge request: the file on `main` is not what step 4 saw (somebody changed it). `not_submitted`, reason
   `main_changed`. During the first delivery the checks run once more and their outcome is the answer.
@@ -175,12 +177,19 @@ Two merge requests for one branch remain possible: GitLab can still be working o
 the next attempt finds nothing. They have the same commit. The rule stays that of today: the merged one counts, else the open one, else the one with
 the lower number. Whoever meets a merge request with another number than the recorded one reads all those of the branch and applies it.
 
+## `main` is the last word
+
+A request may be on `main` although its merge request cannot be found: GitLab was built again from a bundle, or somebody merged the branch another way.
+So before a request gets one of the outcomes `main_changed`, `agent_inactive`, `branch_altered`, `gitlab_refused` or `merge_request_gone`, the commits of `main` that touch the Capacity's file are
+read. One with the trailer `A2P-Request-Id` of the request: it is `merged`, with that commit, without a number if none is known, and its Capacity lives.
+
 ## Following the decisions
 
-Every 5 seconds, one server among all asks GitLab once for the merge requests of the server's account that were updated since the last
-time (`author_username`, `updated_after`, `order_by=updated_at`, `state=all`), whatever their number. The table `follower` has one row with the time
-to ask from and a lease of 20 seconds, for a call that may take 10. The time is GitLab's own, less one minute of overlap, and moves in the transaction
-that records the decisions; before the first call it is that of the oldest request that is not decided, less one minute, and the import sets it to before its first read. Tried on 19.7.0: a merge, a close and a
+Every 5 seconds, each server asks GitLab once for the merge requests of its account that were updated since the last
+time (`author_username`, `updated_after`, `order_by=updated_at`, `sort=asc`, `state=all`, 100 at most). The table `follower` has, per project, the time
+to ask from. There is no lease: recording a decision twice changes nothing, and the time only moves forward (`greatest`), in the transaction
+that records the decisions. It is GitLab's own time: that of the last row less one minute of overlap, or, when the page was full, that of the last row, and the next page is asked for at once.
+Before the first call it is that of the oldest request that is not decided, less one minute, and the import sets it to before its first read. Tried on 19.7.0: a merge, a close and a
 reopening are in the next answer.
 
 | Seen | Recorded |
@@ -205,8 +214,7 @@ The file on `main` holds the agent's id as `owner`, and so do the annotations of
 written before has the name until its next change. Both are for people and for recovery. A file on `main` that no living row of the
 database knows is nobody's: its name is `name_unavailable`, and to inspect it is `not_found`.
 
-The commit has the trailers `A2P-Agent` (name), `A2P-Agent-Id`, `A2P-Request-Id`, `A2P-Capacity`, `A2P-Action`; the digests leave
-them. The author stays the name, with `<id>@a2p.invalid` as address.
+The commit has the trailers `A2P-Agent` (name), `A2P-Agent-Id`, `A2P-Request-Id`, `A2P-Capacity`, `A2P-Action`, and as today the digests `A2P-Request` and `A2P-Fingerprint`, from which the import recovers the keys. The author stays the name, with `<id>@a2p.invalid` as address.
 
 ## Import and recovery after a restore
 
@@ -214,15 +222,18 @@ This is the one place where ownership is read from Git, by an administrator, for
 
 `a2p registry import --config FILE` reads the merge requests of the server's account and the files on `main`, and prints what the database
 lacks. With `--apply` it first brings the requests it has up to date, by the rules of the delivery and the follower (numbers of `queued` ones, decisions, ends
-of Capacities), since a later request may only exist because an earlier one ended. Then it adds the others in the order of their merge requests. All in one transaction, as an administrator: Capacities, requests with their state in GitLab, and an event
+of Capacities, open ones of another `project_id` moved to the configured project), since a later request may only exist because an earlier one ended. Then it adds the others in the order of their merge requests. All in one transaction, as an administrator: Capacities, requests with their state in GitLab, and an event
 `capacity.imported` or `request.imported` each. Running it again finds nothing.
 
 - An agent is found by the id of the record, else by its name. One whose id is unknown (created after the backup) is made again with that
   id and its name, or `recovered-<8 digits of the id>` when the name is taken; `suspended`, owner `unknown`, without profile, policy or credential.
   `reactivate` refuses until `update` gave it a profile and a policy. An unknown name without an id stops the import.
 - A record is taken only from a merge request of the server's own account whose commit has the same record.
-- Keys of requests older than this change are not taken over: a repeat of one is refused by the rules above, not answered with
-  its old receipt.
+- A Capacity whose file is on `main` and that no merge request explains (GitLab was filled from a bundle) is taken from the commits of that file: the last one with
+  a record gives the owner and the request, `merged`, without a number.
+- The digests are taken over, so a key used after the backup, or before the upgrade, still gets its receipt. Before this change the digest was made with the agent's name
+  instead of its id: step 2 looks for both, so those older keys work as long as the agent keeps its name. A request without a number has no receipt: its repeat is `outcome_unknown`,
+  never a second change.
 
 After a restore, before a server starts: (1) **review rights**, since a token revoked, an agent suspended or a limit lowered after the backup is valid again; `restore`
 prints each agent with its state, its credentials and the date of its policy, and the former database, when it still exists, has the later events; (2) import; (3) start. A server started before says so in its log for each request it does not know.
@@ -250,7 +261,7 @@ does not know the branches that carry an id: requests made since are invisible t
 
 ## Tests
 
-Unit and store tests per scenario. The interruptions are tested on a fake GitLab at each row of the table, and end to end through a relay in front of
+Unit and store tests per scenario. An end-to-end run has its own database (`add-database`), dropped at its end, besides its own project. The interruptions are tested on a fake GitLab at each row of the table, and end to end through a relay in front of
 the real GitLab (`scripts/e2e.py`) that can lose an answer or kill the server at a chosen call. The relay changes nothing of what
 GitLab does.
 

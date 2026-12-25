@@ -21,7 +21,8 @@ Whoever changes what a Capacity is without observing it writes its projection in
 | a creation becomes `not_submitted` | none: the Capacity ends and is `not_found`, as if it had never been asked for |
 | imported, or older than this change | `unknown`, reason `not_observed`, dated by its creation; due at once, once even when it has ended |
 
-`change` in an answer is the latest request that has a merge request, and is absent when none has: the schema has no other form.
+`change` in an answer is the latest request that has a merge request, and is absent when none has: the schema has no other form. Until it was
+observed, its `plan` is `none` and its `mergeability` `checking`.
 
 ## The loop
 
@@ -45,8 +46,8 @@ flowchart LR
 - **When a provider does not answer.** Its condition is `Unknown` and the phase follows the existing rules. That is an observation.
 - **When GitLab does not answer**, or the observation cannot be completed: nothing replaces the last one; `observation_failures` and
   `observation_error` are set, and the next is due after 5, 10, 20, 40, then 60 seconds.
-- **After the end.** `released` ends the Capacity only when its latest request is a release that was `merged` when the observation started. Until the follower has
-  recorded that merge, the phase can be `released` and the Capacity still lives, so that the request is concluded too. An ended Capacity is not observed any more
+- **After the end.** `released` ends the Capacity only when its latest request was neither `queued` nor `submitted` when the observation started: a release that was merged, or a
+  file that the owner took off `main` by hand. Until the follower has recorded the merge of a release, the phase can be `released` and the Capacity still lives, so that the request is concluded too. An ended Capacity is not observed any more
   and keeps its last state.
 
 ## Freshness
@@ -72,7 +73,7 @@ For a kind that Terraform provides, the pipeline whose job was the evidence is r
 
 | Type | Category | When |
 |---|---|---|
-| `capacity.observed` | provider_observation | a condition or the state of a resource differs from the last observation; source: the provider |
+| `capacity.observed` | provider_observation | the status or reason of a condition, or the state of a resource, differs from the last observation (a message alone does not count: it names the newest pipeline); source: the provider |
 | `desired_state.changed` | gitlab_observation | the file on `main` has another commit than the last merged request gives: somebody changed it by hand |
 | `capacity.phase_changed` | lifecycle | the phase or its reason differs |
 | `request.succeeded`, `request.failed`, `request.superseded` | lifecycle | see above |

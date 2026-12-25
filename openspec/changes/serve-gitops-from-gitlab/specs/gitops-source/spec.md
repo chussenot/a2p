@@ -35,6 +35,10 @@ Every Application of the platform SHALL read the branch `main` of `root/a2p` thr
 - **WHEN** a commit on GitLab's `main` breaks its Deployment, the command is run, the correction is sent and the command is run again
 - **THEN** GitLab answers after the first run, and after the second Argo CD reconciles and every Application is synced
 
+#### Scenario: Platform started during a repair
+- **WHEN** `up` is run between the two
+- **THEN** it exits with 1, names the repair, and Argo CD's controller stays stopped
+
 ### Requirement: GitLab's volume outlives its Application
 Argo CD SHALL NOT be able to remove GitLab's namespace or volume. `scripts/platform.sh down` SHALL save GitLab's `main` before it removes them, and stop when it cannot unless told otherwise.
 
@@ -102,11 +106,15 @@ While GitLab does not answer, or refuses the credential, no applied object SHALL
 - **THEN** the image is loaded before GitLab's `main` moves
 
 ### Requirement: A new GitLab cannot erase what was requested
-`scripts/gitlab.sh push`, alone or within `up`, SHALL NOT send to a project without `main` a commit that lacks the file of a requested resource that lives in the cluster. `scripts/gitlab.sh backup <file>` SHALL write GitLab's `main` to a file from which a new GitLab can be filled.
+`scripts/gitlab.sh push`, alone or within `up`, SHALL NOT send to a project without `main` a commit that lacks the file of a requested resource that lives in the cluster, unless the removal is accepted explicitly. `scripts/gitlab.sh backup <file>` SHALL write GitLab's `main` to a file from which a new GitLab can be filled.
 
 #### Scenario: GitLab lost its volume
 - **WHEN** GitLab is built again while a requested cache and a requested namespace live, and `up` is run
 - **THEN** it exits with 1, names both, says how to send the backup, no pipeline was started, and both still live
+
+#### Scenario: Backup older than a requested resource
+- **WHEN** the newest backup lacks the file of a cache that lives
+- **THEN** `push` names that file, and sends once a commit adds it, or once the removal is accepted explicitly
 
 #### Scenario: Filled from the backup
 - **WHEN** the backup was sent first

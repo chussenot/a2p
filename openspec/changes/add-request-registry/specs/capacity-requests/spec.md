@@ -34,7 +34,7 @@ The server SHALL refuse a new change of a Capacity that has an open one with the
 - **THEN** a new request gets a new branch, and the old one is left as it is
 
 ### Requirement: Idempotency key
-Every write SHALL carry an `Idempotency-Key` of 22 to 255 printable ASCII characters. The server SHALL record a digest of the key with the agent's id, and a digest of the request, in the database and nowhere else. It SHALL NOT record the key itself.
+Every write SHALL carry an `Idempotency-Key` of 22 to 255 printable ASCII characters. The server SHALL record a digest of the key with the agent's id, and a digest of the request, in the database, and in the commit and the merge request, from which they can be recovered. It SHALL NOT record the key itself.
 
 #### Scenario: Missing key
 - **WHEN** a write has no key, or one that is too short
@@ -94,7 +94,7 @@ An agent SHALL have at most as many requests that are `queued` or `submitted` as
 - **THEN** one is accepted and the other has the outcome `too_many_changes`
 
 ### Requirement: Traceable commits
-Each commit SHALL have a conventional subject that names the action, the kind and the name, the agent as its author, and trailers with the Capacity, the action, the agent's name and id and the request's id. The merge request SHALL carry the same record in its description, and SHALL ask GitLab to delete the branch once merged.
+Each commit SHALL have a conventional subject that names the action, the kind and the name, the agent as its author, and trailers with the Capacity, the action, the agent's name and id, the request's id and the two digests. The merge request SHALL carry the same record in its description, and SHALL ask GitLab to delete the branch once merged.
 
 #### Scenario: Author of a change
 - **WHEN** the owner reads the history of a Capacity's file on `main`

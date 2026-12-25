@@ -59,6 +59,17 @@ Whatever is interrupted, and however many servers try, a request SHALL have at m
 - **WHEN** someone added a commit to the branch before its merge request existed
 - **THEN** no merge request is made, the request is `not_submitted` with the reason `branch_altered`, and the log has an error
 
+### Requirement: A commit on main outranks a missing merge request
+Before the server ends a request because GitLab has no usable branch or merge request, it SHALL look for the request's commit on `main`. When it is there the request SHALL be `merged`, and its Capacity SHALL keep its owner.
+
+#### Scenario: GitLab filled from a bundle
+- **WHEN** a creation was merged while no server ran, and GitLab was then built again from a copy of `main`, without merge requests
+- **THEN** the request is `merged`, and its agent can inspect, change and release the Capacity
+
+#### Scenario: Merge request opened by hand
+- **WHEN** a person opens a merge request on the request's branch before the server does, and merges it
+- **THEN** the request is `merged` and the server makes no other
+
 ### Requirement: No request stays undecided
 A request SHALL be in one state: `queued`, `submitted`, `rejected`, `not_submitted`, `merged`, `succeeded`, `failed` or `superseded`. When GitLab refuses for good and nothing exists there, it SHALL become `not_submitted` with a reason, and free its key and its Capacity.
 
@@ -75,7 +86,7 @@ A request SHALL be in one state: `queued`, `submitted`, `rejected`, `not_submitt
 - **THEN** the request is `not_submitted` with the reason `gitlab_refused`, and the same key can be used for a new request
 
 ### Requirement: The owner's decision is recorded
-The server SHALL notice a merge, a closure and a reopening within 30 seconds while GitLab answers, with one call for all requests, and record who decided, when, and the commit on `main`. This SHALL work after any stop, however long. An older answer of GitLab SHALL NOT replace a newer one.
+The server SHALL notice a merge, a closure and a reopening within 30 seconds while GitLab answers, without a call for each request, and record who decided, when, and the commit on `main`. This SHALL work after any stop, however long. An older answer of GitLab SHALL NOT replace a newer one.
 
 #### Scenario: Merged while no server ran
 - **WHEN** merge requests were merged and closed while every server was stopped
@@ -126,6 +137,14 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 #### Scenario: After a restore
 - **WHEN** a backup is restored that is older than some requests, and the import is applied
 - **THEN** those requests are recorded with their agent, and new requests for their names are refused as before
+
+#### Scenario: Key used after the backup
+- **WHEN** a request made after the backup is repeated with its key, once the import was applied
+- **THEN** the answer is its receipt, and nothing is written
+
+#### Scenario: Database and merge requests both lost
+- **WHEN** a Capacity is on `main` and neither the database nor a merge request knows it
+- **THEN** the import records it with the owner that its commit names
 
 #### Scenario: Merged, then changed again, after the backup
 - **WHEN** a request that is `submitted` in the backup was merged since and another one was opened for the same Capacity

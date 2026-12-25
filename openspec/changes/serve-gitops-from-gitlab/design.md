@@ -48,8 +48,8 @@ image than the one Argo CD wants would migrate the volume and then be put back.
 **When a commit breaks GitLab**, Argo CD cannot repair it, since it reads the correction from there, and would undo a repair by
 hand. `scripts/platform.sh repair-gitlab` stops Argo CD's application controller, applies the checkout's `platform/gitlab` and waits for
 GitLab's API. Then it compares `platform/gitlab` on GitLab's `main` with the checkout: when they are the same the controller
-starts again; otherwise it stays stopped, and the command says to send the correction with `gitlab.sh push` and to be run again. `status` says when the
-controller is stopped.
+starts again; otherwise it stays stopped, and the command says to send the correction with `gitlab.sh push` and to be run again. An annotation on the controller says who
+stopped it; `up`, which would start it again, refuses while it is there and names the command. `status` says it too.
 
 `up --no-wait` installs Argo CD and leaves all the rest, in the same order, to a background process with the log
 `~/.local/state/a2p/platform.log`. A failure ends the log with one line that starts with `platform:`, and `status` shows it.
@@ -69,12 +69,13 @@ GitLab's `main` is what is provisioned: GitHub's `main` plus the accepted reques
 `backup FILE` writes GitLab's `main` as a git bundle, which `GITLAB_MAIN` can send to a new GitLab.
 
 - **Images first.** A node cannot pull. Before `main` moves, `push` loads the images that the manifests of the commit to
-  be sent name (`scripts/platform.sh images` on that commit), or a new version of GitLab would stop the only source.
+  be sent name (`scripts/platform.sh images` on that commit), the Terraform image and the Crossplane packages it pins, or a new version of GitLab would stop the only source.
 - **Trying a commit** that GitHub does not have, with `GITLAB_MAIN=HEAD`, puts it on the platform for good. The command says so, and that a commit
   that reverts it is the way back, like any other change. An agent's request stays apart from it.
 - **Filling an empty GitLab** is where requests can be lost, so that is where they are protected: before the first commit is
   sent to a project without `main`, `push` compares it with the cluster and refuses when a requested resource has no file there (below). A
-  refusal leaves the project empty: no pipeline runs, and Argo CD has nothing to compare with.
+  refusal leaves the project empty: no pipeline runs, and Argo CD has nothing to compare with. It prints each path that is missing. The way on is a commit with those files
+  on top of the backup (what they hold is in the cluster's objects and, later, in the registry), or `--accept-removal`, which says what will be destroyed.
 
 ## Credential
 

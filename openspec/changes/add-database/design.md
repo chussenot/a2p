@@ -63,6 +63,9 @@ passwords, writes `server.url` and `admin.url` (mode 0600) under `~/.config/a2p/
 `admin NAME` creates or repairs one administrator and writes `admin-NAME.url`; a name that begins with `a2p_` or `pg_`, or `postgres`, is refused: also the answer to a lost credential, since it only needs
 the right to `exec` in the pod. SQL with a password goes through standard input.
 
+`scripts/database.sh create NAME` and `drop NAME` make and remove one more database on the same server, with the same roles and without touching a password; `backup` and `restore` take
+`A2P_DATABASE=NAME`, `a2p` when absent. Each end-to-end run uses one of its own, so it neither fills nor restores the one in use. `drop` refuses `a2p`.
+
 The connection is not encrypted there (`sslmode=disable`): it stays on the machine's bridge, like the
 GitLab token of the same server. Everywhere else the documentation asks for `verify-full`.
 
@@ -72,8 +75,8 @@ GitLab token of the same server. Everywhere else the documentation asks for `ver
 and renamed at the end so that a cut-off dump never looks whole. `platform.sh down` makes one first in
 `~/.local/state/a2p/`, and stops when it cannot, unless `--no-backup` is given.
 
-`restore FILE`: into a new database `a2p_restore`, made like the first one (a leftover of an interrupted restore is dropped), in one transaction. Then both renames in one
-transaction: the former becomes `a2p_before_<time>`, which stays until the administrator drops it, and the new one `a2p`. It ends with `a2p database migrate`, as the backup can be
+`restore FILE`: into a new database `<name>_restore`, made like the first one (a leftover of an interrupted restore is dropped), in one transaction. Then both renames in one
+transaction: the former becomes `<name>_before_<time>`, which stays until the administrator drops it, and the new one takes its name. It ends with `a2p database migrate`, as the backup can be
 older than the binary, and prints `a2p database status`. Refused while a server
 is connected. The roles must exist: `setup` first. What happened after the backup is found again from GitLab
 (`add-request-registry`).

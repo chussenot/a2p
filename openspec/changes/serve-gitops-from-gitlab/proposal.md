@@ -51,7 +51,7 @@ GitHub; GitLab as a high-availability service; moving `a2p serve` into the clust
 
 ## Dependencies
 
-None. It can ship before or after the other changes of the control plane.
+None. `add-database` needs it for the local database.
 
 ## Impact
 
