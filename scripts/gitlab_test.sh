@@ -30,12 +30,19 @@ cat >"$tmp/bin/kubectl" <<'SH'
 #!/bin/bash
 echo "kubectl $*" >>"$T/calls"
 [ ! -e "$T/cluster-down" ] || exit 1
+# made NAMESPACE NAME [TIME]: something that Crossplane has, and made in GitLab at TIME.
+made() {
+  jq -n --arg namespace "$1" --arg name "$2" --arg time "${3:-}" '{items: [{metadata: ({$namespace, $name} +
+    if $time == "" then {} else {annotations: {"crossplane.io/external-create-succeeded": $time}} end)}]}'
+}
 case "$*" in
   *"get namespaces"*) cat "$T/live/namespaces" ;;
   *"get crd"*) [ ! -e "$T/crd-down" ] || exit 1; printf 'customresourcedefinition.apiextensions.k8s.io/%s\n' applications.argoproj.io groups.groups.gitlab.m.crossplane.io runners.instance.gitlab.m.crossplane.io ;;
   *"get applications"*) cat "$T/live/applications" ;;
-  *"get runners"*) echo '{"items": [{"metadata": {"namespace": "c", "name": "runner"}}]}' ;;
-  *"get groups.groups.gitlab.m.crossplane.io --all"*) echo '{"items": [{"metadata": {"namespace": "a", "name": "parent"}}, {"metadata": {"namespace": "b", "name": "child"}}]}' ;;
+  *"get runners"*) made c runner "$(cat "$T/runner")" ;;
+  *"get groups.groups.gitlab.m.crossplane.io --all"*) (made a parent 2026-01-01T10:00:05Z; made b child) | jq -s '{items: map(.items[])}' ;;
+  *" get groups.groups.gitlab.m.crossplane.io child --ignore-not-found"*) [ ! -e "$T/stays" ] || echo child ;;
+  *patch*child*) [ ! -e "$T/child-fails" ] ;;
   *"get groups"*) cat "$T/live/groups" ;;
   *"get secret a2p-repository"* | *"get secret gitlab-token"*) cat "$T/secret" ;;
   *exec*) read -r user && read -r token && echo "$user $token" >"$T/tried" && [ ! -e "$T/unreadable" ] ;;
@@ -224,27 +231,52 @@ echo '{"id": 99, "name": "other", "expires_at": null}' >"$tmp/tokens/99"
 run argocd --if-needed && [ "$(value password)" = gldt-secret-7 ] || fail "a revoked token was kept: $(cat "$tmp/out")"
 [ -e "$tmp/tokens/99" ] || fail "a token of someone else was deleted"
 
-# Crossplane's token, and the numbers of what it made when GitLab is another one.
-patches() { grep -oE '(patch|apply) .*' "$tmp/calls" | sed -E 's/ [a-z.]+gitlab.m.crossplane.io//; s/--type merge --patch //; s/ --force.*//' || true; }
-: >"$tmp/secret"
-for installed in first first second; do
-  echo "{\"created_at\": \"$installed\"}" >"$tmp/user"
+# Crossplane's token, and the numbers of what it made in the GitLab before this one.
+patches() { grep -oE -- '(-n [a-z]+ patch|apply) .*' "$tmp/calls" | sed -E 's/ [a-z.]+gitlab.m.crossplane.io//; s/--type merge --patch //; s/ --force.*//' || true; }
+# secret_in INSTALLED: run `secret` against a GitLab that was installed at that time.
+secret_in() {
+  echo "{\"created_at\": \"$1\"}" >"$tmp/user"
   : >"$tmp/calls"
-  run secret || fail "secret: $(cat "$tmp/out")"
-  [ "$(value token)" = glpat-test ] || fail "Crossplane's Secret does not have the token, or has a newline"
-  if [ "$installed" = first ]; then
-    [ "$(patches)" = "apply --server-side" ] || fail "the same GitLab: numbers were forgotten: $(patches)"
-  fi
-done
-[ "$(patches)" = 'patch parent {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
-patch child {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
-patch runner {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
-patch parent --subresource status {"status": {"atProvider": null}}
-patch child --subresource status {"status": {"atProvider": null}}
-patch runner --subresource status {"status": {"atProvider": null}}
-patch parent {"spec": {"forProvider": {"parentId": null}}}
-patch child {"spec": {"forProvider": {"parentId": null}}}
-apply --server-side' ] || fail "another GitLab: not every name, every status, every parent's number, then the token: $(patches)"
+  run secret
+}
+forgotten='-n a patch parent {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
+-n b patch child {"metadata": {"annotations": {"crossplane.io/external-name": null}}}
+-n a patch parent --subresource status {"status": {"atProvider": null}}
+-n b patch child --subresource status {"status": {"atProvider": null}}
+-n a patch parent {"spec": {"forProvider": {"parentId": null}}}
+-n b patch child {"spec": {"forProvider": {"parentId": null}}}
+apply --server-side'
+former=2026-01-01T09:00:00.123Z
+other=2026-01-01T10:00:05.900Z
+later=2026-01-01T10:00:06.100Z
+# The runner is never of a former GitLab here: it keeps its number each time but the last.
+echo 2026-01-01T10:00:07Z >"$tmp/runner"
+# A Secret that does not say which GitLab it is for, as former versions made it.
+echo '{}' >"$tmp/secret"
+secret_in "$later" || fail "secret: $(cat "$tmp/out")"
+[ "$(patches)" = "$forgotten" ] || fail "a Secret that names no GitLab: not every name, every status, every parent's number, then the token: $(patches)"
+[ "$(value token)" = glpat-test ] || fail "Crossplane's Secret does not have the token, or has a newline"
+secret_in "$later" && [ "$(patches)" = "apply --server-side" ] || fail "the same GitLab: numbers were forgotten: $(patches)"
+# Another GitLab, and what was made in the same second or after stays.
+secret_in "$other" && [ "$(patches)" = "$(grep -v '^-n a' <<<"$forgotten")" ] || fail "what was made in this GitLab lost its number: $(patches)"
+echo '{}' >"$tmp/secret"
+echo 2025-12-31T00:00:00Z >"$tmp/runner"
+secret_in "$former" || fail "secret: $(cat "$tmp/out")"
+grep -q -- '-n c patch runner' <<<"$(patches)" || fail "a runner of the former GitLab kept its number: $(patches)"
+if grep -q -- '-n c patch runner.*parentId' <<<"$(patches)"; then fail "a runner has no parent"; fi
+
+# A patch that fails: the provider gets no token, and the next run does it all again.
+touch "$tmp/child-fails" "$tmp/stays"
+echo 2026-01-01T10:00:07Z >"$tmp/runner"
+if secret_in "$later"; then fail "a number that could not be removed: secret ended with 0"; fi
+[[ "$(patches)" != *apply* ]] || fail "the provider has the token although a number stays"
+rm "$tmp/child-fails"
+secret_in "$later" && [ "$(patches)" = "$forgotten" ] || fail "after a failure, the next run does not start again: $(patches)"
+# One that is gone meanwhile is no failure.
+echo '{}' >"$tmp/secret"
+touch "$tmp/child-fails"
+rm "$tmp/stays"
+secret_in "$later" && [ "$(tail -n 1 <<<"$(patches)")" = "apply --server-side" ] || fail "a group deleted meanwhile made secret fail: $(cat "$tmp/out")"
 
 if grep -qE 'gldt-|glpat-' "$tmp/calls" "$tmp/out"; then fail "a token is on a command line or in the output"; fi
 echo "gitlab_test: ok"
