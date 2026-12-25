@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/store/storetest"
 )
@@ -307,5 +308,46 @@ func TestImportWithOneConnection(t *testing.T) {
 	// Who watches the server that is in the way needs a connection too.
 	if _, err := store.Import(t.Context(), admin, store.Takeover{ProjectID: 1, Since: time.Now()}, false); err != nil {
 		t.Error(err)
+	}
+}
+
+// A database of the version before, with Capacities that live and that ended, is taken as it is.
+func TestMigrationWithLivingCapacities(t *testing.T) {
+	d := storetest.New(t)
+	admin := openAdmin(t, d.AdminFile)
+	all, before := with(t), fstest.MapFS{}
+	for name, file := range all {
+		if name < "migrations/0005" {
+			before[name] = file
+		}
+	}
+	migrate(t, admin, before)
+	create(t, admin, "alice")
+	statuses := []string{"queued", "submitted", "rejected", "not_submitted", "merged", "superseded"}
+	for i, status := range statuses {
+		ended := "NULL"
+		if status == "rejected" || status == "not_submitted" || status == "superseded" {
+			ended = "now()"
+		}
+		if _, err := admin.Exec(t.Context(), fmt.Sprintf(`WITH a AS (SELECT id FROM agent),
+			c AS (INSERT INTO capacity (uid, kind, name, agent_id, ended_at) SELECT 'cap-%[1]d', 'namespace', 'team-%[1]d', id, %[3]s FROM a),
+			e AS (INSERT INTO event (type, category, actor_type, actor_id, source, capacity_uid) VALUES ('capacity.ended', 'lifecycle', 'server', 'x', 'a2p', 'cap-%[1]d'))
+			INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, parameters, status, branch, merge_request, submitted_at)
+			SELECT 'req-%[1]d', 'cap-%[1]d', id, id, 'create', '{"pods": 5}', '%[2]s', 'b%[1]d', 1, now() FROM a`, i, status, ended)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migrate(t, admin, all)
+	server := open(t, d.ServerFile)
+	for i := range statuses {
+		o, err := store.LeaseObservation(t.Context(), server)
+		if err != nil || o == nil {
+			t.Fatalf("%d are due: %v", i, err)
+		}
+		s := &store.Sight{Phase: capacity.Released, Reason: "resources_gone", Observation: store.Observation{Parameters: capacity.Parameters{"pods": 5}, Resources: []capacity.Resource{},
+			Conditions: []capacity.Condition{{Type: "Accepted", Source: "gitlab"}, {Type: "Applied", Source: "gitlab"}, {Type: "Available", Source: "kubernetes"}}}}
+		if err := store.RecordObservation(t.Context(), server, o, s); err != nil {
+			t.Errorf("%s: %v", o.Name, err)
+		}
 	}
 }

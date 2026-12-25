@@ -70,6 +70,7 @@ func newGroupWorld(t *testing.T) *world {
 
 func (w *world) group(phase string) reply {
 	w.t.Helper()
+	w.observe()
 	a := w.get("alice", data)
 	if a.phase() != phase {
 		w.t.Fatalf("phase %q, want %q: %s", a.phase(), phase, a.raw)
@@ -141,7 +142,10 @@ func TestArgoCDUnavailable(t *testing.T) {
 		t.Errorf("Applied is %s", status)
 	}
 	w.gitlab.set(on(http.MethodGet, "/merge_base", 500), nil)
-	w.want(w.get("alice", data), 503, "upstream_unavailable")
+	w.group("ready observed")
+	if n := w.query("SELECT observation_failures::text FROM capacity"); n != "1" {
+		t.Errorf("%s observations failed", n)
+	}
 }
 
 func TestGroupLifecycle(t *testing.T) {

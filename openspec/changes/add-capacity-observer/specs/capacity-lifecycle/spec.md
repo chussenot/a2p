@@ -20,6 +20,10 @@ The server SHALL report exactly one phase, from the evidence of its last observa
 - **WHEN** the file is not on `main` and the latest merge request, which creates it, was closed without being merged
 - **THEN** the phase is `rejected`
 
+#### Scenario: Ended
+- **WHEN** the agent's Capacity was released or rejected, also when another agent has the name now
+- **THEN** its own last state is reported, and a change or a release of a released one is refused with `already_released`
+
 #### Scenario: Unknown Capacity
 - **WHEN** the agent has no Capacity of that name in the registry, or only one whose creation never reached GitLab
 - **THEN** the outcome is `not_found`

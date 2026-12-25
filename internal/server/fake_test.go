@@ -105,6 +105,11 @@ type fakePipeline struct {
 	job        string
 }
 
+type toldJob struct {
+	job string
+	at  time.Time // when it was first told
+}
+
 // fakeGitLab keeps what the real one would, with a linear history: commit n contains every
 // commit up to n.
 type fakeGitLab struct {
@@ -120,7 +125,8 @@ type fakeGitLab struct {
 	clock     time.Time // of the last update of a merge request
 	lastMerge time.Time
 	pipelines []fakePipeline
-	apply     string // the status of the apply job of the next pipelines
+	told      map[int]toldJob // of the pipelines
+	apply     string          // the status of the apply job of the next pipelines
 	calls     int
 	searches  int
 	writes    []string
@@ -131,7 +137,7 @@ type fakeGitLab struct {
 func sha(n int) string { return fmt.Sprintf("%040d", n) }
 
 func newFakeGitLab(t *testing.T) *fakeGitLab {
-	g := &fakeGitLab{head: 1, files: map[string]string{}, last: map[string]int{}, branches: map[string]fakeCommit{}, apply: "success"}
+	g := &fakeGitLab{head: 1, files: map[string]string{}, last: map[string]int{}, branches: map[string]fakeCommit{}, told: map[int]toldJob{}, apply: "success"}
 	g.Server = httptest.NewServer(http.HandlerFunc(g.serve))
 	t.Cleanup(g.Close)
 	return g
@@ -304,8 +310,16 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 		return 404, nil
 	case path == "/pipelines":
 		list := []any{}
-		for _, p := range slices.Backward(g.pipelines) {
-			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit)})
+		for i := range slices.Backward(g.pipelines) {
+			// It has the state of its only job, and the time of the last change of that.
+			p := g.pipelines[i]
+			last, ok := g.told[p.id]
+			if !ok || last.job != p.job {
+				last = toldJob{p.job, time.Now()}
+				g.told[p.id] = last
+			}
+			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id),
+				"status": cmp.Or(p.job, "success"), "updated_at": last.at})
 		}
 		return 200, list
 	case strings.HasSuffix(path, "/jobs"):
@@ -687,6 +701,22 @@ func (w *world) deliver(n int) {
 	}
 }
 
+// observe lets the server observe each Capacity that lives, or was never observed, without the
+// pauses.
+func (w *world) observe() {
+	w.t.Helper()
+	w.exec("UPDATE capacity SET next_observation_at = now(), observation_lease_until = NULL WHERE next_observation_at IS NOT NULL")
+	for {
+		found, err := w.server.observeNext(w.t.Context())
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		if !found {
+			return
+		}
+	}
+}
+
 // once fails unless GitLab has one branch and one merge request.
 func (w *world) once() {
 	w.t.Helper()
@@ -819,8 +849,10 @@ func (w *world) want(a reply, status int, code string) {
 	}
 }
 
+// wantPhase fails unless alice reads this phase of team-a after an observation.
 func (w *world) wantPhase(phase string) {
 	w.t.Helper()
+	w.observe()
 	if got := w.get("alice", teamA); got.phase() != phase {
 		w.t.Fatalf("phase %q, want %q: %s", got.phase(), phase, got.raw)
 	}

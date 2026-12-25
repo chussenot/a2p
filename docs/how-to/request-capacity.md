@@ -85,8 +85,9 @@ would get `change_in_progress`. Take a new key only for a new request.
 call "$a2p/v1/capacities/namespace.team-a" | jq '.capacity | {phase, reason, change, conditions}'
 ```
 
-Read it every few seconds while something is under way, and every minute while it waits for a
-person. Expect `requested`, `provisioning`, perhaps `reconciling`, then `ready`.
+Read it every 5 seconds while something is under way, and every minute while it waits for a
+person: the server itself does not look more often, and `observed_at` says when it did. It looks whether you ask or not, so nothing is lost if you come
+back tomorrow. Expect `requested`, `provisioning`, perhaps `reconciling`, then `ready`.
 
 | Phase | What to do |
 |---|---|
@@ -95,7 +96,7 @@ person. Expect `requested`, `provisioning`, perhaps `reconciling`, then `ready`.
 | `ready` | Use it. Only this phase says that it exists and matches |
 | `failed`, `degraded` | Read the condition that is not `True`. The owner [repairs it](run-the-server.md#repair-a-capacity-that-failed), and the phase follows |
 | `drifted` | Somebody changed it outside git. The owner applies `main` again |
-| `unknown` | A system did not answer, or whether the change was applied is not known: read again later, conclude nothing, and ask the owner if it lasts |
+| `unknown` | A system did not answer, or not for more than 3 minutes (`observation_stale`), or whether the change was applied is not known: read again later, conclude nothing, and ask the owner if it lasts |
 
 The reason `awaiting_execution` means that the tool has not seen the merge yet: up to two minutes for a
 `gitlab-group` or a `cache`. Ask the owner if it lasts.
@@ -122,4 +123,4 @@ call --request POST "$a2p/v1/capacities/namespace.team-a/release" --header "Idem
 ```
 
 Everything in it is destroyed when the owner merges. It is over at `released`, for a cache sometimes only after 5 minutes: nothing is
-left, and any agent can take the name. When another one does, you get `not_found`.
+left, and any agent can take the name. You still see `released` when another one has done so.

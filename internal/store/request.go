@@ -154,21 +154,6 @@ func latest(ctx context.Context, db querier, kind, name string) (*Request, error
 	return firstRequest(ctx, db, "WHERE c.kind = $1 AND c.name = $2 AND c.ended_at IS NULL ORDER BY "+latestFirst, kind, name)
 }
 
-// OwnRequest returns the same of this agent's own Capacity, living or else the last that ended,
-// or nil. What was never submitted counts as never asked for.
-func OwnRequest(ctx context.Context, pool *pgxpool.Pool, agentID, kind, name string) (*Request, error) {
-	return firstRequest(ctx, pool, `
-		WHERE r.agent_id = $1 AND c.kind = $2 AND c.name = $3 AND r.status <> 'not_submitted'
-		ORDER BY coalesce(c.ended_at, 'infinity') DESC, `+latestFirst, agentID, kind, name)
-}
-
-// LivingRequests returns, for each living Capacity of this agent, its open request, else the latest.
-func LivingRequests(ctx context.Context, pool *pgxpool.Pool, agentID string) ([]Request, error) {
-	return requests(ctx, pool, `
-		WHERE r.id IN (SELECT DISTINCT ON (r.capacity_uid) r.id FROM request r JOIN capacity c ON c.uid = r.capacity_uid
-		                WHERE c.agent_id = $1 AND c.ended_at IS NULL ORDER BY r.capacity_uid, `+latestFirst+`)`, agentID)
-}
-
 // RequestsOf returns the requests of a project that have these branches, by branch.
 func RequestsOf(ctx context.Context, pool *pgxpool.Pool, projectID int64, branches []string) (map[string]Request, error) {
 	found, err := requests(ctx, pool, "WHERE r.project_id = $1 AND r.branch = ANY($2) ORDER BY r.created_at", projectID, branches)
@@ -283,7 +268,7 @@ func (a *Acceptance) capacity(ctx context.Context, tx pgx.Tx) (string, error) {
 		return "", &Refused{Reason: NameUnavailable}
 	}
 	if last != nil {
-		if err := last.end(ctx, tx, "name_free"); err != nil {
+		if err := last.end(ctx, tx, nameFree); err != nil {
 			return "", err
 		}
 	}
@@ -309,7 +294,7 @@ func (a *Acceptance) insert(ctx context.Context, tx pgx.Tx, uid string) (*Reques
 	if err != nil {
 		return nil, err
 	}
-	return r, r.recorded(ctx, tx, act{eventType: RequestAccepted, category: intent, to: Queued, data: struct {
+	err = r.recorded(ctx, tx, act{eventType: RequestAccepted, category: intent, to: Queued, data: struct {
 		Kind          string              `json:"kind"`
 		Name          string              `json:"name"`
 		Action        string              `json:"action"`
@@ -317,6 +302,10 @@ func (a *Acceptance) insert(ctx context.Context, tx pgx.Tx, uid string) (*Reques
 		Previous      capacity.Parameters `json:"previous_parameters"`
 		PolicyVersion int                 `json:"policy_version"`
 	}{r.Kind, r.Name, r.Action, r.Parameters, r.PreviousParameters, r.PolicyVersion}})
+	if err == nil && r.Action == capacity.Create {
+		err = r.project(ctx, tx, capacity.Open)
+	}
+	return r, err
 }
 
 // lease is how long an attempt has the request for itself. Its work must end well before.
@@ -398,7 +387,7 @@ func RecordDelivery(ctx context.Context, pool *pgxpool.Pool, leased *Request, m 
 		if r.Attempts != leased.Attempts {
 			return ErrLeaseLost
 		}
-		if _, err = r.decide(ctx, tx, &m); err != nil {
+		if _, err = r.follow(ctx, tx, &m); err != nil {
 			return err
 		}
 		r, err = firstRequest(ctx, tx, "WHERE r.id = $1", leased.ID)
@@ -478,7 +467,7 @@ func RecordDecisions(ctx context.Context, pool *pgxpool.Pool, projectID int64, n
 			if err != nil {
 				return err
 			}
-			conflict, err := r.decide(ctx, tx, &m)
+			conflict, err := r.follow(ctx, tx, &m)
 			if err != nil {
 				return err
 			}
@@ -507,6 +496,16 @@ type details struct {
 	MergeRequest int    `json:"merge_request,omitempty"`
 	URL          string `json:"url,omitempty"`
 	Reason       string `json:"reason,omitempty"`
+}
+
+// follow records what GitLab says of the merge request of a locked request, and what follows of a
+// merge for its Capacity.
+func (r *Request) follow(ctx context.Context, tx pgx.Tx, m *MergeRequest) (conflict bool, err error) {
+	before := r.Status
+	if conflict, err = r.decide(ctx, tx, m); err != nil || r.Status != Merged || before == Merged {
+		return conflict, err
+	}
+	return conflict, r.projectMerge(ctx, tx)
 }
 
 // decide brings a locked request to what GitLab says of its merge request, and says whether
@@ -578,15 +577,28 @@ func (r *Request) decided(ctx context.Context, tx pgx.Tx, status string, m *Merg
 	return r.move(ctx, tx, status, e)
 }
 
-// move changes the state, which ends a lease.
+// move changes the state, which ends a lease and makes the Capacity due to be observed: also one that
+// was released, when the merge of its release is recorded after its end.
 func (r *Request) move(ctx context.Context, tx pgx.Tx, status string, e act) error {
 	_, err := tx.Exec(ctx, "UPDATE request SET status = $2, lease_until = NULL, next_attempt_at = NULL, last_error = NULL, updated_at = now() WHERE id = $1", r.ID, status)
 	if err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, "UPDATE capacity SET next_observation_at = now() WHERE uid = $1 AND (ended_at IS NULL OR phase = 'released' AND reason <> $2)", r.CapacityUID, placeTaken); err != nil {
+		return err
+	}
 	e.from, e.to = r.Status, status
 	r.Status = status
-	return r.recorded(ctx, tx, e)
+	if err := r.recorded(ctx, tx, e); err != nil || r.Action != capacity.Create {
+		return err
+	}
+	switch {
+	case status == Rejected:
+		return r.project(ctx, tx, capacity.Closed)
+	case status == Submitted && e.from == Rejected:
+		return r.project(ctx, tx, capacity.Open)
+	}
+	return nil
 }
 
 // reopen makes a rejected request the open one again, and its Capacity a living one. When another
@@ -601,7 +613,7 @@ func (r *Request) reopen(ctx context.Context, tx pgx.Tx, about details) (conflic
 		if err := r.move(ctx, tx, Submitted, act{eventType: RequestReopened, category: gitlabObservation, user: "unknown", data: about}); err != nil {
 			return err
 		}
-		ended, err := tx.Exec(ctx, "UPDATE capacity SET ended_at = NULL WHERE uid = $1 AND ended_at IS NOT NULL", r.CapacityUID)
+		ended, err := tx.Exec(ctx, "UPDATE capacity SET ended_at = NULL, next_observation_at = now() WHERE uid = $1 AND ended_at IS NOT NULL", r.CapacityUID)
 		if err != nil || ended.RowsAffected() == 0 {
 			return err
 		}
@@ -635,7 +647,7 @@ func (r *Request) takePlace(ctx context.Context, tx pgx.Tx, m *MergeRequest) err
 		order = m.DecidedAt.Compare(*last.DecidedAt)
 	}
 	if order > 0 || last.Action == capacity.Release {
-		return last.end(ctx, tx, "name_free")
+		return last.end(ctx, tx, placeTaken)
 	}
 	return nil
 }
@@ -646,6 +658,11 @@ func (r *Request) neverWas(ctx context.Context, tx pgx.Tx, reason string) error 
 	if r.Action != capacity.Create {
 		return nil
 	}
+	if reason == NotSubmitted { // as if nobody had asked for it
+		if _, err := tx.Exec(ctx, "UPDATE capacity SET phase = NULL, reason = NULL WHERE uid = $1", r.CapacityUID); err != nil {
+			return err
+		}
+	}
 	if err := r.end(ctx, tx, reason); err != nil {
 		return err
 	}
@@ -655,10 +672,19 @@ func (r *Request) neverWas(ctx context.Context, tx pgx.Tx, reason string) error 
 	if err != nil || merged == nil || merged.Action == capacity.Release || merged.EndedAt == nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE capacity SET ended_at = NULL WHERE uid = $1", merged.CapacityUID); err != nil {
+	if err := merged.revive(ctx, tx); err != nil {
 		return err
 	}
 	return merged.recorded(ctx, tx, act{eventType: CapacityRevived, category: lifecycle, from: "ended", to: "living"})
+}
+
+// revive makes the Capacity of a request a living one again. What was seen of it is from before its
+// end.
+func (r *Request) revive(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE capacity SET ended_at = NULL, phase = 'unknown', reason = $2, observation = NULL, observed_at = NULL, next_observation_at = now()
+		 WHERE uid = $1`, r.CapacityUID, NotObserved)
+	return err
 }
 
 // supersede marks the requests of the Capacity after which another one was merged.
@@ -679,10 +705,27 @@ func (r *Request) supersede(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// end ends the Capacity of a request, which frees its name.
+// nameFree is the reason of an end that no observation saw: whoever asked for the name next looked,
+// and found nothing left.
+const nameFree = "name_free"
+
+// end ends the Capacity of a request, which frees its name. It is not observed any more, unless its
+// phase does not say yet how it ended.
 func (r *Request) end(ctx context.Context, tx pgx.Tx, reason string) error {
-	if _, err := tx.Exec(ctx, "UPDATE capacity SET ended_at = now() WHERE uid = $1", r.CapacityUID); err != nil {
+	if _, err := tx.Exec(ctx, `
+		UPDATE capacity SET ended_at = now(), observation_lease_until = NULL, next_observation_at = CASE WHEN $2 THEN now() END
+		 WHERE uid = $1`, r.CapacityUID, reason == nameFree); err != nil {
 		return err
+	}
+	switch reason {
+	case placeTaken:
+		if err := r.losePlace(ctx, tx); err != nil {
+			return err
+		}
+	case nameFree:
+		if err := r.leaveName(ctx, tx); err != nil {
+			return err
+		}
 	}
 	return r.recorded(ctx, tx, act{eventType: CapacityEnded, category: lifecycle, from: "living", to: "ended", data: details{Reason: reason}})
 }

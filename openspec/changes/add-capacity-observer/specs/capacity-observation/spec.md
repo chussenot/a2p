@@ -24,6 +24,10 @@ An inspection and a list SHALL be answered from the database alone, for the Capa
 - **WHEN** agents read Capacities 200 times within a minute
 - **THEN** each read is answered, and neither GitLab nor Kubernetes received a call because of them
 
+#### Scenario: Merged creation in a list
+- **WHEN** a creation was merged and its Capacity was not observed since
+- **THEN** a list still has it
+
 #### Scenario: GitLab restarts
 - **WHEN** GitLab does not answer for one minute
 - **THEN** an inspection still gives the last state and its time
@@ -44,7 +48,30 @@ At one time, one server SHALL observe a Capacity. The work of a server that stop
 
 #### Scenario: Late result
 - **WHEN** a server is paused longer than its lease and then goes on
-- **THEN** what it read is dropped
+- **THEN** what it read is dropped, also when no other server observed the Capacity
+
+### Requirement: A merge is visible at once
+When the merge of a request is recorded, the phase SHALL in the same transaction no longer be the one of before the merge: `provisioning`, or `releasing` for a release, with the reason `awaiting_execution`, unless an observation has seen what was merged already. What was last seen of the parameters and the resources SHALL stay, with its time.
+
+#### Scenario: Merged, not observed yet
+- **WHEN** the merge of a change is recorded for a `ready` Capacity, and no observation succeeds afterwards
+- **THEN** an inspection gives the change as `merged` and the phase `provisioning` with the reason `awaiting_execution`, never `ready`
+
+#### Scenario: Observed before the merge was noticed
+- **WHEN** an observation found a Capacity `ready` with the merged parameters before the merge was recorded
+- **THEN** the phase stays `ready`, and no transition is recorded
+
+#### Scenario: Merge recorded during a read
+- **WHEN** the merge of a change is recorded while an inspection reads the Capacity
+- **THEN** the answer is the state of before or that of after, never a mix of both
+
+#### Scenario: Merge recorded by an import
+- **WHEN** an import records the merge of a change for a `ready` Capacity
+- **THEN** its phase is `provisioning` until it is observed
+
+#### Scenario: Next observation after a projection
+- **WHEN** a Capacity is observed for the first time after a merge
+- **THEN** the events give what differs from what was last seen, not from what was concluded from the merge
 
 ### Requirement: Failures do not erase knowledge
 An observation that cannot be completed because GitLab or the database does not answer SHALL leave the former one in place and be tried again at growing intervals of at most 60 seconds.
@@ -52,6 +79,14 @@ An observation that cannot be completed because GitLab or the database does not 
 #### Scenario: GitLab down
 - **WHEN** GitLab is down during several observations
 - **THEN** no transition is recorded, and the parameters and resources stay as last seen
+
+#### Scenario: Project out of sight
+- **WHEN** GitLab answers 404 for the file, the merge request and `main` itself
+- **THEN** the observation has failed, and the former one keeps its time
+
+#### Scenario: Kubernetes is silent
+- **WHEN** Kubernetes accepts connections and does not answer
+- **THEN** an observation waits for one call only
 
 ### Requirement: Requests are concluded from evidence
 A merged request SHALL become `succeeded` only when an observation that started after its merge found the Capacity `ready`, or `released` for a release, and `failed` when it found it `failed`. A failed one SHALL become `succeeded` when the evidence does. The pipeline that executed it SHALL be recorded when Terraform provides the kind.
@@ -63,6 +98,10 @@ A merged request SHALL become `succeeded` only when an observation that started 
 #### Scenario: Merge is not success
 - **WHEN** a request is merged and Argo CD has not compared the commit yet
 - **THEN** the request stays `merged`
+
+#### Scenario: Opened again and observed first
+- **WHEN** a request that was rejected is opened again and merged, and an observation sees the result before the merge is recorded
+- **THEN** no other request is concluded on it, the Capacity does not end, and no change by hand is recorded
 
 ### Requirement: A Capacity ends only on evidence
 A Capacity SHALL end when its creation was rejected or was never submitted, or when an observation found it `released` that started when no request for it was `queued` or `submitted`. The phase that an ended Capacity shows SHALL be that of its end.
@@ -78,6 +117,18 @@ A Capacity SHALL end when its creation was rejected or was never submitted, or w
 #### Scenario: Taken off main by hand
 - **WHEN** the owner reverts the creation on `main` and the provider removes the resources
 - **THEN** the Capacity ends as `released`, and the name can be requested again
+
+#### Scenario: Place taken without a look
+- **WHEN** a Capacity ends since the creation of another one was opened again or merged
+- **THEN** its phase is `released` with the reason `place_taken`, `Applied` and `Available` are `Unknown`, and no request of it becomes `succeeded`
+
+#### Scenario: Name found free, and GitLab away since
+- **WHEN** a Capacity ends since another agent asks for its name, and no file or resource of it is left
+- **THEN** its phase is `released` at once, before any other observation, and a release of it answers `already_released`
+
+#### Scenario: Opened again after another owner had the name
+- **WHEN** the last commit of the file came with a request of a later owner of the name, and a former request is opened again and closed
+- **THEN** the former Capacity ends again at the next observation
 
 #### Scenario: Merged during the observation
 - **WHEN** a creation is merged between the read of its request and that of its file, or the reverse
