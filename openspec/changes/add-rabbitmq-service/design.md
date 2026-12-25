@@ -21,7 +21,8 @@ The memory is the limit of the pod. One heavy service runs at a time on the mach
 
 ## Attachment
 
-The chart `attachment` gets one file of commands for `rabbitmq`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. The password SHALL reach `rabbitmqctl` on standard input, never as an argument.
+The chart `attachment` gets one file of commands for `rabbitmq`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. Each can be run
+again, and the last counts a user that does not exist as dropped. The password SHALL reach `rabbitmqctl` on standard input, never as an argument.
 
 The Secret has the keys `host`, `port`, `username`, `password`, `vhost`, `url` and `rotation`.
 

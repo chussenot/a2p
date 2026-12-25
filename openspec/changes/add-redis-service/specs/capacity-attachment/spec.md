@@ -14,7 +14,7 @@ The kind `attachment` SHALL belong to the version `2026-12-25` of the capability
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.alias`
 
 ### Requirement: One alias in a namespace
-The name of an attachment SHALL follow the rules of every Capacity name; the kind of its service can limit its length, as its specification says. A creation SHALL be refused with `invalid_parameters` at `$.parameters.alias` while the registry has a living attachment with the same namespace and the same alias. The check SHALL be made with that of the references, in the transaction that records the request, so that two requests cannot both pass.
+The name of an attachment SHALL follow the rules of every Capacity name; the kind of its service can limit its length, as its specification says. A creation SHALL be refused with `invalid_parameters` at `$.parameters.alias` while the registry has a living attachment of the calling agent with the same namespace and the same alias. The check SHALL be made with that of the references, in the transaction that records the request, so that two requests cannot both pass.
 
 #### Scenario: Same alias twice
 - **WHEN** an agent requests a second attachment, under another name, with the namespace and the alias of one it has
@@ -36,7 +36,7 @@ The user of an attachment in its service SHALL be `att_<name>`, a form that no u
 - **THEN** their users are `att_default` and `att_postgres`, and the users `default` and `postgres` of the services are as they were
 
 ### Requirement: An attachment joins Capacities of one agent
-An attachment SHALL be accepted only when the service and the namespace it names are Capacities of the calling agent whose files are on `main`, with the agent's id as their owner, and that have no release that is queued, submitted or merged. Otherwise the outcome SHALL be `invalid_parameters` at the parameter, `service` before `namespace`, with one message whatever the cause. The check SHALL hold against a release that arrives at the same time. A rotation SHALL NOT check again.
+An attachment SHALL be accepted only when the service and the namespace it names are Capacities of the calling agent whose files are on `main`, with the agent's id as their owner, and that have no release that is queued, submitted or merged. Otherwise the outcome SHALL be `invalid_parameters` at the parameter, with one message whatever the cause: the files first, then the registry, and `service` before `namespace` in each. The check SHALL hold against a release that arrives at the same time.
 
 #### Scenario: Service of another agent
 - **WHEN** an agent names a `redis` that another agent owns
@@ -54,6 +54,10 @@ An attachment SHALL be accepted only when the service and the namespace it names
 - **WHEN** the creation of the service is still an open merge request
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.service`
 
+#### Scenario: Kind of the service no longer in the policy
+- **WHEN** the policy of the agent names `attachment` and no longer names `redis`, and the agent attaches to a `redis` it owns
+- **THEN** the attachment is accepted: the policy is asked for the kind of the request
+
 #### Scenario: Release that was rejected
 - **WHEN** the latest request of the service is a release whose merge request was closed without being merged
 - **THEN** the attachment is accepted
@@ -63,7 +67,7 @@ An attachment SHALL be accepted only when the service and the namespace it names
 - **THEN** one of them is accepted and the other is refused
 
 ### Requirement: File of an attachment
-The desired state SHALL be `platform/a2p-attachments/<name>.json`, one Argo CD Application named `a2p-att-<name>` that installs the chart `platform/attachment`, with the name, the owner, the service, the namespace, the alias and the rotation as its values, the owner as an annotation, the finalizer that removes what it installed and the two finalizers of the job that ends it, and the synchronization policy of a cache with at most 5 retries. The file SHALL contain no credential.
+The desired state SHALL be `platform/a2p-attachments/<name>.json`, one Argo CD Application named `a2p-att-<name>` that installs the chart `platform/attachment`, with the values `name`, `owner`, `serviceKind`, `service` (the name alone), `namespace`, `alias` and `rotation`, the owner as an annotation, three finalizers, for its resources and the two of the job that ends it, and the synchronization policy of a cache with at most 5 retries. The file SHALL contain no credential.
 
 #### Scenario: Finalizers in the file
 - **WHEN** `a2p-attachments` has synchronized an attachment, and the attachment is released
@@ -139,8 +143,8 @@ While the Application of an attachment is being deleted, the cluster SHALL refus
 - **WHEN** something creates the Secret of an attachment whose Application is being deleted
 - **THEN** Kubernetes refuses it, an object of another attachment is created as usual, and the ServiceAccount and the Role of the job that ends it are created
 
-### Requirement: Evidence for a ready attachment
-The phase of an attachment SHALL first follow the rules of a cache for its Application: what was compared, the errors and the refusals that Argo CD reports. Where those rules give `ready`, an attachment SHALL be `ready` only when the last operation of its Application was a synchronization of the whole Application, for the desired source, that succeeded; else it SHALL be `degraded` with Argo CD's message when no operation runs and the last one failed, and `reconciling` in every other case.
+### Requirement: Phase of an attachment
+The phase of an attachment SHALL be the first of these that applies: what the rules of a cache give for its Application, unless that is `ready`; `reconciling` while an operation runs; `degraded` with a fixed message that asks for another rotation when the last operation synchronized some resources only; `degraded` with Argo CD's message when the last operation failed; `ready` when it was for the desired source; else `reconciling`.
 
 #### Scenario: Job still running
 - **WHEN** Argo CD reports the Application `Synced` and `Healthy` and the job has not ended
@@ -150,20 +154,24 @@ The phase of an attachment SHALL first follow the rules of a cache for its Appli
 - **WHEN** the rotation was changed and the last operation that succeeded was for the former one
 - **THEN** the phase is `reconciling`
 
+#### Scenario: No operation yet
+- **WHEN** the Application has no recorded operation
+- **THEN** the phase is `reconciling`
+
 #### Scenario: Service down
 - **WHEN** the job cannot reach the service
 - **THEN** the phase is `reconciling` with the failure while Argo CD retries, `degraded` once it gave up, and the credential of the former rotation is as it was
 
 #### Scenario: Object that Kubernetes refuses
 - **WHEN** Kubernetes refuses an object of the attachment, as when its namespace does not exist yet
-- **THEN** the phase is `degraded` with the refusal, as for a cache, also while Argo CD retries; it is `ready` by itself if the cause ends before the retries do, and after that when Argo CD tries again: at another rotation, or at the next commit on `main`
+- **THEN** the phase is `degraded` with the refusal, as for a cache, also while Argo CD retries; it is `ready` by itself if the cause ends before the retries do, and after that the remedy is another rotation
 
 ### Requirement: A repair is not a delivery
-Where the rules of a cache give `ready` and the last operation of the Application synchronized some of its resources only, as Argo CD does to repair one, the phase SHALL be `degraded` with a fixed message that asks for another rotation, whether that operation succeeded or failed: it runs no job. Another rotation SHALL be the remedy of every `degraded` attachment whose service and namespace are there and its owner's; no reason is added to those of `capacity-lifecycle`.
+An operation that synchronized some resources only, as Argo CD makes to repair one, runs no job: whether it succeeded or failed, the attachment SHALL NOT be `ready` after it, as `Phase of an attachment` says. Another rotation SHALL be the remedy of every `degraded` attachment whose service and namespace are there and its owner's; no reason is added to those of `capacity-lifecycle`.
 
 #### Scenario: Secret deleted by hand
 - **WHEN** someone deletes the Secret of a `ready` attachment
-- **THEN** Argo CD makes it again without data, the phase is `degraded`, and it is `ready` again after another rotation
+- **THEN** Argo CD makes it again without data, the phase is `degraded` with the fixed message, and it is `ready` again after another rotation
 
 #### Scenario: Repair after a failure
 - **WHEN** the job failed for this source and Argo CD then repaired a resource with success
@@ -192,11 +200,19 @@ A change request with another `rotation` SHALL make a new password for the same 
 - **THEN** the outcome is `no_change`
 
 ### Requirement: A release ends the credential
-An attachment SHALL be `released` only when its Application is gone and the removal was executed. Argo CD SHALL remove the Secret and the Roles, then run a job with a fixed name, which no other attachment can have, that drops the user in the service and closes its connections, again until it succeeds, and SHALL remove the Application only then. The data of the service SHALL stay. The merge request of the release SHALL say that the credential stops working and that pods which use it will fail.
+An attachment SHALL be `released` only when its Application is gone and the removal was executed. Argo CD SHALL remove the Secret and the Roles, then run a job with a fixed name, which no other attachment can have, that drops the user in the service and closes its connections, again until it succeeds, and SHALL remove the Application only then. A user that does not exist SHALL count as dropped. The data of the service SHALL stay.
 
 #### Scenario: Released
 - **WHEN** Argo CD ended an attachment and it is `released`
 - **THEN** its Secret, its Roles and its ServiceAccounts are gone, the last password is refused by the service, and the keys of the service are there
+
+#### Scenario: Released before it was delivered
+- **WHEN** an attachment whose job never succeeded, so that its user was never made, is released
+- **THEN** the job that ends it succeeds, and the attachment is `released`
+
+#### Scenario: Reviewer reads the release
+- **WHEN** the merge request of the release of an attachment is read
+- **THEN** it says that the credential stops working and that pods which use it will fail
 
 #### Scenario: Connection open at the release
 - **WHEN** a client holds a connection that it opened with the credential, and the attachment is released
@@ -208,7 +224,7 @@ An attachment SHALL be `released` only when its Application is gone and the remo
 
 #### Scenario: Synchronization still failing
 - **WHEN** an attachment whose job fails is released
-- **THEN** the phase is `releasing` while Argo CD ends its retries, about four minutes, and until the job that drops the user succeeded
+- **THEN** the phase is `releasing` while Argo CD ends its retries, fifteen minutes at most, and until the job that drops the user succeeded
 
 ### Requirement: An attachment that Argo CD cannot end
 When the job that ends an attachment can never succeed, because its service does not work again, is gone or belongs to another agent, the attachment SHALL stay `releasing` and what it names SHALL stay in use, until an operator ends it. The documented procedure SHALL remove what is left of the Secret and the Roles, drop the user where the service answers, and only then remove the finalizers of the Application: `released` then proves what the operator did.
@@ -253,7 +269,7 @@ A release of a Capacity SHALL be refused with the outcome `in_use` while the reg
 - **THEN** the answer is 403 `forbidden`, its content says that attachments name it, the log of the request has the outcome `in_use`, and nothing is written
 
 ### Requirement: Order of the refusals of an attachment
-The files of the references SHALL be read after the policy and before the name's availability. In the transaction that records a request, the refusals SHALL come in this order: `not_found`, `name_unavailable` and `change_in_progress` as today, then `in_use`, then the reference `service`, then `namespace`, then the alias, then `too_many_changes`. The open requests of an agent SHALL count for `too_many_changes` whatever the version of its profile.
+The files of the references SHALL be read after the policy and before the name's availability. In the transaction that records a request, the refusals SHALL come in this order: `not_found`, `name_unavailable` and `change_in_progress` as today, then `in_use`, then the references as the registry has them, `service` before `namespace`, then the alias, then `too_many_changes`. The open requests of an agent SHALL count for `too_many_changes` whatever the version of its profile.
 
 #### Scenario: Name and alias both taken
 - **WHEN** an agent requests an attachment whose name another agent has and whose alias one of its attachments has

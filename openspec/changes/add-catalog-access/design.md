@@ -9,8 +9,9 @@ that a command can take an id or a name, and tokens with the rules of an agent's
 agents': a reader has no policy, no profile and no Capacity, and no query for agents can return one.
 
 `a2p reader create --name <name> [--description <text>]`, `list`, `inspect <reader>`, `rotate-token <reader> [--overlap <duration>]`
-and `revoke <reader>` need an administrator's connection. A creation, a rotation and a revocation are recorded as events, like those of
-`a2p agent`; `list` and `inspect` only read. The server's database role can read the readers and their digests, and change neither. A
+and `revoke <reader>` need an administrator's connection. A creation, a rotation and a revocation are recorded as events of the category `administration`, like those of
+`a2p agent`: `reader.created`, `reader.credential_created`, `reader.revoked`, with the reader's id in the data and no agent, found with
+`a2p audit --type`; `list` and `inspect` only read. The server's database role can read the readers and their digests, and change neither. A
 revocation takes effect at the next call.
 
 ## The operations
@@ -19,7 +20,7 @@ Under `/catalog/v1/`, on the listener of the server:
 
 | Operation | Answer |
 |---|---|
-| `GET /catalog/v1/capacities?limit=<n>&after=<cursor>` | `{"capacities": [...], "next": "<cursor>"}`, ordered by a key that never changes; `limit` from 1 to 500, 100 without one; `next` is absent on the last page |
+| `GET /catalog/v1/capacities?limit=<n>&after=<cursor>` | `{"capacities": [...], "next": "<cursor>"}`, ordered by a key that never changes; `limit` from 1 to 500, 100 without one, `invalid_request` outside; `next` is absent on the last page |
 | `GET /catalog/v1/kinds` | `{"kinds": [...]}`: name, description, provisioner, whether it is attachable |
 
 A Capacity of the catalog has: `id`, `kind`, `name`, `owner` with the `id` and the `name` of the agent, `provisioner`, `parameters`,

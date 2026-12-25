@@ -32,7 +32,7 @@ The annotations SHALL begin with `a2p.chussenot.github.io/` and be `phase`, `rea
 - **THEN** `secret-namespace` is `a2p-ns-team-a`, `secret-name` is `a2p-att-cache`, `secret-keys` is `host,port,username,password,url,rotation`, and it has no `host`
 
 ### Requirement: The card
-The frontend plugin SHALL have one card. On a Resource of a2p it SHALL show kind, plan, phase, reason, age of the observation, owner, connection, what it depends on and what depends on it. On a Component with the annotation `a2p.chussenot.github.io/namespace` it SHALL show the namespace of that name and the attachments into it, with their services. A phase that is `unknown`, or whose observation is older than three minutes, SHALL be shown as stale.
+The frontend plugin SHALL have one card. On a Resource of a2p it SHALL show kind, plan, phase, reason, age of the observation, owner, provisioner, connection, what it depends on, what depends on it, and the link to its merge request when it has one. On a Component with the annotation `a2p.chussenot.github.io/namespace` it SHALL show the namespace of that name and the attachments into it, with their services. A phase `unknown`, or observed more than three minutes ago, SHALL be shown as stale.
 
 #### Scenario: Application
 - **WHEN** a Component names the namespace `team-a`, which has an attachment to a redis

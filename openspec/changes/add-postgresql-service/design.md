@@ -21,7 +21,8 @@ The memory is the limit of the pod. One heavy service runs at a time on the mach
 
 ## Attachment
 
-The chart `attachment` gets one file of commands for `postgresql`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. For the statement that has the password, the job SHALL turn off the logging of statements and of failed statements in its own session.
+The chart `attachment` gets one file of commands for `postgresql`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. Each can be run
+again, and the last counts a user that does not exist as dropped. For the statement that has the password, the job SHALL turn off the logging of statements and of failed statements in its own session.
 
 The Secret has the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 

@@ -33,7 +33,7 @@ The service and each version of the capability SHALL declare their `schema` and 
 - **THEN** they are the same, byte for byte
 
 ### Requirement: Version and capability negotiation
-The server SHALL compare exact versions. When the platform's `ucp.version` is not `2026-08-25`, the answer SHALL be 422 `version_unsupported`. When the platform does not declare the capability `io.github.chussenot.platform.capacity` in a version the server has, the outcome SHALL be `capabilities_incompatible`. When it declares several, the latest one that the server has SHALL be negotiated, and the whole answer SHALL follow that version.
+The server SHALL compare exact versions. When the platform's `ucp.version` is not `2026-08-25`, the answer SHALL be 422 `version_unsupported`. When the platform does not declare the capability `io.github.chussenot.platform.capacity` in a version the server has, the outcome SHALL be `capabilities_incompatible`. When it declares several, the latest one that the server has SHALL be negotiated, from the profile as this server last read it, and the whole answer SHALL follow it.
 
 #### Scenario: Other protocol version
 - **WHEN** the platform's profile declares `2026-04-08`
@@ -54,3 +54,7 @@ The server SHALL compare exact versions. When the platform's `ucp.version` is no
 #### Scenario: Version the server does not have
 - **WHEN** the platform's profile declares the capability in `2027-06-01` only
 - **THEN** the outcome is `capabilities_incompatible`
+
+#### Scenario: Profile changed a moment ago
+- **WHEN** an agent's profile went from `2026-12-24` to both versions, and one of two servers still has the former one cached
+- **THEN** that server answers in `2026-12-24` and the other in `2026-12-25`, for an hour at most

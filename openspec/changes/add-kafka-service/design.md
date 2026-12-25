@@ -21,7 +21,8 @@ With a heap of 192 MB the broker ran out of memory at its start; with 384 MB it 
 
 ## Attachment
 
-The chart `attachment` gets one file of commands for `kafka`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. The password SHALL reach the pod on standard input, be written to a file in memory that is removed at once, and the output of the tool that reads it SHALL be discarded: on a refusal, that tool prints the password.
+The chart `attachment` gets one file of commands for `kafka`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. Each can be run
+again, and the last counts a user that does not exist as dropped. The password SHALL reach the pod on standard input, be written to a file in memory that is removed at once, and the output of the tool that reads it SHALL be discarded: on a refusal, that tool prints the password.
 
 The Secret has the keys `host`, `port`, `bootstrap`, `username`, `password`, `mechanism`, `protocol` and `rotation`.
 

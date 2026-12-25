@@ -19,3 +19,14 @@ Every answer with the status 200 or 202 to an operation of the capability on Cap
 #### Scenario: Accepted request
 - **WHEN** a request is accepted
 - **THEN** `ucp.status` is `success` and `ucp.capabilities` has only `io.github.chussenot.platform.capacity`
+
+### Requirement: Authority of the declared schemas
+The service and each version of the capability SHALL declare their `schema` and `spec` under `https://chussenot.github.io/a2p/`, whose reversed host is the prefix of their names. The files SHALL be in this repository, one directory per version, where the documentation site publishes them. Every answer to an operation of the capability SHALL be valid against the files of the version that was negotiated, and the files of a version SHALL NOT change once it was released.
+
+#### Scenario: Authority binding
+- **WHEN** the derivation algorithm of UCP is applied to the declared schema addresses
+- **THEN** the binding is valid for the service and for each version of the capability
+
+#### Scenario: Pages not enabled yet
+- **WHEN** the documentation site is not published
+- **THEN** the server works and is tested against the files of the repository, and the documentation says that the addresses do not answer yet

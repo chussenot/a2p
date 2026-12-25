@@ -14,7 +14,8 @@ Each kind has the version that introduced it: `namespace`, `gitlab-group` and `c
 `2026-12-25`. Where an unknown kind is refused today, which is after the checks of the request's form, as a missing key, and before a key is looked
 up for a replay, an operation that names a kind, in a body or in an id, treats a kind later than the negotiated version as a kind
 that does not exist. The lists leave such kinds and Capacities out. The version is that
-of the agent's profile as the server last read it, so it follows a change of the profile after the time the profile is cached.
+of the agent's profile as the server last read it, so it follows a change of the profile after the time the profile is cached: an
+hour at most, during which two servers can answer one agent in different versions. That is so today for every change of a profile.
 
 Added by `2026-12-25`, and absent from every answer of `2026-12-24`:
 
@@ -71,13 +72,16 @@ namespaces `a2p-redis-*` too.
 Prefix `att`. Parameters, all required: `service`, the id of the Capacity to attach, as `redis.orders`; `namespace`, the name of a
 `namespace` Capacity; `alias`, which matches `^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$`; `rotation`, a whole number from 1 to 1000000. The three
 first are immutable. The name is free, like that of every Capacity. One alias in one namespace is one Secret, so a creation is refused
-at `$.parameters.alias` while the registry has a living attachment with that namespace and that alias: a check in the transaction that
+at `$.parameters.alias` while the registry has a living attachment of the calling agent with that namespace and that alias: a check in the transaction that
 checks the references, under the lock of the agent, which owns both. An earlier draft made the name `<namespace>-<alias>`: two pairs
 could give one name, an agent could take the name that another needed, and the length had to be counted.
 
 File `platform/a2p-attachments/<name>.json`: an Application `a2p-att-<name>` of the chart `platform/attachment`, with the values `name`,
-`owner`, `serviceKind`, `service`, `namespace`, `alias` and `rotation`. Its parent is the Application `a2p-attachments`. Its retry limit
-is 5: a deletion waits for the retries of a failing synchronization, about four minutes with 5; the spike measured seventeen with 20.
+`owner`, `serviceKind`, `service`, `namespace`, `alias` and `rotation`; `service` is the name alone, as `orders` for `redis.orders`, and the
+chart makes the service's namespace from the two. Its parent is the Application `a2p-attachments`. Its retry limit
+is 5: a deletion waits for the retries of a failing synchronization. Both jobs have `backoffLimit: 0` and a deadline of 120 seconds:
+Argo CD makes the attempts, six with the waits of `a2p-caches` between them, 190 seconds in all. So a failing synchronization ends
+after about four minutes when the job fails at once, and after fifteen at most; the spike measured seventeen with 20 retries.
 The job of a synchronization has the generated name `a2p-att-<name>-`. The synchronization policy is that of a cache's Application:
 automated, with pruning and repair; the backoff of the retries is that of `a2p-caches`. The file lists three finalizers: the one that
 removes the resources, and the two of the `PostDelete` hook. Argo CD adds those two by itself, and `a2p-attachments` then removes them
@@ -98,7 +102,7 @@ the service's kind to the pod on standard input, logs in with the new password t
 socket that trusts everyone, and patches the Secret with `host`, `port`, `username`, `password`, `url` and `rotation`; the `url` is
 `redis://<username>:<password>@<host>:6379`. A service has one
 password for a user, so the former one is refused from the alteration, some seconds before the Secret has the new one. A job that
-stops in between is run again by Kubernetes and makes another password. The user is `att_<name>`: a Capacity name has no underscore, so it is no user of a service's own, as `default`, `postgres`, `guest`
+stops in between is run again at Argo CD's next attempt and makes another password. The user is `att_<name>`: a Capacity name has no underscore, so it is no user of a service's own, as `default`, `postgres`, `guest`
 or `root`, and not the administrator `a2p_admin`. In a redis it has `on ~* &* +@all -@admin`: every command but those of the category `@admin`, as `ACL`,
 `CONFIG`, `SHUTDOWN`, `DEBUG` and `MONITOR`. The job
 prints no output of a command that had the password. The commands of a kind are one file of the chart; a kind without one makes the
@@ -129,17 +133,23 @@ Terraform image.
 
 ## Evidence
 
-An attachment has one resource to observe, its Application. Its phase first follows the rules of a cache, with the code that a cache
-has: what Argo CD compared, its errors, the objects that Kubernetes refused. Where a cache would be `ready`, one condition more: the
-last operation was a synchronization of the whole Application, for the desired source, that succeeded. Without it the attachment would
-be `ready` while the job runs: the spike saw `Synced` and `Healthy` for the 20 seconds of a slow job. Else it is `reconciling` while an
-operation runs, its retries included, and `degraded` with Argo CD's message once the operation failed. So a job that fails shows as
-`reconciling` and then `degraded`, and an object that Kubernetes refuses shows as `degraded` at once, as for a cache. The Secret is
-not read: `capacity-lifecycle` is changed to say that the operation is the live evidence of an attachment.
+An attachment has one resource to observe, its Application. Its phase is the first of these that applies:
+
+1. what the rules of a cache give, with the code that a cache has, unless that is `ready`: what Argo CD compared, its errors, the objects
+   that Kubernetes refused;
+2. `reconciling` while an operation runs, its retries included, with Argo CD's message;
+3. `degraded` with the fixed message "Argo CD repaired this attachment without delivering its credential: request another rotation"
+   when the last operation synchronized some resources only, whether it succeeded or failed;
+4. `degraded` with Argo CD's message when the last operation failed;
+5. `ready` when the last operation was for the desired source;
+6. `reconciling`.
+
+Without the fifth condition an attachment would be `ready` while the job runs: the spike saw `Synced` and `Healthy` for the 20 seconds
+of a slow job. So a job that fails shows as `reconciling` and then `degraded`, and an object that Kubernetes refuses shows as `degraded`
+at once, as for a cache. The Secret is not read: `capacity-lifecycle` is changed to say that the operation is the live evidence.
 
 Argo CD repairs a resource with an operation that names the resources it synchronizes, and runs no job in it: the spike saw
-`operation.sync.resources` with the one Secret, and an empty Secret after it. Where a cache would be `ready`, such an operation is `degraded` with the message "Argo CD
-repaired this attachment without delivering its credential: request another rotation", also when it succeeded. A benign repair, of a
+`operation.sync.resources` with the one Secret, and an empty Secret after it. That is the third line of the list above. A benign repair, of a
 Role someone edited, costs a rotation; a `ready` without a credential would cost more.
 
 It is `released` when the Application is gone and the removal was executed. Argo CD removes the Application only after the `PostDelete` job
@@ -172,13 +182,13 @@ has no `in_use`.
 
 | What happens | What the agent sees | What ends it |
 |---|---|---|
-| The namespace or the service is not there yet | `degraded` with the refusal of Kubernetes | they exist before the five retries end; after that, a new rotation |
+| The namespace or the service is not there yet | `degraded` with the refusal of Kubernetes | they exist before the five retries end; after that, the remedy is a new rotation |
 | The job fails, the service being down | `reconciling` with the failure while Argo CD retries, then `degraded`; the former credential is as it was | a new rotation |
-| The job stops after it altered the user | `reconciling`; logins fail | Kubernetes runs the job again, which makes another password |
+| The job stops after it altered the user | `reconciling`; logins fail | Argo CD's next attempt runs the job again, which makes another password |
 | The Secret is deleted by hand | `degraded`: Argo CD made an empty one | a new rotation |
 | The data of the Secret is changed by hand | `ready`: nobody reads the Secret | a new rotation. The documentation says so |
 | The service or the namespace came to another agent, or the service is gone, as after a rejected request that the owner reopened | `degraded`, with the refusal; nothing is delivered, and a rotation does not help | the release of the attachment; when the service is concerned, the operator's procedure |
-| The attachment is released while its synchronization fails | `releasing` for the retries, about four minutes, then as below | nothing to do. A repair that Argo CD begins meanwhile is refused by the second admission policy |
+| The attachment is released while its synchronization fails, or before it was delivered | `releasing` for the retries, fifteen minutes at most, then as below; a user that does not exist counts as dropped | nothing to do. A repair that Argo CD begins meanwhile is refused by the second admission policy |
 | The `PostDelete` job fails | `releasing`, with Argo CD's message | Argo CD makes the job again until it succeeds: it ends by itself when the service answers |
 | The job can never succeed: the service never works again, is gone, or is another agent's | the attachment stays `releasing`, and what it names `in_use` | the operator's procedure: remove what is left of the Secret and the Roles, drop the user where the service answers, then remove the finalizers of the Application. `released` then proves what the operator did |
 
@@ -197,7 +207,8 @@ The examples of policy and the documentation name the two kinds. An agent gets t
    answers 67108864.
 3. A pod in the agent's namespace, with the Secret as its environment, writes and reads a key. Without a password, and with the password
    of nothing, it is refused.
-4. The other agent, whose profile now declares `2026-12-25`, cannot attach to that redis, nor into that namespace.
+4. The other agent, whose profile now declares `2026-12-25`, gets a namespace and a redis of its own. It cannot attach to the first
+   agent's redis, nor its own redis into the first agent's namespace.
 5. A rotation: the Secret has another password, the former one is refused, the key is still there. The pod of the redis is deleted: its
    successor serves the delivered credential and has the key.
 6. The releases of the redis and of the namespace have the outcome `in_use`.

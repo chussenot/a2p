@@ -3,15 +3,22 @@
 ## ADDED Requirements
 
 ### Requirement: Readers
-A reader SHALL be a caller that is neither an agent nor an administrator, with an id that never changes, a unique name that begins with neither `rdr-` nor `agt-`, and no policy, profile or Capacity. Only an administrator SHALL make, list, inspect, rotate or revoke readers, with `a2p reader`; a creation, a rotation and a revocation SHALL each be an event.
+A reader SHALL be a caller that is neither an agent nor an administrator, with an id that never changes, a unique name that begins with neither `rdr-` nor `agt-`, and no policy, profile or Capacity. Only an administrator SHALL make, list, inspect, rotate or revoke readers, with `a2p reader`.
 
 #### Scenario: Created
 - **WHEN** an administrator runs `a2p reader create --name backstage`
-- **THEN** the token is printed once, alone on standard output, and an event says who created the reader
+- **THEN** the token is printed once, alone on standard output, and `a2p audit --type reader.created` shows an event with the administrator and the reader's id, and no token
 
 #### Scenario: Revoked
 - **WHEN** an administrator revokes a reader
 - **THEN** its next call is answered with 401
+
+### Requirement: The administration of readers is recorded
+A creation, a rotation and a revocation of a reader SHALL each be an event of the category `administration`, of the types `reader.created`, `reader.credential_created` and `reader.revoked`, with the administrator as its actor, the reader's id in its data, and no agent.
+
+#### Scenario: Rotation in the trail
+- **WHEN** an administrator rotates the token of a reader and runs `a2p audit --type reader.credential_created`
+- **THEN** the event has the administrator and the reader's id, and no token or digest
 
 ### Requirement: Token of a reader
 A reader's token SHALL follow the rules of an agent's token: 256 random bits, printed once, kept as a digest, rotated at once or with an overlap of at most 7 days. It SHALL begin with `a2pr_`. The server's database role SHALL NOT be able to make or change a reader or a credential of one.
@@ -34,6 +41,10 @@ A reader's token SHALL follow the rules of an agent's token: 256 random bits, pr
 #### Scenario: Capacities of two agents
 - **WHEN** two agents each have a namespace and a reader lists the catalog
 - **THEN** both are in the list, each with the id and the name of its owner
+
+#### Scenario: Limit too large
+- **WHEN** a reader sends `limit=501` or `limit=0`
+- **THEN** the answer is 400 `invalid_request`: a limit is not rounded
 
 #### Scenario: Pages
 - **WHEN** a reader follows `next` with `limit=1` until it is absent

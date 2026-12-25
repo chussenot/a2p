@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: One open change per Capacity
-The server SHALL refuse a new change of a Capacity that has an open one with the outcome `change_in_progress`. The database SHALL let one of two requests that compete be recorded, whatever server they reached. The branch SHALL be `a2p/<kind>/<name>/<request id>`. A stored state of the open change SHALL be checked against GitLab before it is the reason of a refusal; the refusals of `capacity-attachment` rest on the registry, as that specification says.
+The server SHALL refuse a new change of a Capacity that has an open one with the outcome `change_in_progress`. The database SHALL let one of two requests that compete be recorded, whatever server they reached. The branch SHALL be `a2p/<kind>/<name>/<request id>`. A stored state of an open change SHALL be checked against GitLab before it is the reason of a refusal; the refusals of `capacity-attachment` rest on the registry, as that specification says.
 
 #### Scenario: Second change while one is open
 - **WHEN** a Capacity has an open merge request and another key asks for a change
