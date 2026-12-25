@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -729,6 +730,9 @@ func (r *Request) end(ctx context.Context, tx pgx.Tx, reason string) error {
 	}
 	return r.recorded(ctx, tx, act{eventType: CapacityEnded, category: lifecycle, from: "living", to: "ended", data: details{Reason: reason}})
 }
+
+// isFormer says whether it is from before the registry: its branch has no id.
+func (r *Request) isFormer() bool { return !strings.HasSuffix(r.Branch, "/"+r.ID) }
 
 func (r *Request) isOpen() bool { return r.Status == Queued || r.Status == Submitted }
 

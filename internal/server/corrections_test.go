@@ -588,7 +588,7 @@ func TestReplacedCommitWithItsFile(t *testing.T) {
 	})
 	w.gitlab.merge(1)
 	w.follow()
-	w.wantLeft(w.taken(), "namespace.team-a: its file on main names "+w.id("bob")+", and the name belongs to alice: nobody can use it")
+	w.wantLeft(w.taken(), "namespace.team-a: its file on main names "+w.id("bob")+", and the request that brought it is of alice: nobody can use it")
 	w.want(w.release("bob", 2), 200, "not_found")
 	w.want(w.release("alice", 3), 200, "not_found")
 	forget(w)
@@ -596,4 +596,139 @@ func TestReplacedCommitWithItsFile(t *testing.T) {
 	if got := w.owner(); got != "bob" {
 		t.Errorf("what was merged names bob twice, and the Capacity is of %s", got)
 	}
+}
+
+func (w *world) rename(from, to string) {
+	w.t.Helper()
+	if _, err := store.UpdateAgent(w.t.Context(), w.admin, from, store.AgentChanges{Name: &to}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// newAlice is another agent, with the token of alice2, that has the name since it is free.
+func (w *world) newAlice() {
+	w.t.Helper()
+	if _, err := store.ImportAgents(w.t.Context(), w.admin, []store.FormerAgent{{Name: "alice", Profile: profiles.URL + "/alice2", TokenSHA256: sha256.Sum256([]byte("token-alice2")), Policy: parsePolicy(w.t, unlimited)}}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// The file of the first alice, now carol, is put back after another agent, called alice since, had the name.
+func TestFormerFileAndNewAlice(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.merge(w.former("alice", "create", "team-a", small, 1, 1))
+	w.wantLeft(w.taken())
+	content := w.gitlab.files[teamAFile]
+	w.want(w.release("alice", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.rename("alice", "carol")
+	w.newAlice()
+	w.want(w.create("alice2", 3), 202, "")
+	w.gitlab.merge(3)
+	w.follow()
+	w.want(w.release("alice2", 4), 202, "")
+	w.gitlab.merge(4)
+	w.follow()
+	w.want(w.create("bob", 5), 202, "") // which ends the Capacity of the new alice
+	w.state(5, "closed")
+	w.follow()
+	if got := w.owner(); got != "nobody" {
+		t.Fatalf("team-a is of %s", got)
+	}
+	w.gitlab.edit(func() { w.gitlab.files[teamAFile] = content })
+	w.wantLeft(w.taken())
+	if got := w.owner(); got != "carol" {
+		t.Errorf("the file is of the first alice, now carol; the Capacity of %s", got)
+	}
+	if a := w.release("alice2", 9); a.status == 202 {
+		t.Errorf("the new alice may release it")
+	}
+}
+
+// carol was alice. Her last change is reverted: the file has her former name again.
+func TestRevertedAfterARename(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.merge(w.former("alice", "create", "team-a", small, 1, 1))
+	w.wantLeft(w.taken())
+	content := w.gitlab.files[teamAFile]
+	w.rename("alice", "carol")
+	w.want(w.change("alice", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.gitlab.edit(func() { w.gitlab.files[teamAFile] = content })
+	w.wantLeft(w.taken())
+	w.want(w.release("alice", 3), 202, "")
+}
+
+// Somebody wrote another name in a former file: the registry's owner keeps it, and the import names it.
+func TestFormerFileWithAnotherName(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.merge(w.former("bob", "create", "team-a", small, 1, 1))
+	w.gitlab.edit(func() { w.gitlab.files[teamAFile] = strings.Replace(w.gitlab.files[teamAFile], `"bob"`, `"alice"`, 1) })
+	w.wantLeft(w.taken(), "namespace.team-a is on main, and no commit there that the server made names the same agent as the file")
+	w.want(w.release("alice", 2), 200, "not_found")
+	w.want(w.release("bob", 3), 202, "")
+}
+
+// As TestReplacedCommitWithItsFile, but the merge request was closed and its branch merged by hand.
+func TestReplacedCommitMergedByHand(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.gitlab.edit(func() {
+		m := w.gitlab.requests[0]
+		as := strings.NewReplacer(w.id("alice"), w.id("bob"), "A2P-Agent: alice", "A2P-Agent: bob")
+		b := w.gitlab.branches[m.branch]
+		b.message, b.content = as.Replace(b.message), as.Replace(b.content)
+		w.gitlab.branches[m.branch], m.commits = b, []string{b.message}
+		w.gitlab.push(m.branch)
+	})
+	w.wantLeft(w.taken(), "namespace.team-a: its file on main names "+w.id("bob"))
+	if got := w.owner(); got != "nobody" {
+		t.Errorf("the Capacity is of %s", got)
+	}
+}
+
+// The branch of the first alice is merged by hand after the new alice had the name.
+func TestFormerBranchAndNewAlice(t *testing.T) {
+	w := newWorld(t)
+	w.state(w.former("alice", "create", "team-a", small, 1, 1), "closed")
+	w.wantLeft(w.taken())
+	w.rename("alice", "carol")
+	w.newAlice()
+	w.want(w.create("alice2", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.gitlab.edit(func() {
+		delete(w.gitlab.files, teamAFile)
+		w.gitlab.push(w.gitlab.requests[0].branch)
+	})
+	w.wantLeft(w.taken())
+	if got := w.owner(); got != "carol" {
+		t.Errorf("the file is of carol, the Capacity of %s", got)
+	}
+}
+
+// --agent says whose another former record is.
+func TestNamedForAnother(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.merge(w.former("alice", "create", "team-a", small, 1, 1))
+	w.gitlab.merge(w.former("alice", "create", "team-b", small, 2, 2))
+	description := w.gitlab.requests[1].description
+	w.gitlab.edit(func() {
+		w.gitlab.requests[1].description = "x"
+		w.gitlab.requests[1].commits = nil
+	})
+	_ = w.taken()
+	w.rename("alice", "carol")
+	w.newAlice()
+	w.gitlab.edit(func() {
+		w.gitlab.requests[1].description = description
+		w.gitlab.requests[1].commits = []string{w.gitlab.history[1].message}
+	})
+	w.named = map[string]string{"alice": w.id("alice")}
+	w.wantLeft(w.taken())
+	w.want(w.release("alice", 5), 202, "")
 }
