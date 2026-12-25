@@ -121,5 +121,5 @@ time: another gets `change_in_progress`.
 call --request POST "$a2p/v1/capacities/namespace.team-a/release" --header "Idempotency-Key: $(openssl rand -hex 16)"
 ```
 
-Everything in it is destroyed when the owner merges. It is over at `released`: nothing is
+Everything in it is destroyed when the owner merges. It is over at `released`, for a cache sometimes only after 5 minutes: nothing is
 left, and any agent can take the name. When another one does, you get `not_found`.

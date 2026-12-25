@@ -25,6 +25,8 @@ type Takeover struct {
 	// Files has the files on main by the id of their Capacity, with the request that brought them,
 	// or nil while nobody looked.
 	Files map[string]*Past
+	// Owners has whom each of these files names, unless it cannot be read.
+	Owners map[string]string
 	// Named has the ids of the agents that an administrator gives for names in records without an id.
 	Named map[string]string
 }
@@ -61,7 +63,7 @@ var errNotApplied = errors.New("not applied")
 // Import brings the requests of the registry to their state in GitLab and adds those that it
 // lacks, all or none. Without apply it does the same and takes it back.
 func Import(ctx context.Context, pool *pgxpool.Pool, t Takeover, apply bool) (*Taken, error) {
-	i := importer{Takeover: t, agents: map[string]Agent{}}
+	i := importer{Takeover: t, agents: map[string]Agent{}, made: map[string]bool{}}
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if err := keepOut(ctx, pool, tx); err != nil {
 			return err
@@ -123,6 +125,7 @@ type importer struct {
 	tx     pgx.Tx
 	taken  Taken
 	agents map[string]Agent // by the id of a record, else by its name
+	made   map[string]bool  // the ids of those that were unknown
 }
 
 func (i *importer) recorded(format string, args ...any) {
@@ -263,6 +266,10 @@ func (i *importer) agent(ctx context.Context, p *Past) error {
 			return fmt.Errorf("%s: its record names the agent %q, without an id, and there is none of this name. If it has another name now, say which one it is with --agent %s=ID, else create it first",
 				p.source(), p.Agent, p.Agent)
 		}
+		if i.made[a.ID] { // its events are lost, which would say whether another one had the name before
+			return fmt.Errorf("%s: its record names the agent %q, without an id. Another record says that %s had this name later. If it is the same agent, say so with --agent %s=%s",
+				p.source(), p.Agent, a.ID, p.Agent, a.ID)
+		}
 		if other := i.recordOf(func(q *Past) bool { return q.Agent == p.Agent && q.AgentID != "" && q.AgentID != a.ID }); other != nil {
 			return fmt.Errorf("%s: its record names the agent %q, without an id, which is %s here and %s in the record of %s. Say whose it is with --agent %s=ID",
 				p.source(), p.Agent, a.ID, other.AgentID, other.source(), p.Agent)
@@ -293,7 +300,7 @@ func (i *importer) agent(ctx context.Context, p *Past) error {
 	if err := administered(ctx, i.tx, a.ID, AgentImported, "", a.Status, &change{After: a.fields()}); err != nil {
 		return err
 	}
-	i.agents[key] = *a
+	i.agents[key], i.made[a.ID] = *a, true
 	i.recorded("agent %s: again as %s, suspended, without a profile, a policy or a token; its records name it %s", a.ID, a.Name, p.Agent)
 	return nil
 }
@@ -342,18 +349,15 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 	status := map[capacity.ChangeState]string{capacity.Open: Submitted, capacity.Merged: Merged, capacity.Closed: Rejected}[p.State]
 
 	// GitLab's order is the order in which the servers accepted: whoever made a later request saw
-	// that the earlier ones left the place. Of two that were merged, the later merge counts, since a
-	// creation that had been closed can be merged after a newer one.
+	// that the earlier ones left the place. If not, the file on main has the last word.
 	living, err := latest(ctx, i.tx, p.Kind, p.Name)
 	if err != nil {
 		return err
 	}
 	newer := false
 	if living != nil {
-		if err := i.tx.QueryRow(ctx, `
-			SELECT EXISTS (SELECT FROM request WHERE capacity_uid = $1 AND (coalesce(submitted_at, created_at) > $2
-			                  OR $3 AND status IN ('merged', 'succeeded', 'failed') AND decided_at > $4))`,
-			living.CapacityUID, p.SubmittedAt, status == Merged, orNull(p.DecidedAt)).Scan(&newer); err != nil {
+		if err := i.tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM request WHERE capacity_uid = $1 AND coalesce(submitted_at, created_at) > $2)",
+			living.CapacityUID, p.SubmittedAt).Scan(&newer); err != nil {
 			return err
 		}
 	}
@@ -504,8 +508,9 @@ func (i *importer) file(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	// Only one that was released, or not accepted yet, does not explain a file.
-	explained := living != nil && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
+	// Not one that was released, or not accepted yet, or of another agent than the file names.
+	owner := i.Owners[id]
+	explained := living != nil && (!capacity.IsAgentID(owner) || owner == living.AgentID) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
 	if explained {
 		return nil
 	}
@@ -518,12 +523,12 @@ func (i *importer) file(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	// The place of one that was released is that of whose file came after.
+	// The place is that of whose file is there.
 	if living != nil && !living.isOpen() && (r == nil || r.CapacityUID != living.CapacityUID) {
 		if err := living.end(ctx, i.tx, "name_free"); err != nil {
 			return err
 		}
-		i.recorded("capacity %s: of %s, ended, since it was released and its file on main is not of it", id, living.AgentName)
+		i.recorded("capacity %s: of %s, ended, since its file on main is not of it", id, living.AgentName)
 		living = nil
 	}
 	if r == nil {
@@ -533,10 +538,11 @@ func (i *importer) file(ctx context.Context, id string) error {
 		if r, err = firstRequest(ctx, i.tx, "WHERE r.id = $1", p.ID()); err != nil {
 			return err
 		}
-		if living, err = latest(ctx, i.tx, k.Name, name); err != nil || living != nil {
+		if living, err = latest(ctx, i.tx, k.Name, name); err != nil {
 			return err
 		}
-	} else if living != nil {
+	}
+	if living != nil {
 		if living.CapacityUID != r.CapacityUID {
 			i.left("%s: its file on main is of %s, and the name belongs to %s", id, r.AgentName, living.AgentName)
 		}

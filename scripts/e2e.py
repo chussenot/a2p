@@ -30,6 +30,8 @@ DIRECTORIES = ("terraform/platform/capacity", "platform/a2p-groups", "platform/a
 GROUPS = "groups.groups.gitlab.m.crossplane.io"
 SOURCE = "http://gitlab.gitlab.svc/root/a2p.git"
 OWNER = "a2p.chussenot.github.io/owner"
+# Argo CD can begin to repair a cache while it removes it. The cluster refuses, and it gives up after 5 minutes and some seconds.
+RELEASED = 420
 APPLY = "apply terraform/platform"
 START = time.monotonic()
 
@@ -429,8 +431,9 @@ class Stage:
         c = self.capacity(identity)
         return f"{c['phase']} ({c['reason']})"
 
-    def reaches(self, identity, phase, limit=300):
+    def reaches(self, identity, phase, limit=None):
         """Follows a Capacity to a phase. Returns the phases before it."""
+        limit = limit or (RELEASED if phase == "released" else 300)
         seen = until(f"{identity} is {phase}", lambda p: p == phase or p.split(" ")[0] == phase, lambda: self.phase(identity), limit)
         say(f"ok  {identity}: {' -> '.join(seen)}")
         return seen[:-1]
@@ -753,7 +756,7 @@ def crossplane(stage):
     for agent, identity in (("bob", x), ("alice", y), ("alice", z)):
         stage.owner.merge(stage.submit(agent, "POST", f"/capacities/{identity}/release"))
     for agent, identity in (("bob", x), ("alice", y), ("alice", z)):
-        until(f"{identity} is released", lambda p: p == "released", lambda: stage.capacity(identity, agent)["phase"])
+        until(f"{identity} is released", lambda p: p == "released", lambda: stage.capacity(identity, agent)["phase"], RELEASED)
         say(f"ok  {identity} is released")
     application = get("application", "a2p-groups", "argocd")["status"]
     check("the last one is gone, and the Application has no error", application["health"]["status"] == "Healthy" and not application.get("conditions"), application.get("conditions"))
@@ -988,7 +991,7 @@ def gitops(stage):
     for agent, identity in (("alice", x), ("bob", y)):
         stage.owner.merge(stage.submit(agent, "POST", f"/capacities/{identity}/release"))
     for agent, identity in (("alice", x), ("bob", y)):
-        until(f"{identity} is released", lambda p: p == "released", lambda: stage.capacity(identity, agent)["phase"])
+        until(f"{identity} is released", lambda p: p == "released", lambda: stage.capacity(identity, agent)["phase"], RELEASED)
         name = "a2p-cache-" + identity.split(".")[1]
         check(f"{identity} is released: its Application and its namespace are gone", get("application", name, "argocd") is None and get("namespace", name) is None)
 

@@ -630,7 +630,7 @@ func (r *Request) takePlace(ctx context.Context, tx pgx.Tx, m *MergeRequest) err
 	if err != nil || last == nil {
 		return err
 	}
-	order := 0 // unknown. The time of a release that was merged without a merge request is not GitLab's.
+	order := 0 // unknown. That of what was merged without a merge request is when the commit was made.
 	if m.State == capacity.Merged && !m.DecidedAt.IsZero() && last.DecidedAt != nil {
 		order = m.DecidedAt.Compare(*last.DecidedAt)
 	}

@@ -12,6 +12,19 @@ import (
 	"github.com/chussenot/a2p/internal/store/storetest"
 )
 
+// loseAll empties the database, the agents too.
+func loseAll(w *world) {
+	storetest.Exec(w.t, w.database.URL, `SET session_replication_role = replica; DELETE FROM event; DELETE FROM request; DELETE FROM capacity;
+		DELETE FROM credential_use; DELETE FROM credential; DELETE FROM policy; DELETE FROM agent`)
+}
+
+// backdate makes the requests of a backup older than their merge requests: the clock of the fake
+// GitLab is a day behind the database's.
+func (w *world) backdate() {
+	storetest.Exec(w.t, w.database.URL, `SET session_replication_role = replica;
+		UPDATE request SET created_at = '2026-12-24T09:30:00Z'::timestamptz + (created_at - (SELECT min(created_at) FROM request))`)
+}
+
 // GitLab had alice's creation, closed, and bob's, when hers was opened again and merged.
 func overtaken(t *testing.T, bobs func(w *world)) *world {
 	t.Helper()
@@ -45,7 +58,7 @@ func TestImportOfAnOvertakenCreation(t *testing.T) {
 		w.follow()
 		w.wantPhase("ready observed")
 		forget(w)
-		w.wantLeft(w.taken(), "merge request 2: its create of namespace.team-a by bob was merged, and is recorded as past: the name belongs to alice")
+		w.wantLeft(w.taken())
 		w.want(w.release("alice", 5), 202, "")
 	})
 }
@@ -80,8 +93,7 @@ func TestRenamedAndLost(t *testing.T) {
 	w.want(w.send("alice", http.MethodPost, capacities, with("team-b", small), 2), 202, "")
 	w.gitlab.merge(2)
 	id := w.id("carol")
-	storetest.Exec(t, w.database.URL, `SET session_replication_role = replica; DELETE FROM event; DELETE FROM request; DELETE FROM capacity;
-		DELETE FROM credential_use; DELETE FROM credential; DELETE FROM policy; DELETE FROM agent`)
+	loseAll(w)
 	if _, err := w.importing(t.Context(), true); err == nil || !strings.Contains(err.Error(), "--agent alice=ID") {
 		t.Errorf("error = %v", err)
 	}
@@ -100,8 +112,7 @@ func TestRecreatedBeforeTheImport(t *testing.T) {
 	w.want(w.change("alice", 2), 202, "")
 	w.gitlab.merge(2)
 	id := w.id("alice")
-	storetest.Exec(t, w.database.URL, `SET session_replication_role = replica; DELETE FROM event; DELETE FROM request; DELETE FROM capacity;
-		DELETE FROM credential_use; DELETE FROM credential; DELETE FROM policy; DELETE FROM agent`)
+	loseAll(w)
 	if _, err := store.ImportAgents(t.Context(), w.admin, []store.FormerAgent{{Name: "alice", Profile: profiles.URL + "/alice", TokenSHA256: sha256.Sum256([]byte("token-alice")), Policy: parsePolicy(t, unlimited)}}); err != nil {
 		t.Fatal(err)
 	}
@@ -177,5 +188,209 @@ func TestFailureOfOneMergeRequest(t *testing.T) {
 	w.round(f)
 	if got := statuses(); !slices.Equal(got, []string{store.Rejected, store.Merged}) {
 		t.Errorf("the requests are %v once GitLab answers", got)
+	}
+}
+
+// The backup has bob's creation queued. Its branch was merged by hand, all the rest went through GitLab.
+func TestImportOfCreationFoundOnMain(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.set(on(http.MethodPost, mergeRequestCall, cut), nil)
+	w.want(w.create("bob", 1), 503, "outcome_unknown")
+	w.backup()
+	w.gitlab.set(nil, nil)
+	w.gitlab.edit(func() { w.gitlab.push(w.gitlab.made[0]) })
+	w.expire()
+	w.deliver(1)
+	w.want(w.release("bob", 2), 202, "")
+	w.gitlab.merge(1)
+	w.follow()
+	w.want(w.create("alice", 3), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.restore()
+	w.backdate()
+	w.wantLeft(w.taken())
+	if w.listed("alice") != "team-a" {
+		t.Errorf("alice has %q, bob %q", w.listed("alice"), w.listed("bob"))
+	}
+	w.want(w.release("alice", 5), 202, "")
+}
+
+// The same with bob's release, and alice's change is still open.
+func TestImportOfReleaseFoundOnMain(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("bob", 1), 202, "")
+	w.gitlab.merge(1)
+	w.follow()
+	w.gitlab.set(on(http.MethodPost, mergeRequestCall, cut), nil)
+	w.want(w.release("bob", 2), 503, "outcome_unknown")
+	w.backup()
+	w.gitlab.set(nil, nil)
+	w.gitlab.edit(func() {
+		w.gitlab.push(w.gitlab.made[1])
+		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{2, w.gitlab.head, "success"})
+	})
+	w.expire()
+	w.deliver(1)
+	w.want(w.create("alice", 3), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.want(w.change("alice", 4), 202, "")
+	w.restore()
+	w.backdate()
+	w.wantLeft(w.taken())
+	if s := w.query("SELECT status FROM request WHERE action='change'"); s != "submitted" {
+		t.Errorf("the open change is %s", s)
+	}
+	w.want(w.change("alice", 5), 200, "change_in_progress")
+}
+
+// alice's creation, rejected in the backup, was opened again and merged after bob's release.
+func TestImportOfOwnCreationMergedLater(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.gitlab.set(on(http.MethodPost, mergeRequestCall, cut), nil)
+	w.want(w.create("bob", 2), 503, "outcome_unknown")
+	w.backup()
+	w.gitlab.set(nil, nil)
+	w.gitlab.edit(func() { w.gitlab.push(w.gitlab.made[1]) })
+	w.expire()
+	w.deliver(1)
+	w.want(w.release("bob", 3), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.state(1, "opened")
+	w.gitlab.merge(1)
+	w.restore()
+	w.backdate()
+	w.wantLeft(w.taken(), "merge request 2: its release of namespace.team-a by bob was merged, and is recorded as past: the name belongs to alice")
+	w.want(w.release("alice", 5), 202, "")
+}
+
+// bob's merge request is closed, then its branch merged by hand. alice's file had been taken off by hand.
+func TestClosedAndMergedByHand(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.gitlab.merge(1)
+	w.follow()
+	w.gitlab.edit(func() { delete(w.gitlab.files, teamAFile) })
+	w.want(w.create("bob", 2), 202, "")
+	w.state(2, "closed")
+	w.follow()
+	w.gitlab.edit(func() { w.gitlab.push(w.gitlab.requests[1].branch) })
+	w.wantLeft(w.taken())
+	if w.listed("bob") != "team-a" || w.listed("alice") != "" {
+		t.Errorf("the file is of bob, who has %q, and alice %q", w.listed("bob"), w.listed("alice"))
+	}
+}
+
+// GitLab fails once, for the closing of bob's creation. alice's was opened again after it.
+func TestFailureKeepsTheOrder(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.want(w.create("bob", 2), 202, "")
+	w.follow()
+	w.state(2, "closed")
+	w.gitlab.edit(func() { w.gitlab.touch(w.gitlab.requests[1]) })
+	w.state(1, "opened")
+	w.gitlab.edit(func() { w.gitlab.touch(w.gitlab.requests[0]) })
+	branch, failing := w.gitlab.requests[1].branch, true
+	w.gitlab.set(func(r *http.Request) int {
+		if failing && r.URL.Query().Get("source_branch") == branch {
+			failing = false
+			return 500
+		}
+		return 0
+	}, nil)
+	f := w.follower()
+	_ = f.round(t.Context())
+	for range 3 {
+		w.round(f)
+	}
+	if s := w.query("SELECT string_agg(status, ' ' ORDER BY merge_request) FROM request"); s != "submitted rejected" {
+		t.Errorf("the requests are %s", s)
+	}
+}
+
+// However many merge requests are on the page.
+func TestFollowerStopsWhenGitLabIsAway(t *testing.T) {
+	w := newWorld(t)
+	w.policy("bob", `{"max_open_changes":100,"kinds":{"namespace":{}}}`)
+	const n = 12
+	for i := range n {
+		w.want(w.send("bob", http.MethodPost, capacities, with("team-"+string(rune('a'+i)), small), i+1), 202, "")
+	}
+	for i := 1; i <= n; i++ {
+		w.state(i, "closed")
+		w.gitlab.edit(func() { w.gitlab.touch(w.gitlab.requests[i-1]) })
+	}
+	calls := 0
+	w.gitlab.set(func(r *http.Request) int {
+		if r.URL.Query().Get("source_branch") != "" {
+			calls++
+			return 500
+		}
+		return 0
+	}, nil)
+	_ = w.follower().round(t.Context())
+	if calls != 3 {
+		t.Errorf("%d calls that failed in one round, want 3", calls)
+	}
+}
+
+// Whoever may push puts a record of bob on alice's branch, whose merge request is closed. The owner
+// of the platform merges that branch by hand.
+func TestForgedCommitOfAClosedMergeRequest(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.state(1, "closed")
+	w.follow()
+	w.gitlab.edit(func() {
+		branch := w.gitlab.made[0]
+		c := w.gitlab.branches[branch]
+		c.message = strings.NewReplacer(w.id("alice"), w.id("bob"), "A2P-Agent: alice", "A2P-Agent: bob").Replace(c.message)
+		w.gitlab.branches[branch] = c
+		w.gitlab.requests[0].commits = []string{c.message}
+		w.gitlab.push(branch)
+		w.gitlab.requests[0].sha = sha(w.gitlab.head)
+	})
+	forget(w)
+	if taken := w.taken(); !strings.Contains(strings.Join(taken.Left, "\n"), "namespace.team-a is on main") {
+		t.Errorf("left %q", taken.Left)
+	}
+	if got := w.query("SELECT count(*)::text FROM capacity WHERE ended_at IS NULL"); got != "0" {
+		t.Error("the file has an owner")
+	}
+}
+
+// alice was renamed carol, another agent got the name, and the database is lost: nothing is left
+// that says whose the record without an id is.
+func TestNameThatTwoLostAgentsHad(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.merge(w.former("alice", "create", "team-a", small, 1, 1))
+	w.taken()
+	first, carol := w.id("alice"), "carol"
+	if _, err := store.UpdateAgent(t.Context(), w.admin, "alice", store.AgentChanges{Name: &carol}); err != nil {
+		t.Fatal(err)
+	}
+	w.want(w.send("alice", http.MethodPost, capacities, with("team-c", small), 2), 202, "")
+	w.gitlab.merge(2)
+	if _, err := store.ImportAgents(t.Context(), w.admin, []store.FormerAgent{{Name: "alice", Profile: profiles.URL + "/alice2", TokenSHA256: sha256.Sum256([]byte("token-alice2")), Policy: parsePolicy(t, unlimited)}}); err != nil {
+		t.Fatal(err)
+	}
+	w.want(w.send("alice2", http.MethodPost, capacities, with("team-b", small), 3), 202, "")
+	w.gitlab.merge(3)
+	loseAll(w)
+	if _, err := w.importing(t.Context(), true); err == nil || !strings.Contains(err.Error(), "--agent alice=") {
+		t.Errorf("error = %v", err)
+	}
+	w.named = map[string]string{"alice": first}
+	w.wantLeft(w.taken())
+	if got := w.query("SELECT agent_id FROM capacity WHERE name = 'team-a'"); got != first {
+		t.Errorf("team-a is of %s, and was of %s", got, first)
 	}
 }

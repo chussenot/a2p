@@ -277,20 +277,20 @@ func (s *Server) giveUp(ctx context.Context, log *slog.Logger, r *store.Request,
 }
 
 func (s *Server) foundOnMain(ctx context.Context, r *store.Request) (bool, error) {
-	sha, err := s.commitOnMain(ctx, r)
-	if err != nil || sha == "" {
+	c, err := s.commitOnMain(ctx, r)
+	if err != nil || c == nil {
 		return false, err
 	}
-	return true, s.delivered(ctx, r, store.MergeRequest{Branch: r.Branch, State: capacity.Merged, MergedSHA: sha})
+	return true, s.delivered(ctx, r, store.MergeRequest{Branch: r.Branch, State: capacity.Merged, DecidedAt: c.CommittedAt, MergedSHA: c.ID})
 }
 
-// commitOnMain returns the commit of a request on main, or "". It is there without a merge
+// commitOnMain returns the commit of a request on main, or nil. It is there without a merge
 // request when somebody merged the branch in another way, or built GitLab again from a copy. A
 // commit that came with a merge request of another branch only says that it is of the request.
-func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (string, error) {
+func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (*gitlab.ListedCommit, error) {
 	k := capacity.Lookup(r.Kind)
 	if k == nil {
-		return "", errUnknownKind(r.Kind)
+		return nil, errUnknownKind(r.Kind)
 	}
 	commits, err := s.gitlab.FileCommits(ctx, k.Path(r.Name))
 	for _, c := range commits {
@@ -298,17 +298,17 @@ func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (string, er
 			continue
 		}
 		if c.ID == r.CommitSHA {
-			return c.ID, nil
+			return &c, nil
 		}
 		all, err := s.gitlab.CameWith(ctx, c.ID)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if len(all) == 0 || slices.ContainsFunc(all, func(m gitlab.MergeRequest) bool { return m.Merges(r.Branch) }) {
-			return c.ID, nil
+			return &c, nil
 		}
 	}
-	return "", err
+	return nil, err
 }
 
 // mergeRequestOf returns the merge request of a branch, or nil.
@@ -412,9 +412,9 @@ func (s *Server) unlisted(ctx context.Context, r *store.Request) (store.MergeReq
 			return s.decision(&m), nil
 		}
 	}
-	sha, err := s.commitOnMain(ctx, r)
-	if sha != "" {
-		d.State, d.Reason, d.MergedSHA = capacity.Merged, "", sha
+	c, err := s.commitOnMain(ctx, r)
+	if c != nil {
+		d.State, d.Reason, d.DecidedAt, d.MergedSHA = capacity.Merged, "", c.CommittedAt, c.ID
 	}
 	return d, err
 }

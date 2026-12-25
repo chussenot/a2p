@@ -35,11 +35,11 @@ func Import(ctx context.Context, c *Config, admin *pgxpool.Pool, named map[strin
 		return nil, err
 	}
 	for _, id := range taken.Unexplained {
-		if t.Files[id], err = s.behind(ctx, id); err != nil {
+		if t.Files[id], err = s.behind(ctx, id, t.Owners[id]); err != nil {
 			return nil, err
 		}
 		if t.Files[id] == nil {
-			left = append(left, fmt.Sprintf("%s is on main, and no commit there that the server made says for whom: its name stays unavailable", id))
+			left = append(left, fmt.Sprintf("%s is on main, and no commit there that the server made says that it is of who is in it: nobody can use the name", id))
 		}
 	}
 	if taken, err = store.Import(ctx, admin, *t, apply); err != nil {
@@ -55,7 +55,7 @@ var branchID = regexp.MustCompile(`/(req-[0-9a-f]{32})$`)
 // files on main. left has what cannot be trusted.
 func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Takeover, left []string, err error) {
 	project := int64(s.config.GitLab.ProjectID)
-	t = &store.Takeover{ProjectID: project, Since: time.Now(), Files: map[string]*store.Past{}}
+	t = &store.Takeover{ProjectID: project, Since: time.Now(), Files: map[string]*store.Past{}, Owners: map[string]string{}}
 	requests, err := store.AllRequests(ctx, admin)
 	if err != nil {
 		return nil, nil, err
@@ -152,8 +152,17 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 		}
 		for _, file := range files {
 			name, isJSON := strings.CutSuffix(file, ".json")
-			if isJSON && capacity.ValidName(name) {
-				t.Files[capacity.ID(k.Name, name)] = nil
+			if !isJSON || !capacity.ValidName(name) {
+				continue
+			}
+			id := capacity.ID(k.Name, name)
+			t.Files[id] = nil
+			content, _, err := s.gitlab.File(ctx, k.Path(name))
+			if err != nil {
+				return nil, nil, err
+			}
+			if owner, _, err := k.Parse(name, content); err == nil { // else no agent can use it either
+				t.Owners[id] = owner
 			}
 		}
 	}
@@ -180,8 +189,9 @@ func (s *Server) commitWith(ctx context.Context, number int, record capacity.Rec
 // behind returns the request that brought the file of a Capacity to main, or nil: that of the last
 // commit with a record. One that came with somebody else's merge request does not count: its
 // author chose the message. One that came with the server's counts when nothing there says that it
-// was put on the branch later; else nobody knows whose the file is.
-func (s *Server) behind(ctx context.Context, id string) (*store.Past, error) {
+// was put on the branch later; else nobody knows whose the file is. The owner that the file names, if
+// it does, must be that of the record.
+func (s *Server) behind(ctx context.Context, id, owner string) (*store.Past, error) {
 	k, name := capacity.ParseID(id)
 	commits, err := s.gitlab.FileCommits(ctx, k.Path(name))
 	if err != nil {
@@ -192,12 +202,15 @@ func (s *Server) behind(ctx context.Context, id string) (*store.Past, error) {
 		if !ok || record.Capacity != id {
 			continue
 		}
+		if owner != "" && owner != cmp.Or(record.AgentID, record.Agent) {
+			return nil, nil
+		}
 		all, err := s.gitlab.CameWith(ctx, c.ID)
 		if err != nil {
 			return nil, err
 		}
 		if own := slices.IndexFunc(all, func(m gitlab.MergeRequest) bool { return s.gitlab.Own(&m) }); own >= 0 {
-			if ok, err := s.vouches(ctx, &all[own], record); !ok {
+			if ok, err := s.vouches(ctx, &all[own], record, owner); !ok {
 				return nil, err
 			}
 		} else if len(all) > 0 {
@@ -225,19 +238,11 @@ func (s *Server) behind(ctx context.Context, id string) (*store.Past, error) {
 
 // vouches says whether a merge request of the server is the one of a record that one of its commits
 // has. Who may push to the branch can put another commit there, and who may edit the description can
-// change that: the file on main, which the owner merged, decides between the two.
-func (s *Server) vouches(ctx context.Context, m *gitlab.MergeRequest, record capacity.Record) (bool, error) {
+// change that: the owner in the file on main, which was merged, decides between the two.
+func (s *Server) vouches(ctx context.Context, m *gitlab.MergeRequest, record capacity.Record, owner string) (bool, error) {
 	if commit, err := s.commitWith(ctx, m.Number, record); commit == "" || err != nil || !record.IsOfBranch(m.SourceBranch) {
 		return false, err
 	}
-	if described, ok := capacity.ParseDescription(m.Description); ok && described.Same(record) {
-		return true, nil
-	}
-	k := capacity.Lookup(record.Kind)
-	content, _, err := s.gitlab.File(ctx, k.Path(record.Name))
-	if err != nil {
-		return false, err
-	}
-	owner, _, err := k.Parse(record.Name, content)
-	return err == nil && owner == cmp.Or(record.AgentID, record.Agent), nil
+	described, ok := capacity.ParseDescription(m.Description)
+	return ok && described.Same(record) || owner != "", nil // behind compared it
 }
