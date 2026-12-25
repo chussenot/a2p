@@ -93,8 +93,8 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
   service. It exists in the namespace of the service, where no agent starts pods.
 - Whoever can read Secrets in the agent's namespace has the credential. a2p gives no right there and takes none away.
 - `ready` says that the job delivered the credential of this rotation. A Secret that someone deletes is noticed, because Argo CD repairs
-  it; data that someone changes is not noticed by the server, which does not read it: the job of the next
-  whole synchronization, or a rotation, delivers a new password.
+  it; data that someone changes is not noticed by the server, which does not read it: a rotation delivers a new
+  password, and so does the job of the next whole synchronization when it finds no data or a credential that the service refuses.
 - A harmless repair, of a Role that someone edited, also makes an attachment `degraded` until a rotation.
 - The connection is not encrypted by a2p, and any pod can reach the port: the password is the only protection. No plan promises backups or
   high availability; a service is one pod and one volume.

@@ -197,7 +197,7 @@ An operation that synchronized some resources only, as Argo CD makes to repair o
 - **THEN** the phase is `degraded`, not `ready`
 
 ### Requirement: The Secret is not read
-The server SHALL NOT read the Secret of an attachment: a complete synchronization that succeeded is the evidence. The documentation SHALL say that `ready` proves the delivery of this rotation, and that the server does not notice a Secret whose data someone changed by hand: the job of the next complete synchronization, or a rotation, delivers a new password.
+The server SHALL NOT read the Secret of an attachment: a complete synchronization that succeeded is the evidence. The documentation SHALL say that `ready` proves the delivery of this rotation, and that the server does not notice a Secret whose data someone changed by hand: a rotation delivers a new password, and so does the job of the next complete synchronization when it finds no data or a credential that the service refuses.
 
 #### Scenario: Cost
 - **WHEN** an attachment is observed
