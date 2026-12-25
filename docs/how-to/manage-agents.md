@@ -44,7 +44,7 @@ wait for you at a time, 5 if you leave it out.
 The token is alone on standard output, so that it goes to the file and nowhere else. It is never shown again. Give it to
 the agent through a file or a secret store, not in a message: whoever has it can request in its name.
 
-A name belongs to one agent for ever, a revoked one included. So does a profile, until that agent is given another.
+A name belongs to one agent at a time, a revoked one included, until that agent is renamed. So does a profile.
 
 ## See who they are
 
@@ -62,7 +62,8 @@ dist/a2p agent update bob --policy bob.json
 ```
 
 The file replaces the whole policy, and the former versions are kept. What the agent already has stays, and it can still
-release it, also when you no longer allow the kind. `--owner`, `--description` and `--profile` change the rest.
+release it, also when you no longer allow the kind. `--name`, `--owner`, `--description` and `--profile` change the rest. A renamed agent keeps
+its Capacities: they belong to its id, which never changes.
 
 ## Replace a token
 
@@ -103,4 +104,5 @@ Before the registry, agents were in the server's `config.json`. The server now r
    `"database": {"url_file": "/home/YOU/.config/a2p/database/server.url"}`.
 3. Restart the server.
 
-The import records all of them or none, and running it again changes nothing.
+The import records all of them or none, and running it again changes nothing. If they already have Capacities,
+[take these over](run-the-server.md#upgrade-a-server-that-has-capacities) before you start the server.

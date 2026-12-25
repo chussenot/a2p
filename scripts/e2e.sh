@@ -10,6 +10,8 @@
 #                               It stops, deletes and breaks GitLab: about 25 minutes
 #   scripts/e2e.sh agents       the registry of agents: made, limited, suspended, given new tokens
 #                               and revoked, while the server runs
+#   scripts/e2e.sh recovery     what was accepted is never lost, doubled or without an owner:
+#                               servers killed, answers lost, GitLab and the database away
 #   scripts/e2e.sh rebuild      deletes the cluster with GitLab and all it has, and makes it
 #                               again; then takes GitLab's volume away. Alone
 #
@@ -26,10 +28,10 @@
 # Capacity exists. Needs scripts/platform.sh up; tests what is committed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -gt 0 ] || usage
 [ "$*" = rebuild ] || for scenario in "$@"; do
-  case "$scenario" in terraform | crossplane | argocd | gitops | agents) ;; *) usage ;; esac
+  case "$scenario" in terraform | crossplane | argocd | gitops | agents | recovery) ;; *) usage ;; esac
 done
 
 if [ -n "$(git status --porcelain -- cmd internal go.mod scripts terraform platform templates .gitlab-ci.yml)" ]; then

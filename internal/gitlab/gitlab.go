@@ -68,27 +68,6 @@ func (p *Project) FileOf(ctx context.Context, branch, path string) ([]byte, bool
 	return content, err == nil, err
 }
 
-// Files returns the names of the files of a directory of main. A directory that does not
-// exist has none.
-func (p *Project) Files(ctx context.Context, directory string) ([]string, error) {
-	var names []string
-	query := url.Values{"path": {directory}, "ref": {mainBranch}}
-	err := pages(query, func() (http.Header, int, error) {
-		var entries []struct{ Name, Type string }
-		header, err := p.get(ctx, "/repository/tree", query, &entries)
-		for _, e := range entries {
-			if e.Type == "blob" {
-				names = append(names, e.Name)
-			}
-		}
-		return header, len(entries), err
-	})
-	if errors.Is(err, upstream.ErrNotFound) {
-		return nil, nil
-	}
-	return names, err
-}
-
 // pages calls fetch for each page of a list.
 func pages(query url.Values, fetch func() (http.Header, int, error)) error {
 	query.Set("per_page", "100")
@@ -106,6 +85,18 @@ func pages(query url.Values, fetch func() (http.Header, int, error)) error {
 	return nil
 }
 
+// list returns all pages of a list.
+func list[T any](ctx context.Context, p *Project, path string, query url.Values) ([]T, error) {
+	var all []T
+	err := pages(query, func() (http.Header, int, error) {
+		var page []T
+		header, err := p.get(ctx, path, query, &page)
+		all = append(all, page...)
+		return header, len(page), err
+	})
+	return all, err
+}
+
 // LastCommit returns the last commit of main that git lists for a file, or "".
 func (p *Project) LastCommit(ctx context.Context, path string) (string, error) {
 	var commits []struct{ ID string }
@@ -114,6 +105,33 @@ func (p *Project) LastCommit(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	return commits[0].ID, nil
+}
+
+// ListedCommit is a commit as GitLab lists it.
+type ListedCommit struct {
+	ID          string    `json:"id"`
+	Message     string    `json:"message"`
+	CommittedAt time.Time `json:"committed_date"`
+}
+
+// FileCommits returns the commits of main that git lists for a file, the last one first.
+func (p *Project) FileCommits(ctx context.Context, path string) ([]ListedCommit, error) {
+	return list[ListedCommit](ctx, p, "/repository/commits", url.Values{"ref_name": {mainBranch}, "path": {path}})
+}
+
+// Files returns the names of the files in a directory of main. One that does not exist has none.
+func (p *Project) Files(ctx context.Context, directory string) ([]string, error) {
+	entries, err := list[struct{ Name, Type string }](ctx, p, "/repository/tree", url.Values{"ref": {mainBranch}, "path": {directory}})
+	if errors.Is(err, upstream.ErrNotFound) {
+		return nil, nil
+	}
+	var names []string
+	for _, e := range entries {
+		if e.Type == "blob" {
+			names = append(names, e.Name)
+		}
+	}
+	return names, err
 }
 
 // ErrUnknownCommit means that GitLab does not have the commit.
@@ -135,6 +153,10 @@ func (p *Project) Contains(ctx context.Context, commit, ancestor string) (bool, 
 	return err == nil && base.ID == ancestor, err
 }
 
+type user struct {
+	Username string `json:"username"`
+}
+
 // MergeRequest is a merge request of the server.
 type MergeRequest struct {
 	Number       int       `json:"iid"`
@@ -144,17 +166,24 @@ type MergeRequest struct {
 	TargetBranch string    `json:"target_branch"`
 	WebURL       string    `json:"web_url"`
 	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 	MergedAt     time.Time `json:"merged_at"`
+	MergeUser    user      `json:"merge_user"`
+	ClosedAt     time.Time `json:"closed_at"`
+	ClosedBy     user      `json:"closed_by"`
 	SHA          string    `json:"sha"`
 	SquashSHA    string    `json:"squash_commit_sha"`
 	MergeStatus  string    `json:"detailed_merge_status"`
-	Author       struct {
-		Username string `json:"username"`
-	} `json:"author"`
+	Author       user      `json:"author"`
 	// Only in the answer for one merge request.
 	HeadPipeline *struct {
 		Status string `json:"status"`
 	} `json:"head_pipeline"`
+}
+
+// Merges says whether it is for this branch, and for main.
+func (m MergeRequest) Merges(branch string) bool {
+	return m.SourceBranch == branch && m.TargetBranch == mainBranch
 }
 
 // MergedSHA is the commit that main got.
@@ -165,30 +194,58 @@ func (m MergeRequest) MergedSHA() string {
 	return m.SHA
 }
 
-// MergeRequests returns the server's merge requests to main, the newest first. state is
-// opened or all; search, when not empty, is a word of their description.
-func (p *Project) MergeRequests(ctx context.Context, state, search string) ([]MergeRequest, error) {
-	var all []MergeRequest
-	query := url.Values{
-		"scope": {"all"}, "state": {state}, "author_username": {p.username}, "target_branch": {mainBranch},
-		"order_by": {"created_at"}, "sort": {"desc"},
-	}
-	if search != "" {
-		query.Set("search", search)
-		query.Set("in", "description")
-	}
-	err := pages(query, func() (http.Header, int, error) {
-		var page []MergeRequest
-		header, err := p.get(ctx, "/merge_requests", query, &page)
-		for _, m := range page {
-			// The filters are GitLab's; what is trusted is checked here too.
-			if m.Author.Username == p.username && m.TargetBranch == mainBranch {
-				all = append(all, m)
-			}
+// MergeRequestsOf returns the server's merge requests of a branch to main, in any state.
+func (p *Project) MergeRequestsOf(ctx context.Context, branch string) ([]MergeRequest, error) {
+	var found, own []MergeRequest
+	_, err := p.get(ctx, "/merge_requests", url.Values{
+		"scope": {"all"}, "state": {"all"}, "author_username": {p.username}, "target_branch": {mainBranch},
+		"source_branch": {branch}, "per_page": {"100"},
+	}, &found)
+	for i := range found {
+		// The filters are GitLab's; what is trusted is checked here too.
+		if m := &found[i]; p.Own(m) && m.Merges(branch) {
+			own = append(own, *m)
 		}
-		return header, len(page), err
+	}
+	return own, err
+}
+
+// Own says whether the server made it, to merge into main.
+func (p *Project) Own(m *MergeRequest) bool {
+	return m.Author.Username == p.username && m.TargetBranch == mainBranch
+}
+
+// MergeRequests returns every merge request of the server, the oldest first. Some can turn out not
+// to be Own.
+func (p *Project) MergeRequests(ctx context.Context) ([]MergeRequest, error) {
+	// By their creation, which does not change while the pages are read.
+	return list[MergeRequest](ctx, p, "/merge_requests", url.Values{
+		"scope": {"all"}, "state": {"all"}, "author_username": {p.username}, "order_by": {"created_at"}, "sort": {"asc"},
 	})
-	return all, err
+}
+
+// CommitsOf returns the commits of a merge request, which GitLab keeps when the branch is gone.
+func (p *Project) CommitsOf(ctx context.Context, number int) ([]ListedCommit, error) {
+	return list[ListedCommit](ctx, p, "/merge_requests/"+strconv.Itoa(number)+"/commits", url.Values{})
+}
+
+// CameWith returns the merge requests, of any account, that brought a commit to GitLab.
+func (p *Project) CameWith(ctx context.Context, sha string) ([]MergeRequest, error) {
+	return list[MergeRequest](ctx, p, "/repository/commits/"+url.PathEscape(sha)+"/merge_requests", url.Values{})
+}
+
+// PageSize is the number of merge requests on a full page.
+const PageSize = 100
+
+// UpdatedMergeRequests returns a page of the server's merge requests that were updated at this
+// time or later, the oldest update first. Some can turn out not to be Own.
+func (p *Project) UpdatedMergeRequests(ctx context.Context, since time.Time, page int) ([]MergeRequest, error) {
+	var found []MergeRequest
+	_, err := p.get(ctx, "/merge_requests", url.Values{
+		"scope": {"all"}, "state": {"all"}, "author_username": {p.username}, "updated_after": {since.UTC().Format(time.RFC3339Nano)},
+		"order_by": {"updated_at"}, "sort": {"asc"}, "per_page": {strconv.Itoa(PageSize)}, "page": {strconv.Itoa(page)},
+	}, &found)
+	return found, err
 }
 
 // MergeRequest returns one merge request with its pipeline.
@@ -201,6 +258,7 @@ func (p *Project) MergeRequest(ctx context.Context, number int) (MergeRequest, e
 // Difference is what a branch adds to main.
 type Difference struct {
 	Commits []struct {
+		ID      string `json:"id"`
 		Message string `json:"message"`
 	} `json:"commits"`
 	Files []struct {
@@ -261,19 +319,24 @@ type Commit struct {
 	Path, Content           string
 }
 
-// CreateCommit makes the branch from main and its commit at once. ErrInvalid means that
-// GitLab made neither: the branch exists, or the file is not as the action needs it.
-func (p *Project) CreateCommit(ctx context.Context, c Commit) error {
+// CreateCommit makes the branch from main and its commit at once, and returns the commit's
+// id. ErrInvalid means that GitLab made neither: the branch exists, or the file is not as the
+// action needs it.
+func (p *Project) CreateCommit(ctx context.Context, c Commit) (string, error) {
 	action := map[string]string{"action": c.Action, "file_path": c.Path}
 	if c.Action != "delete" {
 		action["content"] = c.Content
 	}
-	_, err := p.client.Post(ctx, p.path+"/repository/commits", map[string]any{
+	answer, err := p.client.Post(ctx, p.path+"/repository/commits", map[string]any{
 		"branch": c.Branch, "start_branch": mainBranch, "commit_message": c.Message,
 		"author_name": c.AuthorName, "author_email": c.AuthorEmail,
 		"actions": []any{action},
 	})
-	return err
+	if err != nil {
+		return "", err
+	}
+	var made struct{ ID string }
+	return made.ID, upstream.Decode(p.path+"/repository/commits", answer, &made)
 }
 
 // CreateMergeRequest asks to merge a branch into main. ErrConflict means that the branch

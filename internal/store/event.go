@@ -20,6 +20,33 @@ const (
 	CredentialCreated  = "credential.created"
 	CredentialExpiring = "credential.expiring"
 	CredentialRevoked  = "credential.revoked"
+	CapacityImported   = "capacity.imported"
+	RequestImported    = "request.imported"
+)
+
+// The types of the events of a request and of its Capacity.
+const (
+	RequestAccepted       = "request.accepted"
+	RequestBranchCreated  = "request.branch_created"
+	RequestSubmitted      = "request.submitted"
+	RequestDeliveryFailed = "request.delivery_failed"
+	RequestNotSubmitted   = "request.not_submitted"
+	RequestMerged         = "request.merged"
+	RequestRejected       = "request.rejected"
+	RequestReopened       = "request.reopened"
+	RequestConflict       = "request.conflict"
+	RequestSuperseded     = "request.superseded"
+	CapacityEnded         = "capacity.ended"
+	CapacityRevived       = "capacity.revived"
+)
+
+// The categories of these events: who says it.
+const (
+	administration    = "administration"
+	intent            = "intent"
+	gitlabWrite       = "gitlab_write"
+	gitlabObservation = "gitlab_observation"
+	lifecycle         = "lifecycle"
 )
 
 // Event is one line of the history. PostgreSQL sets RecordedBy to the login that wrote it.
@@ -60,5 +87,28 @@ func administered(ctx context.Context, tx pgx.Tx, agentID, eventType, from, to s
 		INSERT INTO event (type, category, actor_type, actor_id, agent_id, source, previous_state, new_state, data)
 		VALUES ($1, 'administration', 'administrator', session_user, $2, 'a2p', NULLIF($3, ''), NULLIF($4, ''), $5)`,
 		eventType, agentID, from, to, data)
+	return err
+}
+
+// act is an event of a request. An empty user means whoever is connected, the server or an
+// administrator who imports, else it is who decided in GitLab.
+type act struct {
+	eventType, category string
+	user                string
+	from, to            string
+	errorClass          string
+	data                any
+}
+
+// recorded adds an event to the history of a request, in the transaction of what it describes.
+func (r *Request) recorded(ctx context.Context, tx pgx.Tx, e act) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO event (type, category, actor_type, actor_id, agent_id, capacity_uid, request_id, correlation_id,
+		                   source, previous_state, new_state, error_class, data)
+		VALUES ($1::text, $2::text, CASE WHEN $2 = 'intent' THEN 'agent' WHEN $3 <> '' THEN 'gitlab_user'
+		                                 WHEN pg_has_role(session_user, 'a2p_admin', 'MEMBER') THEN 'administrator' ELSE 'server' END,
+		        CASE WHEN $2 = 'intent' THEN $4 WHEN $3 = '' THEN session_user ELSE $3 END, $4, $5, $6, NULLIF($7, ''),
+		        CASE WHEN $2 = 'gitlab_observation' THEN 'gitlab' ELSE 'a2p' END, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), $11)`,
+		e.eventType, e.category, e.user, r.AgentID, r.CapacityUID, r.ID, r.CorrelationID, e.from, e.to, e.errorClass, e.data)
 	return err
 }

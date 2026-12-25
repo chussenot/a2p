@@ -9,9 +9,10 @@ audience: users
 | Command | Does |
 |---|---|
 | `a2p serve --config <file>` | Serves agents until SIGTERM or SIGINT, then finishes the requests under way, for at most 50 seconds |
-| `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them |
+| `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them. A server's connection that is in its way for a second is ended |
 | `a2p database status --database <file>` | Prints the schema's version, the missing migrations and the number of records of each table. Exits with 1 when one is missing |
 | `a2p agent …` | [Manages the agents](#a2p-agent) |
+| `a2p registry import --config <file> --database <file> [--agent <name>=<id>]... [--apply]` | Prints which requests and owners GitLab has and the database lacks, for the server of this configuration, and with `--apply` records them, all or none ([when](../how-to/run-the-database.md#after-a-restore)). What it cannot take goes to stderr, and is no failure. `--agent` says whose the former records are that have a name and no id, when two agents had that name |
 | `a2p version`, `--version`, `-v` | Prints `a2p <version>` |
 | `a2p help`, `--help`, `-h` | Prints the usage |
 
@@ -28,7 +29,7 @@ The version is the one set at link time, else the module version of a
 | `create --name <name> --owner <text> --profile <address> --policy <file> [--description <text>]` | Records an agent and prints its token, alone on stdout, once |
 | `list [--json]` | Prints every agent. With `--json`, one object per line |
 | `inspect <agent> [--json]` | Prints an agent, its credentials without their tokens, every version of its policy, and its events |
-| `update <agent> [--owner <text>] [--description <text>] [--profile <address>] [--policy <file>]` | Changes what is given. A policy is replaced as a whole |
+| `update <agent> [--name <name>] [--owner <text>] [--description <text>] [--profile <address>] [--policy <file>]` | Changes what is given. A policy is replaced as a whole. A new name keeps the agent's id, and so its Capacities |
 | `rotate-token <agent> [--overlap <duration>]` | Prints a new token, once, and ends the former ones, at once or after the overlap, `168h` at most |
 | `revoke-token <agent> <credential>` | Ends one token at once |
 | `suspend <agent>`, `reactivate <agent>` | Refuses its requests with 403 until it is reactivated |
@@ -102,6 +103,7 @@ directly.
 JSON lines on stderr. Every request has a `request` line with `request_id`, `method`, `route`,
 `status`, `duration_ms` and `agent`. Every write, accepted or refused, also has a `write` line, the
 audit trail: `agent`, `action`, `capacity`, `outcome` and `merge_request`. `outcome` is `submitted`,
-`replayed`, `completed` (the merge request of an earlier request that was cut off) or the code of
+`replayed`, `completed` (the server finished an earlier request by itself), the reason why such a request
+[was given up](../how-to/run-the-server.md#when-a-request-does-not-reach-gitlab), or the code of
 the refusal. An agent can choose the id with the header `Request-Id`. No
 token or idempotency key is ever logged.

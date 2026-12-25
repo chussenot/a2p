@@ -76,7 +76,8 @@ Look at the status and at the code, not at one of them: a refusal by a rule, suc
 `limit_exceeded` or `name_unavailable`, is a 200 whose `ucp.status` is `error`.
 
 If no answer comes, or a 503, send the same request again with the same key: it gives the same
-receipt and there is still one merge request. Take a new key only for a new request.
+receipt and there is still one merge request. `outcome_unknown` can also mean that the request is recorded and on its way: a new key
+would get `change_in_progress`. Take a new key only for a new request.
 
 ## Follow it
 

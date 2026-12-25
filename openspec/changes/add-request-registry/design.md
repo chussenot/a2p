@@ -99,9 +99,10 @@ Capacity, not of a request; *partially applied* is the reason of `failed`. The t
 
 1. Authentication, negotiation, body, key, as today.
 2. Look up the agent and the key's digest, SHA-256 of the agent's id and the key. Found, with another fingerprint: 409. With a merge request: its receipt.
-   `queued`: go to step 6 with that row.
+   `queued`: go to step 6 with that row, once no other attempt has its lease.
 3. Policy and parameters.
 4. Read from the database the latest request of the living Capacity of that name, whoever owns it. Then read from GitLab the Capacity's file on `main` and, for a creation, from the provider what is left under the name.
+   When that request is open, nothing is read: step 5 refuses, whatever GitLab says of the file.
    GitLab or Kubernetes not answering: 503 `upstream_unavailable`, nothing recorded, the key is not used up.
 5. One transaction, with an advisory lock on the agent: step 2 is made again, for a second call with the same key that came meanwhile; the agent is still active and its policy version the same; the
    open requests are counted; the living Capacity is found or made; the request is inserted as `queued`, leased to
@@ -114,7 +115,7 @@ Capacity, not of a request; *partially applied* is the reason of `failed`. The t
 Nothing after step 5 depends on the agent: the request is delivered even if it never comes back.
 
 A refusal that rests on a stored state (`change_in_progress`, `too_many_changes`, `name_unavailable` for an open creation) is
-checked first: the open merge requests it counted are read once from GitLab, their decisions are recorded, and steps 4 and 5 run
+checked first: the open merge requests it counted are read once from GitLab, by their branch and only when it has none by their number, their decisions are recorded, and steps 4 and 5 run
 again. So an agent never waits for the follower to see a merge it already knows of.
 
 When a connection fails during the commit of step 5, the row may or may not exist: 503 `outcome_unknown`, and the
@@ -134,7 +135,7 @@ sequenceDiagram
     participant G as GitLab
     W->>D: lease a queued request
     W->>G: create commit on a2p/<kind>/<name>/<request id>
-    Note over W,G: from the second attempt on, first look for the merge request<br/>by its branch, in any state. Found: record it and its state, done.
+    Note over W,G: from the second attempt on, first look for the merge request<br/>by its branch, in any state, then for the commit on main. Found: record it and its state, done.
     alt created
         W->>D: branch, commit
     else 400: exists, or cannot be made
@@ -182,17 +183,29 @@ the lower number. Whoever meets a merge request with another number than the rec
 ## `main` is the last word
 
 A request may be on `main` although its merge request cannot be found: GitLab was built again from a bundle, or somebody merged the branch another way.
-So before a request gets one of the outcomes `main_changed`, `agent_inactive`, `branch_altered`, `gitlab_refused` or `merge_request_gone`, the commits of `main` that touch the Capacity's file are
+GitLab can accept a commit that changes nothing, and a second attempt would then open an empty merge request for a change that is on `main` already.
+So before a second attempt writes, and before a request gets one of the outcomes `main_changed`, `agent_inactive`, `branch_altered`, `gitlab_refused` or `merge_request_gone`, the commits of `main` that touch the Capacity's file are
 read. One with the trailer `A2P-Request-Id` of the request: it is `merged`, with that commit, without a number if none is known, and its Capacity lives.
+
+Whoever may push a branch can write that trailer. So the commit must be the one that the server made, or have come with a merge request of the request's branch, whoever
+opened it, or with none at all: somebody pushed it to `main`, which only who administers the project can, or filled GitLab from a copy. One that came with a merge request of
+another branch does not count. A branch that is merged by hand is therefore one that is merged as it is; its commit picked into another branch, whose merge request is then merged, is not the request.
 
 ## Following the decisions
 
 Every 5 seconds, each server asks GitLab once for the merge requests of its account that were updated since the last
 time (`author_username`, `updated_after`, `order_by=updated_at`, `sort=asc`, `state=all`, 100 at most). The table `follower` has, per project, the time
 to ask from. There is no lease: recording a decision twice changes nothing, and the time only moves forward (`greatest`), in the transaction
-that records the decisions. It is GitLab's own time: that of the last row less one minute of overlap, or, when the page was full, that of the last row, and the next page is asked for at once.
-Before the first call it is that of the oldest request that is not decided, less one minute, and the import sets it to before its first read. Tried on 19.7.0: a merge, a close and a
+that records the decisions. It is GitLab's own time: that of the last row less one minute of overlap, since GitLab can show a change after one that it dates later. It is never later than
+a minute ago, so that a clock of GitLab that was ahead for a while does not carry it along. When the page was full, the next one is asked for at once, from the time of the last row; that time stays in the server's
+memory. When the whole page has one and the same time, the following page of the same time is asked for.
+Before the first call it is that of the oldest request that is not decided, less one hour, or an hour ago when there is none: it is by the clock of the database, and that of GitLab can be behind. A decision made before the first call is missed when it is more than an hour behind; `a2p registry import` finds it. The import sets it to before its first read. Tried on 19.7.0: a merge, a close and a
 reopening are in the next answer.
+
+GitLab writes who decided, and when, in a transaction after the one that changes the state. A row that is merged or closed and has no time of it ends the page, once: the next round takes it as it is.
+
+When a branch has several merge requests, the rule of the delivery applies: the merged one, else the open one, else the lowest number. So those of the branch are read, one call, for a row that is closed, and for
+an open one with another number than the recorded one; nothing more is read for a merged row. `gitlab_updated_at` is then the latest update of them all: the one that counts can have been updated before another one that counted until now.
 
 | Seen | Recorded |
 |---|---|
@@ -201,6 +214,9 @@ reopening are in the next answer.
 | closed | `rejected`, by whom, when; a creation ends its Capacity |
 | open, was `rejected` | `submitted` again; the Capacity lives again. If the name was given to another meanwhile, or another request is open: an event `request.conflict` and an error in the log, and nothing else changes |
 | merged, was `rejected` | first as the line above, then as `merged`. In the conflict: `merged` and the event, and the owner of the name does not change |
+| a creation opened again, or merged, and the living Capacity of the name was released | that Capacity ends, and the one of the creation lives |
+| a creation merged after the last merge for the living Capacity of the name | the same: GitLab merges a creation only when `main` has no file |
+| closed, a creation, and an earlier one of the name was merged in a conflict | as above, and the Capacity of the merged one lives again; the same when the newer creation is `not_submitted` |
 | the branch of a `queued` request | its number and state, as the delivery would |
 | a request the database does not have | an error in the log that names `a2p registry import`, once for each time it was updated |
 
@@ -216,6 +232,10 @@ The file on `main` holds the agent's id as `owner`, and so do the annotations of
 written before has the name until its next change. Both are for people and for recovery. A file on `main` that no living row of the
 database knows is nobody's: its name is `name_unavailable`, and to inspect it is `not_found`.
 
+A file with the id of another agent than the owner is not that of the Capacity: whatever went wrong before, nobody changes or releases what is somebody else's. For the owner the
+Capacity is `not_found`, and the log names the file, until the file has the owner's id again. While the creation is still open, the file is as if it was not there. A name instead of an id
+is accepted: it is from before the registry, and can have changed.
+
 The commit has the trailers `A2P-Agent` (name), `A2P-Agent-Id`, `A2P-Request-Id`, `A2P-Capacity`, `A2P-Action`, and as today the digests `A2P-Request` and `A2P-Fingerprint`, from which the import recovers the keys. The author stays the name, with `<id>@a2p.invalid` as address.
 
 ## Import and recovery after a restore
@@ -224,17 +244,30 @@ This is the one place where ownership is read from Git, by an administrator, for
 
 `a2p registry import --config FILE` reads the merge requests of the server's account and the files on `main`, and prints what the database
 lacks. With `--apply` it first brings the requests it has up to date, by the rules of the delivery and the follower (numbers of `queued` ones, decisions, ends
-of Capacities, open ones of another `project_id` moved to the configured project), since a later request may only exist because an earlier one ended. Then it adds the others in the order of their merge requests. All in one transaction, as an administrator: Capacities, requests with their state in GitLab, and an event
-`capacity.imported` or `request.imported` each. Running it again finds nothing.
+of Capacities; those of another `project_id` that are open, or have their merge request in the configured project, move to that one), since a later request may only exist because an earlier one ended. Then it adds the others in the order in which their merge requests were made. All in one transaction, as an administrator: Capacities, requests with their state in GitLab, and an event
+`capacity.imported` or `request.imported` each, of the category `administration`, which the server's role cannot write. Running it again finds nothing.
+
+GitLab is read before the transaction, which locks the tables `capacity`, `request` and `follower`: a server that runs waits, and what it recorded meanwhile is found by its id. A connection of `a2p_server` that
+keeps the import from this lock for a second is ended, for which `roles.sql` makes `a2p_admin` a member of `a2p_server`: whoever has the server's password must not be able to hold up an administrator. For the same reason
+the database accepts no value from the server's role that a reader could not take, such as the time `infinity`. Without `--apply` the
+same transaction is taken back. What is on `main` and in no merge request is known only once these are recorded, so the transaction is made twice, the first time to be taken back.
+What cannot be recorded as GitLab has it goes to stderr, each time, and does not stop the others. An error of GitLab or of the database stops all: nothing is recorded, and the command can be run again.
 
 - An agent is found by the id of the record, else by its name. One whose id is unknown (created after the backup) is made again with that
   id and its name, or `recovered-<8 digits of the id>` when the name is taken; `suspended`, owner `unknown`, without profile, policy or credential.
-  `reactivate` refuses until `update` gave it a profile and a policy. An unknown name without an id stops the import.
-- A record is taken only from a merge request of the server's own account whose commit has the same record.
+  `reactivate` refuses until `update` gave it a profile and a policy. An unknown name without an id stops the import: `a2p agent create` makes the agent. So does a name that another agent had before, which the events tell: the record can be of either, and `--agent NAME=ID` says of whom. a2p does not guess: a wrong guess gives somebody's Capacity away.
+- A record is taken only from a merge request of the server's own account into `main`, whose branch is the one of the record, whose commit has the same record and which has no commit with another one. The name of the agent can differ when its id is the same. The parameters must be those of the kind, without its limits.
+- A request that a server delivered after GitLab was read is left as it is.
+- A record without an id, from before the registry, gets one from its key: `req-` and the first 32 digits of its digest, so that a second import knows it.
+- The database's word stands: a request that has the place of a Capacity now keeps it when it is later than the one from GitLab. That one is then recorded on a Capacity that has ended, and, if it is
+  open, as `rejected` with the reason `name_unavailable` or `change_in_progress`. When the one from GitLab is later, an earlier one that is open has been opened again since, and is recorded so. Once the place is free, the next update of
+  the merge request, or the next import, opens it again (as in "Following the decisions").
 - A Capacity whose file is on `main` and that no merge request explains (GitLab was filled from a bundle) is taken from the commits of that file: the last one with
-  a record gives the owner and the request, `merged`, without a number.
+  a record gives the owner and the request, `merged`, without a number. A commit that came with a merge request of another account does not count: its author chose the message. One that came with a merge request of the server counts when that has its record in the description too, or
+  else when the file on `main`, which the owner merged, names the same agent, and never when another commit of it has another record: who may push to the branch can add one, or put it in the place of the server's. One
+  that was pushed to `main` does: only who administers the project can. Without such a commit the file stays nobody's, and the output names it.
 - A file on `main` whose Capacity has ended in the database (the owner put it back, or GitLab was filled after the servers had seen it empty): the last commit of the file with a
-  record names the request. Its Capacity lives again with the owner recorded in the database, unless the name has a living owner, which the output names; an event `capacity.imported`.
+  record names the request. Its Capacity lives again with the owner recorded in the database, unless the name has a living owner, which the output names. A living one that was released ends; an event `capacity.imported`.
 - The digests are taken over, so a key used after the backup, or before the upgrade, still gets its receipt. Before this change the digest was made with the agent's name
   instead of its id: step 2 looks for both, so those older keys work as long as the agent keeps its name. A request without a number has no receipt: its repeat is `outcome_unknown`,
   never a second change.
@@ -254,7 +287,7 @@ token's permissions stay. The description of a merge request is no longer read, 
 
 ## Migration
 
-Tables only. Stop the servers, back up, migrate, `a2p registry import --apply`, start. Going back: the former binary reads GitLab as before, but
+Tables only. A server that is not stopped does not hold up `migrate`: a connection of its role that keeps a lock for a second is ended, as for the import. Stop the servers, back up, migrate, `a2p registry import --apply`, start. Going back: the former binary reads GitLab as before, but
 does not know the branches that carry an id: requests made since are invisible to it. The backup and this limit are in the upgrade notes.
 
 ## Non-functional

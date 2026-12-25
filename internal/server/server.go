@@ -50,16 +50,12 @@ type Server struct {
 	databaseLimit time.Duration // for the database to answer
 	stopLimit     time.Duration // longer, so that a stop cuts no request
 
-	// writing is held from the search for an earlier request to the merge request, which
-	// makes the idempotency key and the limit on open changes exact within this process.
-	writing chan struct{}
-
 	readyMu sync.Mutex
 	readyAt time.Time
 	ready   map[string]string
 }
 
-// New prepares a server that reads the registry of agents in database. It logs JSON lines to
+// New prepares a server with the registry in database. It logs JSON lines to
 // logs.
 func New(c *Config, database *pgxpool.Pool, logs io.Writer) (*Server, error) {
 	k, err := kube.New(c.Kubernetes.URL, c.Kubernetes.CAFile, c.Kubernetes.TokenFile)
@@ -73,7 +69,6 @@ func New(c *Config, database *pgxpool.Pool, logs io.Writer) (*Server, error) {
 		gitlab:   gitlab.New(c.GitLab.URL, c.GitLab.ProjectID, c.GitLab.Username, c.GitLab.TokenFile),
 		kube:     k,
 		profiles: ucp.NewResolver(c.loopback()),
-		writing:  make(chan struct{}, 1),
 
 		requestLimit:  45 * time.Second,
 		databaseLimit: 10 * time.Second,
@@ -110,7 +105,8 @@ func (s *Server) httpServer() *http.Server {
 	}
 }
 
-// Run serves until ctx is done, then finishes the requests under way.
+// Run serves, delivers what was accepted before and follows what the owner decides, until ctx is
+// done. Then it finishes the requests under way.
 func (s *Server) Run(ctx context.Context) error {
 	server := s.httpServer()
 	if s.config.TLS != nil {
@@ -125,6 +121,14 @@ func (s *Server) Run(ctx context.Context) error {
 		return err
 	}
 	s.log.Info("listening", "address", listener.Addr().String(), "tls", s.config.TLS != nil)
+	var background sync.WaitGroup
+	defer background.Wait()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	for range deliverers {
+		background.Go(func() { s.deliverDue(ctx) })
+	}
+	background.Go(func() { s.follow(ctx) })
 	ended := make(chan error, 1)
 	go func() {
 		if s.config.TLS != nil {

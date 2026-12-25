@@ -92,6 +92,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, files fs.FS) ([]string, er
 	if _, err := conn.Exec(ctx, "SET statement_timeout = 0; SET lock_timeout = 0"); err != nil {
 		return nil, err
 	}
+	defer clearWay(ctx, pool, conn)()
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLock); err != nil {
 		return nil, err
 	}

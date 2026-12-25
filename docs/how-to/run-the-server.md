@@ -35,12 +35,6 @@ To use another directory, set `A2P_SERVE_DIR` for both `setup` and `mise run ser
 server's account has one GitLab token at a time: a `setup` in a second directory, for the same
 project, revokes the token of the first.
 
-It also adds the account to GitLab's setting `search_rate_limit_allowlist_raw`, and leaves the
-others there. The server searches the merge requests for each call it answers, and GitLab
-otherwise allows an account 30 searches a minute, for all your agents together. With a GitLab
-whose settings you cannot change, expect `upstream_unavailable` above that, and `429` in the
-server's log.
-
 The profile of `alice`, `https://alice.example/ucp-profile.json`, is a placeholder: the server
 fetches it, and refuses every request of `alice` until you
 [give the address of a real one](manage-agents.md#change-what-an-agent-may-request) with `--profile`. For your own agents, see
@@ -81,7 +75,7 @@ The server reads its tokens at each call: no restart. For an agent's token, see
 
 If the cluster was recreated, `setup` says which addresses in `config.json` are no longer
 right: correct them. If the project `root/a2p` is not the one in the file, it stops without
-replacing a token.
+replacing a token: if GitLab was made again, [follow this](run-the-database.md#after-gitlab-was-made-again).
 
 ## Accept a request
 
@@ -90,8 +84,52 @@ A request is a merge request in the cluster's GitLab. Read it and its plan, and 
 [pipeline](provide-resources-with-terraform.md#add-capacity) of `main` applies a `namespace`, and Argo CD, which reads GitLab's `main`, a
 `gitlab-group` or a `cache` within a minute or two.
 
+The server sees your decision within seconds, or at its next start when it was stopped.
+
 Accepted requests stay in GitLab. They do not go to GitHub, and `scripts/gitlab.sh push` keeps them when it brings GitHub's `main`.
 [Save them](run-platform.md#save-and-restore-gitlabs-main) before you delete the cluster: `scripts/platform.sh down` does.
+
+## Run several servers
+
+Start each with the same database and the same GitLab project. They share the work by the database: any of them answers any agent, and
+finishes what another one left. Nothing else is to be configured.
+
+## When a request does not reach GitLab
+
+An accepted request is recorded before GitLab is asked, and the server brings it there by itself, also when the agent never comes back or the
+server was killed. It tries again after 5 seconds, then less and less often, up to once a minute. In the log, look for its `request` id:
+
+| Log line | Means |
+|---|---|
+| `upstream`, with `request` | An attempt failed, and another follows. Nothing to do while GitLab is away |
+| `write`, outcome `completed` | It has its merge request now |
+| `a request was not submitted` | It was given up, and the agent can ask again. The `reason` is `main_changed` (its file was changed or removed meanwhile), `agent_inactive` (the agent was suspended or revoked before anything was sent), `gitlab_refused` (GitLab refused the merge request 5 times over 5 minutes) or `branch_altered` |
+| `the branch of a request has a merge request that the server did not make` | Close that one: nobody but the server opens merge requests of `a2p/…` branches |
+| `a merge request was opened again, and another request or agent has its place` | Close it. Merged, it would change another agent's Capacity |
+| `a file on main is of another agent than its Capacity` | Its owner on `main` is not the owner in the database, so nobody can see, change or release it. Correct `main` |
+| `GitLab has a merge request of the server that the registry does not know` | The database is older than GitLab: [take over what it lacks](run-the-database.md#after-a-restore) |
+
+`branch_altered` means that somebody pushed to the server's branch before it had a merge request. Find out who, before you accept anything else.
+
+## Upgrade a server that has Capacities
+
+For a server from before a2p recorded requests. Its Capacities are on GitLab's `main`, and the database does not know them yet:
+
+1. Stop every server, and [save the database](run-the-database.md#back-up-and-restore) if there is one.
+2. Set the database up, or migrate it, and [import the agents](manage-agents.md#take-over-the-agents-of-a-former-configuration) if they are still
+   in the configuration. Do not rename an agent before the next step: what is in GitLab names it by its former name only.
+3. Look at what the database lacks, then record it:
+
+   ```bash
+   mise run build
+   export A2P_DATABASE_URL_FILE=~/.config/a2p/database/admin.url
+   dist/a2p registry import --config ~/.config/a2p/serve/config.json
+   dist/a2p registry import --config ~/.config/a2p/serve/config.json --apply
+   ```
+
+4. Start the server. Owners, open requests and keys are as before.
+
+[What the import takes](run-the-database.md#after-a-restore), and what it leaves.
 
 ## Repair a Capacity that failed
 
@@ -142,7 +180,8 @@ scripts/a2p.sh setup
 ```
 
 **The database's password**, in `server.url`, can read every record: who the agents are, their policies and what they did, and digests of
-tokens, not tokens. It cannot change an agent, a policy or an event. It can add events, but PostgreSQL writes in `recorded_by` who
+tokens, not tokens. It cannot change an agent, a policy, an event, or who asked for what. It can say that a request was merged or refused when it was
+not: GitLab knows better, and the import corrects it. It can add events, but PostgreSQL writes in `recorded_by` who
 added each one, and refuses the acts of an administrator from anybody else. It can also fill PostgreSQL's memory, so that nobody
 gets through: the last line below ends that. Give the role a new password, and end the sessions that use the former:
 

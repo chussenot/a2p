@@ -70,6 +70,10 @@ Before the server ends a request because GitLab has no usable branch or merge re
 - **WHEN** a person opens a merge request on the request's branch before the server does, and merges it
 - **THEN** the request is `merged` and the server makes no other
 
+#### Scenario: Commit of another merge request
+- **WHEN** a commit on `main` has the trailer of a request, and came with a merge request of another branch
+- **THEN** the request is delivered as if that commit was not there
+
 ### Requirement: No request stays undecided
 A request SHALL be in one state: `queued`, `submitted`, `rejected`, `not_submitted`, `merged`, `succeeded`, `failed` or `superseded`. When GitLab refuses for good and nothing exists there, it SHALL become `not_submitted` with a reason, and free its key and its Capacity.
 
@@ -112,6 +116,18 @@ The server SHALL notice a merge, a closure and a reopening within 30 seconds whi
 - **WHEN** a closed creation is reopened after another agent requested the name
 - **THEN** the other agent stays the owner, an event `request.conflict` is recorded, and the log has an error
 
+#### Scenario: Reopened after the name was given back
+- **WHEN** a closed creation is reopened, or merged, after another agent had the name and its release was merged
+- **THEN** its agent owns the Capacity, and the other agent can neither change nor release it
+
+#### Scenario: Merged against a newer creation
+- **WHEN** a closed creation is reopened and merged while a newer one for the name is open, and the newer one is then closed or not submitted
+- **THEN** the agent of the merged one owns the Capacity
+
+#### Scenario: Some calls refused
+- **WHEN** GitLab refuses one of the calls that a page of decisions needs, each time
+- **THEN** the decisions before it are recorded, and the next round goes on from there
+
 ### Requirement: Ownership by agent id
 A Capacity SHALL belong to the id of the agent that requested it, as recorded in the database at that time. Ownership SHALL NOT be derived from a file, a branch, a commit, a merge request or a field of a request, except by an administrator's import of what the database lacks. Every query for an agent SHALL be limited to that id.
 
@@ -122,6 +138,10 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 #### Scenario: Record altered in GitLab
 - **WHEN** someone edits the description of a merge request, or the owner in a file on `main`, to name another agent
 - **THEN** the owner is unchanged
+
+#### Scenario: File of another agent
+- **WHEN** the file of a Capacity on `main` has the id of another agent than its owner
+- **THEN** a change and a release by either of them are `not_found`, and nothing is written, until the file has the owner's id again
 
 #### Scenario: Name used again
 - **WHEN** a Capacity was released and another agent requests its name
@@ -157,3 +177,23 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 #### Scenario: Agent newer than the backup
 - **WHEN** a record names an agent id that the database lacks
 - **THEN** that agent exists again with that id, `suspended`, without a credential, and cannot be reactivated before it has a profile and a policy
+
+#### Scenario: Import while a server delivers
+- **WHEN** a server makes the merge request of a request after the import read the merge requests
+- **THEN** the request stays `submitted` and its Capacity lives
+
+#### Scenario: Commit put on the server's branch
+- **WHEN** somebody added a commit that names another agent to the branch of a request, or put it in the place of the server's, and it was merged
+- **THEN** the import gives the Capacity to nobody, and names it
+
+#### Scenario: Agent renamed before the merge request
+- **WHEN** an agent was renamed after its commit was made and before its merge request was
+- **THEN** the import records the request
+
+#### Scenario: Name that two agents had
+- **WHEN** a record without an id names an agent whose name another one had before, and the administrator did not say which of them it is
+- **THEN** the import stops, records nothing, and names that other agent; once told, it takes the record for the agent with the given id
+
+#### Scenario: Record with impossible parameters
+- **WHEN** a record has parameters that its kind does not have, or of another type
+- **THEN** the import leaves it out, names it, and records the others
