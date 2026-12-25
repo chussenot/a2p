@@ -22,8 +22,11 @@ printf '#!/bin/sh\necho 127.0.0.1\n' >"$tmp/bin/docker"
 # Each step of the script is a call of one of these two. They note what every process of the
 # machine shows, and at step $KILL_AT kill the script and all it started: before the step, or,
 # with KILL_LATE, once the step runs in the pod, where it goes on alone.
-cat >"$tmp/bin/step" <<'SH'
+cat >"$tmp/bin/look" <<'SH'
 { cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' ' '; env; } >>"$T/seen"
+SH
+cat >"$tmp/bin/step" <<'SH'
+. "$T/bin/look"
 step=$(($(cat "$T/step") + 1))
 echo "$step" >"$T/step"
 if [ "$step" = "${KILL_AT:-}" ] && [ -z "${KILL_LATE:-}" ]; then kill -9 0; fi
@@ -36,6 +39,7 @@ exec "$GO" "$@"
 SH
 cat >"$tmp/bin/kubectl" <<'SH'
 #!/bin/bash
+. "$T/bin/look"
 [ "$1 $2 $3 $4" = "--context kind-a2p --namespace a2p-database" ] || exit 9
 shift 4
 case "$*" in
