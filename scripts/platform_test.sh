@@ -214,6 +214,10 @@ platform up || fail "up without GitLab: $(tail -3 "$tmp/out")"
 grep -qE '^[0-9a-f]{64}$' "$tmp/password" || fail "up makes no password for the database's superuser"
 if grep -qFf "$tmp/password" "$tmp/calls" "$tmp/out"; then fail "up shows the superuser's password"; fi
 called "apply -f $tmp/scripts/../platform/gitlab" || fail "up did not install the first GitLab"
+reset
+: >"$tmp/volume"
+platform up || fail "up without GitLab's volume: $(tail -3 "$tmp/out")"
+[ "$(line 'delete deployment gitlab')" -lt "$(line "apply -f $tmp/scripts/../platform/gitlab")" ] || fail "up left a Deployment that waits for a volume nobody makes"
 for step in push argocd; do
   reset
   touch "$tmp/fail-$step"
