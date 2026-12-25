@@ -519,10 +519,9 @@ func (i *importer) file(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	// Not one that was released, or not accepted yet, or of another agent than the file names. A name
-	// says it of a request from before the registry only: it can be another agent's by now.
+	// Not one that was released, or not accepted yet, or of another agent than the file names.
 	owner := i.Owners[id]
-	explained := living != nil && (owner == "" || owner == living.AgentID || owner == living.AgentName && living.isFormer()) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
+	explained := living != nil && (owner == "" || owner == living.AgentID || owner == living.AgentName) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
 	if explained {
 		return nil
 	}
@@ -543,10 +542,6 @@ func (i *importer) file(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if r != nil && capacity.IsAgentID(owner) && owner != r.AgentID {
-		i.left("%s: its file on main names %s, and the request that brought it is of %s: nobody can use it", id, owner, r.AgentName)
-		return nil
-	}
 	// The place is that of whose file is there.
 	if living != nil && !living.isOpen() && (r == nil || r.CapacityUID != living.CapacityUID) {
 		if err := living.end(ctx, i.tx, "name_free"); err != nil {
@@ -566,12 +561,20 @@ func (i *importer) file(ctx context.Context, id string) error {
 			return err
 		}
 	}
+	disagree := func() {
+		if capacity.IsAgentID(owner) && owner != r.AgentID {
+			i.left("%s: its file on main names %s, and the request that brought it is of %s: nobody can use it", id, owner, r.AgentName)
+		}
+	}
 	if living != nil {
 		if living.CapacityUID != r.CapacityUID {
 			i.left("%s: its file on main is of %s, and the name belongs to %s", id, r.AgentName, living.AgentName)
+			return nil
 		}
+		disagree()
 		return nil
 	}
+	disagree()
 	if !r.wasMerged() { // main is the last word
 		if _, err := i.tx.Exec(ctx, `
 			UPDATE request r SET key_digest = NULL WHERE id = $1 AND status = 'not_submitted' AND EXISTS (
