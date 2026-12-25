@@ -1,4 +1,4 @@
-// Command a2p serves Capacity to agents: a2p serve. See docs/reference/cli.md.
+// Command a2p serves Capacity to agents, a2p serve, and keeps its database. See docs/reference/cli.md.
 package main
 
 import (
@@ -11,7 +11,10 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/chussenot/a2p/internal/server"
+	"github.com/chussenot/a2p/internal/store"
 )
 
 // version is set at link time by the build and release tasks:
@@ -25,10 +28,16 @@ var version string
 const usage = `a2p: Capacity for agents, by merge request.
 
 Usage:
-  a2p serve --config <file>  Serve agents until SIGTERM or SIGINT
-  a2p version                Print the version and exit
-  a2p --version              Same as version
-  a2p --help                 Print this help
+  a2p serve --config <file>            Serve agents until SIGTERM or SIGINT
+  a2p database migrate --database <file>
+                                       Apply the missing migrations
+  a2p database status --database <file>
+                                       Print the schema's version and the number of records
+  a2p version                          Print the version and exit
+  a2p --version                        Same as version
+  a2p --help                           Print this help
+
+The file of --database has an administrator's connection string.
 `
 
 func main() {
@@ -37,10 +46,13 @@ func main() {
 
 // run is main without the process: it takes the arguments after the program
 // name and returns the exit code, so tests drive it directly.
-// Exit codes: 0 success, 1 the server failed, 2 usage error.
+// Exit codes: 0 success, 1 the server or the command failed, 2 usage error.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "serve" {
 		return serve(args[1:], stderr)
+	}
+	if len(args) > 0 && args[0] == "database" {
+		return database(args[1:], stdout, stderr)
 	}
 	if len(args) != 1 {
 		fmt.Fprint(stderr, usage)
@@ -81,6 +93,67 @@ func serve(args []string, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func database(args []string, stdout, stderr io.Writer) int {
+	var command func(context.Context, *pgxpool.Pool, io.Writer) error
+	if len(args) > 0 {
+		switch args[0] {
+		case "migrate":
+			command = migrate
+		case "status":
+			command = status
+		}
+	}
+	if command == nil {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	flags := flag.NewFlagSet("database", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	path := flags.String("database", "", "")
+	if err := flags.Parse(args[1:]); err != nil || *path == "" || flags.NArg() > 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	pool, err := store.OpenAdmin(ctx, *path)
+	if err == nil {
+		defer pool.Close()
+		err = command(ctx, pool, stdout)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "a2p: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func migrate(ctx context.Context, pool *pgxpool.Pool, stdout io.Writer) error {
+	applied, err := store.Migrate(ctx, pool)
+	for _, name := range applied {
+		fmt.Fprintf(stdout, "applied %s\n", name)
+	}
+	if err == nil && len(applied) == 0 {
+		fmt.Fprintln(stdout, "nothing to apply")
+	}
+	return err
+}
+
+func status(ctx context.Context, pool *pgxpool.Pool, stdout io.Writer) error {
+	s, err := store.ReadStatus(ctx, pool)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "schema version %d, this program needs %d\n", s.Version, s.Program)
+	for _, name := range s.Missing {
+		fmt.Fprintf(stdout, "missing %s\n", name)
+	}
+	for _, t := range s.Tables {
+		fmt.Fprintf(stdout, "%s: %d records\n", t.Name, t.Records)
+	}
+	return store.CheckSchema(ctx, pool)
 }
 
 // resolveVersion prefers the link-time version, then the module version of a

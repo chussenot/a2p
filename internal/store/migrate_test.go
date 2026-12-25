@@ -1,0 +1,221 @@
+package store_test
+
+import (
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/chussenot/a2p/internal/store"
+	"github.com/chussenot/a2p/internal/store/storetest"
+)
+
+// with returns the program's migrations and, after them, those of a later release.
+func with(t *testing.T, later ...string) fstest.MapFS {
+	t.Helper()
+	files := fstest.MapFS{}
+	names, err := fs.Glob(store.Embedded, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		content, err := fs.ReadFile(store.Embedded, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = &fstest.MapFile{Data: content}
+	}
+	for i, sql := range later {
+		files[fmt.Sprintf("migrations/%04d_later.sql", len(names)+i+1)] = &fstest.MapFile{Data: []byte(sql)}
+	}
+	return files
+}
+
+func migrate(t *testing.T, pool *pgxpool.Pool, files fs.FS) []string {
+	t.Helper()
+	applied, err := store.MigrateFrom(t.Context(), pool, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return applied
+}
+
+// list reads one text per row.
+func list(t *testing.T, pool *pgxpool.Pool, sql string) []string {
+	t.Helper()
+	rows, _ := pool.Query(t.Context(), sql)
+	all, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return all
+}
+
+// definition is the schema: columns, constraints, indexes, rights, and what was applied.
+func definition(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	return strings.Join(list(t, pool, `
+		SELECT format('%s.%s %s %s %s', table_name, column_name, data_type, is_nullable, column_default)
+		  FROM information_schema.columns WHERE table_schema = 'public'
+		UNION ALL SELECT conrelid::regclass || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+		UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'
+		UNION ALL SELECT relname || ' ' || relacl::text FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relacl IS NOT NULL
+		UNION ALL SELECT format('%s %s %s', version, name, sha256) FROM schema_migration
+		ORDER BY 1`), "\n")
+}
+
+// The process that migrates is this test, started again with the database in the environment.
+func TestInterrupted(t *testing.T) {
+	files := with(t,
+		"CREATE TABLE a (id int)",
+		"CREATE TABLE b (id int); SELECT pg_advisory_xact_lock(1); CREATE TABLE c (id int)",
+		"CREATE TABLE d (id int)")
+	const variable = "A2P_TEST_INTERRUPTED"
+	if file := os.Getenv(variable); file != "" {
+		migrate(t, openAdmin(t, file), files)
+		return
+	}
+	db, uninterrupted := storetest.New(t), storetest.New(t)
+	pool := openAdmin(t, db.AdminFile)
+	gate, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Release()
+	if _, err := gate.Exec(t.Context(), "SELECT pg_advisory_lock(1)"); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestInterrupted$")
+	child.Env = append(os.Environ(), variable+"="+db.AdminFile)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waiting := "SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+	for deadline := time.Now().Add(30 * time.Second); value(t, pool, waiting) == "0"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Error("the migration did not reach the lock")
+			break
+		}
+	}
+	_ = child.Process.Kill()
+	_ = child.Wait()
+	if _, err := gate.Exec(t.Context(), "SELECT pg_advisory_unlock(1)"); err != nil {
+		t.Fatal(err)
+	}
+
+	if applied := migrate(t, pool, files); len(applied) != 2 {
+		t.Errorf("the second run applied %v, want the one that was cut off and the next", applied)
+	}
+	other := openAdmin(t, uninterrupted.AdminFile)
+	migrate(t, other, files)
+	if got, want := definition(t, pool), definition(t, other); got != want {
+		t.Errorf("schema after the interruption:\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestFailedMigration(t *testing.T) {
+	pool := openAdmin(t, storetest.New(t).AdminFile)
+	applied, err := store.MigrateFrom(t.Context(), pool, with(t, "CREATE TABLE a (id int)", "CREATE TABLE b (id int); SELECT 1/0"))
+	if err == nil || !strings.Contains(err.Error(), "_later: ") || !strings.Contains(err.Error(), "division by zero") {
+		t.Errorf("error = %v", err)
+	}
+	if got := list(t, pool, "SELECT name FROM schema_migration ORDER BY version"); !slices.Equal(got, applied) {
+		t.Errorf("applied %v, recorded %v", applied, got)
+	}
+	if got := value(t, pool, "SELECT concat(to_regclass('a'), to_regclass('b'))"); got != "a" {
+		t.Errorf("tables %q, want a alone", got)
+	}
+}
+
+func TestMigrationHasNoTimeLimit(t *testing.T) {
+	pool := openAdmin(t, storetest.New(t).AdminFile)
+	migrate(t, pool, with(t, `DO $$ BEGIN
+		ASSERT current_setting('statement_timeout') = '0' AND current_setting('lock_timeout') = '0';
+	END $$`))
+}
+
+func TestChangedFile(t *testing.T) {
+	pool := openAdmin(t, storetest.New(t).AdminFile)
+	migrate(t, pool, with(t, "CREATE TABLE a (id int)"))
+	before := definition(t, pool)
+	files := with(t, "CREATE TABLE a (id bigint)", "CREATE TABLE b (id int)")
+	name := strings.TrimSuffix(strings.TrimPrefix(slices.Sorted(maps.Keys(files))[len(files)-2], "migrations/"), ".sql")
+	if _, err := store.MigrateFrom(t.Context(), pool, files); err == nil || !strings.Contains(err.Error(), name) {
+		t.Errorf("error = %v, want %s in it", err, name)
+	}
+	if after := definition(t, pool); after != before {
+		t.Errorf("the schema changed:\n%s", after)
+	}
+}
+
+func TestRecordsKept(t *testing.T) {
+	all := with(t,
+		"CREATE TABLE note (id int PRIMARY KEY, body text); INSERT INTO note VALUES (1, 'one'), (2, NULL)",
+		"ALTER TABLE note ADD COLUMN author text NOT NULL DEFAULT 'nobody'; CREATE INDEX ON note (body)")
+	names := slices.Sorted(maps.Keys(all))
+	for version := 1; version < len(names); version++ {
+		t.Run(names[version-1], func(t *testing.T) {
+			pool := openAdmin(t, storetest.New(t).AdminFile)
+			earlier := fstest.MapFS{}
+			for _, name := range names[:version] {
+				earlier[name] = all[name]
+			}
+			migrate(t, pool, earlier)
+			records := map[string][]string{}
+			for _, table := range list(t, pool, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'") {
+				records[table] = list(t, pool, "SELECT to_jsonb(r)::text FROM "+table+" r")
+			}
+			migrate(t, pool, all)
+			for table, rows := range records {
+				if len(rows) == 0 {
+					t.Errorf("%s had no record to keep", table)
+				}
+				for _, row := range rows {
+					// A new column may be there besides.
+					if got := value(t, pool, "SELECT count(*)::text FROM "+table+" r WHERE to_jsonb(r) @> $1::text::jsonb", row); got != "1" {
+						t.Errorf("%s: %s records like %s, want 1", table, got, row)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestSchemaOlder(t *testing.T) {
+	db := storetest.New(t)
+	pool := open(t, db.ServerFile)
+	err := store.CheckSchema(t.Context(), pool)
+	if err == nil {
+		t.Fatal("an empty database was accepted")
+	}
+	program := len(with(t))
+	for _, want := range []string{"version 0 ", fmt.Sprintf("needs %d:", program), "a2p database migrate"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want %q in it", err, want)
+		}
+	}
+}
+
+func TestSchemaNewer(t *testing.T) {
+	db := storetest.New(t)
+	admin := openAdmin(t, db.AdminFile)
+	migrate(t, admin, with(t, "CREATE TABLE later (id int)", "ALTER TABLE schema_migration ADD COLUMN release text"))
+	if err := store.CheckSchema(t.Context(), open(t, db.ServerFile)); err != nil {
+		t.Error(err)
+	}
+	if applied, err := store.Migrate(t.Context(), admin); err != nil || len(applied) != 0 {
+		t.Errorf("the previous program applied %v: %v", applied, err)
+	}
+	if s, err := store.ReadStatus(t.Context(), admin); err != nil || s.Version != s.Program+2 {
+		t.Errorf("status %+v: %v", s, err)
+	}
+}
