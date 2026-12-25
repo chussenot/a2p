@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Readers
-A reader SHALL be a caller that is neither an agent nor an administrator, with an id that begins with `rdr-` and never changes, a unique name that begins with neither `rdr-` nor `agt-`, and no policy, profile or Capacity. Only an administrator SHALL make, list, inspect, rotate or revoke readers, with `a2p reader`. A revocation SHALL be final, as an agent's.
+A reader SHALL be a caller that is neither an agent nor an administrator, with an id that begins with `rdr-` and never changes, a unique name that begins with neither `rdr-` nor `agt-`, and no policy, profile or Capacity. Only an administrator SHALL make, list, inspect, rotate or revoke readers, with `a2p reader`. A revocation SHALL be final, as an agent's. `list` and `inspect` SHALL print what `a2p agent` prints of an agent, without policy and profile, revoked readers included.
 
 #### Scenario: Created
 - **WHEN** an administrator runs `a2p reader create --name backstage`
@@ -65,12 +65,27 @@ The answer SHALL be `{"capacities": [...], "next": "<cursor>"}`. `limit` SHALL b
 - **WHEN** a Capacity ends and another agent gets its name while a reader goes through the pages
 - **THEN** the traversal has that id once, in its former or its new state
 
+### Requirement: Details of the catalog's answers
+A query parameter that the catalog does not know SHALL be ignored, and of one given twice the first value SHALL count. A kind SHALL have its name, description, provisioner and `attachable`, always `true` or `false`. An answer 503 SHALL have no `Retry-After`. A call without a token SHALL be answered 401 also while the database does not answer.
+
+#### Scenario: Unknown parameter
+- **WHEN** a reader sends `GET /catalog/v1/capacities?kind=redis`
+- **THEN** the answer is the first page of every kind
+
+#### Scenario: Database down
+- **WHEN** the database does not answer
+- **THEN** a call with a token is answered 503 `unavailable`, and one without a token 401
+
 ### Requirement: What the catalog says of one Capacity
-An entry of the catalog SHALL have the parameters, the phase, the reason and the time that an inspection gives its owner, and a Capacity that an inspection answers `not_found` SHALL NOT be listed. Until its first observation an entry SHALL have the phase `unknown`, the reason `not_observed` and no `observed_at`.
+An entry of the catalog SHALL have the parameters, the phase and the reason that an inspection in the latest version of the capability would give its owner, whatever version that owner negotiated, and the time of the observation. A Capacity that such an inspection answers `not_found` SHALL NOT be listed. Until its first observation an entry SHALL have the phase `unknown`, the reason `not_observed` and no `observed_at`.
 
 #### Scenario: Not observed yet
 - **WHEN** the creation of a Capacity was accepted a second ago
 - **THEN** its entry has the phase `unknown`, the reason `not_observed`, and no `observed_at`
+
+#### Scenario: Owner of a former version
+- **WHEN** the owner of a `redis` has a profile that declares `2026-12-24` only
+- **THEN** the catalog has the `redis`, which the owner's own list does not
 
 #### Scenario: Same as its owner sees
 - **WHEN** a reader lists the catalog and the owner of a Capacity inspects it at the same time

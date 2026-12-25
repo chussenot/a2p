@@ -49,11 +49,11 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **THEN** the description says these four things
 
 ### Requirement: Memory and storage of a rabbitmq
-The memory of the plan SHALL be the limit of the pod, and its storage the size of the volume. Nothing else bounds the data: the description of the kind and the documentation SHALL say that a full volume stops the service until an operator enlarges or empties it, and that its attachments cannot be ended meanwhile.
+The memory of the plan SHALL be the limit of the pod, and its storage the size asked of the cluster for the volume. Nothing else bounds the data, and the cluster's storage class decides whether the size is enforced: the description of the kind SHALL say that a full volume stops the service until an operator acts, and the documentation that the class of this repository's cluster does not enforce it.
 
 #### Scenario: Limit of the pod
 - **WHEN** a `rabbitmq` of the plan `small` is `ready`
-- **THEN** its pod has a memory limit of 384 MiB
+- **THEN** the claim of its volume asks for the storage of the plan, and its pod has a memory limit of 384 MiB
 
 #### Scenario: Agent reads the kinds
 - **WHEN** an agent allowed to request a `rabbitmq` lists the kinds
@@ -94,6 +94,10 @@ The release of an attachment to a `rabbitmq` SHALL run a job that deletes the us
 
 ### Requirement: Evidence for a ready rabbitmq
 A `rabbitmq` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, and its health is `Healthy`: the observation is that of a cache. The rules of execution of a cache SHALL apply, with `a2p-rabbitmq` as the Application that delivers.
+
+#### Scenario: Pod that does not start
+- **WHEN** the first pod of a `rabbitmq` does not start within two minutes and Argo CD reports the Application `Degraded`
+- **THEN** the phase is `degraded` with the reason `provider_error`, as for a cache
 
 #### Scenario: Not accepting connections yet
 - **WHEN** the Application is as desired and the pod does not answer on its port yet

@@ -11,7 +11,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 2. The catalog
 
 - [ ] 2.1 `docs/catalog/v1/`: schema and OpenAPI; samples validated in the tests
-- [ ] 2.2 The two operations, paging, a `limit` outside its bounds, `depends_on`, the three-minute rule; the read-only transaction
+- [ ] 2.2 The two operations, paging, a `limit` outside its bounds, an unknown and a repeated parameter, `depends_on`, `merge_request`, the `redis` of an owner of the former version, the three-minute rule; the read-only transaction
 - [ ] 2.3 Tests: a reader on the agents' operations, an agent on the catalog, every other method, a statement that writes in a reader's transaction, an upstream that fails every call, a database that does not answer (503), a query that fails (500), a bad limit without a token, a name that ends and returns during a traversal, an entry before its first observation, the profile without the catalog, the request log with the reader
 - Proof: `mise run test`
 

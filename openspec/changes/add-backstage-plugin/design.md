@@ -23,6 +23,7 @@ what it read. Its configuration:
 a2p:
   baseUrl: https://a2p.example.com
   tokenFile: /run/secrets/a2p-reader    # read at each run; never a token in the configuration
+  # https only; the certificate is verified against Node's trust store, and no setting turns that off
   schedule: { frequency: { minutes: 1 }, timeout: { seconds: 30 } }
 ```
 
@@ -46,7 +47,8 @@ One card, "Capacity", in two forms:
 
 - On a Resource of a2p: kind, plan, phase with its reason and its age, owner, provisioner, where to connect or which Secret to read,
   what it depends on and what depends on it, and the link to the merge request. A phase `unknown` or older than three minutes is shown
-  as stale, not as healthy.
+  as stale, not as healthy. The three minutes are fixed and counted on the browser's clock: with a schedule slower than a minute, or a
+  clock that is wrong, healthy Capacities look stale, which the documentation says.
 - On a Component with the annotation `a2p.chussenot.github.io/namespace: <name>`: the Resource `namespace.<name>`, and the attachments
   that depend on it with their services. This is for display only: the annotation gives no right and creates nothing, and a name that no
   Capacity has is shown as "not found".
@@ -57,9 +59,10 @@ a2p.
 
 ## Checks
 
-`yarn tsc`, `yarn lint`, `yarn test` and `yarn build` of the workspace run inside `mise run lint`, `test` and `build`, so `mise run check`
-and the CI run them without a change of `.github/`. Each of the three tasks first runs `yarn install --immutable` in `backstage/`, which
-does nothing when the lock file is satisfied. Node is already pinned in `mise.toml`, for OpenSpec; Yarn is added. A test validates the samples of the provider
+`yarn tsc` and `yarn lint` of the workspace run inside `mise run lint`, `yarn test` and `yarn build` inside `mise run test`, so
+`mise run check` and the CI run them without a change of `.github/`. Each of the two tasks first runs `yarn install --immutable` in
+`backstage/`, which does nothing when the lock file is satisfied. `mise run build` stays the build of the Go binary: `mise run serve`
+and `scripts/e2e.sh` depend on it, and neither needs Node. `scripts/e2e.sh` adds `backstage` to what it wants committed. Node is already pinned in `mise.toml`, for OpenSpec; Yarn is added. A test validates the samples of the provider
 against `docs/catalog/v1/catalog.json`, so that a change of the catalog breaks the plugin's build and not its users.
 
 The dependencies are a few hundred megabytes on disk. `mise run trim` removes them, and the documentation of resources says what they cost.
@@ -67,12 +70,12 @@ The dependencies are a few hundred megabytes on disk. `mise run trim` removes th
 ## Proof
 
 `scripts/e2e.sh backstage`, on the machine, with the server of the cluster's scenarios and the test application started from the
-repository:
+repository, which gets the certificate of that server with `NODE_EXTRA_CA_CERTS`:
 
 1. The scenario makes a namespace, a redis and an attachment, and releases them at its end. The catalog of Backstage has a Resource
    for each, the attachment depends on the two others, and each is owned by the Group of its agent.
 2. A Component with the annotation of the namespace is registered; the card of the test application, opened by `@playwright/test`, pinned in the lockfile of `backstage/`, in the
-   Chromium that the machine has, shows the namespace, the attachment and the redis with their phases. A screenshot is kept with the report.
+   Chromium that Playwright finds on the machine (the scenario fails with the command that installs it where there is none), shows the namespace, the attachment and the redis with their phases. A screenshot is kept with the report.
 3. The redis is released after its attachment: within two refreshes, its Resource is gone.
 4. The server is stopped: the entities stay, and the card shows them as stale after three minutes. It is started again before the end
    of the scenario, which releases what is left.

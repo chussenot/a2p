@@ -29,7 +29,7 @@ and a script each, and nothing to the model.
 
 - `ucp-discovery`: two versions of the capability, and which one is negotiated.
 - `capacity-requests`: a replay under another version; which refusals rest on the registry.
-- `capacity-lifecycle`: what the live evidence of an attachment is.
+- `capacity-lifecycle`: what the live evidence of an attachment is; an attachment that was repaired is `degraded` though its provider reports no error.
 - `capacity-history`: an administrator cannot release what an attachment names.
 - `capacity-api`: kinds belong to a version; `values`, `immutable` and `attachable` of a kind; `connection`; `in_use`; a refusal that the negotiated version cannot name is 403 `forbidden`, which the first sentence of "Business outcomes" now leaves room for.
 - `agent-access`: a policy lists the values an agent may ask for; no credential of a service reaches the server.

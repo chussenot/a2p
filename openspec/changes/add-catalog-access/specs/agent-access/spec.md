@@ -20,3 +20,18 @@ The agent that requested a Capacity SHALL be its owner, recorded by its id in th
 #### Scenario: Reader
 - **WHEN** a reader lists the catalog
 - **THEN** it reads the Capacities of every agent, and can inspect, change or release none with the agents' operations
+
+### Requirement: Agents are authenticated by the registry
+Every operation of the capability on Capacity SHALL require `Authorization: Bearer <token>`. The token SHALL be that of a credential in the registry that has neither ended nor been revoked, found by its SHA-256 digest and compared in constant time. The catalog of `catalog-access` has its own tokens and its own errors.
+
+#### Scenario: Missing or unknown token
+- **WHEN** a request has no token, or one that matches no valid credential
+- **THEN** the answer is 401 `unauthorized` with `WWW-Authenticate: Bearer`, and neither GitLab nor Kubernetes was called
+
+#### Scenario: Agent suspended
+- **WHEN** the credential is valid and its agent is suspended
+- **THEN** the answer is 403 `forbidden`, and neither GitLab nor Kubernetes was called
+
+#### Scenario: Registry not answering
+- **WHEN** the database does not answer
+- **THEN** the answer is 503 `upstream_unavailable`, whatever the token

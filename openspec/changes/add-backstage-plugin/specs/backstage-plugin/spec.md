@@ -32,7 +32,7 @@ The annotations SHALL begin with `a2p.chussenot.github.io/` and be `phase`, `rea
 - **THEN** `secret-namespace` is `a2p-ns-team-a`, `secret-name` is `a2p-att-cache`, `secret-keys` is `host,port,username,password,url,rotation`, and it has no `host`
 
 ### Requirement: The card
-The frontend plugin SHALL have one card. On a Resource of a2p it SHALL show kind, plan, phase, reason, age of the observation, owner, provisioner, connection, what it depends on, what depends on it, and the link to its merge request when it has one. On a Component with the annotation `a2p.chussenot.github.io/namespace` it SHALL show the namespace of that name and the attachments into it, with their services. A phase `unknown`, or observed more than three minutes ago, SHALL be shown as stale.
+The frontend plugin SHALL have one card. On a Resource of a2p it SHALL show kind, plan, phase, reason, age of the observation, owner, provisioner, connection, what it depends on, what depends on it, and the link to its merge request when it has one. On a Component with the annotation `a2p.chussenot.github.io/namespace` it SHALL show that namespace and the attachments into it, with their services. A phase `unknown`, or older than three minutes by the browser's clock, SHALL be shown as stale.
 
 #### Scenario: Application
 - **WHEN** a Component names the namespace `team-a`, which has an attachment to a redis
@@ -55,7 +55,11 @@ The frontend plugin SHALL have one card. On a Resource of a2p it SHALL show kind
 - **THEN** the card shows the last phases as stale
 
 ### Requirement: The plugin can only read
-The provider SHALL call a2p with `GET` on the catalog only, with a reader's token that it reads from a file at each run. The frontend plugin SHALL call the catalog of Backstage only, and SHALL have no control that requests, changes or releases a Capacity. The annotation of a Component SHALL give no right and create no relation.
+The provider SHALL call a2p with `GET` on the catalog only, with a reader's token that it reads from a file at each run. It SHALL refuse an address that is not `https`, verify the certificate against the trust store of Node, and have no setting that turns this off. The frontend plugin SHALL call the catalog of Backstage only, and SHALL have no control that requests, changes or releases a Capacity. The annotation of a Component SHALL give no right and create no relation.
+
+#### Scenario: Address without TLS
+- **WHEN** the provider is configured with `http://` or meets a certificate that it cannot verify
+- **THEN** it sends no token, keeps the former entities and logs the error
 
 #### Scenario: Token
 - **WHEN** the configuration, the logs and the entities of Backstage are searched after a run
@@ -66,7 +70,7 @@ The provider SHALL call a2p with `GET` on the catalog only, with a reader's toke
 - **THEN** a2p answers 401, no Capacity is added, and former entities stay, as for a reading that fails
 
 ### Requirement: Agents work without Backstage
-Nothing of a2p SHALL call Backstage or need it. TypeScript SHALL exist in `backstage/` only, and its checks SHALL run inside the existing mise tasks `lint`, `test` and `build`, each of which first installs the dependencies exactly as the lock file has them.
+Nothing of a2p SHALL call Backstage or need it. TypeScript SHALL exist in `backstage/` only, and its checks SHALL run inside the existing mise tasks `lint` (types and lint) and `test` (tests and build), each of which first installs the dependencies exactly as the lock file has them. The task `build`, which the server and the scenarios need, SHALL stay that of the Go binary alone.
 
 #### Scenario: Backstage absent
 - **WHEN** no Backstage runs
@@ -75,6 +79,10 @@ Nothing of a2p SHALL call Backstage or need it. TypeScript SHALL exist in `backs
 #### Scenario: One task alone
 - **WHEN** a contributor runs `mise run test` alone on a fresh clone
 - **THEN** the dependencies are installed from the lock file and the tests of `backstage/` run
+
+#### Scenario: Server without Node
+- **WHEN** `mise run build`, `mise run serve` or a scenario of a service runs
+- **THEN** nothing of `backstage/` is installed or built
 
 #### Scenario: One command
 - **WHEN** a contributor runs `mise run check`

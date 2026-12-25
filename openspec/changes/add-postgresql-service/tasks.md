@@ -23,7 +23,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 4. Proof on the cluster
 
 - [ ] 4.1 The scenario `postgresql` of `scripts/e2e.py`, in `scripts/e2e.sh all`, with the search for the passwords, the logs of the jobs and of the service included
-- [ ] 4.2 In that scenario: a command of the job that the service refuses shows no password; another port of the pod is refused from a pod of the cluster; the pod is deleted, and its successor serves the delivered credential and the data; an attachment is released before it was delivered, and the commands that end one are run twice; a role that left its group and owns a table is released
+- [ ] 4.2 In that scenario: a command of the job that the service refuses shows no password; another port of the pod is refused from a pod of the cluster; a role with grants and a role that left its group are released; the pod is deleted, and its successor serves the delivered credential and the data; the script of the image that makes a user is run by the test, in the pod of the service, with a name that the service refuses, and its output has no password; the script that ends one is run for a user that was never made and for one already dropped, and succeeds; a role that left its group and owns a table is released
 - Proof: `scripts/e2e.sh postgresql`, then `scripts/e2e.sh all` with more checks than before and none removed
 
 ## 5. Documentation

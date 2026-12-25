@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Credentials of services stay in the cluster
-A credential of a service SHALL exist in two places only: the service, and the Secret in the namespace of the agent. The server SHALL have no right to read a Secret and SHALL never hold such a credential. The repository, the registry, the events, the answers and the logs SHALL have the name of the Secret and of its keys, and no value.
+A credential of a service SHALL exist in two places only: the service, and the Secret in the namespace of the agent. The server SHALL have no right to read a Secret and SHALL never hold such a credential. The repository, the registry, the events, the answers and the logs SHALL have the name of the Secret and of its keys, and no password, alone or in an address.
 
 #### Scenario: Search after use
 - **WHEN** an attachment was made, rotated and released, and its passwords are searched in every file and commit of the GitLab project, every row of the database, every answer the agent got, every log line of the server, the logs of the jobs and the Application of the attachment

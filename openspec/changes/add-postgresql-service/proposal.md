@@ -38,4 +38,4 @@ Out: extensions, a second database, a replica; a change of plan; backups and hig
 - `platform/`: the chart `postgresql`, its parent Application `a2p-postgresql`, the commands for `postgresql` in the chart `attachment`, the admission policy.
 - `docs/ucp/2026-12-25/`: unchanged. A kind is data of `GET /kinds`, not of the schema.
 - `scripts/e2e.py`: the scenario `postgresql`. No existing check is removed.
-- One image more on the node: PostgreSQL 18.
+- No image more on the node: PostgreSQL 18 is there for a2p's own database. The chart has its own pin of it, the same version today, so that a bump of a2p's database does not move the data of the agents.

@@ -25,7 +25,7 @@ The desired state SHALL be `platform/a2p-redis/<name>.json`, one Argo CD Applica
 - **THEN** no Application but `a2p-redis` and its own changes
 
 ### Requirement: Resources of a redis
-The chart SHALL install the namespace `a2p-redis-<name>` with the owner's annotation, one Redis with a volume of the plan's storage, and a Service `redis` on port 6379. Redis SHALL keep its data and its users on the volume, SHALL refuse writes when the plan's memory is full, and SHALL run as a user without privileges, with an image the node already has.
+The chart SHALL install the namespace `a2p-redis-<name>` with the owner's annotation, one Redis with a volume claim of the plan's storage, and a Service `redis` on port 6379. Redis SHALL keep its data and its users on the volume, SHALL refuse writes when the plan's memory is full, and SHALL run as a user without privileges, with an image the node already has.
 
 #### Scenario: Memory of the plan
 - **WHEN** a `redis` of the plan `small` is `ready`
@@ -68,6 +68,10 @@ A `redis` SHALL be `ready` only when its Application has the desired source, val
 - **WHEN** the merge request is merged and Argo CD has not compared that revision of `a2p-redis` yet
 - **THEN** the phase is `provisioning` with the reason `awaiting_execution`
 
+#### Scenario: Pod that does not start
+- **WHEN** the first pod of a `redis` does not start within two minutes and Argo CD reports the Application `Degraded`
+- **THEN** the phase is `degraded` with the reason `provider_error`, as for a cache
+
 ### Requirement: End of a release of a redis
 A `redis` SHALL be `released` when both its Application and its namespace are gone. Its keys, its volume and its users are destroyed, nothing of them can be restored, and the merge request of the release SHALL say so. While its Application is being deleted, the cluster SHALL refuse to create its namespace, as for a cache.
 
@@ -77,4 +81,4 @@ A `redis` SHALL be `released` when both its Application and its namespace are go
 
 #### Scenario: Released
 - **WHEN** a `redis` is `released`
-- **THEN** the cluster has no volume claim and no volume that was its own
+- **THEN** its Application and its namespace are gone, the claim of its volume with the namespace, and within a minute the cluster has no volume that was its own

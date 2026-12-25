@@ -33,7 +33,7 @@ only, and its repository is public. NetworkPolicy has no effect on the cluster, 
 - **The server holds references only.** It never reads a Secret and has no right to. Git, the database, the events, the API, the logs and
   Backstage have the name of the Secret and of its keys, and nothing else.
 - **A rotation is a change request.** The parameter `rotation` is a whole number that only goes up: the job skips the rotation that the
-  Secret already has, so going back to one could show `ready` for a password that the service refuses. It is an annotation of the Secret, so a new one is a
+  Secret already has, when a login with the Secret's credential works, so going back to one would deliver nothing new. It is an annotation of the Secret, so a new one is a
   difference, Argo CD synchronizes, and the job makes a new password. A service has one password for a user: the former one is refused from the
   alteration, some seconds before the Secret has the new one.
 - **A release revokes.** Deleting the Application removes the Secret and the Roles, then a `PostDelete` job with a fixed name drops the
@@ -64,6 +64,8 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
 | Does the release revoke? | Yes, in 9 seconds: user, Secret and Roles were gone. |
 | Does the release run under a parent Application? | Only when the file lists the two finalizers of the hook: the parent removed those that Argo CD had added, and the child was deleted without its job. |
 | Does the policy against a repair during a deletion let the release job through? | Only with an exception for what has Argo CD's hook annotation: without it the job's ServiceAccount was refused and the Application stayed with `DeletionError`; with it the job ran, and a Secret of the same attachment without that annotation was still refused. |
+| Does the cluster enforce the size of a volume? | No: a claim of 16 MiB took 64 MiB. The storage of a plan is what is asked of the storage class, and this cluster's does not enforce it. |
+| Does a role of PostgreSQL that holds grants drop? | Not after `REASSIGN OWNED` alone: "privileges for table". With `DROP OWNED` in between it does, and the tables stay with `app_owner`. |
 | Does a release that cannot end hold up the others? | No: the parent's operation succeeded, and it applied the next commit, which added another child, within 30 seconds. |
 | What if the job of the release fails? | With a fixed name, Argo CD made it again every half minute, reported `DeletionError`, and ended the Application 16 seconds after the cause was gone. With a generated name it made a new job at each look: 265 in three minutes. |
 | What if the service is deleted first, by hand? | The attachment cannot be deleted: its job has no namespace. Argo CD reports `DeletionError`. |
@@ -93,6 +95,10 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
 - A harmless repair, of a Role that someone edited, also makes an attachment `degraded` until a rotation.
 - The connection is not encrypted by a2p, and any pod can reach the port: the password is the only protection. No plan promises backups or
   high availability; a service is one pod and one volume.
+- The storage of a plan is what is asked of the cluster's storage class. Where the class does not enforce it, as on the cluster of this
+  repository, a service can fill the node's disk, which stops every service: production needs a class that enforces sizes.
+- A service whose users were lost by hand keeps `ready` attachments until their next whole synchronization, whose job finds that the
+  login fails and delivers again; a rotation does it at once.
 - A service that never works again, is gone or came to another agent leaves an attachment that only an operator can end, with a
   documented procedure. `released` then proves what the operator did; a user left in a service that returns is dropped by hand.
 - Whoever writes `main` by hand is trusted, as the owner of the platform is. A file whose owner is changed there moves a namespace

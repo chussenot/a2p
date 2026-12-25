@@ -48,12 +48,19 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **WHEN** an agent allowed to request a `mysql` lists the kinds
 - **THEN** the description says these four things
 
+### Requirement: What an agent must know of a mysql
+The description of the kind SHALL also say that the name of an attachment to it has 28 characters at most, that what was defined through an attachment fails after its release until it is made again, and that a client which refuses TLS must ask for the server's public key.
+
+#### Scenario: Agent reads the kinds
+- **WHEN** an agent allowed to request a `mysql` lists the kinds
+- **THEN** the description says these three things
+
 ### Requirement: Memory and storage of a mysql
-The memory of the plan SHALL be the limit of the pod, and its storage the size of the volume. Nothing else bounds the data: the description of the kind and the documentation SHALL say that a full volume stops the service until an operator enlarges or empties it, and that its attachments cannot be ended meanwhile.
+The memory of the plan SHALL be the limit of the pod, and its storage the size asked of the cluster for the volume. Nothing else bounds the data, and the cluster's storage class decides whether the size is enforced: the description of the kind SHALL say that a full volume stops the service until an operator acts, and the documentation that the class of this repository's cluster does not enforce it.
 
 #### Scenario: Limit of the pod
 - **WHEN** a `mysql` of the plan `small` is `ready`
-- **THEN** its pod has a memory limit of 512 MiB
+- **THEN** the claim of its volume asks for the storage of the plan, and its pod has a memory limit of 512 MiB
 
 #### Scenario: Agent reads the kinds
 - **WHEN** an agent allowed to request a `mysql` lists the kinds
@@ -90,7 +97,7 @@ The statement that has the password SHALL reach the `mysql` client on standard i
 - **THEN** the log of MySQL and the log of the job have no password
 
 ### Requirement: End of an attachment to a mysql
-The release of an attachment to a `mysql` SHALL run a job that drops the account and ends its sessions. The tables stay. A view, routine, trigger or event made through an attachment keeps that account as its definer and fails once it is dropped, until it is made again: the description of the kind and the documentation SHALL say so.
+The release of an attachment to a `mysql` SHALL run a job that drops the account and ends its sessions. The tables stay. A view, routine, trigger or event made through an attachment keeps that account as its definer and fails once it is dropped, until it is made again.
 
 #### Scenario: Released
 - **WHEN** the attachment is `released`
@@ -98,6 +105,10 @@ The release of an attachment to a `mysql` SHALL run a job that drops the account
 
 ### Requirement: Evidence for a ready mysql
 A `mysql` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, and its health is `Healthy`: the observation is that of a cache. The rules of execution of a cache SHALL apply, with `a2p-mysql` as the Application that delivers.
+
+#### Scenario: Pod that does not start
+- **WHEN** the first pod of a `mysql` does not start within two minutes and Argo CD reports the Application `Degraded`
+- **THEN** the phase is `degraded` with the reason `provider_error`, as for a cache
 
 #### Scenario: Not accepting connections yet
 - **WHEN** the Application is as desired and the pod does not answer on its port yet

@@ -37,5 +37,5 @@ authentication of the people who use Backstage, which is Backstage's own.
 ## Impact
 
 - `backstage/`: new, and the only place with TypeScript.
-- `mise.toml`, `mise.lock`: Yarn. The tasks `lint`, `test`, `build` and `check` also run those of `backstage/`.
+- `mise.toml`, `mise.lock`: Yarn. The tasks `lint`, `test` and `check` also run those of `backstage/`; `build` does not.
 - No change of the Go code, of the API or of `.github/`.

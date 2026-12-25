@@ -25,11 +25,11 @@ In `2026-12-25`, the Capacity that an inspection returns SHALL have, for an atta
 - **THEN** `connection` is `{"host": "redis.a2p-redis-orders.svc", "port": 6379}`
 
 #### Scenario: Attachment
-- **WHEN** the owner inspects an attachment whose namespace is `team-a` and whose alias is `cache`
+- **WHEN** the owner inspects an attachment to a `redis` whose namespace is `team-a` and whose alias is `cache`
 - **THEN** `connection.secret` has the namespace `a2p-ns-team-a`, the name `a2p-att-cache` and the keys `host`, `port`, `username`, `password`, `url` and `rotation`, and no value
 
 ### Requirement: A connection is a reference
-A `connection` SHALL be made from the kind, the name and the parameters alone, without reading anything. Its schema SHALL give `keys` as a list of strings and name none, so that a later kind with other keys changes no schema. No answer of the server, in any version, SHALL contain a value of a Secret.
+A `connection` SHALL be made from the kind, the name and the parameters alone, without reading anything. Its schema SHALL give `keys` as a list of strings and name none, so that a later kind with other keys changes no schema. No answer of the server, in any version, SHALL contain a password, or an address that has one.
 
 #### Scenario: Before the Capacity is ready
 - **WHEN** the owner inspects an attachment that is `requested`

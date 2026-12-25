@@ -18,21 +18,21 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 3. The kind redis
 
-- [ ] 3.1 Render and read `platform/a2p-redis/<name>.json`; its `connection`; its observation; the text of its release; through the server, with `redis`: `values` in `GET /kinds`, a plan that the policy does not allow, a change of `plan`, and an agent whose profile declares `2026-12-24` only while it has a `redis`: lists, operations and a replay hide it
-- [ ] 3.2 The chart `platform/redis`, the Application `a2p-redis`, the cache's admission policy extended to `a2p-redis-*`; probes that open the port; `a2p-redis` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
+- [ ] 3.1 Render and read `platform/a2p-redis/<name>.json`; its `connection`; its observation; the text of its release; the four limits in its description; through the server, with `redis`: `values` in `GET /kinds`, a plan that the policy does not allow, a change of `plan`, and an agent whose profile declares `2026-12-24` only while it has a `redis`: lists, operations and a replay hide it
+- [ ] 3.2 The chart `platform/redis`, the Application `a2p-redis`, the cache's admission policy extended to `a2p-redis-*`; a Deployment that replaces its pod, a volume claim, a progress deadline of two minutes; probes that open the port; `a2p-redis` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
 - [ ] 3.3 Tests of the chart in `scripts/platform_test.sh`: pinned image, no privilege; of the start script: the lines of `default` and `a2p_admin` are replaced wherever they are, those of the attachments stay, digests only
 - Proof: `mise run check`
 
 ## 4. The kind attachment
 
-- [ ] 4.1 Render and read `platform/a2p-attachments/<name>.json`; `connection`; the text of its release; a rotation that does not go up; a policy with values for `rotation`
+- [ ] 4.1 Render and read `platform/a2p-attachments/<name>.json`; `connection`; the text of its release; a rotation that does not go up, alone and with a changed alias; a policy with values for `rotation`. The kind is not in the table of kinds yet, so that `main` never has an attachment without the checks of section 5: the tests add it
 - [ ] 4.2 The image `a2p/attach`, the chart `platform/attachment` with the commands for redis and the rights by name, the Application `a2p-attachments`, the two admission policies: of owners, and of an attachment that is being deleted; the `PostDelete` job with a fixed name and its two finalizers in the file; both jobs without retries of their own and with a deadline of 120 seconds; a user that does not exist counts as dropped; `a2p-attachments` among the requested parents of the three scripts, and `down` removes it before a parent of a service and waits three minutes for its children, then takes the finalizers off those that are left, as it does for the root Application, and names them
 - [ ] 4.3 Its observation: the six rules of the design in their order, one test per rule and one per row of the table of failures
 - Proof: `mise run check`
 
 ## 5. References and use
 
-- [ ] 5.1 The two files read on `main` before the request is recorded; the checks in the transaction: the two references, and one alias in a namespace
+- [ ] 5.1 The two files read on `main` before the request is recorded; the checks in the transaction: the two references, and one alias in a namespace; the kind `attachment` enters the table of kinds with them, and a kind that is not attachable is refused as a `service`
 - [ ] 5.2 `in_use` for an agent's release and for an administrator's, which takes the agent's lock and exits with 1, in its place among the refusals; 403 for an agent whose profile declares `2026-12-24` only
 - [ ] 5.3 Tests with two agents, and with a release and an attachment that compete; a rejected attachment that is reopened after its service ended, and a rejected release of a service that is reopened: both as the specification states
 - [ ] 5.4 `a2p registry import` with attachments on `main`: they are recorded, and their service is in use
@@ -41,7 +41,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 6. Proof on the cluster
 
 - [ ] 6.1 The scenario `redis` of `scripts/e2e.py`, the ten steps of the design, in `scripts/e2e.sh all`
-- [ ] 6.2 The search for the passwords in GitLab, the database, the answers, the logs, the annotations and the Application; the rights of the job's token; the admission policies with an object of another owner and with a Secret of an attachment that is being deleted; a command of the job that the service refuses, whose log has no password; a release while the service does not answer, made so by the test with `CLIENT PAUSE`, as the administrator, for longer than the deadline of the job: it ends by itself afterwards, and the user is gone
+- [ ] 6.2 The search for the passwords in GitLab, the database, the answers, the logs, the annotations and the Application, the log of each job followed while it runs; `ACL LIST`, `CONFIG SET`, `SHUTDOWN`, `DEBUG` and `MONITOR` refused to the delivered user, `KEYS` and `FLUSHALL` served; a login that fails makes the job deliver again at the same rotation; the pod of the service deleted after a release, and the user still gone; the rights of the job's token; the admission policies with an object of another owner and with a Secret of an attachment that is being deleted; a command of the job that the service refuses, whose log has no password; a release while the service does not answer, made so by the test with `CLIENT PAUSE`, as the administrator, for longer than the deadline of the job: it ends by itself afterwards, and the user is gone
 - Proof: `scripts/e2e.sh redis`, then `scripts/e2e.sh all` with more checks than before and none removed
 
 ## 7. Documentation

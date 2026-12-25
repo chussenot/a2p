@@ -19,7 +19,8 @@ one language and one process.
 - **TypeScript is allowed in `backstage/` only**: a catalog entity provider, a frontend plugin and a minimal application to test them.
 - **Agents work without Backstage.** The plugin reads a2p over HTTP with a credential that can only read
   ([ADR-0017](0017-read-only-catalog-access.md)). a2p does not call Backstage and does not know whether it runs.
-- **Node and its package manager are pinned in `mise.toml`**, and the TypeScript gates run inside the existing mise tasks.
+- **Node and its package manager are pinned in `mise.toml`**, and the TypeScript gates run inside the existing mise tasks `lint` and `test`;
+  `build` stays the Go binary, so the server and its scenarios need no Node.
 
 ## Why not TypeScript for everything
 
