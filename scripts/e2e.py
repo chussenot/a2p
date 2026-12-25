@@ -225,12 +225,16 @@ class Stage:
         self.server = self.profiles = None
         self.renamed = False
         self.keys = []
+        self.database = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "a2p/database/e2e"
 
     def __enter__(self):
         if self.api.status("GET", f"projects/root%2F{ASIDE}")[0] == 200:
             say("a run was interrupted: putting the first project back")
             self.renamed = True
             self.put_back()
+        if self.database.exists():
+            say("a run was interrupted: removing its database")
+            run("scripts/database.sh", "drop", "e2e")
         if found := existing(self.api):
             raise SystemExit("e2e: a Capacity exists, and this run could destroy it:\n  " + "\n  ".join(found))
         first = self.api("GET", f"projects/root%2F{PROJECT}")
@@ -257,7 +261,7 @@ class Stage:
         self.start()
 
     def configure(self):
-        run("scripts/a2p.sh", "setup", env=os.environ | {"A2P_SERVE_DIR": str(self.dir)})
+        run("scripts/a2p.sh", "setup", env=os.environ | {"A2P_SERVE_DIR": str(self.dir), "A2P_DATABASE": "e2e"})
         self.config = json.loads((self.dir / "config.json").read_text())
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(self.dir / "tls.crt", self.dir / "tls.key")
@@ -287,12 +291,25 @@ class Stage:
             port = free.getsockname()[1]
         self.url = f"https://127.0.0.1:{port}"
         self.trust = ssl.create_default_context(cafile=str(self.dir / "tls.crt"))
-        self.tokens = {name: secrets.token_hex(32) for name in ("alice", "bob")}
-        every = {"namespace": {"max": {"cpu_millicores": 1000}}, "gitlab-group": {}, "cache": {}}
-        self.config |= {"listen": f"127.0.0.1:{port}", "public_url": self.url, "agents": [
-            {"name": name, "token_sha256": hashlib.sha256(token.encode()).hexdigest(), "profile": self.profile(name), "kinds": every}
-            for name, token in self.tokens.items()]}
+        self.config |= {"listen": f"127.0.0.1:{port}", "public_url": self.url}
         (self.dir / "config.json").write_text(json.dumps(self.config))
+        # `setup` made alice. A token that was replaced stays in `former`, to be looked for.
+        self.tokens, self.former = {"alice": (self.dir / "alice.token").read_text().strip()}, []
+        self.a2p("update", "alice", "--profile", self.profile("alice"), "--policy", self.policy())
+        self.tokens["bob"] = self.a2p("create", "--name", "bob", "--owner", "e2e", "--profile", self.profile("bob"), "--policy", self.policy())
+
+    def policy(self, **changes):
+        """A file with a policy: every kind, within limits, unless told otherwise."""
+        path = self.dir / f"policy-{secrets.token_hex(4)}.json"
+        path.write_text(json.dumps({"kinds": {"namespace": {"max": {"cpu_millicores": 1000}}, "gitlab-group": {}, "cache": {}}} | changes))
+        return str(path)
+
+    def a2p(self, *arguments, database="admin.url", code=0):
+        """An act of the administrator. Returns the output, or the error when it must fail."""
+        done = subprocess.run(["dist/a2p", "agent", *arguments, "--database", str(self.database / database)], text=True, capture_output=True)
+        if done.returncode != code:
+            raise AssertionError(f"a2p agent {arguments[0]}: exit {done.returncode}: {done.stderr}")
+        return (done.stderr if code else done.stdout).strip()
 
     def profile(self, agent):
         return f"https://127.0.0.1:{self.profiles.server_port}/{agent}.json"
@@ -417,6 +434,8 @@ class Stage:
             self.profiles.shutdown()
         if self.renamed:
             self.put_back()
+        if self.database.exists():
+            run("scripts/database.sh", "drop", "e2e")
         shutil.rmtree(self.dir)
 
 
@@ -490,7 +509,7 @@ def limits_of_the_server(stage, number):
 
 def no_secret_in_the_log(stage):
     log = stage.log.read_text()
-    found = [s for s in [*stage.tokens.values(), *stage.keys, *((stage.dir / f).read_text().strip() for f in ("gitlab-token", "kubernetes-token"))] if s in log]
+    found = [s for s in [*stage.tokens.values(), *stage.former, *stage.keys, *((stage.dir / f).read_text().strip() for f in ("gitlab-token", "kubernetes-token"))] if s in log]
     lines = [json.loads(line) for line in log.splitlines()]
     writes = [line for line in lines if line["msg"] == "write"]
     check(f"the log has {len(lines)} lines, {len(writes)} of them the audit trail, and no token or key", not found and len(writes) == len(stage.keys), (len(writes), len(stage.keys)))
@@ -1045,7 +1064,96 @@ def rebuild():
     say("ok  the last ones are removed once their files are")
 
 
-SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops}
+def agents(stage):
+    """The registry: each act of the administrator counts from the next request, with the server running."""
+    path, x = "/capacities", "cache.e2e-x"
+
+    def status(agent, token=None, profile=None):
+        """What an agent gets for a simple reading."""
+        headers = {"Authorization": f"Bearer {token or stage.tokens[agent]}", "UCP-Agent": f'profile="{stage.profile(profile or agent)}"'}
+        return request("GET", f"{stage.url}/v1{path}", headers, context=stage.trust)[0]
+
+    def record(agent):
+        return json.loads(stage.a2p("inspect", agent, "--json"))
+
+    say("--- identity")
+    alice = record("alice")
+    check(f"alice is {alice['id']}, recorded by {alice['created_by']}", alice["status"] == "active" and alice["created_by"] == "operator", alice)
+    check("both agents are served", (status("alice"), status("bob")) == (200, 200))
+    check("an unknown token is refused with 401", status("alice", secrets.token_hex(32)) == 401)
+    check("the profile of another agent is refused with 403", status("alice", profile="bob") == 403)
+    check("a name in use is refused", "alice" in stage.a2p("create", "--name", "alice", "--owner", "x", "--profile", "https://x.example/x", "--policy", stage.policy(), code=1))
+    check("the server's connection cannot create an agent", stage.a2p(
+        "create", "--name", "mallory", "--owner", "x", "--profile", "https://x.example/x", "--policy", stage.policy(), database="server.url", code=1))
+    check("nor suspend one", stage.a2p("suspend", "bob", database="server.url", code=1) and record("bob")["status"] == "active")
+
+    say("--- policy")
+    stage.owner.merge(stage.submit("alice", "POST", path, cache("e2e-x")))
+    stage.reaches(x, "ready")
+    wanted = {"kind": "namespace", "name": "e2e-y", "parameters": {"cpu_millicores": 1000, "memory_mib": 512, "pods": 5}}
+    before = stage.writes()
+    stage.a2p("update", "alice", "--policy", stage.policy(kinds={"namespace": {"max": {"cpu_millicores": 500}}}))
+    check("a lowered limit counts at once", stage.outcome("alice", "POST", path, wanted) == "limit_exceeded")
+    check("so does a kind that was withdrawn", stage.call("alice", "POST", path, cache("e2e-z"))[0] == 403)
+    check("bob's limits are his own", (stage.call("bob", "GET", "/kinds")[1]["kinds"] != stage.call("alice", "GET", "/kinds")[1]["kinds"]))
+    check("nothing was written", stage.writes() == before)
+    check("a typing error is refused and named", "cpu_milicores" in stage.a2p(
+        "update", "alice", "--policy", stage.policy(kinds={"namespace": {"max": {"cpu_milicores": 1}}}), code=1))
+    check("every version is kept", [p["document"]["kinds"]["namespace"]["max"]["cpu_millicores"] for p in sorted(record("alice")["policies"], key=lambda p: p["version"])] == [1000, 1000, 500], record("alice")["policies"])
+
+    say("--- suspension")
+    stage.a2p("suspend", "alice")
+    check("a suspended agent is refused with 403", (status("alice"), stage.call("alice", "POST", f"{path}/{x}/release")[0]) == (403, 403))
+    check("the other is served", status("bob") == 200)
+    check("its Capacity stays", living("e2e-x")[0] is not None)
+    stage.a2p("reactivate", "alice")
+    check("the same token works once it is reactivated", status("alice") == 200)
+
+    say("--- tokens")
+    stage.former.append(stage.tokens["alice"])
+    stage.tokens["alice"] = stage.a2p("rotate-token", "alice")
+    check("without an overlap, only the new token works", (status("alice", stage.former[-1]), status("alice")) == (401, 200))
+    stage.former.append(stage.tokens["alice"])
+    stage.tokens["alice"] = stage.a2p("rotate-token", "alice", "--overlap", "1h")
+    check("with one, both do", (status("alice", stage.former[-1]), status("alice")) == (200, 200))
+    ending = max((c for c in record("alice")["credentials"] if c["expires_at"]), key=lambda c: c["expires_at"])["id"]
+    stage.a2p("revoke-token", "alice", ending)
+    check("a revoked token stops at once, and not the other", (status("alice", stage.former[-1]), status("alice")) == (401, 200))
+    now = record("alice")
+    check("the identity and the policy are the same", (now["id"], len(now["policies"])) == (alice["id"], 3), now)
+    check("its Capacity is still its own", stage.capacity(x)["phase"] == "ready")
+
+    say("--- the database restarts")
+    kubectl("delete", "pod/a2p-database-0", "-n", "a2p-database", "--timeout=120s")
+    until("the server is ready again", lambda s: s == 200, lambda: request("GET", f"{stage.url}/readyz", {}, context=stage.trust)[0], 120, 1)
+    check("the same server serves the same agents", (stage.server.poll(), status("alice"), status("bob")) == (None, 200, 200))
+    check("the server stops with 0", stage.stop() == 0)
+    stage.start()
+    check("a new server too", (status("alice"), status("bob"), record("alice")["id"]) == (200, 200, now["id"]))
+
+    say("--- revocation")
+    stage.a2p("revoke", "bob")
+    check("a revoked agent is refused with 401", status("bob") == 401)
+    check("it cannot come back", stage.a2p("reactivate", "bob", code=1))
+    check("its record stays", record("bob")["status"] == "revoked")
+    stage.owner.merge(stage.submit("alice", "POST", f"{path}/{x}/release"))
+    stage.reaches(x, "released")
+    say("ok  alice released what its policy does not allow any more")
+
+    say("--- secrets")
+    events = {e["type"] for agent in ("alice", "bob") for e in record(agent)["events"]}
+    check(f"the acts are recorded: {', '.join(sorted(events))}", len(events) >= 7, events)
+    dump = kubectl("exec", "a2p-database-0", "-n", "a2p-database", "--", "pg_dump", "--username=postgres", "--inserts", "e2e")
+    everything = [*stage.tokens.values(), *stage.former]
+    check(f"none of the {len(everything)} tokens is in the database or in what the commands print", not [
+        t for t in everything if t in dump or t in stage.a2p("list") + stage.a2p("inspect", "alice") + stage.a2p("inspect", "bob")])
+    digests = [hashlib.sha256(t.encode()).hexdigest() for t in everything]
+    recorded = [line for line in dump.splitlines() if line.startswith("INSERT INTO public.event")]
+    check(f"nor a digest of one in the {len(recorded)} events", recorded and not [d for d in digests if any(d in line for line in recorded)])
+    check("the digests are where they must be", all(d in dump for d in digests))
+
+
+SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents}
 
 
 def main():

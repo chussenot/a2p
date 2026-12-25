@@ -23,6 +23,16 @@ func TestRun(t *testing.T) {
 		{name: "serve without --config", args: []string{"serve"}, wantCode: 2, wantStderr: "Usage:"},
 		{name: "serve with another option", args: []string{"serve", "--port", "1"}, wantCode: 2, wantStderr: "Usage:"},
 		{name: "serve without its file", args: []string{"serve", "--config", "absent.json"}, wantCode: 1, wantStderr: "a2p: open absent.json"},
+		{name: "database without a command", args: []string{"database"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "database with another command", args: []string{"database", "drop", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "database without --database", args: []string{"database", "migrate"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "database without its file", args: []string{"database", "status", "--database", "absent.url"}, wantCode: 1, wantStderr: "a2p: open absent.url"},
+		{name: "agent without a command", args: []string{"agent"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "agent with another command", args: []string{"agent", "delete", "alice", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "agent without its name", args: []string{"agent", "suspend", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "agent without --database", args: []string{"agent", "list"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "agent without a required option", args: []string{"agent", "create", "--name", "alice", "--owner", "x", "--policy", "x", "--database", "x"}, wantCode: 2, wantStderr: "Usage:"},
+		{name: "options after the agent", args: []string{"agent", "suspend", "alice", "--database", "absent.url"}, wantCode: 1, wantStderr: "a2p: open absent.url"},
 		{name: "too many arguments", args: []string{"version", "extra"}, wantCode: 2, wantStderr: "Usage:"},
 	}
 	for _, tt := range tests {

@@ -19,7 +19,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/store"
+	"github.com/chussenot/a2p/internal/store/storetest"
 )
 
 const profileBody = `{"ucp":{"version":"2026-08-25","payment_handlers":{},"services":{},"capabilities":{
@@ -29,9 +33,13 @@ const profileBody = `{"ucp":{"version":"2026-08-25","payment_handlers":{},"servi
 // are read only once per process.
 var profiles *httptest.Server
 
+// fetched has the path of each profile that was fetched.
+var fetched sync.Map
+
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
 		profiles = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fetched.Store(r.URL.Path, true)
 			w.Header().Set("Content-Type", "application/json")
 			if r.URL.Path == "/old" {
 				fmt.Fprint(w, strings.ReplaceAll(profileBody, "2026-12-24", "2025-01-01"))
@@ -433,15 +441,17 @@ func (l *logBuffer) lines(t *testing.T, message string) []map[string]any {
 	return found
 }
 
-// world is a server with its two systems.
+// world is a server with its systems: fakes of GitLab and Kubernetes, and a real PostgreSQL.
 type world struct {
-	t      *testing.T
-	gitlab *fakeGitLab
-	kube   *fakeKube
-	dir    string
-	config string
-	server *Server
-	logs   *logBuffer
+	t        *testing.T
+	gitlab   *fakeGitLab
+	kube     *fakeKube
+	database *storetest.Database
+	admin    *pgxpool.Pool // an administrator of the registry
+	dir      string
+	config   string
+	server   *Server
+	logs     *logBuffer
 }
 
 func digestOf(token string) string {
@@ -449,25 +459,70 @@ func digestOf(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// newWorld has the agents alice, bob and old, whose tokens are token-<name>.
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, gitlab: newFakeGitLab(t), kube: newFakeKube(t), dir: t.TempDir(), logs: &logBuffer{}}
+	w := &world{t: t, gitlab: newFakeGitLab(t), kube: newFakeKube(t), database: storetest.New(t), dir: t.TempDir(), logs: &logBuffer{}}
 	for name, content := range map[string][]byte{"gitlab": []byte("gitlab-secret\n"), "kube": []byte("kube-secret"), "ca": certificateOf(w.kube.Server)} {
 		if err := os.WriteFile(filepath.Join(w.dir, name), content, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	w.config = strings.ReplaceAll(fmt.Sprintf(`{"listen":"127.0.0.1:0","public_url":"https://a2p.example",
+	w.config = fmt.Sprintf(`{"listen":"127.0.0.1:0","public_url":"https://a2p.example",
 		"gitlab":{"url":%q,"project_id":7,"username":"a2p-server","token_file":%q},
 		"kubernetes":{"url":%q,"ca_file":%q,"token_file":%q},
-		"agents":[
-			{"name":"alice","token_sha256":%q,"profile":"PROFILES/alice","kinds":{"namespace":{"max":{"cpu_millicores":1000}}}},
-			{"name":"bob","token_sha256":%q,"profile":"PROFILES/bob","kinds":{"namespace":{}}},
-			{"name":"old","token_sha256":%q,"profile":"PROFILES/old","kinds":{"namespace":{}}}]}`,
-		w.gitlab.URL, w.path("gitlab"), w.kube.URL, w.path("ca"), w.path("kube"),
-		digestOf("token-alice"), digestOf("token-bob"), digestOf("token-old")), "PROFILES", profiles.URL)
+		"database":{"url_file":%q}}`,
+		w.gitlab.URL, w.path("gitlab"), w.kube.URL, w.path("ca"), w.path("kube"), w.database.ServerFile)
+
+	var err error
+	if w.admin, err = store.OpenAdmin(t.Context(), w.database.AdminFile); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w.admin.Close)
+	if _, err := store.Migrate(t.Context(), w.admin); err != nil {
+		t.Fatal(err)
+	}
+	var agents []store.FormerAgent
+	for name, policy := range map[string]string{"alice": limited, "bob": unlimited, "old": unlimited} {
+		agents = append(agents, store.FormerAgent{
+			Name: name, Profile: profiles.URL + "/" + name, TokenSHA256: sha256.Sum256([]byte("token-" + name)), Policy: parsePolicy(t, policy),
+		})
+	}
+	if _, err := store.ImportAgents(t.Context(), w.admin, agents); err != nil {
+		t.Fatal(err)
+	}
 	w.server = w.start()
 	return w
+}
+
+const (
+	limited   = `{"kinds":{"namespace":{"max":{"cpu_millicores":1000}}}}`
+	unlimited = `{"kinds":{"namespace":{}}}`
+	otherKind = `{"kinds":{"cache":{}}}` // no namespace
+)
+
+func parsePolicy(t *testing.T, document string) *capacity.Policy {
+	t.Helper()
+	p, err := capacity.ParsePolicy([]byte(document))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// policy changes what an agent may request.
+func (w *world) policy(agent, document string) {
+	w.t.Helper()
+	if _, err := store.UpdateAgent(w.t.Context(), w.admin, agent, store.AgentChanges{Policy: parsePolicy(w.t, document)}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) status(agent, status string) {
+	w.t.Helper()
+	if err := store.SetAgentStatus(w.t.Context(), w.admin, agent, status); err != nil {
+		w.t.Fatal(err)
+	}
 }
 
 func (w *world) path(name string) string { return filepath.Join(w.dir, name) }
@@ -483,7 +538,12 @@ func (w *world) start() *Server {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	s, err := New(c, w.logs)
+	pool, err := store.Open(w.t.Context(), c.Database.URLFile)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(pool.Close)
+	s, err := New(c, pool, w.logs)
 	if err != nil {
 		w.t.Fatal(err)
 	}

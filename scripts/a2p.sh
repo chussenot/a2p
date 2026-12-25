@@ -7,14 +7,17 @@
 #                            kubernetes-token   of the service account a2p/server
 #                            kubernetes-ca.crt  the cluster's certificate authority
 #                            tls.crt, tls.key   a self-signed certificate for this machine
-#                            config.json        an example configuration, with one agent
-#                            alice.token        that agent's token
+#                            config.json        a configuration
+#                            alice.token        the token of an example agent
+#
+# It sets the database up too (scripts/database.sh), and records the agent `alice` in it when it
+# has none. $A2P_DATABASE names another database than `a2p`.
 #
 # Both upstream tokens last 30 days. Run it again to replace them: the previous GitLab
 # tokens are revoked, and an existing certificate, configuration or agent is left as it is.
 # No secret goes to the output or a command line. `mise run serve` starts the server.
 set -euo pipefail
-[ "${1:-}" = setup ] || { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ "${1:-}" = setup ] || { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 umask 077
 dir="${A2P_SERVE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/a2p/serve}"
@@ -32,6 +35,13 @@ keep() {
 }
 
 k -n a2p get serviceaccount server >/dev/null || fail "platform/a2p/ is not in the cluster: scripts/platform.sh up"
+database="${XDG_CONFIG_HOME:-$HOME/.config}/a2p/database"
+if [ -z "${A2P_DATABASE:-}" ]; then
+  scripts/database.sh setup
+else
+  scripts/database.sh create "$A2P_DATABASE"
+  database="$database/$A2P_DATABASE"
+fi
 scripts/gitlab.sh token >/dev/null
 project="$(api projects/root%2Fa2p | jq .id)" || fail "GitLab has no project root/a2p: scripts/gitlab.sh push"
 # A Developer is limited only as long as `main` is.
@@ -65,7 +75,8 @@ fi
 
 upstreams="$(jq -n --arg gitlab "$(scripts/gitlab.sh url)" --argjson project "$project" --arg username "$username" \
   --arg kubernetes "$(k config view --minify -o jsonpath='{.clusters[0].cluster.server}')" \
-  '{gitlab: {url: $gitlab, project_id: $project, username: $username}, kubernetes: {url: $kubernetes}}')"
+  --arg database "$database/server.url" \
+  '{gitlab: {url: $gitlab, project_id: $project, username: $username}, kubernetes: {url: $kubernetes}, database: {url_file: $database}}')"
 if [ -e "$dir/config.json" ]; then
   # The file is the owner's: say what no longer agrees with the cluster, and leave it.
   stale="$(jq -r --argjson now "$upstreams" '. as $file | $now | paths(scalars) as $p |
@@ -102,17 +113,27 @@ fi
 if [ -e "$dir/config.json" ]; then
   echo "configuration: $dir/config.json, unchanged"
 else
-  [ -s "$dir/alice.token" ] || openssl rand -hex 32 | keep alice.token
-  jq --arg dir "$dir" --arg digest "$(tr -d '\n' <"$dir/alice.token" | openssl dgst -sha256 -r | cut -d' ' -f1)" '{
+  jq --arg dir "$dir" '{
     listen: "127.0.0.1:8443", public_url: "https://127.0.0.1:8443",
     tls: {certificate_file: "\($dir)/tls.crt", key_file: "\($dir)/tls.key"},
     gitlab: (.gitlab + {token_file: "\($dir)/gitlab-token"}),
     kubernetes: (.kubernetes + {ca_file: "\($dir)/kubernetes-ca.crt", token_file: "\($dir)/kubernetes-token"}),
-    log_level: "info",
-    agents: [{name: "alice", token_sha256: $digest, profile: "https://alice.example/ucp-profile.json",
-      max_open_changes: 5, kinds: {namespace: {max: {cpu_millicores: 1000}}}}]}' <<<"$upstreams" | keep config.json
-  echo "configuration: $dir/config.json, an example with one agent, alice"
-  echo "  alice's bearer token is in $dir/alice.token"
-  echo "  replace alice's profile, a placeholder, with the https address of the agent's own UCP profile"
+    database: .database, log_level: "info"}' <<<"$upstreams" | keep config.json
+  echo "configuration: $dir/config.json"
+fi
+
+a2p() { go run ./cmd/a2p "$@" --database "$database/admin.url"; }
+agents="$(a2p agent list --json)"
+if jq -e 'has("agents")' "$dir/config.json" >/dev/null; then
+  # From before the registry. Their tokens keep working once they are imported.
+  echo "agents: still in $dir/config.json, which the server refuses. Record them, then remove them from the file:" >&2
+  echo "  go run ./cmd/a2p agent import --config $dir/config.json --database $database/admin.url" >&2
+elif [ -n "$agents" ]; then
+  echo "agents: $(jq -r .name <<<"$agents" | paste -sd ' '), unchanged"
+else
+  a2p agent create --name alice --owner "$(id -un)" --profile https://alice.example/ucp-profile.json --policy /dev/stdin \
+    <<<'{"kinds": {"namespace": {"max": {"cpu_millicores": 1000}}}}' | keep alice.token
+  echo "agents: alice, an example, whose bearer token is in $dir/alice.token"
+  echo "  its profile is a placeholder: a2p agent update alice --profile ADDRESS, the https address of the agent's own UCP profile"
 fi
 echo "start the server: mise run serve"

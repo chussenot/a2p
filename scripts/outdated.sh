@@ -5,7 +5,7 @@
 #
 # Covers the tools of mise.toml and the pins outside it: mise itself, the Ponytail
 # tag, the documentation theme, the schema validators, and what platform/ and scripts/platform.sh pin: Argo CD,
-# Crossplane, its GitLab provider, GitLab, its runner and the registry image; and the
+# Crossplane, its GitLab provider, GitLab, its runner, PostgreSQL and the registry image; and the
 # provider of terraform/. How to bump one:
 # docs/how-to/development.md, "Bump a pinned tool".
 set -euo pipefail
@@ -42,6 +42,8 @@ row "Terraform's kubernetes provider" "$(awk -F'"' '$1 ~ /^ +version += $/ {prin
   "$(github_latest hashicorp/terraform-provider-kubernetes)"
 row "registry (distribution)" "$(grep -oE -m1 'distribution:[0-9.]+' scripts/platform.sh | cut -d: -f2)" \
   "$(github_latest distribution/distribution)"
+row PostgreSQL "$(grep -oE -m1 'postgres:[0-9.]+' platform/a2p-database/postgresql.yaml | cut -d: -f2)" \
+  "$(git ls-remote --tags --refs --sort=-v:refname https://github.com/postgres/postgres 'REL_*' | awk -F'refs/tags/REL_' '!v && $2 ~ /^[0-9]+_[0-9]+$/ {v = $2; sub("_", ".", v)} END {print v}')"
 # The image's own registry: GitLab's mirror on GitHub is weeks behind.
 row GitLab "$(grep -oE -m1 'gitlab-ce:[0-9.]+' platform/gitlab/gitlab.yaml | cut -d: -f2)" \
   "$(curl -fsS 'https://hub.docker.com/v2/repositories/gitlab/gitlab-ce/tags?page_size=100&ordering=last_updated' | python3 -I -c '
