@@ -78,7 +78,7 @@ and renamed at the end so that a cut-off dump never looks whole. `platform.sh do
 `restore FILE`: into a new database `<name>_restore`, made like the first one (a leftover of an interrupted restore is dropped), in one transaction. `a2p database migrate` follows on the copy, as the backup can be
 older than the binary: should it fail, the database in use is untouched. Then both renames in one
 transaction: the former becomes `<name>_before_<time>`, which stays until the administrator drops it, and the new one takes its name. It prints `a2p database status`. The copy is filled as `operator`, not as the superuser: administrators own the tables,
-and a restore calls the functions that these name. For the same reason `roles.sql` looks names up in `pg_catalog` only. Refused while a server
+and a restore calls the functions that these name. For the same reason `roles.sql` looks names up in `pg_catalog` only, from its first statement on. Large objects and default privileges are left out: any role can add some, and one of the server's would stop the restore. Refused while a server
 is connected. The roles must exist: `setup` first. What happened after the backup is found again from GitLab
 (`add-request-registry`).
 

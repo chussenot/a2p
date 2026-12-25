@@ -4,8 +4,9 @@
 --   CREATE ROLE <name> LOGIN PASSWORD '...' IN ROLE a2p_admin;
 DO $$
 BEGIN
-  -- Who owns the database can have made functions there that this would call, with these rights.
-  PERFORM pg_catalog.set_config('search_path'::text, 'pg_catalog'::text, true);
+  -- Who owns the database can have made functions and types there that this would use, with these
+  -- rights. First, and with no expression: even 'x'::text is looked up in the path.
+  SET LOCAL search_path = pg_catalog;
   -- Before 15, everybody may create tables in the schema public.
   IF current_setting('server_version_num')::int < 150000 THEN
     RAISE EXCEPTION 'a2p needs PostgreSQL 15 or later';
@@ -14,7 +15,8 @@ BEGIN
     CREATE ROLE a2p_admin NOLOGIN;
   END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'a2p_server') THEN
-    CREATE ROLE a2p_server LOGIN;
+    -- 10 for each server; PostgreSQL accepts 100, and an administrator must always find one.
+    CREATE ROLE a2p_server LOGIN CONNECTION LIMIT 50;
   END IF;
   -- Only a member can give a database to a role. A superuser counts as one.
   IF NOT pg_has_role('a2p_admin', 'USAGE') THEN
