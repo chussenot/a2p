@@ -179,8 +179,8 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 - **THEN** the import makes that agent the owner, once the living one has no open request; when the file and the record disagree, or the file cannot be read, the import gives it to nobody, and names it
 
 #### Scenario: File from before the registry
-- **WHEN** the file on `main` has the name of its owner and no id, and another agent has that name since
-- **THEN** the import gives the Capacity to the agent whose request brought the file, never to the other one
+- **WHEN** the file on `main` has a name and no id, and the last request that brought the file or removed it has an id
+- **THEN** the import gives the Capacity to nobody by that name, takes it from nobody, and names it unless the living owner has that name
 
 #### Scenario: Agent newer than the backup
 - **WHEN** a record names an agent id that the database lacks

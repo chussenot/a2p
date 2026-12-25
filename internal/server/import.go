@@ -40,7 +40,7 @@ func Import(ctx context.Context, c *Config, admin *pgxpool.Pool, named map[strin
 			return nil, err
 		}
 		if t.Files[id] == nil {
-			left = append(left, fmt.Sprintf("%s is on main, and no commit there that the server made names the same agent as the file: nobody gets it until the file is corrected", id))
+			left = append(left, fmt.Sprintf("%s is on main, and no commit there that the server made names the same agent as the file: nobody gets it until the file has the id of the agent whose request was the last", id))
 		}
 	}
 	if taken, err = store.Import(ctx, admin, *t, apply); err != nil {
@@ -208,11 +208,6 @@ func (s *Server) behind(ctx context.Context, id, owner string) (*store.Past, err
 		if !ok || record.Capacity != id {
 			continue
 		}
-		// A name in the file is from before the registry, and so is the commit that brought it. A later
-		// one with the same name can be of another agent.
-		if owner != "" && !capacity.IsAgentID(owner) && record.AgentID != "" {
-			continue
-		}
 		all, err := s.gitlab.CameWith(ctx, c.ID)
 		if err != nil {
 			return nil, err
@@ -224,6 +219,8 @@ func (s *Server) behind(ctx context.Context, id, owner string) (*store.Past, err
 		} else if len(all) > 0 {
 			continue
 		}
+		// A file from before the registry has a name, which another agent can have by now: it never agrees
+		// with a record that has an id.
 		if owner != "" && owner != cmp.Or(record.AgentID, record.Agent) {
 			return nil, nil
 		}
