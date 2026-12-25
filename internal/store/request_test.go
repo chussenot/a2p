@@ -654,3 +654,19 @@ func TestOwnership(t0 *testing.T) {
 		t.Errorf("not submitted: %+v", r)
 	}
 }
+
+// The login becomes the author of a commit and the address of one.
+func TestReleaseByALoginThatCannotSign(t0 *testing.T) {
+	t := newRequestTest(t0)
+	t.merged(t.ask(t.alice, capacity.Create, "team-a"), 1)
+	login, password := t.db.AdminName+" jr", "x"
+	storetest.Exec(t.T, t.db.URL, `CREATE ROLE "`+login+`" LOGIN PASSWORD '`+password+`' IN ROLE a2p_admin`)
+	t.Cleanup(func() { storetest.Exec(t.T, t.db.URL, `DROP ROLE "`+login+`"`) })
+	admin := openAdmin(t.T, t.db.File(t.T, login, password))
+	if _, err := store.ReleaseCapacity(t.Context(), admin, "namespace.team-a"); err == nil || !strings.Contains(err.Error(), "cannot be the author") {
+		t.Errorf("released: %v", err)
+	}
+	if n := value(t.T, t.admin, "SELECT count(*)::text FROM request"); n != "1" {
+		t.Errorf("%s requests", n)
+	}
+}

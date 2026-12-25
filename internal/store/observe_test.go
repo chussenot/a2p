@@ -311,8 +311,21 @@ func TestChangedDuringTheObservation(t0 *testing.T) {
 	if err := store.RecordObservation(t.Context(), t.server, o, sight(ready)); !errors.Is(err, store.ErrLeaseLost) {
 		t.Errorf("recorded after it was given away: %v", err)
 	}
-	if got := value(t.T, t.admin, "SELECT concat_ws(' ', phase, ended_at IS NULL) FROM capacity WHERE uid = $1", taken.CapacityUID); got != "provisioning f" {
+	phase := func() string {
+		return value(t.T, t.admin, "SELECT concat_ws(' ', phase, ended_at IS NULL) FROM capacity WHERE uid = $1", taken.CapacityUID)
+	}
+	if got := phase(); got != "provisioning f" {
 		t.Errorf("given away meanwhile: %s", got)
+	}
+	// And back, while a server says how it ended.
+	if o = t.take(t.server); o == nil || o.UID != taken.CapacityUID {
+		t.Fatalf("taken: %+v", o)
+	}
+	t.sql("UPDATE capacity SET ended_at = now() WHERE ended_at IS NULL AND name = 'team-b'")
+	t.sql("UPDATE capacity SET ended_at = NULL WHERE uid = '" + taken.CapacityUID + "'")
+	t.record(o, sight(released))
+	if got := phase(); got != "provisioning t" {
+		t.Errorf("given back meanwhile: %s", got)
 	}
 }
 
