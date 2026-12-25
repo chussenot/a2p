@@ -173,6 +173,15 @@ func TestRecordsKept(t *testing.T) {
 			if version >= 2 { // the registry
 				create(t, pool, "alice")
 			}
+			if version >= 3 { // the requests
+				if _, err := pool.Exec(t.Context(), `WITH a AS (SELECT id FROM agent),
+					c AS (INSERT INTO capacity (uid, kind, name, agent_id) SELECT 'cap-1', 'namespace', 'team-a', id FROM a),
+					f AS (INSERT INTO follower VALUES (7, now()))
+					INSERT INTO request (id, capacity_uid, agent_id, actor_type, actor_id, action, status, branch)
+					SELECT 'req-1', 'cap-1', id, 'agent', id, 'release', 'queued', 'a2p/namespace/team-a/req-1' FROM a`); err != nil {
+					t.Fatal(err)
+				}
+			}
 			records := map[string][]string{}
 			for _, table := range list(t, pool, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'") {
 				records[table] = list(t, pool, "SELECT to_jsonb(r)::text FROM "+table+" r")
