@@ -61,6 +61,8 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
 | What if the job fails? | Argo CD retries with the source it started with, and a deletion waits for the retries: 17 minutes with 20 of them. A job that failed for a moment succeeded at the retry. |
 | What if the Secret is deleted by hand? | Argo CD puts back an empty one and runs no job: a repair is an operation that names the resources it synchronizes. The next rotation fills it. |
 | Does the release revoke? | Yes, in 9 seconds: user, Secret and Roles were gone. |
+| Does the release run under a parent Application? | Only when the file lists the two finalizers of the hook: the parent removed those that Argo CD had added, and the child was deleted without its job. |
+| Does a release that cannot end hold up the others? | No: the parent's operation succeeded, and it applied the next commit, which added another child, within 30 seconds. |
 | What if the job of the release fails? | With a fixed name, Argo CD made it again every half minute, reported `DeletionError`, and ended the Application 16 seconds after the cause was gone. With a generated name it made a new job at each look: 265 in three minutes. |
 | What if the service is deleted first, by hand? | The attachment cannot be deleted: its job has no namespace. Argo CD reports `DeletionError`. |
 | Can the cluster refuse an object of one agent in the namespace of another? | Yes: an admission policy that compares the owner annotations refused a Secret, a Role and a Job of an attachment there and in a namespace without an owner, and a change of the annotation; an object that is not of an attachment was not concerned. |

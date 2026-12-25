@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Readers
-A reader SHALL be a caller that is neither an agent nor an administrator, with an id that never changes, a unique name, and no policy, profile or Capacity. Only an administrator SHALL make, list, inspect, rotate or revoke readers, with `a2p reader`; a creation, a rotation and a revocation SHALL each be an event.
+A reader SHALL be a caller that is neither an agent nor an administrator, with an id that never changes, a unique name that begins with neither `rdr-` nor `agt-`, and no policy, profile or Capacity. Only an administrator SHALL make, list, inspect, rotate or revoke readers, with `a2p reader`; a creation, a rotation and a revocation SHALL each be an event.
 
 #### Scenario: Created
 - **WHEN** an administrator runs `a2p reader create --name backstage`
@@ -90,7 +90,7 @@ A reader's token SHALL be accepted under `/catalog/v1/` only, and SHALL be answe
 
 #### Scenario: Agent on the catalog
 - **WHEN** an agent's token is sent to `GET /catalog/v1/capacities`
-- **THEN** the answer is 401
+- **THEN** the answer is 401 with `WWW-Authenticate: Bearer`, as the agents' operations answer
 
 #### Scenario: Profile
 - **WHEN** the profile at `/.well-known/ucp` is read

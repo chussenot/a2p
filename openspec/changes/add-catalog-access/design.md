@@ -2,7 +2,8 @@
 
 ## The reader
 
-A reader has an id that begins with `rdr-`, a name with the rules of an agent's name, and tokens with the rules of an agent's tokens:
+A reader has an id that begins with `rdr-`, a name with the rules of an agent's name, which begins with neither `rdr-` nor `agt-`, so
+that a command can take an id or a name, and tokens with the rules of an agent's tokens:
 256 random bits, printed once, alone on standard output, kept as a SHA-256 digest. Its tokens begin with `a2pr_`, where an agent's begin with
 `a2p_`, so that a token in a wrong place is recognised by eye and by a scanner. The table of readers and the table of their credentials are apart from the
 agents': a reader has no policy, no profile and no Capacity, and no query for agents can return one.
@@ -33,7 +34,7 @@ Capacity that changes between two pages can be seen in its former or its new sta
 
 Every other method is 405 with `Allow: GET`, decided before the token is looked at. Another path under `/catalog/v1/` is 404,
 whatever the token. The catalog is not an operation of the capability: it has no `UCP-Agent` header and no envelope. Errors are JSON with `code` and `content`: 400
-`invalid_request` for a `limit` or a cursor that cannot be read, 401 `unauthorized`, 404 `not_found`, 405 `method_not_allowed`, 500 `internal_error`, 503
+`invalid_request` for a `limit` or a cursor that cannot be read, 401 `unauthorized` with `WWW-Authenticate: Bearer` as for agents, 404 `not_found`, 405 `method_not_allowed`, 500 `internal_error`, 503
 `unavailable` when the database does not answer. `HEAD` is a method like the others: 405. The request log has the reader's id where it has the agent's.
 
 ## What keeps a reader from writing

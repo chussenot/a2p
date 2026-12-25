@@ -49,7 +49,7 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **THEN** the description says these four things
 
 ### Requirement: Attachment to a kafka
-An attachment that names a `kafka` SHALL deliver a SCRAM user named like the attachment, allowed every operation on every topic, group and transactional id of that broker, and none on the cluster itself. Its Secret SHALL have the keys `host`, `port`, `bootstrap`, `username`, `password`, `mechanism`, `protocol` and `rotation`.
+An attachment that names a `kafka` SHALL deliver the SCRAM user `att_<name>` of the attachment, allowed every operation on every topic, group and transactional id of that broker, and none on the cluster itself. Its Secret SHALL have the keys `host`, `port`, `bootstrap`, `username`, `password`, `mechanism`, `protocol` and `rotation`.
 
 #### Scenario: Used from the agent's namespace
 - **WHEN** an attachment to a `kafka` is `ready`, and a pod of the agent's namespace takes the Secret as its environment

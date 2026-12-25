@@ -49,15 +49,15 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **THEN** the description says these four things
 
 ### Requirement: Attachment to a mysql
-An attachment that names a `mysql` SHALL deliver an account named like the attachment, for every host, with all privileges on `app` and none elsewhere. A `mysql` limits the name of its attachments to 32 characters, the limit of MySQL for an account: a longer one SHALL have the outcome `invalid_parameters` with the path `$.name`, checked with the parameters. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
+An attachment that names a `mysql` SHALL deliver the account `att_<name>` of the attachment, for every host, with all privileges on `app` and none elsewhere. A `mysql` limits the name of its attachments to 28 characters, as MySQL limits an account to 32: a longer one SHALL have the outcome `invalid_parameters` with the path `$.name`, checked with the parameters. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 
 #### Scenario: Used from the agent's namespace
 - **WHEN** an attachment to a `mysql` is `ready`, and a pod of the agent's namespace takes the Secret as its environment
 - **THEN** it creates a table in `app`, inserts a row and reads it
 
 #### Scenario: Name of 33 characters
-- **WHEN** an agent requests an attachment of 33 characters to a `mysql`
-- **THEN** the outcome is `invalid_parameters` with the path `$.name`, and its message states 32
+- **WHEN** an agent requests an attachment of 29 characters to a `mysql`
+- **THEN** the outcome is `invalid_parameters` with the path `$.name`, and its message states 28
 
 #### Scenario: Limits of the user
 - **WHEN** the user of an attachment runs `CREATE USER`, or reads the database `mysql`

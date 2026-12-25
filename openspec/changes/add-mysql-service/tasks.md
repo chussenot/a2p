@@ -17,13 +17,13 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 3. Attachment to a mysql
 
 - [ ] 3.1 The commands for `mysql` in the chart `attachment`: make or alter, verify, drop and close; no password in an argument or an output
-- [ ] 3.2 The kind is attachable; the keys of its Secret in `connection`; the limit of 32 characters for the name of an attachment
+- [ ] 3.2 The kind is attachable; the keys of its Secret in `connection`; the limit of 28 characters for the name of an attachment
 - Proof: `mise run check`
 
 ## 4. Proof on the cluster
 
 - [ ] 4.1 The scenario `mysql` of `scripts/e2e.py`, in `scripts/e2e.sh all`, with the search for the passwords, the logs of the jobs and of the service included
-- [ ] 4.2 In that scenario: a command of the job that the service refuses shows no password; another port of the pod is refused from a pod of the cluster
+- [ ] 4.2 In that scenario: a command of the job that the service refuses shows no password; another port of the pod is refused from a pod of the cluster; the pod is deleted, and its successor serves the delivered credential and the data
 - Proof: `scripts/e2e.sh mysql`, then `scripts/e2e.sh all` with more checks than before and none removed
 
 ## 5. Documentation

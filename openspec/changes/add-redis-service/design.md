@@ -43,9 +43,10 @@ none is refused when it is set, like one with an unknown parameter.
 
 The order of the checks of a request does not change, and each new check stands where the like check stands today: a listed value
 with the checks of a parameter, an allowed value with the limits of the policy,
-immutability where a change is compared with `main`, after the policy. The references and the alias are new: they come after the policy and before
-the name's availability, and are checked once, at the acceptance. In the transaction, `in_use`, the refusal of a reference and that of an alias come after `not_found`, `name_unavailable` and
-`change_in_progress`, and before `too_many_changes`, for which the open requests of every kind count.
+immutability where a change is compared with `main`, after the policy. The files of the references are read after the policy and before
+the name's availability, once, at the acceptance. In the transaction the order is: `not_found`, `name_unavailable` and
+`change_in_progress` as today, then `in_use`, the reference `service`, the reference `namespace`, the alias, and `too_many_changes`,
+for which the open requests of every kind count. The alias is checked in the transaction only.
 
 ## The kind redis
 
@@ -56,12 +57,13 @@ Prefix `redis`. File `platform/a2p-redis/<name>.json`: an Application `a2p-redis
 The chart installs the namespace `a2p-redis-<name>`, a StatefulSet of one pod with a volume claim, and the Service `redis` on port 6379.
 The memory limit of the pod is that of a cache: the plan's memory, half of it more, and 32 MiB, so 128 MiB for `small`.
 
-The pod starts with a script that makes the administrator's password, writes it to a file in memory, and rewrites the two first lines of
+The pod starts with a script that makes the administrator's password, writes it to a file in memory, and replaces the lines of `default` and of `a2p_admin`, wherever Redis wrote them, in
 the users' file on the volume: `default` is off, `a2p_admin` has the SHA-256 digest of the new password, the form in which Redis keeps
 every password there. The other lines, the users of the attachments,
 stay. Redis keeps its data in an append-only file on the volume and refuses writes when the memory of the plan is full: it does not evict.
 
-The observation is that of a cache: the Application and the namespace. The admission policy that keeps a removed cache removed covers the
+The synchronization policy of the Application is that of a cache: automated, with pruning and repair, so a namespace deleted by hand
+is made again, empty. The observation is that of a cache: the Application and the namespace. The admission policy that keeps a removed cache removed covers the
 namespaces `a2p-redis-*` too.
 
 ## The kind attachment
@@ -76,7 +78,10 @@ could give one name, an agent could take the name that another needed, and the l
 File `platform/a2p-attachments/<name>.json`: an Application `a2p-att-<name>` of the chart `platform/attachment`, with the values `name`,
 `owner`, `serviceKind`, `service`, `namespace`, `alias` and `rotation`. Its parent is the Application `a2p-attachments`. Its retry limit
 is 5: a deletion waits for the retries of a failing synchronization, about four minutes with 5; the spike measured seventeen with 20.
-The job of a synchronization has the generated name `a2p-att-<name>-`.
+The job of a synchronization has the generated name `a2p-att-<name>-`. The synchronization policy is that of a cache's Application:
+automated, with pruning and repair; the backoff of the retries is that of `a2p-caches`. The file lists three finalizers: the one that
+removes the resources, and the two of the `PostDelete` hook. Argo CD adds those two by itself, and `a2p-attachments` then removes them
+as a difference from the file: in the spike a child without them in its file was deleted without its job, and one with them ran it.
 
 What the chart installs, each with the owner's annotation:
 
@@ -86,14 +91,15 @@ What the chart installs, each with the owner's annotation:
 | of the agent | Role and RoleBinding `a2p-att-<alias>`: `get` and `patch` on that Secret only | the job writes the credential |
 | of the service | ServiceAccount, Role and RoleBinding `a2p-att-<name>`: `get` on the service's pod and `create` on its `pods/exec`, by its name | the job reaches the service |
 | of the service | a `PostSync` job with a generated name, deleted before it is made again and when it succeeded | makes and delivers the credential |
-| of the service | a `PostDelete` job `a2p-end-<name>` with its own ServiceAccount, Role and RoleBinding of that name, which no object of another attachment can have, which have the same two rights and none in the agent's namespace; all four are deleted when the job succeeded | drops the user and closes its connections |
+| of the service | a `PostDelete` job `a2p-att-0end-<name>` with its own ServiceAccount, Role and RoleBinding of that name, which no object of another attachment can have, as no name begins with a digit, which have the same two rights and none in the agent's namespace; all four are deleted when the job succeeded | drops the user and closes its connections |
 
 The job does nothing when the Secret already has this rotation. Otherwise it makes 32 random bytes into a password of 64 hexadecimal digits, which needs no escaping in an address, sends the commands of
 the service's kind to the pod on standard input, logs in with the new password through the address of the Service, not through a
 socket that trusts everyone, and patches the Secret with `host`, `port`, `username`, `password`, `url` and `rotation`; the `url` is
 `redis://<username>:<password>@<host>:6379`. A service has one
 password for a user, so the former one is refused from the alteration, some seconds before the Secret has the new one. A job that
-stops in between is run again by Kubernetes and makes another password. The user is the attachment's name and has `on ~* &* +@all -@admin`: every command but those of the category `@admin`, as `ACL`,
+stops in between is run again by Kubernetes and makes another password. The user is `att_<name>`: a Capacity name has no underscore, so it is no user of a service's own, as `default`, `postgres`, `guest`
+or `root`, and not the administrator `a2p_admin`. In a redis it has `on ~* &* +@all -@admin`: every command but those of the category `@admin`, as `ACL`,
 `CONFIG`, `SHUTDOWN`, `DEBUG` and `MONITOR`. The job
 prints no output of a command that had the password. The commands of a kind are one file of the chart; a kind without one makes the
 chart fail, so a mistake in the server cannot attach to something else.
@@ -115,6 +121,8 @@ be evaluated.
 The `PostDelete` job has a fixed name. With a generated one, Argo CD made a new job at each look while the first failed: 265 in three
 minutes. With a fixed one it makes the failed job again, one at a time, every half minute, without end, reports `DeletionError` with
 "PostDelete hook(s) failed", and ended the Application 16 seconds after the cause was gone. So a release that fails resumes by itself.
+Meanwhile the parent is not held up: its operation for the commit that removed the child succeeded, and it applied the next commit,
+which added another child, within 30 seconds. The server judges the execution of each attachment by its own entry in the parent.
 
 The image of the jobs is `a2p/attach`, built from `platform/attach-image/` with the pinned `kubectl` and nothing else, and loaded like the
 Terraform image.
@@ -189,8 +197,9 @@ The examples of policy and the documentation name the two kinds. An agent gets t
    answers 67108864.
 3. A pod in the agent's namespace, with the Secret as its environment, writes and reads a key. Without a password, and with the password
    of nothing, it is refused.
-4. The other agent cannot attach to that redis, nor into that namespace.
-5. A rotation: the Secret has another password, the former one is refused, the key is still there.
+4. The other agent, whose profile now declares `2026-12-25`, cannot attach to that redis, nor into that namespace.
+5. A rotation: the Secret has another password, the former one is refused, the key is still there. The pod of the redis is deleted: its
+   successor serves the delivered credential and has the key.
 6. The releases of the redis and of the namespace have the outcome `in_use`.
 7. The Secret is deleted by hand: the phase becomes `degraded`, and `ready` again after a rotation. A Secret with the annotation of the
    attachment and another owner is refused in the agent's namespace.
@@ -199,7 +208,8 @@ The examples of policy and the documentation name the two kinds. An agent gets t
    line of the server, of a job or of the service, no annotation of the Secret and nothing of the Application.
 9. The attachment is released: the Secret, the Roles and the ServiceAccounts are gone, the last password is refused, and the service has
    no connection of that user. Then the redis: its namespace and its volume are gone.
-10. A second attachment and its redis: the namespace of the redis is deleted by hand, the attachment is released and stays `releasing`,
-    the operator's procedure is followed, the attachment is `released`, and the release of the redis is accepted.
+10. A second attachment and its redis: the file of the redis is taken off `main` by hand, the attachment is released and stays
+    `releasing`, and meanwhile an attachment of the other agent is requested and becomes `ready`. The operator's procedure is followed:
+    the attachment is `released`, and the release of the namespace, which was `in_use`, is accepted.
 
 The test reads the Secret with the administrator's access to the cluster. The server cannot.

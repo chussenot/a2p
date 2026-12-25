@@ -20,13 +20,13 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [ ] 3.1 Render and read `platform/a2p-redis/<name>.json`; its `connection`; its observation; the text of its release
 - [ ] 3.2 The chart `platform/redis`, the Application `a2p-redis`, the admission policy for `a2p-redis-*`; `a2p-redis` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
-- [ ] 3.3 Tests of the chart in `scripts/platform_test.sh`: pinned image, no privilege, the users' file kept over a restart and with digests only
+- [ ] 3.3 Tests of the chart in `scripts/platform_test.sh`: pinned image, no privilege; of the start script: the lines of `default` and `a2p_admin` are replaced wherever they are, those of the attachments stay, digests only
 - Proof: `mise run check`
 
 ## 4. The kind attachment
 
 - [ ] 4.1 Render and read `platform/a2p-attachments/<name>.json`; `connection`; the text of its release
-- [ ] 4.2 The image `a2p/attach`, the chart `platform/attachment` with the commands for redis and the rights by name, the Application `a2p-attachments`, the two admission policies: of owners, and of an attachment that is being deleted; the `PostDelete` job with a fixed name; `a2p-attachments` among the requested parents of the three scripts, and `down` removes it and waits for its children before a parent of a service
+- [ ] 4.2 The image `a2p/attach`, the chart `platform/attachment` with the commands for redis and the rights by name, the Application `a2p-attachments`, the two admission policies: of owners, and of an attachment that is being deleted; the `PostDelete` job with a fixed name and its two finalizers in the file; `a2p-attachments` among the requested parents of the three scripts, and `down` removes it and waits for its children before a parent of a service
 - [ ] 4.3 Its observation: `reconciling` while an operation runs, a whole synchronization of the desired source, a repair is `degraded`; the table of the design, one test per row
 - Proof: `mise run check`
 

@@ -10,7 +10,7 @@ chart and the commands of an attachment for it.
 
 - The kind `mysql`: one MySQL with a volume and one database, `app`, in a namespace of its own, with the plans `small` and `medium`.
 - An attachment can name a `mysql`: its user, its rights and the keys of its Secret.
-- Nothing that exists changes: no field, no code, no version. The name of an attachment to a `mysql` has at most 32 characters.
+- Nothing that exists changes: no field, no code, no version. The name of an attachment to a `mysql` has at most 28 characters.
 
 ## Capabilities
 

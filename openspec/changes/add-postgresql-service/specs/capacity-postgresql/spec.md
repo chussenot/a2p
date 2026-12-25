@@ -49,7 +49,7 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **THEN** the description says these four things
 
 ### Requirement: Attachment to a postgresql
-An attachment that names a `postgresql` SHALL deliver a role named like the attachment, a member of `app_owner` whose sessions act as `app_owner`, so that what it creates belongs to the service and stays when the attachment goes. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
+An attachment that names a `postgresql` SHALL deliver the role `att_<name>` of the attachment, a member of `app_owner` whose sessions act as `app_owner`, so that what it creates belongs to the service and stays when the attachment goes. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 
 #### Scenario: Used from the agent's namespace
 - **WHEN** an attachment to a `postgresql` is `ready`, and a pod of the agent's namespace takes the Secret as its environment

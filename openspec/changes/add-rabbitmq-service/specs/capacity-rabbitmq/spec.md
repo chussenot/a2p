@@ -49,7 +49,7 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **THEN** the description says these four things
 
 ### Requirement: Attachment to a rabbitmq
-An attachment that names a `rabbitmq` SHALL deliver a user named like the attachment, without tags, that may configure, write and read everything in the virtual host `/`. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `vhost`, `url` and `rotation`.
+An attachment that names a `rabbitmq` SHALL deliver the user `att_<name>` of the attachment, without tags, that may configure, write and read everything in the virtual host `/`. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `vhost`, `url` and `rotation`.
 
 #### Scenario: Used from the agent's namespace
 - **WHEN** an attachment to a `rabbitmq` is `ready`, and a pod of the agent's namespace takes the Secret as its environment

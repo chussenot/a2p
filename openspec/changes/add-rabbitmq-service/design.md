@@ -35,4 +35,5 @@ that keeps a removed service removed covers `a2p-rmq-*`.
 `scripts/e2e.sh rabbitmq`, with two agents, follows the first nine steps of the scenario `redis`. A pod in the agent's namespace, with the image of RabbitMQ, the Secret as its environment and that script, declares a queue over AMQP, publishes and gets the message; `guest` and a wrong password are refused from there. After the release of the
 attachment the service has no connection of that user; after the release of the service its namespace and its volume are gone. The
 passwords are searched in GitLab, the database, the answers, the server's log, the logs of the jobs and the log of the service, and
-found nowhere. A command that the service refuses is provoked once, and another port of the pod is tried from a pod of the cluster.
+found nowhere. A command that the service refuses is provoked once, another port of the pod is tried from a pod of the cluster, and the pod is deleted
+once: its successor serves the delivered credential. The synchronization policy of the Application is that of a cache.
