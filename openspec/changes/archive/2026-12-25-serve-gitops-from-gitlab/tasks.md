@@ -21,7 +21,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [x] 3.1 The harness of `scripts/e2e.py` registers the project of the run with Argo CD and puts the first one back; no scenario pulls, serves a checkout or applies a requested resource by hand
 - [x] 3.2 `scripts/e2e.sh gitops`: a cache requested through a2p, merged, ready, changed, released and pruned with nothing run in the checkout; delay of a merge, two merges at once, change by hand, last cache removed, GitLab stopped beyond the grace period, token revoked, token rotated, GitLab's Application deleted, GitLab broken by a commit and repaired
-- [ ] 3.3 From an empty cluster: `down`, deletion of the cluster, `up`, a request; and GitLab without its volume, refused then filled from the backup
+- [x] 3.3 From an empty cluster: `down`, deletion of the cluster, `up`, a request; and GitLab without its volume, refused then filled from the backup
 - Proof: `scripts/e2e.sh gitops`, `scripts/e2e.sh crossplane argocd`, `scripts/e2e.sh rebuild`, each exit 0
 
 ## 4. Documentation (a2p-yxe.4)

@@ -61,7 +61,7 @@ A cache SHALL be `ready` only when its Application has the desired source, value
 Two synchronisations SHALL be told apart: that of the Application `a2p-caches`, which creates, changes or removes the cache's Application, is the execution; that of the cache's own Application is the reconciliation. The delivery rules SHALL apply to the first.
 
 #### Scenario: Not delivered
-- **WHEN** the merge request is merged and the checkout was not updated
+- **WHEN** the merge request is merged and Argo CD has not compared that revision yet
 - **THEN** the phase is `provisioning` with the reason `awaiting_execution`
 
 #### Scenario: Object that Kubernetes refuses

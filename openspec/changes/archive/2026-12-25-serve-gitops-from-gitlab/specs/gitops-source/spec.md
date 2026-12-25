@@ -124,6 +124,10 @@ While GitLab does not answer, or refuses the credential, no applied object SHALL
 - **WHEN** the new GitLab gives to a group or a runner the number that another one had in the former
 - **THEN** every group has the same path as before, the runner that applies still takes jobs of protected branches only, and both runners take jobs without a restart by hand
 
+#### Scenario: A cluster that does not say which GitLab it knew
+- **WHEN** the Secret of Crossplane's provider does not name a GitLab, as on a cluster set up by a former version
+- **THEN** what was made before this GitLab was installed is made again, and what was made in this GitLab keeps its number
+
 ### Requirement: Delivery is observed from revisions
 A change SHALL count as delivered when the revision that the parent Application compared contains the last commit of `main` that touched the Capacity's file, and as executed when Argo CD, having compared such a revision, reports the Capacity's own object as synchronised, or as gone after a removal. Containment SHALL be read from GitLab's history, not from dates.
 

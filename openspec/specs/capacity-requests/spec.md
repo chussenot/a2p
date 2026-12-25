@@ -124,14 +124,3 @@ The server SHALL read requests only from merge requests whose author is its own 
 #### Scenario: Merge request written by someone else
 - **WHEN** another account opens a merge request whose description imitates a record
 - **THEN** the server does not take it into account
-
-### Requirement: Accepted requests return to GitHub
-The owner SHALL have one command that merges GitLab's `main` into the checked-out branch and sends that branch to GitLab, from where the usual pull request brings it to GitHub. The command that sends GitHub's `main` to GitLab SHALL refuse, and name the first one, when GitLab has commits GitHub lacks.
-
-#### Scenario: Both sides moved
-- **WHEN** a request was merged in GitLab and a pull request on GitHub, and the owner runs the command and merges its result on GitHub
-- **THEN** GitHub's `main` contains both, and sending it to GitLab is a fast-forward
-
-#### Scenario: Nothing new
-- **WHEN** the command is run twice
-- **THEN** the second run changes nothing

@@ -108,7 +108,7 @@ shared secret, and polling anyway for what it misses. `timeout.reconciliation` s
 | Token revoked or expired | The same, until `gitlab.sh argocd` |
 | Machine or cluster restarted | Pods come back; no process of the machine is needed |
 | GitLab built again, cluster kept | Its deploy tokens are gone, so Argo CD can read nothing and prunes nothing. `push`, also within `up`, refuses to fill it with a commit that lacks a requested resource that lives, and says to send the backup |
-| The same, for groups and runners | Crossplane finds each by GitLab's number for it, which another GitLab gives to something else. The provider's Secret says which GitLab its token is for; before it gets the token of another one, the numbers are removed from every object: its name, its status, then its parent's, which the provider reads again from the first two. The runner's pod reads its new tokens by itself |
+| The same, for groups and runners | Crossplane finds each by GitLab's number for it, which another GitLab gives to something else. The provider's Secret says which GitLab its token is for; before it gets the token of another one, or when it does not say, the numbers are removed from every object that was made before this GitLab was installed: its name, its status, then its parent's, which the provider reads again from the first two. The runner's pod reads its new tokens by itself |
 | Two merge requests merged together | Argo CD compares the newer `main` and applies both |
 | Bad commit breaks GitLab | `repair-gitlab`, see above |
 | GitLab's Application removed by a commit | The namespace and the volume stay: both have `Prune=false,Delete=false` |
