@@ -1324,13 +1324,18 @@ def recovery(stage):
     closed("e2e-h")
 
     say("--- the database restarts")
-    key, seen = secrets.token_hex(16), []
-    restart = subprocess.Popen(["kubectl", "--context", CONTEXT, "delete", "pod/a2p-database-0", "-n", "a2p-database"], stdout=subprocess.DEVNULL)
-    until("it goes away", bool, lambda: get("pod", "a2p-database-0", "a2p-database") is None or request("GET", f"{stage.url}/readyz", {}, context=stage.trust)[0] != 200, 60, 0.2)
+    key, node = secrets.token_hex(16), kubectl("get", "nodes", "-o", "name").strip()
     before = stage.writes()
+    kubectl("cordon", node)  # or it is back before anybody asks
+    try:
+        kubectl("delete", "pod/a2p-database-0", "-n", "a2p-database", "--timeout=120s")
+        away = [ask("e2e-j", key)[0] for _ in range(3)]
+        ready = request("GET", f"{stage.url}/readyz", {}, context=stage.trust)[0]
+    finally:
+        kubectl("uncordon", node)
     seen = until("the request is accepted once it is back", lambda o: o == 202, lambda: ask("e2e-j", key)[0], 120, 1)
-    restart.wait(120)
-    check(f"until then it was refused: {seen[:-1]}", seen[:-1] and before[1] + 1 == stage.writes()[1], seen)
+    check("without it the server says that it is not ready", ready == 503, ready)
+    check(f"until then it was refused: {away}", set(away) == {"upstream_unavailable"} and before[1] + 1 == stage.writes()[1], (away, seen))
     one("e2e-j", "database away")
     closed("e2e-j")
 
