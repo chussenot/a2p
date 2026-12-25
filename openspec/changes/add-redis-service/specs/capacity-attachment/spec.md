@@ -197,7 +197,7 @@ An operation that synchronized some resources only, as Argo CD makes to repair o
 - **THEN** the phase is `degraded`, not `ready`
 
 ### Requirement: The Secret is not read
-The server SHALL NOT read the Secret of an attachment: a complete synchronization that succeeded is the evidence. The documentation SHALL say that `ready` proves the delivery of this rotation, and that a Secret whose data someone changed by hand is not noticed.
+The server SHALL NOT read the Secret of an attachment: a complete synchronization that succeeded is the evidence. The documentation SHALL say that `ready` proves the delivery of this rotation, and that the server does not notice a Secret whose data someone changed by hand: the job of the next complete synchronization, or a rotation, delivers a new password.
 
 #### Scenario: Cost
 - **WHEN** an attachment is observed
@@ -205,7 +205,7 @@ The server SHALL NOT read the Secret of an attachment: a complete synchronizatio
 
 #### Scenario: Data changed by hand
 - **WHEN** someone empties the data of the Secret without deleting it
-- **THEN** the phase stays `ready`, and another rotation fills the Secret
+- **THEN** the phase stays `ready`, and another rotation, or the next complete synchronization, fills the Secret with a new password
 
 ### Requirement: Rotation
 A change request with another `rotation` SHALL make a new password for the same user. From the alteration of the user, the former password SHALL be refused at a login; the Secret SHALL have the new one when the attachment is `ready` again. The data of the service SHALL NOT change. The documentation SHALL say that logins fail for some seconds, and that a pod which read the Secret at its start must start again.

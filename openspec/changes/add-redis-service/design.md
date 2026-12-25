@@ -60,7 +60,7 @@ The chart installs the namespace `a2p-redis-<name>`, a StatefulSet of one pod wi
 Every service is made so, because the pod of a StatefulSet keeps its name, `redis-0`, and the rights of the jobs are by that name: the
 spike saw the right hold after the pod was replaced, and refuse another pod of the namespace and a list of pods. A Deployment's pod
 has a generated name. The price: Argo CD reports a StatefulSet whose pod does not start as `Progressing`, three minutes of crashes in
-the spike, so the phase stays `reconciling` with Argo CD's message, where a cache becomes `degraded` after its deadline. A start or a
+the spike, so the phase stays `reconciling` with the message of a cache that is being installed, where a cache becomes `degraded` after its deadline. A start or a
 release ends it, and the description of the kind says so. The storage
 is the size asked for the claim: this cluster's storage class does not enforce it (a claim of 16 MiB took 64 MiB), which the
 documentation says; for a redis the memory of the plan bounds the data all the same.
@@ -110,7 +110,7 @@ What the chart installs, each with the owner's annotation:
 The job does nothing when the key `rotation` of the Secret's data has this rotation and a login with the Secret's username and
 password, sent on standard input, succeeds through the Service. When the service refuses that credential, the job makes a new password: so a service that was made again
 without its users is delivered again at the next whole synchronization. When the login fails for another cause, the service does not
-answer or has no connection left, the job fails and alters nothing: a password that works is never replaced without a request. A rotation lower than the one on `main` is `invalid_parameters` at
+answer or has no connection left, the job fails and alters nothing: a password that the Secret holds and that works is never replaced without a request. A rotation lower than the one on `main` is `invalid_parameters` at
 `$.parameters.rotation`, reported with every immutable parameter that the change would change; an equal one alone is `no_change`. So each accepted rotation is a number that the
 Secret never had, and delivers a new password. Otherwise it makes 32 random bytes into a password of 64 hexadecimal digits, which needs no escaping in an address, sends the commands of
 the service's kind to the pod on standard input, logs in with the new password through the address of the Service, not through a
@@ -206,7 +206,7 @@ has no `in_use`.
 | The namespace of the service was deleted by hand and made again | as the Secret deleted by hand: the Role and the ServiceAccount of the job went with it, and Argo CD repairs them | as above |
 | A whole synchronization at an unchanged rotation while the service does not answer | `reconciling`, then `degraded`; the delivered password is as it was | the service answers; then a new rotation, or the next synchronization |
 | The Secret is deleted by hand | `degraded` where Argo CD made an empty one by a repair; `ready` with a new password where it synchronized everything | a new rotation, where it is `degraded` |
-| The data of the Secret is changed by hand | `ready`: nobody reads the Secret | a new rotation. The documentation says so |
+| The data of the Secret is changed by hand | `ready`: the server does not read the Secret | a new rotation, or the next whole synchronization: its job finds no data, or a credential that the service refuses, and delivers a new password. The documentation says so |
 | The service or the namespace came to another agent, or the service is gone, as after a rejected request that the owner reopened | `degraded`, with the refusal; nothing is delivered, and a rotation does not help | the release of the attachment; when the service is concerned, the operator's procedure |
 | The attachment is released while its synchronization fails, or before it was delivered | `releasing` for the retries, sixteen minutes at most, then as below; a user that does not exist counts as dropped | nothing to do. A repair that Argo CD begins meanwhile is refused by the second admission policy |
 | The `PostDelete` job fails | `releasing`, with the message of a cache that is being removed; Argo CD has the `DeletionError` | Argo CD makes the job again until it succeeds: it ends by itself when the service answers |

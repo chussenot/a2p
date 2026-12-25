@@ -97,7 +97,7 @@ A `rabbitmq` SHALL be `ready` only when its Application has the desired source, 
 
 #### Scenario: Pod that does not start
 - **WHEN** the pod of a `rabbitmq` does not start, or stops, and Argo CD reports the Application `Progressing`
-- **THEN** the phase is `reconciling` with Argo CD's message for as long as it lasts, unlike a cache; a start or a release ends it
+- **THEN** the phase is `reconciling` with the message of a cache that is being installed, for as long as it lasts, unlike a cache; a start or a release ends it
 
 #### Scenario: Not accepting connections yet
 - **WHEN** the Application is as desired and the pod does not answer on its port yet

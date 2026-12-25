@@ -70,7 +70,7 @@ A `redis` SHALL be `ready` only when its Application has the desired source, val
 
 #### Scenario: Pod that does not start
 - **WHEN** the pod of a `redis` does not start, or stops, and Argo CD reports the Application `Progressing`
-- **THEN** the phase is `reconciling` with Argo CD's message for as long as it lasts, unlike a cache; a start or a release ends it
+- **THEN** the phase is `reconciling` with the message of a cache that is being installed, for as long as it lasts, unlike a cache; a start or a release ends it
 
 ### Requirement: End of a release of a redis
 A `redis` SHALL be `released` when both its Application and its namespace are gone. Its keys, its volume and its users are destroyed, nothing of them can be restored, and the merge request of the release SHALL say so. While its Application is being deleted, the cluster SHALL refuse to create its namespace, as for a cache.

@@ -22,7 +22,7 @@ not answer, until an operator enlarges or empties the volume. The proof uses `sm
 step 4, and no other heavy service at that time.
 
 The pod is that of a StatefulSet of one pod, `rabbitmq-0`, with a volume claim, as `add-redis-service` decides for every service: its name does not
-change, which the rights of the jobs need, and a pod that does not start stays `reconciling` with Argo CD's message.
+change, which the rights of the jobs need, and a pod that does not start stays `reconciling` with the message of a cache that is being installed.
 
 RabbitMQ keeps its data under its node name, which has the host name of the pod: that of a StatefulSet's pod does not change, so the
 successor of a deleted pod finds the users and the queues.
