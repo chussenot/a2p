@@ -82,6 +82,7 @@ func agent(args []string, stdout, stderr io.Writer) int {
 		}
 	case "update":
 		var changes store.AgentChanges
+		optional(flags, "name", &changes.Name)
 		optional(flags, "owner", &changes.Owner)
 		optional(flags, "description", &changes.Description)
 		optional(flags, "profile", &changes.Profile)

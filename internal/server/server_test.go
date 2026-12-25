@@ -206,6 +206,7 @@ func TestPanic(t *testing.T) {
 
 func TestSlowUpstream(t *testing.T) {
 	w := newWorld(t)
+	w.want(w.create("alice", 9), 202, "")
 	w.server.requestLimit = 200 * time.Millisecond
 	free := make(chan struct{})
 	defer close(free)
@@ -385,7 +386,8 @@ func TestSecrets(t *testing.T) {
 	w.server.database.Close() // its errors are logged too
 	w.want(send(w.server, r), 503, "upstream_unavailable")
 	password, _ := w.database.URL.User.Password()
-	written, _ := json.Marshal(w.gitlab.requests[0].description + fmt.Sprint(w.gitlab.branches))
+	written, _ := json.Marshal(w.gitlab.requests[0].description + fmt.Sprint(w.gitlab.branches) +
+		w.query("SELECT string_agg(r::text, ' ') FROM request r") + w.query("SELECT string_agg(e::text, ' ') FROM event e"))
 	for _, secret := range []string{"token-alice", "token-bob", digestOf("token-alice"), token, digestOf(token), password, "gitlab-secret", "kube-secret", key(1), key(2), key(3), "Bearer", "details of GitLab", "search="} {
 		for name, text := range map[string]string{"answer": answers.String(), "log": w.logs.String(), "merge request or commit": string(written)} {
 			if strings.Contains(text, secret) {

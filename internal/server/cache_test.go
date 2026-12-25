@@ -34,7 +34,7 @@ func (w *world) installed(i installed) {
 		if memory == 0 {
 			memory = i.memory
 		}
-		content, err := json.Marshal(capacity.CacheSource("x", "alice", capacity.Parameters{"memory_mib": memory}))
+		content, err := json.Marshal(capacity.CacheSource("x", w.id("alice"), capacity.Parameters{"memory_mib": memory}))
 		if err != nil {
 			w.t.Fatal(err)
 		}
@@ -48,10 +48,10 @@ func (w *world) installed(i installed) {
 	if i.refused != "" {
 		resources = fmt.Sprintf(`[{"kind":"Service","status":"Synced","message":"created"},{"kind":"Deployment","status":"SyncFailed","message":%q}]`, i.refused)
 	}
-	app := fmt.Sprintf(`{"metadata":{"annotations":{"a2p.chussenot.github.io/owner":"alice"}},"spec":{"source":%s},"status":{
+	app := fmt.Sprintf(`{"metadata":{"annotations":{"a2p.chussenot.github.io/owner":%q}},"spec":{"source":%s},"status":{
 		"sync":{"status":%q,"comparedTo":{"source":%s}},"health":{"status":%q},"conditions":%s,
 		"operationState":{"phase":%q,"message":"one or more objects failed","syncResult":{"source":%s,"resources":%s}}}}`,
-		source(0), i.sync, source(i.compared), i.health, conditions, i.operation, source(i.synced), resources)
+		w.id("alice"), source(0), i.sync, source(i.compared), i.health, conditions, i.operation, source(i.synced), resources)
 	if i.edit != nil {
 		app = i.edit(app)
 	}
@@ -100,7 +100,7 @@ func TestCacheEvidence(t *testing.T) {
 		{"absent", nil, "drifted differs_from_main", ""},
 		{"other values", &installed{memory: 64, sync: "Synced", health: "Healthy"}, "drifted differs_from_main", ""},
 		{"a value added by hand", &installed{memory: 32, sync: "Synced", health: "Healthy", edit: replace(`"helm":{`, `"helm":{"releaseName":"other",`)}, "drifted differs_from_main", ""},
-		{"another owner", &installed{memory: 32, sync: "Synced", health: "Healthy", edit: replace(`io/owner":"alice"`, `io/owner":"bob"`)}, "drifted differs_from_main", ""},
+		{"another owner", &installed{memory: 32, sync: "Synced", health: "Healthy", edit: replace(`io/owner":"`, `io/owner":"another`)}, "drifted differs_from_main", ""},
 		{"being deleted", &installed{memory: 32, sync: "Synced", health: "Healthy", edit: replace(`"metadata":{`, `"metadata":{"deletionTimestamp":"2026-12-24T00:00:00Z",`)}, "drifted differs_from_main", ""},
 		{"status of the values before", &installed{memory: 32, compared: 16, sync: "Synced", health: "Healthy"}, "reconciling awaiting_provider", "has not looked"},
 		{"works", &installed{memory: 32, sync: "Synced", health: "Healthy"}, "ready observed", ""},
@@ -147,7 +147,7 @@ func TestCacheLifecycle(t *testing.T) {
 	w.want(w.send("alice", http.MethodPost, capacities, createCache, 1), 202, "")
 	w.gitlab.merge(1) // commit 2
 	content := w.gitlab.files["platform/a2p-caches/x.json"]
-	if owner, p, err := capacity.Lookup("cache").Parse("x", []byte(content)); err != nil || owner != "alice" || p["memory_mib"] != 32 ||
+	if owner, p, err := capacity.Lookup("cache").Parse("x", []byte(content)); err != nil || owner != w.id("alice") || p["memory_mib"] != 32 ||
 		!strings.Contains(content, "resources-finalizer.argocd.argoproj.io") {
 		t.Errorf("%v: %s", err, content)
 	}

@@ -122,29 +122,43 @@ func TestReads(t *testing.T) {
 		switch r.URL.EscapedPath() {
 		case "/api/v4/projects/7/repository/files/dir%2Fa.json/raw":
 			fmt.Fprintf(w, "{%s}", strings.TrimPrefix(q.Get("ref"), "main"))
-		case "/api/v4/projects/7/repository/tree":
-			if q.Get("path") != "dir" {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			if q.Get("page") == "1" {
-				w.Header().Set("X-Next-Page", "2")
-				fmt.Fprint(w, `[{"name":"a.json","type":"blob"},{"name":"sub","type":"tree"}]`)
-				return
-			}
-			fmt.Fprint(w, `[{"name":"b.json","type":"blob"}]`)
 		case "/api/v4/projects/7/repository/commits":
-			if q.Get("path") == "dir/a.json" {
-				fmt.Fprint(w, `[{"id":"abc"}]`)
-				return
+			switch {
+			case q.Get("ref_name") != "main" || q.Get("path") != "dir/a.json":
+				fmt.Fprint(w, `[]`)
+			case q.Get("page") == "2":
+				fmt.Fprint(w, `[{"id":"old","message":"wanted"},{"id":"older","message":"wanted"}]`)
+			default:
+				w.Header().Set("X-Next-Page", "2")
+				fmt.Fprint(w, `[{"id":"abc","message":"other","committed_date":"2026-12-24T11:00:00.000+01:00"}]`)
 			}
+		case "/api/v4/projects/7/repository/tree":
+			switch {
+			case q.Get("ref") != "main" || q.Get("path") != "dir":
+				w.WriteHeader(http.StatusNotFound)
+			case q.Get("page") == "2":
+				fmt.Fprint(w, `[{"name":"b.json","type":"blob"}]`)
+			default:
+				w.Header().Set("X-Next-Page", "2")
+				fmt.Fprint(w, `[{"name":"sub","type":"tree"},{"name":"a.json","type":"blob"}]`)
+			}
+		case "/api/v4/projects/7/merge_requests/4/commits":
+			fmt.Fprint(w, `[{"id":"c1","message":"hello"}]`)
+		case "/api/v4/projects/7/repository/commits/pushed/merge_requests":
 			fmt.Fprint(w, `[]`)
+		case "/api/v4/projects/7/repository/commits/ours/merge_requests":
+			fmt.Fprint(w, `[{"iid":1,"state":"merged","target_branch":"main","author":{"username":"mallory"}},{"iid":2,"state":"locked","target_branch":"main","author":{"username":"a2p-server"}},
+				{"iid":3,"state":"opened","target_branch":"main","author":{"username":"mallory"}}]`)
+		case "/api/v4/projects/7/repository/commits/theirs/merge_requests":
+			fmt.Fprint(w, `[{"iid":1,"state":"merged","target_branch":"main","author":{"username":"mallory"}}]`)
+		case "/api/v4/projects/7/repository/commits/elsewhere/merge_requests":
+			fmt.Fprint(w, `[{"iid":1,"state":"merged","target_branch":"other","author":{"username":"a2p-server"}}]`)
 		case "/api/v4/projects/7/repository/compare":
 			if q.Get("from") != "main" || q.Get("to") != "a2p/namespace/x/1" {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			fmt.Fprint(w, `{"commits":[{"message":"hello"}],"diffs":[{"old_path":"a","new_path":"b","new_file":false,"deleted_file":true}]}`)
+			fmt.Fprint(w, `{"commits":[{"id":"c1","message":"hello"}],"diffs":[{"old_path":"a","new_path":"b","new_file":false,"deleted_file":true}]}`)
 		case "/api/v4/projects/7/repository/merge_base":
 			switch q["refs[]"][0] {
 			case "new":
@@ -161,12 +175,35 @@ func TestReads(t *testing.T) {
 		case "/api/v4/projects/7/pipelines/2/jobs":
 			fmt.Fprint(w, `[{"name":"other","status":"failed"},{"name":"apply","status":"success"}]`)
 		case "/api/v4/projects/7/merge_requests":
-			if q.Get("author_username") != "a2p-server" || q.Get("search") != "word" || q.Get("in") != "description" {
+			if q.Has("updated_after") {
+				if want := "author_username=a2p-server&order_by=updated_at&page=2&per_page=100&scope=all&sort=asc&state=all&updated_after=2026-12-24T10%3A00%3A00.005Z"; q.Encode() != want {
+					t.Errorf("query %s, want %s", q.Encode(), want)
+				}
+				fmt.Fprint(w, `[{"iid":3,"target_branch":"main","author":{"username":"mallory"}},{"iid":2,"target_branch":"other","author":{"username":"a2p-server"}},
+					{"iid":1,"target_branch":"main","author":{"username":"a2p-server"},"updated_at":"2026-12-24T10:00:00.005Z","closed_by":{"username":"owner"}}]`)
+				return
+			}
+			if q.Get("order_by") == "created_at" {
+				if want := "author_username=a2p-server&order_by=created_at&page=" + q.Get("page") + "&per_page=100&scope=all&sort=asc&state=all"; q.Encode() != want {
+					t.Errorf("query %s, want %s", q.Encode(), want)
+				}
+				if q.Get("page") == "2" {
+					fmt.Fprint(w, `[{"iid":2}]`)
+					return
+				}
+				w.Header().Set("X-Next-Page", "2")
+				fmt.Fprint(w, `[{"iid":1}]`)
+				return
+			}
+			if q.Get("author_username") != "a2p-server" || q.Get("source_branch") != "b" || q.Get("target_branch") != "main" ||
+				q.Get("state") != "all" || q.Get("scope") != "all" || q.Has("search") {
 				t.Errorf("query %v", q)
 			}
-			fmt.Fprint(w, `[{"iid":3,"target_branch":"main","author":{"username":"a2p-server"},"merged_at":null},
-				{"iid":2,"target_branch":"main","author":{"username":"mallory"}},
-				{"iid":1,"target_branch":"other","author":{"username":"a2p-server"}}]`)
+			fmt.Fprint(w, `[{"iid":4,"source_branch":"b","target_branch":"main","author":{"username":"a2p-server"},"merged_at":null,
+					"updated_at":"2026-12-24T10:00:00Z","merge_user":{"username":"owner"},"closed_by":null},
+				{"iid":3,"source_branch":"c","target_branch":"main","author":{"username":"a2p-server"}},
+				{"iid":2,"source_branch":"b","target_branch":"main","author":{"username":"mallory"}},
+				{"iid":1,"source_branch":"b","target_branch":"other","author":{"username":"a2p-server"}}]`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -178,11 +215,34 @@ func TestReads(t *testing.T) {
 	if _, ok, err := p.File(ctx, "dir/none.json"); err != nil || ok {
 		t.Errorf("File that does not exist: %v, %v", ok, err)
 	}
+	if cs, err := p.FileCommits(ctx, "dir/a.json"); err != nil || len(cs) != 3 || cs[0].ID != "abc" || cs[1].ID != "old" || cs[1].Message != "wanted" || cs[2].ID != "older" ||
+		!cs[0].CommittedAt.Equal(time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("FileCommits: %v, %v", cs, err)
+	}
+	if cs, err := p.FileCommits(ctx, "dir/none.json"); err != nil || len(cs) != 0 {
+		t.Errorf("FileCommits of nothing: %v, %v", cs, err)
+	}
 	if names, err := p.Files(ctx, "dir"); err != nil || !slices.Equal(names, []string{"a.json", "b.json"}) {
 		t.Errorf("Files: %v, %v", names, err)
 	}
 	if names, err := p.Files(ctx, "none"); err != nil || len(names) != 0 {
-		t.Errorf("Files of no directory: %v, %v", names, err)
+		t.Errorf("Files of nothing: %v, %v", names, err)
+	}
+	if ms, err := p.MergeRequests(ctx); err != nil || len(ms) != 2 || ms[0].Number != 1 || ms[1].Number != 2 {
+		t.Errorf("MergeRequests: %v, %v", ms, err)
+	}
+	if cs, err := p.CommitsOf(ctx, 4); err != nil || len(cs) != 1 || cs[0].ID != "c1" || cs[0].Message != "hello" {
+		t.Errorf("CommitsOf: %v, %v", cs, err)
+	}
+	for commit, want := range map[string]string{"pushed": "", "ours": "false true ", "theirs": "false ", "elsewhere": ""} {
+		ms, err := p.CameWith(ctx, commit)
+		got := ""
+		for i := range ms {
+			got += fmt.Sprint(p.Own(&ms[i]), " ")
+		}
+		if err != nil || got != want {
+			t.Errorf("CameWith(%s): own %q, %v", commit, got, err)
+		}
 	}
 	if sha, err := p.LastCommit(ctx, "dir/a.json"); err != nil || sha != "abc" {
 		t.Errorf("LastCommit: %q, %v", sha, err)
@@ -201,7 +261,7 @@ func TestReads(t *testing.T) {
 	if b, ok, err := p.FileOf(ctx, "x", "dir/a.json"); err != nil || !ok || string(b) != "{x}" {
 		t.Errorf("FileOf: %s, %v, %v", b, ok, err)
 	}
-	if d, ok, err := p.Difference(ctx, "a2p/namespace/x/1"); err != nil || !ok || len(d.Commits) != 1 || d.Commits[0].Message != "hello" ||
+	if d, ok, err := p.Difference(ctx, "a2p/namespace/x/1"); err != nil || !ok || len(d.Commits) != 1 || d.Commits[0].ID != "c1" || d.Commits[0].Message != "hello" ||
 		len(d.Files) != 1 || d.Files[0].OldPath != "a" || d.Files[0].NewPath != "b" || d.Files[0].New || !d.Files[0].Deleted {
 		t.Errorf("Difference: %v, %v, %v", d, ok, err)
 	}
@@ -214,8 +274,12 @@ func TestReads(t *testing.T) {
 	if s, err := p.JobStatus(ctx, 2, "apply"); err != nil || s != "success" {
 		t.Errorf("JobStatus: %q, %v", s, err)
 	}
-	if ms, err := p.MergeRequests(ctx, "all", "word"); err != nil || len(ms) != 1 || ms[0].Number != 3 {
-		t.Errorf("MergeRequests: %v, %v", ms, err)
+	if ms, err := p.MergeRequestsOf(ctx, "b"); err != nil || len(ms) != 1 || ms[0].Number != 4 || ms[0].UpdatedAt.IsZero() || ms[0].MergeUser.Username != "owner" {
+		t.Errorf("MergeRequestsOf: %v, %v", ms, err)
+	}
+	since := time.Date(2026, 12, 24, 11, 0, 0, 5e6, time.FixedZone("", 3600))
+	if ms, err := p.UpdatedMergeRequests(ctx, since, 2); err != nil || len(ms) != 3 || p.Own(&ms[0]) || p.Own(&ms[1]) || !p.Own(&ms[2]) || !ms[2].UpdatedAt.Equal(since) || ms[2].ClosedBy.Username != "owner" {
+		t.Errorf("UpdatedMergeRequests: %v, %v", ms, err)
 	}
 }
 
@@ -229,11 +293,15 @@ func TestWrites(t *testing.T) {
 		}
 		bodies = append(bodies, body)
 		w.WriteHeader(http.StatusCreated)
+		if strings.HasSuffix(r.URL.Path, "/commits") {
+			fmt.Fprint(w, `{"id":"c1"}`)
+			return
+		}
 		fmt.Fprint(w, `{"iid":4,"web_url":"http://gitlab/x"}`)
 	})
 	ctx := context.Background()
-	if err := p.CreateCommit(ctx, Commit{Branch: "b", Message: "m", AuthorName: "a", AuthorEmail: "e", Action: "delete", Path: "f"}); err != nil {
-		t.Fatal(err)
+	if sha, err := p.CreateCommit(ctx, Commit{Branch: "b", Message: "m", AuthorName: "a", AuthorEmail: "e", Action: "delete", Path: "f"}); err != nil || sha != "c1" {
+		t.Fatalf("%q, %v", sha, err)
 	}
 	m, err := p.CreateMergeRequest(ctx, "b", "t", "d")
 	if err != nil || m.Number != 4 {
@@ -257,7 +325,7 @@ func TestFailures(t *testing.T) {
 			w.WriteHeader(status)
 			fmt.Fprint(w, "the body has secret things")
 		})
-		_, err := p.MergeRequests(context.Background(), "all", "hidden")
+		_, err := p.MergeRequestsOf(context.Background(), "hidden")
 		if !errors.Is(err, want) {
 			t.Errorf("%d: %v, want %v", status, err, want)
 		}
@@ -276,7 +344,7 @@ func TestFailures(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := p.CreateCommit(ctx, Commit{}); !errors.Is(err, upstream.ErrUnavailable) {
+	if _, err := p.CreateCommit(ctx, Commit{}); !errors.Is(err, upstream.ErrUnavailable) {
 		t.Errorf("a cut off write: %v", err)
 	}
 }

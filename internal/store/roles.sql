@@ -22,6 +22,10 @@ BEGIN
   IF NOT pg_has_role('a2p_admin', 'USAGE') THEN
     GRANT a2p_admin TO CURRENT_USER;
   END IF;
+  -- With it an administrator can end a connection of the server that holds a lock.
+  IF NOT pg_has_role('a2p_admin', 'a2p_server', 'USAGE') THEN
+    GRANT a2p_server TO a2p_admin;
+  END IF;
   EXECUTE format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database());
   EXECUTE format('GRANT CONNECT ON DATABASE %I TO a2p_admin, a2p_server', current_database());
   EXECUTE format('ALTER DATABASE %I OWNER TO a2p_admin', current_database());

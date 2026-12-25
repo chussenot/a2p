@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 )
 
@@ -18,15 +18,16 @@ const (
 	Release = "release"
 )
 
-// Record is what a commit and its merge request keep of a request. GitLab is the only
-// memory the server has: a repeated request is recognised by its digests, and a request that
-// was cut off is completed from the record of its commit.
+// Record is what a commit and its merge request repeat of a request, for people and to
+// recover what the database lost. Those from before the registry have no ids.
 type Record struct {
 	Capacity    string     `json:"capacity"`
 	Kind        string     `json:"kind"`
 	Name        string     `json:"name"`
 	Action      string     `json:"action"`
-	Agent       string     `json:"agent"`
+	Agent       string     `json:"agent"` // its name
+	AgentID     string     `json:"agent_id,omitempty"`
+	RequestID   string     `json:"request_id,omitempty"`
 	Parameters  Parameters `json:"parameters,omitempty"`
 	Request     string     `json:"request"`
 	Fingerprint string     `json:"fingerprint"`
@@ -51,7 +52,35 @@ func digest(parts ...[]byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var (
+	digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	idsPattern    = regexp.MustCompile(`^agt-[0-9a-f]{32} req-[0-9a-f]{32}$`)
+)
+
+// ID is that of the request. One from before the registry has none: its key, which was used once,
+// gives it always the same.
+func (r Record) ID() string {
+	if r.RequestID != "" {
+		return r.RequestID
+	}
+	return "req-" + r.Request[:32]
+}
+
+// IsAgentID says whether an owner is an id, which no name looks like.
+func IsAgentID(owner string) bool { return strings.HasPrefix(owner, "agt-") }
+
+// Same says whether two records are of one request. The agent can have been renamed between them.
+func (r Record) Same(other Record) bool {
+	if r.AgentID != "" && r.AgentID == other.AgentID {
+		r.Agent = other.Agent
+	}
+	return r.json() == other.json()
+}
+
+// IsOfBranch says whether the server made this branch for the request.
+func (r Record) IsOfBranch(branch string) bool {
+	return strings.HasPrefix(branch, "a2p/"+r.Kind+"/"+r.Name+"/") && (r.RequestID == "" || strings.HasSuffix(branch, "/"+r.RequestID))
+}
 
 func (r Record) valid() error {
 	k, name := ParseID(r.Capacity)
@@ -64,10 +93,15 @@ func (r Record) valid() error {
 		return errors.New("parameters do not fit the action")
 	case !ValidAgent(r.Agent):
 		return errors.New("no such agent")
+	case r.AgentID+r.RequestID != "" && !idsPattern.MatchString(r.AgentID+" "+r.RequestID):
+		return errors.New("malformed id")
 	case !digestPattern.MatchString(r.Request) || !digestPattern.MatchString(r.Fingerprint):
 		return errors.New("malformed digest")
 	}
-	return nil
+	if r.Action == Release {
+		return nil
+	}
+	return k.fits(r.Parameters)
 }
 
 func (r Record) json() string {
@@ -93,8 +127,18 @@ const commitRecord = "a2p-record: "
 
 // CommitMessage ends with the trailers, which git can read on their own.
 func (r Record) CommitMessage() string {
-	return fmt.Sprintf("%s\n\n%s%s\n\nA2P-Capacity: %s\nA2P-Action: %s\nA2P-Agent: %s\nA2P-Request: %s\nA2P-Fingerprint: %s\n",
-		r.Title(), commitRecord, r.json(), r.Capacity, r.Action, r.Agent, r.Request, r.Fingerprint)
+	return fmt.Sprintf("%s\n\n%s%s\n\nA2P-Capacity: %s\nA2P-Action: %s\nA2P-Agent: %s\nA2P-Agent-Id: %s\n%s%s\nA2P-Request: %s\nA2P-Fingerprint: %s\n",
+		r.Title(), commitRecord, r.json(), r.Capacity, r.Action, r.Agent, r.AgentID, requestTrailer, r.RequestID, r.Request, r.Fingerprint)
+}
+
+const requestTrailer = "A2P-Request-Id: "
+
+// IsCommitOf says whether a commit was made for the request with this id.
+func IsCommitOf(message, requestID string) bool {
+	if r, ok := ParseCommitMessage(message); ok && r.RequestID == "" {
+		return r.ID() == requestID
+	}
+	return slices.Contains(strings.Split(strings.ReplaceAll(message, "\r\n", "\n"), "\n"), requestTrailer+requestID)
 }
 
 // ParseCommitMessage returns the record of a commit made by the server.
@@ -117,7 +161,7 @@ func (r Record) Description() string {
 		fmt.Fprintf(&b, "\n**Merging destroys %s.**\n", k.Loss)
 	}
 	b.WriteString("\nNothing happens until this is merged. Merge without squashing: the commit names the agent.\n")
-	fmt.Fprintf(&b, "\nRecord of the request, which the server reads back:\n\n%sjson\n%s\n%s\n", fence, r.json(), fence)
+	fmt.Fprintf(&b, "\nRecord of the request, to recover the registry from:\n\n%sjson\n%s\n%s\n", fence, r.json(), fence)
 	return b.String()
 }
 
@@ -132,18 +176,4 @@ func ParseDescription(description string) (Record, bool) {
 		return Record{}, false
 	}
 	return parseRecord(line)
-}
-
-// Branch is the branch of the n-th request for a Capacity. GitLab creates it once, which is
-// what keeps two requests at the same time from both being accepted.
-func Branch(kind, name string, n int) string { return fmt.Sprintf("a2p/%s/%s/%d", kind, name, n) }
-
-// BranchNumber returns n, or 0 when the branch is not one of this Capacity.
-func BranchNumber(branch, kind, name string) int {
-	s, ok := strings.CutPrefix(branch, "a2p/"+kind+"/"+name+"/")
-	n, err := strconv.Atoi(s)
-	if !ok || err != nil || n < 1 {
-		return 0
-	}
-	return n
 }

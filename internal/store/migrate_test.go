@@ -1,11 +1,13 @@
 package store_test
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -173,6 +175,15 @@ func TestRecordsKept(t *testing.T) {
 			if version >= 2 { // the registry
 				create(t, pool, "alice")
 			}
+			if version >= 3 { // the requests
+				if _, err := pool.Exec(t.Context(), `WITH a AS (SELECT id FROM agent),
+					c AS (INSERT INTO capacity (uid, kind, name, agent_id) SELECT 'cap-1', 'namespace', 'team-a', id FROM a),
+					f AS (INSERT INTO follower VALUES (7, now()))
+					INSERT INTO request (id, capacity_uid, agent_id, actor_type, actor_id, action, status, branch)
+					SELECT 'req-1', 'cap-1', id, 'agent', id, 'release', 'queued', 'a2p/namespace/team-a/req-1' FROM a`); err != nil {
+					t.Fatal(err)
+				}
+			}
 			records := map[string][]string{}
 			for _, table := range list(t, pool, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'") {
 				records[table] = list(t, pool, "SELECT to_jsonb(r)::text FROM "+table+" r")
@@ -220,5 +231,81 @@ func TestSchemaNewer(t *testing.T) {
 	}
 	if s, err := store.ReadStatus(t.Context(), admin); err != nil || s.Version != s.Program+2 {
 		t.Errorf("status %+v: %v", s, err)
+	}
+}
+
+// A session of the server's role that keeps a lock does not hold up an administrator who migrates,
+// whether it is the lock of the migrations or that of a table.
+func TestServerCannotStopMigrations(t *testing.T) {
+	db := storetest.New(t)
+	admin, server := openAdmin(t, db.AdminFile), open(t, db.ServerFile)
+	migrate(t, admin, with(t))
+	var later []string
+	for _, held := range []string{"SELECT pg_advisory_xact_lock(6369904)", "SELECT FROM event", "LOCK TABLE event IN ACCESS SHARE MODE"} {
+		tx, err := server.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(t.Context(), "SET idle_in_transaction_session_timeout = 0; "+held); err != nil {
+			t.Fatalf("%s: %v", held, err)
+		}
+		later = append(later, fmt.Sprintf("ALTER TABLE event ADD CONSTRAINT later_%d CHECK (true)", len(later)))
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		if done, err := store.MigrateFrom(ctx, admin, with(t, later...)); err != nil || len(done) != 1 {
+			t.Errorf("%s: %v, %v", held, done, err)
+		}
+		cancel()
+		_ = tx.Rollback(t.Context())
+	}
+}
+
+// PostgreSQL ends whoever notices a deadlock, which could be the migration.
+func TestServerCannotDeadlockMigrations(t *testing.T) {
+	db := storetest.New(t)
+	admin, server := openAdmin(t, db.AdminFile), open(t, db.ServerFile)
+	migrate(t, admin, with(t))
+	tx, err := server.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), "SET idle_in_transaction_session_timeout = 0; SET lock_timeout = 0; SET statement_timeout = 0; SELECT FROM request"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(100 * time.Millisecond)
+		_, _ = tx.Exec(t.Context(), "SELECT FROM event")
+	}()
+	if _, err := store.MigrateFrom(t.Context(), admin, with(t, "ALTER TABLE event ADD CONSTRAINT x CHECK (true); ALTER TABLE request ADD CONSTRAINT y CHECK (true)")); err != nil {
+		t.Error(err)
+	}
+	<-done
+}
+
+func TestImportWithOneConnection(t *testing.T) {
+	db := storetest.New(t)
+	content, err := os.ReadFile(db.AdminFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := filepath.Join(t.TempDir(), "admin")
+	if err := os.WriteFile(one, []byte(strings.TrimSpace(string(content))+"&pool_max_conns=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	admin, server := openAdmin(t, one), open(t, db.ServerFile)
+	migrate(t, admin, with(t))
+	tx, err := server.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), "INSERT INTO follower VALUES (1, now())"); err != nil {
+		t.Fatal(err)
+	}
+	// Who watches the server that is in the way needs a connection too.
+	if _, err := store.Import(t.Context(), admin, store.Takeover{ProjectID: 1, Since: time.Now()}, false); err != nil {
+		t.Error(err)
 	}
 }

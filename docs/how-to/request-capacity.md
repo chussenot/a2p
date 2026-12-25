@@ -76,7 +76,8 @@ Look at the status and at the code, not at one of them: a refusal by a rule, suc
 `limit_exceeded` or `name_unavailable`, is a 200 whose `ucp.status` is `error`.
 
 If no answer comes, or a 503, send the same request again with the same key: it gives the same
-receipt and there is still one merge request. Take a new key only for a new request.
+receipt and there is still one merge request. `outcome_unknown` can also mean that the request is recorded and on its way: a new key
+would get `change_in_progress`. Take a new key only for a new request.
 
 ## Follow it
 
@@ -120,5 +121,5 @@ time: another gets `change_in_progress`.
 call --request POST "$a2p/v1/capacities/namespace.team-a/release" --header "Idempotency-Key: $(openssl rand -hex 16)"
 ```
 
-Everything in it is destroyed when the owner merges. It is over at `released`: nothing is
+Everything in it is destroyed when the owner merges. It is over at `released`, for a cache sometimes only after 5 minutes: nothing is
 left, and any agent can take the name. When another one does, you get `not_found`.

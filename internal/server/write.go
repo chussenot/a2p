@@ -1,17 +1,17 @@
 package server
 
 import (
-	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
-	"github.com/chussenot/a2p/internal/gitlab"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/ucp"
 	"github.com/chussenot/a2p/internal/upstream"
@@ -22,12 +22,11 @@ var (
 
 	errForbidden = &ucp.Error{Status: http.StatusForbidden, Code: "forbidden", Content: "Your policy does not allow this kind."}
 	errKeyReused = &ucp.Error{Status: http.StatusConflict, Code: "idempotency_key_reused", Content: "This idempotency key was used for another request."}
-	errOutcome   = &ucp.Error{Status: http.StatusServiceUnavailable, Code: "outcome_unknown", Content: "The request may have been submitted. Repeat it with the same idempotency key."}
+	errOutcome   = &ucp.Error{Status: http.StatusServiceUnavailable, Code: "outcome_unknown", Content: "Recorded. Repeat it with the same key for the receipt."}
+	errUnsure    = &ucp.Error{Status: http.StatusServiceUnavailable, Code: "outcome_unknown", Content: "The request may be recorded. Repeat it with the same key."}
+	errNoReceipt = &ucp.Error{Status: http.StatusServiceUnavailable, Code: "outcome_unknown", Content: "Merged, but GitLab has no merge request for the receipt. Inspect the Capacity instead."}
 	errForeign   = &ucp.Error{Status: http.StatusBadGateway, Code: "upstream_refused", Content: "GitLab did not accept the request, and the server cannot tell why."}
-	errBusy      = &ucp.Error{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Content: "Another request takes too long. Try again."}
-
-	// errStale means that GitLab changed between the checks and the commit.
-	errStale = errors.New("GitLab refused the commit")
+	errBusy      = &ucp.Error{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Content: "Other requests change the same Capacity. Try again."}
 )
 
 // write is a request to change something.
@@ -38,15 +37,13 @@ type write struct {
 	name        string
 	raw         map[string]json.RawMessage
 	parameters  capacity.Parameters
-	digest      string
-	fingerprint string
+	key         string
+	fingerprint []byte
 }
 
-func (w *write) id() string { return capacity.ID(w.kind.Name, w.name) }
-
 // audited logs who asked for what, and what became of it.
-func (s *Server) audited(r request, action string, subject *string, f func() (*change, bool, error)) (answer, error) {
-	c, replayed, err := f()
+func (s *Server) audited(r request, action string, subject *string, f func() (*store.Request, bool, error)) (answer, error) {
+	submitted, replayed, err := f()
 	id := shortened(*subject)
 	if err != nil {
 		r.log.Info("write", "action", action, "capacity", id, "outcome", codeOf(err))
@@ -56,8 +53,8 @@ func (s *Server) audited(r request, action string, subject *string, f func() (*c
 	if replayed {
 		outcome = "replayed"
 	}
-	r.log.Info("write", "action", action, "capacity", id, "outcome", outcome, "merge_request", c.Number)
-	return s.receipt(c), nil
+	r.log.Info("write", "action", action, "capacity", id, "outcome", outcome, "merge_request", submitted.MergeRequest)
+	return receipt(submitted), nil
 }
 
 // codeOf is the code the agent gets for an error.
@@ -86,22 +83,23 @@ func shortened(id string) string {
 }
 
 // receipt holds only what never changes, so that a replay gets the same bytes.
-func (s *Server) receipt(c *change) answer {
+func receipt(r *store.Request) answer {
 	message := "Submitted for review. Nothing is provisioned until the merge request is merged."
-	switch c.record.Action {
+	switch r.Action {
 	case capacity.Change:
 		message = "Submitted for review. Nothing changes until the merge request is merged."
 	case capacity.Release:
 		message = "Submitted for review. Nothing is removed until the merge request is merged."
 	}
+	id := capacity.ID(r.Kind, r.Name)
 	receipt := map[string]any{
-		"id": c.record.Capacity, "action": c.record.Action, "message": message,
-		"change": map[string]any{"number": c.Number, "url": s.changeURL(c.MergeRequest), "submitted_at": timestamp(c.CreatedAt)},
+		"id": id, "action": r.Action, "message": message,
+		"change": map[string]any{"number": r.MergeRequest, "url": r.MergeRequestURL, "submitted_at": timestamp(*r.SubmittedAt)},
 	}
-	if c.record.Parameters != nil {
-		receipt["parameters"] = c.record.Parameters
+	if r.Parameters != nil {
+		receipt["parameters"] = r.Parameters
 	}
-	return answer{http.StatusAccepted, prefix + "/capacities/" + c.record.Capacity, map[string]any{"receipt": receipt}}
+	return answer{http.StatusAccepted, prefix + "/capacities/" + id, map[string]any{"receipt": receipt}}
 }
 
 // begin checks what every write has: a key, and a body with exactly these fields.
@@ -116,7 +114,7 @@ func begin(r request, action string, optional bool, names ...string) (*write, ma
 	}
 	w := &write{
 		request: r, action: action,
-		digest: capacity.RequestDigest(r.agent.Name, key), fingerprint: capacity.Fingerprint(r.Method, r.URL.Path, body),
+		key: key, fingerprint: unhex(capacity.Fingerprint(r.Method, r.URL.Path, body)),
 	}
 	if len(body) == 0 && optional {
 		return w, nil, nil
@@ -134,7 +132,7 @@ func (w *write) readParameters(object map[string]json.RawMessage) error {
 
 func (s *Server) create(ctx context.Context, r request) (answer, error) {
 	id := ""
-	return s.audited(r, capacity.Create, &id, func() (*change, bool, error) {
+	return s.audited(r, capacity.Create, &id, func() (*store.Request, bool, error) {
 		w, object, err := begin(r, capacity.Create, false, "kind", "name", "parameters")
 		if err != nil {
 			return nil, false, err
@@ -170,7 +168,7 @@ func (s *Server) release(ctx context.Context, r request) (answer, error) {
 // existing submits a change or a release of the Capacity in the path.
 func (s *Server) existing(ctx context.Context, r request, action string) (answer, error) {
 	id := r.PathValue("id")
-	return s.audited(r, action, &id, func() (*change, bool, error) {
+	return s.audited(r, action, &id, func() (*store.Request, bool, error) {
 		var w *write
 		var err error
 		if action == capacity.Release {
@@ -196,180 +194,180 @@ func (s *Server) existing(ctx context.Context, r request, action string) (answer
 }
 
 // submit turns a request into one merge request, or finds the one it already became.
-func (s *Server) submit(ctx context.Context, w *write) (*change, bool, error) {
-	select {
-	case s.writing <- struct{}{}:
-		defer func() { <-s.writing }()
-	case <-ctx.Done():
-		return nil, false, errBusy
-	}
-	c, replayed, err := s.attempt(ctx, w)
-	if errors.Is(err, errStale) {
-		if c, replayed, err = s.attempt(ctx, w); errors.Is(err, errStale) {
-			err = errForeign
-		}
-	}
-	return c, replayed, err
-}
-
-func (s *Server) attempt(ctx context.Context, w *write) (*change, bool, error) {
-	t := &target{kind: w.kind, name: w.name}
-	var err error
-	if t.changes, err = s.changesOf(ctx, w.id()); err != nil {
-		return nil, false, err
-	}
-	n := 1
-	for _, c := range t.changes {
-		n = max(n, capacity.BranchNumber(c.SourceBranch, w.kind.Name, w.name)+1)
-	}
-	finished, err := s.finish(ctx, w, n)
-	if err != nil {
-		return nil, false, err
-	}
-	if c, err := s.replay(ctx, w); c != nil || err != nil {
-		return c, true, err
-	}
-	if finished { // its change is open now
-		if t.changes, err = s.changesOf(ctx, w.id()); err != nil {
+func (s *Server) submit(ctx context.Context, w *write) (*store.Request, bool, error) {
+	for first := true; ; first = false {
+		r, accepted, err := s.accept(ctx, w)
+		if err != nil {
 			return nil, false, err
 		}
+		if accepted {
+			s.deliver(ctx, w.log, r)
+		} else {
+			s.complete(ctx, w, r)
+		}
+		switch {
+		case r.MergeRequest != 0:
+			return r, !accepted, nil
+		case r.Status == store.Queued:
+			return nil, false, errOutcome
+		case r.Status != store.NotSubmitted:
+			return nil, false, errNoReceipt
+		case !accepted || !first || r.Reason != mainChanged:
+			return nil, false, errForeign
+		}
+		// The owner changed main since the checks: they are made once more.
 	}
-	if err := s.readFile(ctx, w.request, t); err != nil {
-		return nil, false, err
-	}
-	if err := s.check(ctx, w, t); err != nil {
-		return nil, false, err
-	}
-	c, err := s.record(ctx, w, n)
-	return c, false, err
 }
 
-// finish creates the merge request of a branch that has none, for a request that was cut off.
-func (s *Server) finish(ctx context.Context, w *write, n int) (bool, error) {
-	branch := capacity.Branch(w.kind.Name, w.name, n)
-	difference, ok, err := s.gitlab.Difference(ctx, branch)
-	if err != nil || !ok {
-		return false, err
+// complete makes an attempt for a request that is still queued, once nobody else is at it.
+func (s *Server) complete(ctx context.Context, w *write, r *store.Request) {
+	for r.Status == store.Queued {
+		leased, err := store.Lease(ctx, s.database, int64(s.config.GitLab.ProjectID), r.ID)
+		if err != nil {
+			w.log.Warn("upstream", "error", databaseError(err).Error())
+			return
+		}
+		if leased != nil {
+			*r = *leased
+			s.deliver(ctx, w.log, r)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+		now, err := w.replay(ctx, s)
+		switch {
+		case err != nil:
+			w.log.Warn("upstream", "error", err.Error())
+			return
+		case now == nil:
+			r.Status = store.NotSubmitted
+			return
+		}
+		*r = *now
 	}
-	record, ok, err := s.recorded(ctx, w, branch, difference)
-	if err != nil {
-		return false, err
-	}
-	if !ok {
-		w.log.Error("a branch of a2p has something else than a request", "branch", branch)
-		return false, errForeign
-	}
-	m, err := s.gitlab.CreateMergeRequest(ctx, branch, record.Title(), record.Description())
-	switch {
-	case errors.Is(err, upstream.ErrConflict): // another server was faster
-	case err != nil:
-		w.log.Warn("upstream", "error", err.Error())
-		return false, errOutcome
-	default:
-		// The agent of the record, who may not be the one of this request.
-		w.call.log.Info("write", "agent", record.Agent, "action", record.Action, "capacity", record.Capacity,
-			"outcome", "completed", "merge_request", m.Number)
-	}
-	return true, nil
 }
 
-// recorded returns the record of a branch that has exactly the commit it describes. The
-// server gives its name to the merge request, so a message is not enough.
-func (s *Server) recorded(ctx context.Context, w *write, branch string, d gitlab.Difference) (capacity.Record, bool, error) {
-	if len(d.Commits) != 1 || len(d.Files) != 1 {
-		return capacity.Record{}, false, nil
-	}
-	record, ok := capacity.ParseCommitMessage(d.Commits[0].Message)
-	file, path := d.Files[0], w.kind.Path(w.name)
-	if !ok || record.Capacity != w.id() || file.NewPath != path || file.OldPath != path ||
-		file.New != (record.Action == capacity.Create) || file.Deleted != (record.Action == capacity.Release) {
-		return record, false, nil
-	}
-	if file.Deleted {
-		return record, true, nil
-	}
-	want, err := w.kind.Render(w.name, record.Agent, record.Parameters)
-	if err != nil {
-		return record, false, err
-	}
-	content, ok, err := s.gitlab.FileOf(ctx, branch, path)
-	return record, ok && bytes.Equal(content, want), err
+// replay returns the request that already has this key, or nil.
+func (w *write) replay(ctx context.Context, s *Server) (*store.Request, error) {
+	r, err := store.Replay(ctx, s.database, w.agent.ID, w.digests(), w.fingerprint)
+	return r, databaseError(err)
 }
 
-// replay finds the change this request already became. A request in progress elsewhere can
-// have the same digest: the one that asked for the same is the answer.
-func (s *Server) replay(ctx context.Context, w *write) (*change, error) {
-	same, err := s.changes(ctx, "all", w.digest, func(r capacity.Record) bool {
-		return r.Request == w.digest && r.Agent == w.agent.Name
-	})
-	if err != nil || len(same) == 0 {
-		return nil, err
-	}
-	for i := len(same) - 1; i >= 0; i-- { // the lowest number first
-		if same[i].record.Fingerprint == w.fingerprint {
-			return &same[i], nil
+// digests are those of the key: the one that is recorded, and that of before the registry.
+func (w *write) digests() [][]byte {
+	return [][]byte{unhex(capacity.RequestDigest(w.agent.ID, w.key)), unhex(capacity.RequestDigest(w.agent.Name, w.key))}
+}
+
+func unhex(digest string) []byte {
+	b, _ := hex.DecodeString(digest)
+	return b
+}
+
+// accept records the request once every check passed, or finds the one that has its key.
+func (s *Server) accept(ctx context.Context, w *write) (*store.Request, bool, error) {
+	settled := false
+	for range 5 {
+		r, accepted, err := s.check(ctx, w)
+		refused, isRefused := errors.AsType[*store.Refused](err)
+		switch {
+		case isRefused:
+			// It can rest on a request that the owner decided a moment ago.
+			if !settled && len(refused.Open) > 0 {
+				settled = true
+				decided, err := s.settle(ctx, w.log, refused.Open)
+				if err != nil {
+					return nil, false, err
+				}
+				if decided {
+					continue
+				}
+			}
+			return nil, false, w.refusal(refused)
+		case errors.Is(err, store.ErrAgentChanged):
+			if w.agent, err = s.admit(w.Request, w.call); err != nil {
+				return nil, false, err
+			}
+		case errors.Is(err, store.ErrReadAgain):
+		case errors.Is(err, store.ErrKeyReused):
+			return nil, false, errKeyReused
+		case errors.Is(err, store.ErrOutcomeUnknown):
+			w.log.Warn("upstream", "error", err.Error())
+			return nil, false, errUnsure
+		default:
+			return r, accepted, err
 		}
 	}
-	return nil, errKeyReused
+	return nil, false, errBusy
 }
 
-// check says whether the request can be submitted, in the order of the design.
-func (s *Server) check(ctx context.Context, w *write, t *target) error {
-	if w.action != capacity.Create {
-		if err := owns(w.agent, t); err != nil {
-			return err
-		}
+// check reads the registry, then what GitLab and the provider say, in the order of the design:
+// the store refuses what changed since.
+func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, error) {
+	if r, err := w.replay(ctx, s); r != nil || err != nil {
+		return r, false, err
 	}
 	if w.action != capacity.Release {
 		if err := w.checkPolicy(); err != nil {
-			return err
+			return nil, false, err
 		}
 	}
-	latest := t.latest()
-	open := latest != nil && latest.state() == capacity.Open
-	switch w.action {
-	case capacity.Create:
-		if open && latest.record.Action == capacity.Create && t.owner == w.agent.Name && !t.onMain {
-			return s.inProgress(latest)
-		}
-		if err := s.checkName(ctx, w, t); err != nil {
-			return err
-		}
-	case capacity.Change:
-		if maps.Equal(w.parameters, t.parameters) {
-			return refuse("no_change", "The parameters are already those of the Capacity.")
-		}
-	}
-	if open {
-		return s.inProgress(latest)
-	}
-	mine, err := s.openChanges(ctx, w.agent)
+	latest, err := store.LatestRequest(ctx, s.database, w.kind.Name, w.name)
 	if err != nil {
-		return err
+		return nil, false, databaseError(err)
 	}
-	if limit := w.agent.Policy.MaxOpenChanges; len(mine) >= limit {
-		return refuse("too_many_changes", "You have %d open changes, and may have %d.", len(mine), limit)
+	if w.action != capacity.Create && (latest == nil || latest.AgentID != w.agent.ID) {
+		return nil, false, errNotFound
+	}
+	a := store.Acceptance{
+		Agent: w.agent, Kind: w.kind.Name, Name: w.name, Action: w.action, Parameters: w.parameters,
+		Keys: w.digests(), Fingerprint: w.fingerprint, CorrelationID: w.call.id, ProjectID: int64(s.config.GitLab.ProjectID), Seen: latest,
+	}
+	if t := targetOf(w.kind, w.name, latest); t.state != capacity.Open { // the store refuses an open one, whatever main has
+		if err := s.readFile(ctx, w.request, t); err != nil {
+			return nil, false, err
+		}
+		if w.action == capacity.Create {
+			if a.NameIsFree, err = s.nameIsFree(ctx, w, t); err != nil {
+				return nil, false, err
+			}
+		} else if err := w.checkFile(t); err != nil {
+			return nil, false, err
+		} else {
+			a.Previous = t.parameters
+		}
+	}
+	r, accepted, err := store.Accept(ctx, s.database, a)
+	return r, accepted, databaseError(err)
+}
+
+func (w *write) checkFile(t *target) error {
+	switch {
+	case !t.onMain:
+		return refuse("already_released", "This Capacity is released or being released.")
+	case t.parameters == nil: // the owner wrote something else in its place
+		return errNotFound
+	case w.action == capacity.Change && maps.Equal(w.parameters, t.parameters):
+		return refuse("no_change", "The parameters are already those of the Capacity.")
 	}
 	return nil
 }
 
-func (s *Server) inProgress(c *change) error {
-	return refuse("change_in_progress", "The merge request %d of this Capacity is open: %s", c.Number, s.changeURL(c.MergeRequest))
-}
-
-// owns says whether the agent can change or release the Capacity.
-func owns(a *store.Agent, t *target) error {
-	switch latest := t.latest(); {
-	case t.owner != a.Name:
-		return errNotFound
-	case t.onMain:
-		return nil
-	case latest.record.Action == capacity.Create && latest.state() == capacity.Open:
-		return refuse("change_in_progress", "The creation of this Capacity is not merged yet: merge request %d.", latest.Number)
-	case latest.record.Action == capacity.Create && latest.state() == capacity.Closed:
-		return errNotFound
+func (w *write) refusal(r *store.Refused) error {
+	switch r.Reason {
+	case store.NameUnavailable:
+		return refuse(r.Reason, "The name %s is in use, or not yet free again.", w.name)
+	case store.TooManyChanges:
+		return refuse(r.Reason, "You have %d open changes, and may have %d.", len(r.Open), w.agent.Policy.MaxOpenChanges)
+	case store.ChangeInProgress:
+		if open := r.Open[0]; open.MergeRequest != 0 {
+			return refuse(r.Reason, "The merge request %d of this Capacity is open: %s", open.MergeRequest, open.MergeRequestURL)
+		}
+		return refuse(r.Reason, "A request for this Capacity is being submitted.")
 	}
-	return refuse("already_released", "This Capacity is released or being released.")
+	return errNotFound
 }
 
 func (w *write) checkPolicy() error {
@@ -388,66 +386,19 @@ func (w *write) checkPolicy() error {
 	return nil
 }
 
-// checkName keeps a name from passing to an agent with what is left under it.
-func (s *Server) checkName(ctx context.Context, w *write, t *target) error {
-	taken := refuse("name_unavailable", "The name %s is in use, or not yet free again.", w.name)
-	if latest := t.latest(); t.onMain || latest != nil && latest.state() == capacity.Open {
-		return taken
+// nameIsFree keeps a name from passing to an agent with what is left under it.
+func (s *Server) nameIsFree(ctx context.Context, w *write, t *target) (bool, error) {
+	if t.onMain {
+		return false, nil
 	}
 	f, err := s.facts(ctx, w.request, t)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, resource := range f.Resources {
 		if resource.State == capacity.Unread {
-			return resource.Err
+			return false, resource.Err
 		}
 	}
-	if !capacity.NameIsFree(f) {
-		return taken
-	}
-	return nil
-}
-
-// record makes the two writes: the commit on a new branch, then its merge request.
-func (s *Server) record(ctx context.Context, w *write, n int) (*change, error) {
-	r := capacity.Record{
-		Capacity: w.id(), Kind: w.kind.Name, Name: w.name, Action: w.action, Agent: w.agent.Name,
-		Parameters: w.parameters, Request: w.digest, Fingerprint: w.fingerprint,
-	}
-	commit := gitlab.Commit{
-		Branch: capacity.Branch(r.Kind, r.Name, n), Message: r.CommitMessage(),
-		AuthorName: r.Agent, AuthorEmail: r.Agent + "@a2p.invalid",
-		Action: map[string]string{capacity.Create: "create", capacity.Change: "update", capacity.Release: "delete"}[r.Action],
-		Path:   w.kind.Path(w.name),
-	}
-	if r.Action != capacity.Release {
-		content, err := w.kind.Render(w.name, w.agent.Name, w.parameters)
-		if err != nil {
-			return nil, err
-		}
-		commit.Content = string(content)
-	}
-	if err := s.gitlab.CreateCommit(ctx, commit); err != nil {
-		w.log.Warn("upstream", "error", err.Error())
-		switch {
-		case errors.Is(err, upstream.ErrInvalid):
-			return nil, errStale
-		case errors.Is(err, upstream.ErrUnavailable):
-			return nil, errOutcome
-		}
-		return nil, err
-	}
-	m, err := s.gitlab.CreateMergeRequest(ctx, commit.Branch, r.Title(), r.Description())
-	if err == nil {
-		return &change{m, r}, nil
-	}
-	w.log.Warn("upstream", "error", err.Error())
-	if errors.Is(err, upstream.ErrConflict) {
-		// Another server found the branch first and finished the request.
-		if c, _ := s.replay(ctx, w); c != nil {
-			return c, nil
-		}
-	}
-	return nil, errOutcome
+	return capacity.NameIsFree(f), nil
 }

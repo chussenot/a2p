@@ -58,7 +58,7 @@ The server SHALL fetch the agent's profile over HTTPS, without following redirec
 - **THEN** its profile is not fetched again
 
 ### Requirement: Only registered and public profile addresses
-The server SHALL fetch only profile addresses that its configuration names. It SHALL refuse to connect to an address that resolves to a special-use IP, checked at the connection, except loopback when the server itself listens on loopback.
+The server SHALL fetch only profile addresses of agents in the registry, once their token was accepted. It SHALL refuse to connect to an address that resolves to a special-use IP, checked at the connection, except loopback when the server itself listens on loopback.
 
 #### Scenario: Private address
 - **WHEN** a configured profile's host resolves to `169.254.169.254` or `10.0.0.1`

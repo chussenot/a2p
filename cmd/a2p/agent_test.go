@@ -171,6 +171,13 @@ func TestAgentCommands(t *testing.T) {
 	fails("cpu_milicores", "agent", "update", "alice", "--policy", write(t, `{"kinds": {"namespace": {"max": {"cpu_milicores": 500}}}}`))
 	fails(`there is no agent "nobody"`, "agent", "inspect", "nobody")
 
+	ok("agent", "update", "alice", "--name", "carol")
+	fails(`there is no agent "alice"`, "agent", "inspect", "alice")
+	fails("lower-case", "agent", "update", "carol", "--name", "")
+	if out := ok("agent", "update", "carol", "--name", "alice"); out != "updated carol\n" {
+		t.Errorf("stdout = %q", out)
+	}
+
 	ok("agent", "rotate-token", "alice")
 	if _, err := store.Authenticate(t.Context(), server, tokens[0]); !errors.Is(err, store.ErrUnauthenticated) {
 		t.Errorf("the former token: %v", err)
@@ -198,7 +205,7 @@ func TestAgentCommands(t *testing.T) {
 	if r.ID != id || r.Status != store.Revoked || r.Owner != "Team B" || r.PolicyVersion != 2 || len(r.Policies) != 2 || len(r.Credentials) != 3 {
 		t.Errorf("record = %+v", r)
 	}
-	want := "agent.created policy.changed credential.created agent.updated policy.changed credential.created credential.revoked " +
+	want := "agent.created policy.changed credential.created agent.updated policy.changed agent.updated agent.updated credential.created credential.revoked " +
 		"credential.created credential.expiring credential.revoked agent.suspended agent.reactivated agent.revoked credential.revoked"
 	var got []string
 	for _, e := range r.Events {

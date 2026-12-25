@@ -1,0 +1,39 @@
+# A cache that is being removed is not made again. Argo CD's self-healing can begin while it deletes an
+# Application, take what is gone for drift, and try again until the namespace can be made; the Application then ends
+# and leaves it behind, with a Redis that belongs to nobody (Argo CD 3.6.7, autoSync in controller/appcontroller.go).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: a2p-cache-removed
+spec:
+  # When the API server cannot read the Applications, for example because Argo CD is not installed, a namespace of
+  # anybody must still be possible: the conditions below are looked at after that.
+  failurePolicy: Ignore
+  paramKind:
+    apiVersion: argoproj.io/v1alpha1
+    kind: Application
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [namespaces]
+  matchConditions:
+    - name: of-a-cache
+      expression: object.metadata.name.startsWith('a2p-cache-')
+  validations:
+    # Asked for each Application, and all must agree.
+    - expression: params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)
+      message: its Application is being deleted
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: a2p-cache-removed
+spec:
+  policyName: a2p-cache-removed
+  paramRef:
+    namespace: argocd
+    selector: {}
+    parameterNotFoundAction: Allow
+  validationActions: [Deny]
