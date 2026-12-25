@@ -29,6 +29,7 @@ process only. And since an agent's name is the owner, no agent can be renamed.
 - `agent-access`: ownership by id; the server's account needs no exemption any more.
 - `audit-trail`: events of requests.
 - `capacity-api`: the answer when GitLab refuses the server after a request was recorded.
+- `database`: a server that is not stopped does not hold up a migration.
 
 ## Scope
 

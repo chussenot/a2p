@@ -116,6 +116,7 @@ type fakeGitLab struct {
 	made      []string // the branches in their order
 	requests  []*fakeRequest
 	clock     time.Time // of the last update of a merge request
+	lastMerge time.Time
 	pipelines []fakePipeline
 	apply     string // the status of the apply job of the next pipelines
 	calls     int
@@ -428,6 +429,10 @@ func (g *fakeGitLab) merge(n int) {
 	m := g.requests[n-1]
 	g.push(m.branch)
 	m.state, m.merged, m.sha = "merged", m.created.Add(time.Minute), sha(g.head)
+	if !m.merged.After(g.lastMerge) { // it was opened again
+		m.merged = g.lastMerge.Add(time.Second)
+	}
+	g.lastMerge = m.merged
 	delete(g.branches, m.branch)
 	g.pipelines = append(g.pipelines, fakePipeline{len(g.pipelines) + 1, g.head, g.apply})
 }

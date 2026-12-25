@@ -359,3 +359,23 @@ func TestNameIsFree(t *testing.T) {
 		}
 	}
 }
+
+func TestSameRecord(t *testing.T) {
+	old := Record{Capacity: "namespace.x", Kind: "namespace", Name: "x", Action: Release, Agent: "alice"}
+	other := old
+	other.Agent = "bob"
+	if !old.Same(old) || old.Same(other) {
+		t.Error("without an id the name counts")
+	}
+	old.AgentID, other.AgentID = "agt-1", "agt-1"
+	if !old.Same(other) {
+		t.Error("an agent that was renamed is another one")
+	}
+	if other.AgentID = "agt-2"; old.Same(other) {
+		t.Error("two agents are the same")
+	}
+	other = old
+	if other.Action = Change; old.Same(other) {
+		t.Error("two actions are the same")
+	}
+}

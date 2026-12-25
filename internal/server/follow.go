@@ -92,6 +92,7 @@ func (f *follower) record(ctx context.Context, page []gitlab.MergeRequest) (whol
 	}
 
 	whole = true
+	var failed error
 	var next time.Time
 	var decided []store.MergeRequest
 	for i := range page {
@@ -107,8 +108,9 @@ func (f *follower) record(ctx context.Context, page []gitlab.MergeRequest) (whol
 		// Unless this one is merged, another one of the branch can be the one that counts.
 		case state == capacity.Closed || state == capacity.Open && m.Number != r.MergeRequest:
 			counts, err := f.mergeRequestOf(ctx, m.SourceBranch)
-			if err != nil {
-				return false, err
+			if err != nil { // those before it are recorded all the same, or this page would never end
+				whole, failed = false, err
+				break
 			}
 			if counts == nil { // deleted since
 				counts = m
@@ -141,7 +143,7 @@ func (f *follower) record(ctx context.Context, page []gitlab.MergeRequest) (whol
 				"branch", u.Branch, "merge_request", u.Number, "state", u.State)
 		}
 	}
-	return whole, nil
+	return whole, failed
 }
 
 // note says whether this is the first round that meets this update of a merge request.

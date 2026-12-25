@@ -71,7 +71,7 @@ func scalar(raw json.RawMessage) (any, error) {
 		return s, err
 	}
 	n, err := strconv.Atoi(string(raw))
-	if err != nil {
+	if err != nil || n <= -1e18 || n >= 1e18 { // the database takes 18 digits
 		return nil, errors.New("neither a string nor a whole number")
 	}
 	return n, nil
@@ -153,13 +153,8 @@ func (k *Kind) Parse(name string, content []byte) (owner string, p Parameters, e
 	if !ValidAgent(owner) {
 		return "", nil, errors.New("no valid owner")
 	}
-	raw := map[string]json.RawMessage{}
-	for key, value := range p {
-		raw[key], _ = json.Marshal(value)
-	}
-	// Not the ranges: the owner of main may go beyond what an agent can ask for.
-	if _, problems := k.check(raw, false); len(problems) > 0 {
-		return "", nil, fmt.Errorf("%s: %s", problems[0].Path, problems[0].Content)
+	if err := k.fits(p); err != nil {
+		return "", nil, err
 	}
 	want, err := k.Render(name, owner, p)
 	if err != nil {
@@ -169,6 +164,19 @@ func (k *Kind) Parse(name string, content []byte) (owner string, p Parameters, e
 		return "", nil, errors.New("not a file a2p writes")
 	}
 	return owner, p, nil
+}
+
+// fits checks what was read back from GitLab. Not the ranges: the owner of main may go beyond what
+// an agent can ask for.
+func (k *Kind) fits(p Parameters) error {
+	raw := map[string]json.RawMessage{}
+	for key, value := range p {
+		raw[key], _ = json.Marshal(value)
+	}
+	if _, problems := k.check(raw, false); len(problems) > 0 {
+		return fmt.Errorf("%s: %s", problems[0].Path, problems[0].Content)
+	}
+	return nil
 }
 
 func sameJSON(a, b []byte) bool {

@@ -38,8 +38,9 @@ CREATE TABLE request (
   merged_sha          text,
   pipeline_id         bigint,
   pipeline_url        text,
-  attempts            integer NOT NULL DEFAULT 0,
-  refusals            integer NOT NULL DEFAULT 0,
+  -- One more must be an integer still, or one row would stop the lease of any.
+  attempts            integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 1000000000),
+  refusals            integer NOT NULL DEFAULT 0 CHECK (refusals BETWEEN 0 AND 1000000000),
   refused_since       timestamptz,
   next_attempt_at     timestamptz,
   lease_until         timestamptz,
