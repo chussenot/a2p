@@ -54,7 +54,7 @@ A cache SHALL be `ready` only when its Application has the desired source, value
 - **THEN** the phase is `reconciling`
 
 #### Scenario: Resource changed by hand
-- **WHEN** someone changes the Redis Deployment
+- **WHEN** someone changes the Redis Deployment, also only its number of pods
 - **THEN** the phase leaves `ready` until Argo CD has put it back
 
 ### Requirement: Execution of a cache
@@ -63,6 +63,10 @@ Two synchronisations SHALL be told apart: that of the Application `a2p-caches`, 
 #### Scenario: Not delivered
 - **WHEN** the merge request is merged and the checkout was not updated
 - **THEN** the phase is `provisioning` with the reason `awaiting_execution`
+
+#### Scenario: Object that Kubernetes refuses
+- **WHEN** Kubernetes refuses an object of the cache and Argo CD is still trying again
+- **THEN** the phase is `degraded` with the message of the refusal
 
 #### Scenario: Chart that cannot be rendered
 - **WHEN** the cache's Application exists as desired and Argo CD reports an error in rendering or applying it

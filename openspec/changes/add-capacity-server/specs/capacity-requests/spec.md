@@ -33,7 +33,15 @@ The server SHALL refuse a new change of a Capacity that has an open one with the
 
 #### Scenario: Two servers at the same time
 - **WHEN** two requests for the same Capacity both find no open change
-- **THEN** one branch and one merge request are created, whichever server created the latter; the request that made the branch gets the receipt and the other the outcome of the scenario above
+- **THEN** one branch is created, and its merge request by either server; the request that made the branch gets the receipt and the other the outcome of the scenario above
+
+#### Scenario: Two merge requests of one branch
+- **WHEN** two servers open the merge request of one branch at the same instant and GitLab makes two
+- **THEN** the server reports and counts them as one change: the merged one, else the open one, else the first
+
+#### Scenario: Old merge request opened again
+- **WHEN** the owner reopens a merge request that is not the newest of its Capacity
+- **THEN** it is the open change, for the agent that asked for it and for the refusals above, until it is closed or merged
 
 #### Scenario: After a closed change
 - **WHEN** the previous merge request was closed and its branch still exists
@@ -72,6 +80,10 @@ When the outcome of a write to GitLab is not known, or the commit exists and its
 - **WHEN** the connection to GitLab fails after the branch was created and the agent retries with the same key
 - **THEN** the merge request is created for the existing branch, the answer is the receipt, and there is one branch and one merge request
 
+#### Scenario: GitLab does not see its new branch yet
+- **WHEN** GitLab refuses the merge request with 400 because its list of branches is older than the branch
+- **THEN** the server asks again for about 8 seconds, which repeats nothing since GitLab made nothing, and answers 503 `outcome_unknown` only after that
+
 #### Scenario: Limit reached meanwhile
 - **WHEN** the agent's other requests reached the limit on open changes before it retries
 - **THEN** the unfinished merge request is still created and the answer is its receipt
@@ -103,7 +115,11 @@ Each commit SHALL have a conventional subject that names the action, the kind an
 - **THEN** each commit names the agent as its author, and its committer is the server's account, or the owner when GitLab rebased it
 
 ### Requirement: The server trusts only its own records
-The server SHALL read requests only from merge requests whose author is its own GitLab account and whose record is well-formed. It SHALL ignore the others.
+The server SHALL read requests only from merge requests whose author is its own GitLab account and whose record is well-formed. It SHALL ignore the others. It SHALL open a merge request for a branch it finds without one only when the branch adds to `main` exactly the commit that its record describes: one commit, the one file of the Capacity, with the content of the record.
+
+#### Scenario: Branch prepared by someone else
+- **WHEN** a branch with the name of the next request has a well-formed record, and changes another file or has other parameters
+- **THEN** no merge request is created and the answer is 502 with the code `upstream_refused`
 
 #### Scenario: Merge request written by someone else
 - **WHEN** another account opens a merge request whose description imitates a record

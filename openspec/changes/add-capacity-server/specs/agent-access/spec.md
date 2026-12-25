@@ -51,7 +51,11 @@ The agent that requested a Capacity SHALL be its owner, recorded in its file, an
 - **THEN** the request is accepted and that agent is the owner
 
 ### Requirement: GitLab limits the server
-The server's GitLab account SHALL be a member of the one project with the role Developer, and its token SHALL be a fine-grained one with these permissions only: read the repository, commits, merge requests, pipelines and jobs, create commits, create merge requests. `main` SHALL accept pushes and merges from Maintainers only.
+The server's GitLab account SHALL be a member of the one project with the role Developer, and its token SHALL be a fine-grained one with these permissions only: read the repository, commits, merge requests, pipelines and jobs, create commits, create merge requests. `main` SHALL accept pushes and merges from Maintainers only. Setting the server up SHALL exempt this account, and no other, from GitLab's limit on searches, which is for a person and would be shared by all agents.
+
+#### Scenario: Agents that wait
+- **WHEN** agents read Capacities 61 times within a minute
+- **THEN** each read is answered, although GitLab allows other accounts 30 searches a minute
 
 #### Scenario: The server's token is used to merge or approve
 - **WHEN** the server's token is used to merge, approve, update or close a merge request, to delete a branch, or to commit to `main`

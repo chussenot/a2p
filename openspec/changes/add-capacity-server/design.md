@@ -246,7 +246,9 @@ sequenceDiagram
 - **Ambiguous** is a network error, a time limit or a 5xx on the commit, and any end without a
   merge request once the commit exists. The answer is 503 `outcome_unknown`. Nothing is
   retried by the server: the agent retries with its key, and the rule above finds what was
-  done. On a read, 404 is an absence where the design expects one, 429 is `upstream_unavailable`
+  done. One exception: a 400 on the merge request, which GitLab gives for a moment when its
+  cached list of branches is older than the branch (seen once in some 60 requests, 83 ms after the
+  commit). It says that nothing was made, so the server asks again. On a read, 404 is an absence where the design expects one, 429 is `upstream_unavailable`
   and any other 4xx `upstream_refused`.
 - **No proxy** is used by any of the server's clients, whatever the environment says: the check
   of special-use addresses would see the proxy's instead of the profile's.
@@ -417,7 +419,15 @@ served on loopback with a certificate the server trusts through `SSL_CERT_FILE`.
 
 - [Every read costs about eight upstream calls] → acceptable for tens of agents; the profile
   is the only thing cached.
+- [GitLab allows an account 30 searches a minute, and every read is one] → an end-to-end run
+  got 429 while one agent waited. `scripts/a2p.sh setup` puts the server's account on GitLab's
+  allowlist, which needs an administrator. Without one, as on gitlab.com, the server would need
+  an index of the merge requests in memory, kept current by `updated_after`: not built, since it
+  can be stale and the server has no other state.
 - [The owner is a bottleneck by design] → the receipt says so; `requested` is explicit.
+- [GitLab can make two merge requests of one branch when two servers ask at the same instant] →
+  they are one change for the server, and to merge one merges both. If the second made is the one
+  that answered 201, a later replay gives the number of the first.
 - [An unmerged request blocks its Capacity] → only the owner can close it; the outcome names
   the merge request.
 - [A malformed file on `main` stops the plan of all of Terraform] → the server cannot write

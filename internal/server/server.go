@@ -81,10 +81,10 @@ func New(c *Config, logs io.Writer) (*Server, error) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}})
 	mux.Handle("/readyz", methods{http.MethodGet: s.readyz})
-	mux.Handle(prefix+"/kinds", methods{http.MethodGet: s.operation(s.listKinds)})
-	mux.Handle(prefix+"/capacities", methods{http.MethodGet: s.operation(s.list), http.MethodPost: s.operation(s.create)})
-	mux.Handle(prefix+"/capacities/{id}", methods{http.MethodGet: s.operation(s.inspect), http.MethodPut: s.operation(s.change)})
-	mux.Handle(prefix+"/capacities/{id}/release", methods{http.MethodPost: s.operation(s.release)})
+	mux.Handle(prefix+"/kinds", methods{http.MethodGet: s.operation("", s.listKinds)})
+	mux.Handle(prefix+"/capacities", methods{http.MethodGet: s.operation("", s.list), http.MethodPost: s.operation(capacity.Create, s.create)})
+	mux.Handle(prefix+"/capacities/{id}", methods{http.MethodGet: s.operation("", s.inspect), http.MethodPut: s.operation(capacity.Change, s.change)})
+	mux.Handle(prefix+"/capacities/{id}/release", methods{http.MethodPost: s.operation(capacity.Release, s.release)})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, &ucp.Error{Status: http.StatusNotFound, Code: "not_found", Content: "There is no such path."})
 	})
@@ -92,9 +92,10 @@ func New(c *Config, logs io.Writer) (*Server, error) {
 	return s, nil
 }
 
-// Run serves until ctx is done, then finishes the requests under way.
-func (s *Server) Run(ctx context.Context) error {
-	server := &http.Server{
+// httpServer bounds what a client can take of the server. The time to write covers the work
+// on the request.
+func (s *Server) httpServer() *http.Server {
+	return &http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -102,6 +103,11 @@ func (s *Server) Run(ctx context.Context) error {
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 	}
+}
+
+// Run serves until ctx is done, then finishes the requests under way.
+func (s *Server) Run(ctx context.Context) error {
+	server := s.httpServer()
 	if s.config.TLS != nil {
 		certificate, err := tls.LoadX509KeyPair(s.config.TLS.CertificateFile, s.config.TLS.KeyFile)
 		if err != nil {
@@ -250,7 +256,8 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 type request struct {
 	*http.Request
 	agent *Agent
-	log   *slog.Logger
+	log   *slog.Logger // names the agent
+	call  *call
 }
 
 // answer is a success. A write also names its Capacity.
@@ -265,14 +272,17 @@ var (
 	errUnauthorized = &ucp.Error{Status: http.StatusUnauthorized, Code: "unauthorized", Content: "A valid bearer token is required."}
 )
 
-// operation authenticates the agent, agrees on UCP with it, and only then runs f.
-func (s *Server) operation(f func(context.Context, request) (answer, error)) http.HandlerFunc {
+// operation authenticates the agent, agrees on UCP with it, and only then runs f. action is
+// that of a write, for the audit trail: f logs what it refuses, operation what never gets there.
+func (s *Server) operation(action string, f func(context.Context, request) (answer, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := r.Context().Value(callKey{}).(*call)
 		a, err := s.admit(r, c)
 		var result answer
 		if err == nil {
-			result, err = f(r.Context(), request{r, a, c.log.With("agent", a.Name)})
+			result, err = f(r.Context(), request{r, a, c.log.With("agent", a.Name), c})
+		} else if action != "" {
+			c.log.Info("write", "agent", c.agent, "action", action, "capacity", shortened(r.PathValue("id")), "outcome", codeOf(err))
 		}
 		if err != nil {
 			s.fail(w, c, err)

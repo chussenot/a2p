@@ -54,6 +54,15 @@ else
   api "projects/$project/members" --data "user_id=$user" --data access_level=30 >/dev/null
 fi
 
+# The server finds a request by a search in the descriptions, once or more for each call it
+# answers, and GitLab allows an account 30 searches a minute: two agents that wait for a
+# Capacity would lock out the others. The accounts already on the list stay.
+allowed="$(api application/settings | jq -c --arg name "$username" '.search_rate_limit_allowlist_raw | split("\n") |
+  if index($name) then empty else {search_rate_limit_allowlist_raw: (. + [$name] | join("\n"))} end')"
+if [ -n "$allowed" ]; then
+  api application/settings --request PUT --header 'Content-Type: application/json' --data "$allowed" >/dev/null
+fi
+
 upstreams="$(jq -n --arg gitlab "$(scripts/gitlab.sh url)" --argjson project "$project" --arg username "$username" \
   --arg kubernetes "$(k config view --minify -o jsonpath='{.clusters[0].cluster.server}')" \
   '{gitlab: {url: $gitlab, project_id: $project, username: $username}, kubernetes: {url: $kubernetes}}')"

@@ -8,8 +8,8 @@ audience: users
 
 How an agent requests, inspects, changes and releases Capacity through `a2p serve`. The server
 writes nothing but a branch and a merge request in GitLab
-([ADR-0007](../explanation/decisions/0007-git-only-writes.md)): a person decides, and Terraform
-provisions.
+([ADR-0007](../explanation/decisions/0007-git-only-writes.md)): a person decides, and the
+kind's own tool provisions: Terraform a `namespace`, Crossplane a `gitlab-group`, Argo CD a `cache`.
 
 The payloads are defined by [`capacity.json`](../ucp/2026-12-24/capacity.json) and
 [`rest.openapi.json`](../ucp/2026-12-24/rest.openapi.json), which have examples.
@@ -53,11 +53,19 @@ another request is refused with 409. A refusal does not use up its key.
 |---|---|---|---|
 | `namespace` | Terraform | `cpu_millicores` 100 to 4000, `memory_mib` 128 to 8192, `pods` 1 to 50 | The namespace `a2p-ns-<name>` and everything in it |
 | `gitlab-group` | Crossplane | `description`, 1 to 200 characters: letters, digits, spaces and `,.()'_-` | The private group `a2p-group-<name>` and its projects, once GitLab's own delay has passed |
+| `cache` | Argo CD | `memory_mib` 16 to 256 | The Redis `cache.a2p-cache-<name>.svc:6379` and everything it holds |
 
-Argo CD applies a `gitlab-group` from the main checkout, not from GitLab. Once the merge request
-is merged, the phase stays `provisioning` with the reason `awaiting_execution` until the owner
-runs `scripts/gitlab.sh pull`. After `released`, GitLab keeps the group, renamed, until the date
-of its own removal; the name can be requested again at once.
+**A `cache` has no password and no network restriction.** Every pod of the cluster can read and
+write it: keep no secret in it. It is reachable inside the cluster only, keeps nothing on disk,
+and evicts the least recently used keys when it is full. A change of its memory empties it and
+interrupts it for some seconds.
+
+Argo CD applies a `gitlab-group` or a `cache` from the main checkout, not from GitLab. Once the
+merge request is merged, the phase stays `provisioning` with the reason `awaiting_execution` until
+the owner runs `scripts/gitlab.sh pull`.
+
+After `released`, GitLab keeps a group, renamed, until the date of its own removal; the name can be
+requested again at once.
 
 ## Phases
 
@@ -128,11 +136,17 @@ An object with `code` and `content`.
 UCP `2026-08-25`, REST only. Capacity is not commerce, so the server declares no `dev.ucp.*`
 capability, no payment handler and no signature.
 
-| Verified by `mise run test` | How |
+Passing these tests is not a certification.
+
+| Rule | Verified by |
 |---|---|
-| The profile and every kind of answer | Against the official JSON schemas of the tag `v2026-08-25` and the published schemas |
-| The authority of the schema addresses | UCP's derivation algorithm |
-| Negotiation, `UCP-Agent`, resolution, caching | Tests of the package `internal/ucp` |
+| The profile and every kind of answer are valid against the official JSON schemas of the tag `v2026-08-25` and the published ones | `scripts/ucp_test.sh`, with the answers of the tests `TestSamples` |
+| The authority of the schema addresses, by UCP's algorithm | `scripts/ucp_test.sh` |
+| Discovery as UCP's own suite checks it, by the 3 tests of its suite `core`, with the addresses below excepted | `scripts/e2e.sh`, on the running server |
+| The profile, its caching, the envelopes | `TestProfile`, `TestProfileCaching`, `TestEnvelopes` in `internal/ucp` |
+| `UCP-Agent`, negotiation, unreachable profiles, private addresses | `TestAgentProfile`, `TestNegotiate`, `TestProfileUnreachable`, `TestSpecialUseAddress` in `internal/ucp` |
+| One token per profile, checked before anything else | `TestAuthentication` in `internal/server` |
+| A replay gets the same answer, another request with its key gets 409 | `TestReplay` in `internal/server` |
 
 Not verified, or known to differ:
 

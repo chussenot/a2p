@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -130,6 +131,14 @@ class Owner:
                   lambda: self.api("GET", f"{path}?include_rebase_in_progress=true"))
         self.api("PUT", f"{path}/merge")
         say(f"    the owner merged merge request {number}")
+
+    def correct(self, path, old, new):
+        """The owner changes a requested file on main."""
+        file = f"{self.path}/repository/files/{urllib.parse.quote(path, safe='')}"
+        content = self.api.status("GET", f"{file}/raw?ref=main")[1]
+        assert content.count(old) == 1, content
+        self.api("PUT", file, {"branch": "main", "content": content.replace(old, new), "commit_message": "fix: what the cluster refuses"})
+        say(f"    the owner corrected {path} on main")
 
     def close(self, number):
         self.api("PUT", f"{self.path}/merge_requests/{number}", {"state_event": "close"})
@@ -290,7 +299,7 @@ class Stage:
         self.url = f"https://127.0.0.1:{port}"
         self.trust = ssl.create_default_context(cafile=str(self.dir / "tls.crt"))
         self.tokens = {name: secrets.token_hex(32) for name in ("alice", "bob")}
-        every = {"namespace": {"max": {"cpu_millicores": 1000}}, "gitlab-group": {}}
+        every = {"namespace": {"max": {"cpu_millicores": 1000}}, "gitlab-group": {}, "cache": {}}
         self.config |= {"listen": f"127.0.0.1:{port}", "public_url": self.url, "agents": [
             {"name": name, "token_sha256": hashlib.sha256(token.encode()).hexdigest(), "profile": self.profile(name), "kinds": every}
             for name, token in self.tokens.items()]}
@@ -362,6 +371,8 @@ class Stage:
 
     def serve_clone(self):
         """Argo CD reads a clone, so that the owner's `pull` leaves the working checkout alone."""
+        if self.clone:
+            return
         self.clone = self.dir / "checkout"
         run("git", "clone", "-q", "--no-hardlinks", str(main_checkout()), str(self.clone))
         run("git", "-C", str(self.clone), "checkout", "-q", "-B", "e2e", run("git", "rev-parse", "HEAD"))
@@ -384,11 +395,16 @@ class Stage:
         if self.api.status("GET", f"projects/root%2F{PROJECT}")[0] == 200:
             project = self.api("GET", f"projects/root%2F{PROJECT}")
             Owner(self.api, project["id"]).wait_for_main()
-            name = f"a2p-e2e-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
-            rename(self.api, PROJECT, name)
-            for account in self.api("GET", f"projects/{project['id']}/service_accounts"):
+            accounts = self.api("GET", f"projects/{project['id']}/service_accounts")
+            names = {account["username"] for account in accounts}
+            allowed = self.api("GET", "application/settings")["search_rate_limit_allowlist_raw"].split("\n")
+            self.api("PUT", "application/settings", {"search_rate_limit_allowlist_raw": "\n".join(name for name in allowed if name not in names)})
+            for account in accounts:
                 for token in self.api("GET", f"personal_access_tokens?state=active&user_id={account['id']}"):
                     self.api("DELETE", f"personal_access_tokens/{token['id']}")
+            # Last: the next run cleans up only what still has this name.
+            name = f"a2p-e2e-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
+            rename(self.api, PROJECT, name)
             say(f"the project of the run is root/{name}, its tokens are revoked")
         rename(self.api, ASIDE, PROJECT)
         first = self.api("GET", f"projects/root%2F{PROJECT}")
@@ -470,6 +486,8 @@ def limits_of_the_server(stage, number):
         ("read a Secret", "GET", "/api/v1/namespaces/terraform/secrets/tfstate-default-platform", None),
         ("list Secrets", "GET", "/api/v1/secrets", None),
         ("list namespaces", "GET", "/api/v1/namespaces", None),
+        ("synchronise an Application", "PATCH", "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/a2p", {"operation": {"sync": {}}}),
+        ("read a group written by hand", "GET", "/apis/groups.gitlab.m.crossplane.io/v1alpha1/namespaces/gitlab-groups/groups/platform", None),
     ]:
         kind = "application/merge-patch+json" if method == "PATCH" else "application/json"
         status = request(method, stage.config["kubernetes"]["url"] + path, {"Authorization": f"Bearer {token}", "Content-Type": kind},
@@ -506,7 +524,7 @@ def terraform(stage):
     number = answer["receipt"]["change"]["number"]
     say(f"    {first.strip()}")
     one = (before[0] + 1, before[1] + 1)
-    until("one branch and one merge request", lambda w: w == one, stage.writes, 30)  # GitLab lists a branch a little late
+    until("one branch and one merge request", lambda w: w == one, stage.writes, 120)  # GitLab lists a branch late, once after 29 s
     request_of = stage.api("GET", f"projects/{stage.project['id']}/merge_requests/{number}")
     commit = stage.api("GET", f"projects/{stage.project['id']}/repository/commits/{urllib.parse.quote(request_of['source_branch'], safe='')}")
     check("the merge request is the server's, the commit alice's", request_of["author"]["username"] == stage.config["gitlab"]["username"]
@@ -533,6 +551,12 @@ def terraform(stage):
     quota = get("resourcequota", "capacity", "a2p-ns-e2e-a")["spec"]["hard"]
     check(f"the quota on the cluster is {quota}", quota == {"requests.cpu": "500m", "requests.memory": "512Mi", "limits.memory": "512Mi", "pods": "5"})
     check("the namespace names its owner", get("namespace", "a2p-ns-e2e-a")["metadata"]["annotations"][OWNER] == "alice")
+    start = time.monotonic()
+    # GitLab allows an account 30 searches in each minute, and a read is one: 61 cannot fit in the two that a run can touch.
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(lambda _: stage.call("alice", "GET", f"/capacities/{a}")[0], range(61)))
+    took = time.monotonic() - start
+    check(f"61 reads in {took:.0f} s are all answered", set(answers) == {200} and took < 60, answers)
 
     say("--- change, and two requests that an owner decides otherwise")
     change = stage.submit("alice", "PUT", f"/capacities/{a}", {"parameters": {"cpu_millicores": 1000, "memory_mib": 1024, "pods": 6}})
@@ -624,6 +648,17 @@ def crossplane(stage):
     stage.reaches(x, "ready")
     check("GitLab has the new description", in_gitlab("e2e-x")["description"] == "Data people")
 
+    say("--- a change that the cluster refuses, and that the owner corrects")
+    stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": {"description": "Refused"}}))
+    with refusing("groups.gitlab.m.crossplane.io/groups", "UPDATE", "object.metadata.name == 'a2p-group-e2e-x' && object.spec.forProvider.description == 'Refused'"):
+        stage.pull()
+        stage.reaches(x, "failed (execution_failed)")
+        stage.owner.correct("platform/a2p-groups/e2e-x.json", '"Refused"', '"Corrected"')
+        stage.pull()
+        stage.reaches(x, "ready")
+    check("alice and GitLab have the owner's description",
+          (stage.capacity(x)["parameters"]["description"], in_gitlab("e2e-x")["description"]) == ("Corrected", "Corrected"))
+
     say("--- a provider error, while another request goes on")
     # Somebody has already taken the path in GitLab.
     taken = stage.api("POST", "groups", {"name": "a2p-group-e2e-y", "path": "a2p-group-e2e-y"})["id"]
@@ -668,7 +703,94 @@ def crossplane(stage):
     check("the groups written by hand have not changed", after == by_hand, after)
 
 
-SCENARIOS = {"terraform": terraform, "crossplane": crossplane}
+def argocd(stage):
+    def body(name, memory):
+        return {"kind": "cache", "name": name, "parameters": {"memory_mib": memory}}
+
+    def redis(name, *command):
+        """A command to a cache from a pod of another namespace, by the address agents are given."""
+        return kubectl("exec", "-n", "argocd", "deployment/argocd-redis", "--", "timeout", "10", "redis-cli", "-h", f"cache.a2p-cache-{name}.svc", *command)
+
+    def others():
+        """Every Application but those of this scenario, with what defines it."""
+        listed = json.loads(kubectl("get", "applications.argoproj.io", "-n", "argocd", "-o", "json"))["items"]
+        return {a["metadata"]["name"]: (a["metadata"]["uid"], a["spec"]) for a in listed if not a["metadata"]["name"].startswith("a2p-cache")}
+
+    x, y = "cache.e2e-x", "cache.e2e-y"
+    stage.serve_clone()
+    before = others()
+
+    say("--- policy")
+    writes = stage.writes()
+    for memory in (8, 512):
+        check(f"{memory} MiB is out of the range", stage.outcome("alice", "POST", "/capacities", body("e2e-x", memory)) == "invalid_parameters")
+    check("nothing was written", stage.writes() == writes)
+    kinds = stage.call("alice", "GET", "/kinds")[1]["kinds"]
+    check("the kind says that it has no access control", any("not for secrets" in k["description"] for k in kinds if k["kind"] == "cache"))
+
+    say("--- request")
+    stage.owner.merge(stage.submit("alice", "POST", "/capacities", body("e2e-x", 32)))
+    time.sleep(40)  # longer than Argo CD takes to read the checkout
+    check("merged and not delivered: awaiting_execution, and there is no cache",
+          stage.phase(x) == "provisioning (awaiting_execution)" and get("namespace", "a2p-cache-e2e-x") is None, stage.phase(x))
+    stage.pull()
+    stage.reaches(x, "ready")
+    check("another namespace writes a key and reads it", (redis("e2e-x", "SET", "k", "v"), redis("e2e-x", "GET", "k")) == ("OK", "v"))
+    check("maxmemory is 32 MiB", redis("e2e-x", "CONFIG", "GET", "maxmemory").split() == ["maxmemory", "33554432"])
+
+    say("--- change")
+    stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": {"memory_mib": 64}}))
+    check("merged and not delivered: the cache is as it was", redis("e2e-x", "CONFIG", "GET", "maxmemory").split()[1] == "33554432")
+    stage.pull()
+    stage.reaches(x, "ready")
+    check("maxmemory is 64 MiB", redis("e2e-x", "CONFIG", "GET", "maxmemory").split()[1] == "67108864")
+
+    # Without a pod there is no cache, until Argo CD puts the Deployment back.
+    for what, patch in (("another image", '{"spec":{"template":{"spec":{"containers":[{"name":"redis","image":"a2p.invalid/none:1"}]}}}}'),
+                        ("no pod", '{"spec":{"replicas":0}}')):
+        say(f"--- changed by hand: {what}")
+        kubectl("patch", "deployment", "cache", "-n", "a2p-cache-e2e-x", "--type=merge", "--patch", patch)
+        phases = []
+
+        def back():
+            if (phase := stage.phase(x)) != (phases or [""])[-1]:
+                phases.append(phase)
+            return len(phases) > 1 and phases[-1].startswith("ready")
+
+        until(f"{x} leaves ready and comes back", bool, back, 300, 0.2)
+        say(f"ok  it is not ready until Argo CD has put it back: {' -> '.join(phases)}")
+        deployment = get("deployment", "cache", "a2p-cache-e2e-x")
+        check("the cluster has its pod again", deployment["spec"]["replicas"] == deployment["status"].get("readyReplicas") == 1, deployment["status"])
+
+    say("--- a cache that cannot start, while another goes on")
+    number = stage.submit("alice", "POST", "/capacities", body("e2e-y", 16))
+    # Somebody made the namespace beforehand, with a quota that admits no pod.
+    kubectl("create", "namespace", "a2p-cache-e2e-y")
+    kubectl("create", "quota", "none", "-n", "a2p-cache-e2e-y", "--hard=pods=0")
+    stage.owner.merge(number)
+    stage.pull()
+    stage.reaches(y, "degraded (provider_error)")
+    check("the other cache is still ready", stage.phase(x).startswith("ready"), stage.phase(x))
+    kubectl("delete", "quota", "none", "-n", "a2p-cache-e2e-y")
+    stage.reaches(y, "ready", 600)
+
+    say("--- release")
+    for identity in (x, y):
+        stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{identity}/release"))
+    check("merged and not delivered: releasing, and the cache answers",
+          stage.phase(x) == "releasing (awaiting_execution)" and redis("e2e-x", "PING") == "PONG", stage.phase(x))
+    stage.pull()
+    for identity in (x, y):
+        stage.reaches(identity, "released")
+        name = "a2p-cache-" + identity.split(".")[1]
+        check(f"{identity}: its Application and its namespace are gone",
+              get("application", name, "argocd") is None and get("namespace", name) is None)
+    parent = get("application", "a2p-caches", "argocd")["status"]
+    check("the last one is gone, and a2p-caches has no error", parent["health"]["status"] == "Healthy" and not parent.get("conditions"), parent.get("conditions"))
+    check("no other Application has changed", others() == before)
+
+
+SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd}
 
 
 def main():

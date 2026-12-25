@@ -92,12 +92,12 @@ person. Expect `requested`, `provisioning`, perhaps `reconciling`, then `ready`.
 | `requested` | Wait: the owner has not decided. `change.plan` says whether Terraform's plan passed |
 | `rejected` | Do not send it again as it is. Ask the owner |
 | `ready` | Use it. Only this phase says that it exists and matches |
-| `failed`, `degraded` | Read the condition that is not `True`. The owner repairs it, and the phase follows by itself |
+| `failed`, `degraded` | Read the condition that is not `True`. The owner [repairs it](run-the-server.md#repair-a-capacity-that-failed), and the phase follows |
 | `drifted` | Somebody changed it outside git. The owner applies `main` again |
 | `unknown` | A system did not answer: read again later, and conclude nothing |
 
-A `gitlab-group` stays `provisioning`, with the reason `awaiting_execution`, until the owner has
-also brought the merge into the checkout that Argo CD reads: ask them if it lasts.
+A `gitlab-group` or a `cache` stays `provisioning`, with the reason `awaiting_execution`, until the
+owner has also brought the merge into the checkout that Argo CD reads: ask them if it lasts.
 
 Do not treat a phase as final, except `released` and `rejected`: a `failed` Capacity becomes
 `ready` once the owner has run the job again.

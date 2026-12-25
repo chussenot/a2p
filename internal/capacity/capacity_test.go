@@ -119,6 +119,39 @@ func TestFile(t *testing.T) {
 	}
 }
 
+// What the tools behind each kind get, to the letter: Parse compares with Render, so it finds
+// no mistake that both have.
+func TestWhatEachKindWrites(t *testing.T) {
+	for name, tt := range map[string]struct {
+		p    Parameters
+		want string
+	}{
+		"namespace": {Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, `{
+			"owner": "alice", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}}`},
+		"gitlab-group": {Parameters{"description": "Data team"}, `{
+			"apiVersion": "groups.gitlab.m.crossplane.io/v1alpha1", "kind": "Group",
+			"metadata": {"name": "a2p-group-x", "namespace": "a2p-groups", "annotations": {"a2p.chussenot.github.io/owner": "alice"}},
+			"spec": {
+				"providerConfigRef": {"kind": "ClusterProviderConfig", "name": "default"},
+				"forProvider": {"name": "a2p-group-x", "path": "a2p-group-x", "description": "Data team",
+					"visibility": "private", "removeFinalizerOnPendingDeletion": true}}}`},
+		"cache": {Parameters{"memory_mib": 32}, `{
+			"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+			"metadata": {"name": "a2p-cache-x", "namespace": "argocd", "annotations": {"a2p.chussenot.github.io/owner": "alice"},
+				"finalizers": ["resources-finalizer.argocd.argoproj.io"]},
+			"spec": {
+				"project": "default",
+				"source": {"repoURL": "git://checkout.argocd.svc/a2p", "targetRevision": "HEAD", "path": "platform/cache",
+					"helm": {"valuesObject": {"name": "x", "owner": "alice", "memoryMiB": 32}}},
+				"destination": {"server": "https://kubernetes.default.svc"},
+				"syncPolicy": {"automated": {"prune": true, "selfHeal": true}}}}`},
+	} {
+		if got, err := Lookup(name).Render("x", "alice", tt.p); err != nil || !sameJSON(got, []byte(tt.want)) {
+			t.Errorf("%s: %v\n%s", name, err, got)
+		}
+	}
+}
+
 func record() Record {
 	return Record{
 		Capacity: "namespace.team-a", Kind: "namespace", Name: "team-a", Action: Create, Agent: "alice",

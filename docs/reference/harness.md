@@ -276,7 +276,7 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.claude/` | Claude Code settings, the session hook, agents and skills |
 | `.agents/skills/` | Agent skills shared by Claude Code and Codex (beads, OpenSpec) |
 | `.codex/` | Codex hooks and configuration written by `bd init` |
-| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`), GitLab's runner (`gitlab-runner/`), the image of the Terraform jobs (`terraform-image/`), the identity of `a2p serve` (`a2p/`), the chart of a cache (`cache/`) and the caches agents requested (`a2p-caches/`) |
+| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`), GitLab's runner (`gitlab-runner/`), the image of the Terraform jobs (`terraform-image/`), the identity of `a2p serve` (`a2p/`), the chart of a cache (`cache/`), and the groups and caches agents requested (`a2p-groups/`, `a2p-caches/`) |
 | `terraform/` | Terraform root modules: `platform/`, applied by GitLab CI |
 | `templates/`, `.gitlab-ci.yml` | The GitLab CI template for a Terraform directory, and the pipeline that includes it |
 | `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, the push to its GitLab and the provider's token, what `a2p serve` needs to run, self-tests |

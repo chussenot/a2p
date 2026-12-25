@@ -35,6 +35,12 @@ To use another directory, set `A2P_SERVE_DIR` for both `setup` and `mise run ser
 server's account has one GitLab token at a time: a `setup` in a second directory, for the same
 project, revokes the token of the first.
 
+It also adds the account to GitLab's setting `search_rate_limit_allowlist_raw`, and leaves the
+others there. The server searches the merge requests for each call it answers, and GitLab
+otherwise allows an account 30 searches a minute, for all your agents together. With a GitLab
+whose settings you cannot change, expect `upstream_unavailable` above that, and `429` in the
+server's log.
+
 In `config.json`, replace the `profile` of `alice`: `https://alice.example/ucp-profile.json`
 is a placeholder. It must be the `https` address of the agent's own UCP profile, which the
 server fetches; until then, every request of `alice` is refused.
@@ -100,7 +106,8 @@ has a commit GitHub lacks, and `scripts/gitlab.sh push` refuses until GitHub has
 
 1. Read the merge request and its plan, and merge it in
    [GitLab](run-platform.md#use-gitlab). The [pipeline](provide-resources-with-terraform.md#add-capacity)
-   of `main` applies a `namespace`. A `gitlab-group` waits for the next step.
+   of `main` applies a `namespace`. A `gitlab-group` and a `cache` wait
+   for the next step.
 
 2. Merge GitLab's `main` into a branch, which this also pushes to GitLab:
 
@@ -110,7 +117,7 @@ has a commit GitHub lacks, and `scripts/gitlab.sh push` refuses until GitHub has
    scripts/gitlab.sh pull
    ```
 
-   Argo CD reads this checkout and applies the groups within a minute.
+   Argo CD reads this checkout and applies the groups and the caches within a minute.
 
    Several requests can come back at once. If git reports a conflict, resolve it, commit, and
    run `pull` again.
@@ -132,6 +139,29 @@ has a commit GitHub lacks, and `scripts/gitlab.sh push` refuses until GitHub has
 Do this before you recreate the cluster: its GitLab starts empty, and what did not come back is
 lost.
 
+## Repair a Capacity that failed
+
+The agent sees `failed` or `degraded`, and in the conditions the tool's own message when it is
+about that Capacity. For a `namespace` it only names the pipeline: `scripts/gitlab.sh pipeline`
+shows what Terraform said. For the others, a message that is not about that Capacity is in the
+server's log.
+
+- **The request is wrong**: correct its file on GitLab's `main`, or have the agent ask for a
+  change. For a `gitlab-group` or a `cache`, then run `scripts/gitlab.sh pull`.
+- **Something else was wrong** in a `namespace`: run the job `apply` of `main` again in GitLab.
+- **Something else was wrong** in a `gitlab-group` or a `cache`, for example a name that GitLab
+  already has or a pod that cannot start: once it is right, Crossplane and Kubernetes go on by
+  themselves.
+- **Argo CD could not apply** a `gitlab-group` or a `cache`: it tries again for about 20 minutes,
+  and for about 5 for what a cache installs. After that it waits for a new commit. To make it try
+  the same commit again:
+
+  ```bash
+  app=a2p-groups        # or a2p-caches, or a2p-cache-NAME for what a cache installs
+  kubectl --context kind-a2p -n argocd patch application "$app" --type merge \
+    --patch '{"operation":{"sync":{"prune":true}}}'
+  ```
+
 ## If a token of the server is stolen
 
 **The GitLab token** cannot merge, approve, comment, change or close a merge request, delete a
@@ -148,7 +178,8 @@ Run `scripts/a2p.sh setup`, which revokes it. Then look, in GitLab, for commits 
 requests of `a2p-server-N` you do not expect, before you merge anything.
 
 **The Kubernetes token** can `get` by its name a namespace, a quota, a limit range, an
-Application of Argo CD or a group of Crossplane, and nothing else. `setup` does not end the previous one. To do so, remove its account:
+Application of Argo CD or a group of Crossplane, and nothing else. `setup` does not end the
+previous one. To do so, remove its account:
 
 ```bash
 kubectl -n a2p delete serviceaccount server

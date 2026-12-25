@@ -30,6 +30,9 @@ path would need all of them again.
   repeated request finds its merge request by the digest and gets the same receipt.
 - **The branch name is the lock.** It is numbered per Capacity, and GitLab creates it with its
   commit or refuses. Of two requests at the same time, one wins, whatever server they reached.
+  Tried on GitLab 19.7: 15 rounds of 3 requests, one branch each time. A merge request is not a
+  lock: when two servers open that of one branch at the same instant, GitLab can make two. They
+  have the same commit, to merge one merges both, and the server counts them as one.
 - **The owner of a Capacity is the agent** that requested it, written in its file. Agents have
   tokens of a2p. The commit's author is the agent, its committer the server, and GitLab
   records who merged.

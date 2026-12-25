@@ -11,6 +11,7 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/upstream"
 )
 
 // observer reads what became of a Capacity after the merge.
@@ -23,6 +24,7 @@ type observer struct {
 var observers = map[string]observer{
 	"namespace":    {"gitlab", "kubernetes", terraformExecution, namespaceResources},
 	"gitlab-group": {"argocd", "crossplane", groupExecution, groupResources},
+	"cache":        {"argocd", "argocd", cacheExecution, cacheResources},
 }
 
 const (
@@ -31,14 +33,15 @@ const (
 )
 
 // terraformExecution looks for an apply of a commit that contains the accepted one. Each
-// apply covers all of main, so one success is enough, whatever came later.
+// apply covers all of main, so one success is enough, whatever came later. Otherwise an apply
+// that runs counts before one that waits, and both before those that ended.
 func terraformExecution(ctx context.Context, s *Server, _ request, _ *target, accepted string) (capacity.Execution, string, error) {
 	pipelines, err := s.gitlab.Pipelines(ctx)
 	if err != nil {
 		return "", "", err
 	}
 	state, message := capacity.Awaiting, "No pipeline has started to apply it."
-	newest := true
+	found := 0
 	for i, p := range pipelines {
 		if i == maxPipelines {
 			return capacity.NotKnown, fmt.Sprintf("None of the last %d pipelines applied it.", maxPipelines), nil
@@ -54,23 +57,21 @@ func terraformExecution(ctx context.Context, s *Server, _ request, _ *target, ac
 		if err != nil {
 			return "", "", err
 		}
-		var e capacity.Execution
+		e, rank := capacity.Awaiting, 2
 		switch status {
 		case "":
 			continue // this push did not touch Terraform
 		case "success":
 			return capacity.Executed, fmt.Sprintf("Pipeline %d applied it.", p.ID), nil
 		case "running", "canceling":
-			e = capacity.Executing
+			e, rank = capacity.Executing, 3
 		case "failed":
-			e = capacity.NotExecuted
+			e, rank = capacity.NotExecuted, 1
 		case "canceled", "skipped":
-			e = capacity.Canceled
-		default:
-			e = capacity.Awaiting
+			e, rank = capacity.Canceled, 1
 		}
-		if newest {
-			state, message, newest = e, fmt.Sprintf("The job \"%s\" of pipeline %d is %s.", applyJob, p.ID, status), false
+		if rank > found {
+			state, message, found = e, fmt.Sprintf("The job \"%s\" of pipeline %d is %s.", applyJob, p.ID, status), rank
 		}
 	}
 	return state, message, nil
@@ -98,7 +99,10 @@ func (s *Server) observe(ctx context.Context, r request, t *target, kind, name, 
 	switch {
 	case err != nil:
 		r.log.Warn("kubernetes", "error", err.Error())
-		resource.State = capacity.Unread
+		resource.State, resource.Err, resource.Message = capacity.Unread, err, "Kubernetes refused the server's request."
+		if errors.Is(err, upstream.ErrUnavailable) {
+			resource.Message = "Kubernetes did not answer."
+		}
 	case !ok:
 		resource.State = capacity.Absent
 	case t.onMain && matches():

@@ -18,6 +18,8 @@ spec:
     automated:
       prune: true
       selfHeal: true
+      # Without it, the last group would never be removed.
+      allowEmpty: true
     # The provider's kinds come later in a new cluster. A retry takes the newest commit,
     # which may correct what failed.
     retry:

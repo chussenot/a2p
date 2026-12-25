@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 
 	"github.com/chussenot/a2p/internal/capacity"
@@ -47,6 +48,8 @@ type syncedResource struct {
 	Message   string `json:"message"`
 }
 
+var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
 func applicationPath(name string) string {
 	return "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/" + name
 }
@@ -81,7 +84,7 @@ func delivered(ctx context.Context, s *Server, r request, t *target, accepted, p
 		}
 	}
 	contains := func(revision string) (contained, known bool, err error) {
-		if revision == "" {
+		if !commitPattern.MatchString(revision) { // Argo CD can also say HEAD, which GitLab resolves to its own
 			return false, false, nil
 		}
 		contained, err = s.gitlab.Contains(ctx, revision, accepted)

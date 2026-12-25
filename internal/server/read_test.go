@@ -24,6 +24,10 @@ func TestKinds(t *testing.T) {
 	if a, b := maximum("alice"), maximum("bob"); a != 1000.0 || b != 4000.0 {
 		t.Errorf("alice may have %v and bob %v", a, b)
 	}
+	w.server.config.Agents[0].Kinds["namespace"].Max["cpu_millicores"] = 9000
+	if a := maximum("alice"); a != 4000.0 {
+		t.Errorf("a policy above the limit of the kind is announced: %v", a)
+	}
 	w.server.config.Agents[0].Kinds = nil
 	if a := w.get("alice", "/v1/kinds"); len(a.body["kinds"].([]any)) != 0 {
 		t.Errorf("a kind that is not allowed is listed: %s", a.raw)
@@ -180,6 +184,10 @@ func TestEvidence(t *testing.T) {
 		{"later pipeline of another", []func(*world){later("failed", "pending"), gone}, "drifted differs_from_main", "absent absent absent"},
 		{"later pipeline without the job", []func(*world){job("running"), later("", ""), gone}, "provisioning executing", "absent absent absent"},
 		{"failed, then a later success", []func(*world){job("failed"), later("success", "running")}, "ready observed", "matching matching matching"},
+		{"canceled, the one before still runs", []func(*world){job("running"), later("canceled"), gone}, "provisioning executing", "absent absent absent"},
+		{"waits, the one before still runs", []func(*world){job("canceling"), later("pending"), gone}, "provisioning executing", "absent absent absent"},
+		{"failed, the one before still waits", []func(*world){job("pending"), later("failed"), gone}, "provisioning awaiting_execution", "absent absent absent"},
+		{"of those that ended, the newest", []func(*world){job("failed"), later("skipped"), gone}, "failed execution_canceled", "absent absent absent"},
 		{"the newest decides", []func(*world){job("failed"), later("running"), gone}, "provisioning executing", "absent absent absent"},
 		{"twenty failures", []func(*world){later(many("failed")...), gone}, "unknown execution_unknown", "absent absent absent"},
 		{"twenty failures, all matches", []func(*world){later(many("failed")...)}, "ready observed", "matching matching matching"},

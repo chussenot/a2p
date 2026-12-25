@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/upstream"
 )
@@ -64,6 +65,35 @@ func TestOnlyWrites(t *testing.T) {
 	}
 }
 
+// GitLab can say for a moment that a branch it just made does not exist.
+func TestMergeRequestOfANewBranch(t *testing.T) {
+	calls, refusals, status := 0, 1, http.StatusBadRequest
+	p := project(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls++; calls <= refusals {
+			w.WriteHeader(status)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(w, `{"iid":3}`)
+	})
+	if m, err := p.CreateMergeRequest(context.Background(), "b", "t", "d"); err != nil || m.Number != 3 || calls != 2 {
+		t.Errorf("%v, %v after %d calls", m.Number, err, calls)
+	}
+	calls, refusals = 0, 99
+	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	defer cancel()
+	if _, err := p.CreateMergeRequest(ctx, "b", "t", "d"); !errors.Is(err, upstream.ErrInvalid) || calls != 2 {
+		t.Errorf("%v after %d calls", err, calls)
+	}
+	// What may have been carried out is never repeated.
+	for _, status = range []int{http.StatusInternalServerError, http.StatusConflict, http.StatusForbidden} {
+		calls = 0
+		if _, err := p.CreateMergeRequest(context.Background(), "b", "t", "d"); err == nil || calls != 1 {
+			t.Errorf("%d: %v after %d calls", status, err, calls)
+		}
+	}
+}
+
 func TestReads(t *testing.T) {
 	p := project(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("PRIVATE-TOKEN") != "secret" || r.Method != http.MethodGet {
@@ -73,7 +103,7 @@ func TestReads(t *testing.T) {
 		q := r.URL.Query()
 		switch r.URL.EscapedPath() {
 		case "/api/v4/projects/7/repository/files/dir%2Fa.json/raw":
-			fmt.Fprint(w, `{}`)
+			fmt.Fprintf(w, "{%s}", strings.TrimPrefix(q.Get("ref"), "main"))
 		case "/api/v4/projects/7/repository/tree":
 			if q.Get("path") != "dir" {
 				w.WriteHeader(http.StatusNotFound)
@@ -91,8 +121,12 @@ func TestReads(t *testing.T) {
 				return
 			}
 			fmt.Fprint(w, `[]`)
-		case "/api/v4/projects/7/repository/commits/a2p%2Fnamespace%2Fx%2F1":
-			fmt.Fprint(w, `{"message":"hello"}`)
+		case "/api/v4/projects/7/repository/compare":
+			if q.Get("from") != "main" || q.Get("to") != "a2p/namespace/x/1" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			fmt.Fprint(w, `{"commits":[{"message":"hello"}],"diffs":[{"old_path":"a","new_path":"b","new_file":false,"deleted_file":true}]}`)
 		case "/api/v4/projects/7/repository/merge_base":
 			switch q["refs[]"][0] {
 			case "new":
@@ -146,11 +180,15 @@ func TestReads(t *testing.T) {
 	if _, err := p.Contains(ctx, "unknown", "x"); !errors.Is(err, ErrUnknownCommit) {
 		t.Errorf("Contains of an unknown commit: %v", err)
 	}
-	if m, ok, err := p.BranchMessage(ctx, "a2p/namespace/x/1"); err != nil || !ok || m != "hello" {
-		t.Errorf("BranchMessage: %q, %v, %v", m, ok, err)
+	if b, ok, err := p.FileOf(ctx, "x", "dir/a.json"); err != nil || !ok || string(b) != "{x}" {
+		t.Errorf("FileOf: %s, %v, %v", b, ok, err)
 	}
-	if _, ok, err := p.BranchMessage(ctx, "none"); err != nil || ok {
-		t.Errorf("BranchMessage of no branch: %v, %v", ok, err)
+	if d, ok, err := p.Difference(ctx, "a2p/namespace/x/1"); err != nil || !ok || len(d.Commits) != 1 || d.Commits[0].Message != "hello" ||
+		len(d.Files) != 1 || d.Files[0].OldPath != "a" || d.Files[0].NewPath != "b" || d.Files[0].New || !d.Files[0].Deleted {
+		t.Errorf("Difference: %v, %v, %v", d, ok, err)
+	}
+	if _, ok, err := p.Difference(ctx, "none"); err != nil || ok {
+		t.Errorf("Difference of no branch: %v, %v", ok, err)
 	}
 	if ps, err := p.Pipelines(ctx); err != nil || len(ps) != 2 || ps[0].SHA != "b" {
 		t.Errorf("Pipelines: %v, %v", ps, err)

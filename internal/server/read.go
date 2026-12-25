@@ -42,14 +42,28 @@ func (s *Server) changes(ctx context.Context, state, search string, keep func(ca
 		}
 	}
 	slices.SortFunc(cs, func(a, b change) int { return b.Number - a.Number })
-	return cs, nil
+	return withoutTwins(cs), nil
+}
+
+// withoutTwins keeps one merge request per branch. GitLab makes several when two servers open
+// that of a branch at the same instant, and to merge one merges all. The one kept is merged if
+// one is, else open if one is, and then the first that was made.
+func withoutTwins(cs []change) []change {
+	rank := map[capacity.ChangeState]int{capacity.Merged: 2, capacity.Open: 1}
+	kept := map[string]change{}
+	for _, c := range cs { // the newest first: an older one of the same rank replaces it
+		if k, ok := kept[c.SourceBranch]; !ok || rank[c.state()] >= rank[k.state()] {
+			kept[c.SourceBranch] = c
+		}
+	}
+	return slices.DeleteFunc(cs, func(c change) bool { return kept[c.SourceBranch].Number != c.Number })
 }
 
 // target is a Capacity as GitLab knows it.
 type target struct {
 	kind    *capacity.Kind
 	name    string
-	changes []change // the newest first
+	changes []change // the newest first; once the file was read, see settle
 	onMain  bool
 	// From the file, or from the latest change when there is none. The owner is empty when
 	// nobody has it: no change, or a file that a2p does not understand.
@@ -58,6 +72,24 @@ type target struct {
 }
 
 func (t *target) id() string { return capacity.ID(t.kind.Name, t.name) }
+
+// settle puts first the change that says where the Capacity is: an open one, since the owner
+// can reopen an old merge request, and otherwise the newest. The changes that other agents
+// asked for a name that is on main are not about this Capacity.
+func (t *target) settle() {
+	if t.onMain && t.owner != "" {
+		t.changes = slices.DeleteFunc(t.changes, func(c change) bool { return c.record.Agent != t.owner })
+	}
+	slices.SortStableFunc(t.changes, func(a, b change) int {
+		switch aOpen, bOpen := a.state() == capacity.Open, b.state() == capacity.Open; {
+		case aOpen && !bOpen:
+			return -1
+		case bOpen && !aOpen:
+			return 1
+		}
+		return 0
+	})
+}
 
 func (t *target) latest() *change {
 	if len(t.changes) == 0 {
@@ -90,8 +122,10 @@ func (s *Server) readFile(ctx context.Context, r request, t *target) error {
 		if t.owner, t.parameters, err = t.kind.Parse(t.name, content); err != nil {
 			r.log.Warn("a file on main is not one of a Capacity", "path", t.kind.Path(t.name), "error", err.Error())
 		}
+		t.settle()
 		return nil
 	}
+	t.settle()
 	if latest := t.latest(); latest != nil {
 		t.owner = latest.record.Agent
 	}

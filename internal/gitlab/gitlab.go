@@ -56,7 +56,12 @@ func (p *Project) Ping(ctx context.Context) error {
 
 // File returns a file of main, and false when there is none.
 func (p *Project) File(ctx context.Context, path string) ([]byte, bool, error) {
-	content, _, err := p.client.Get(ctx, p.path+"/repository/files/"+url.PathEscape(path)+"/raw", url.Values{"ref": {mainBranch}})
+	return p.FileOf(ctx, mainBranch, path)
+}
+
+// FileOf returns a file of a branch, and false when there is none.
+func (p *Project) FileOf(ctx context.Context, branch, path string) ([]byte, bool, error) {
+	content, _, err := p.client.Get(ctx, p.path+"/repository/files/"+url.PathEscape(path)+"/raw", url.Values{"ref": {branch}})
 	if errors.Is(err, upstream.ErrNotFound) {
 		return nil, false, nil
 	}
@@ -193,15 +198,27 @@ func (p *Project) MergeRequest(ctx context.Context, number int) (MergeRequest, e
 	return m, err
 }
 
-// BranchMessage returns the message of the last commit of a branch, and false when there is
-// no such branch.
-func (p *Project) BranchMessage(ctx context.Context, branch string) (string, bool, error) {
-	var commit struct{ Message string }
-	_, err := p.get(ctx, "/repository/commits/"+url.PathEscape(branch), nil, &commit)
+// Difference is what a branch adds to main.
+type Difference struct {
+	Commits []struct {
+		Message string `json:"message"`
+	} `json:"commits"`
+	Files []struct {
+		OldPath string `json:"old_path"`
+		NewPath string `json:"new_path"`
+		New     bool   `json:"new_file"`
+		Deleted bool   `json:"deleted_file"`
+	} `json:"diffs"`
+}
+
+// Difference returns false when there is no such branch.
+func (p *Project) Difference(ctx context.Context, branch string) (Difference, bool, error) {
+	var d Difference
+	_, err := p.get(ctx, "/repository/compare", url.Values{"from": {mainBranch}, "to": {branch}}, &d)
 	if errors.Is(err, upstream.ErrNotFound) {
-		return "", false, nil
+		return d, false, nil
 	}
-	return commit.Message, err == nil, err
+	return d, err == nil, err
 }
 
 // Pipeline is a pipeline of main.
@@ -261,14 +278,27 @@ func (p *Project) CreateCommit(ctx context.Context, c Commit) error {
 
 // CreateMergeRequest asks to merge a branch into main. ErrConflict means that the branch
 // has an open one.
+//
+// GitLab looks a branch up in a list it caches, which can miss one that was just created: it
+// then says for a moment that the branch does not exist. That is a refusal, so nothing was
+// made and the call is repeated, for about 8 seconds.
 func (p *Project) CreateMergeRequest(ctx context.Context, branch, title, description string) (MergeRequest, error) {
 	var m MergeRequest
-	answer, err := p.client.Post(ctx, p.path+"/merge_requests", map[string]any{
-		"source_branch": branch, "target_branch": mainBranch, "title": title, "description": description,
-		"remove_source_branch": true,
-	})
-	if err != nil {
-		return m, err
+	for pause := 500 * time.Millisecond; ; pause *= 2 {
+		answer, err := p.client.Post(ctx, p.path+"/merge_requests", map[string]any{
+			"source_branch": branch, "target_branch": mainBranch, "title": title, "description": description,
+			"remove_source_branch": true,
+		})
+		if err == nil {
+			return m, upstream.Decode(p.path+"/merge_requests", answer, &m)
+		}
+		if !errors.Is(err, upstream.ErrInvalid) || pause > 4*time.Second {
+			return m, err
+		}
+		select {
+		case <-ctx.Done():
+			return m, err
+		case <-time.After(pause):
+		}
 	}
-	return m, upstream.Decode(p.path+"/merge_requests", answer, &m)
 }
