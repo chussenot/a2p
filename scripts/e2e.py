@@ -448,9 +448,6 @@ class Stage:
             project = self.api("GET", f"projects/root%2F{PROJECT}")
             Owner(self.api, project["id"]).wait_for_main()
             accounts = self.api("GET", f"projects/{project['id']}/service_accounts")
-            names = {account["username"] for account in accounts}
-            allowed = self.api("GET", "application/settings")["search_rate_limit_allowlist_raw"].split("\n")
-            self.api("PUT", "application/settings", {"search_rate_limit_allowlist_raw": "\n".join(name for name in allowed if name not in names)})
             for account in accounts:
                 for token in self.api("GET", f"personal_access_tokens?state=active&user_id={account['id']}"):
                     self.api("DELETE", f"personal_access_tokens/{token['id']}")
