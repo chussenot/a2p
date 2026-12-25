@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/chussenot/a2p/internal/upstream"
@@ -24,6 +26,39 @@ type Project struct {
 	client   upstream.Client
 	path     string
 	username string
+	contains memory[[2]string, bool]
+	jobs     memory[jobOf, string]
+}
+
+// jobOf is a job of a pipeline that has finished at this time: that it is run again changes the time.
+type jobOf struct {
+	pipeline int
+	updated  int64
+	name     string
+}
+
+// memory keeps answers of GitLab that cannot change. A full one starts again from nothing.
+type memory[K comparable, V any] struct {
+	mu    sync.Mutex
+	known map[K]V
+}
+
+const remembered = 10000
+
+func (m *memory[K, V]) get(k K) (V, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.known[k]
+	return v, ok
+}
+
+func (m *memory[K, V]) put(k K, v V) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.known == nil || len(m.known) >= remembered {
+		m.known = map[K]V{}
+	}
+	m.known[k] = v
 }
 
 // New returns the project with this id. username is the server's own account: merge
@@ -142,15 +177,22 @@ func (p *Project) Contains(ctx context.Context, commit, ancestor string) (bool, 
 	if commit == ancestor {
 		return true, nil
 	}
+	pair := [2]string{commit, ancestor}
+	if contains, ok := p.contains.get(pair); ok {
+		return contains, nil
+	}
 	var base struct{ ID string }
 	_, err := p.get(ctx, "/repository/merge_base", url.Values{"refs[]": {commit, ancestor}}, &base)
 	switch {
 	case errors.Is(err, upstream.ErrInvalid):
 		return false, ErrUnknownCommit
-	case errors.Is(err, upstream.ErrNotFound): // no common ancestor
+	case errors.Is(err, upstream.ErrNotFound): // no common ancestor, or no project
 		return false, nil
+	case err != nil:
+		return false, err
 	}
-	return err == nil && base.ID == ancestor, err
+	p.contains.put(pair, base.ID == ancestor)
+	return base.ID == ancestor, nil
 }
 
 type user struct {
@@ -159,31 +201,33 @@ type user struct {
 
 // MergeRequest is a merge request of the server.
 type MergeRequest struct {
-	Number       int       `json:"iid"`
-	State        string    `json:"state"` // opened, merged, closed or locked
-	Description  string    `json:"description"`
-	SourceBranch string    `json:"source_branch"`
-	TargetBranch string    `json:"target_branch"`
-	WebURL       string    `json:"web_url"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	MergedAt     time.Time `json:"merged_at"`
-	MergeUser    user      `json:"merge_user"`
-	ClosedAt     time.Time `json:"closed_at"`
-	ClosedBy     user      `json:"closed_by"`
-	SHA          string    `json:"sha"`
-	SquashSHA    string    `json:"squash_commit_sha"`
-	MergeStatus  string    `json:"detailed_merge_status"`
-	Author       user      `json:"author"`
+	Number        int       `json:"iid"`
+	State         string    `json:"state"` // opened, merged, closed or locked
+	Description   string    `json:"description"`
+	SourceBranch  string    `json:"source_branch"`
+	TargetBranch  string    `json:"target_branch"`
+	SourceProject int       `json:"source_project_id"`
+	TargetProject int       `json:"target_project_id"`
+	WebURL        string    `json:"web_url"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	MergedAt      time.Time `json:"merged_at"`
+	MergeUser     user      `json:"merge_user"`
+	ClosedAt      time.Time `json:"closed_at"`
+	ClosedBy      user      `json:"closed_by"`
+	SHA           string    `json:"sha"`
+	SquashSHA     string    `json:"squash_commit_sha"`
+	MergeStatus   string    `json:"detailed_merge_status"`
+	Author        user      `json:"author"`
 	// Only in the answer for one merge request.
 	HeadPipeline *struct {
 		Status string `json:"status"`
 	} `json:"head_pipeline"`
 }
 
-// Merges says whether it is for this branch, and for main.
+// Merges says whether it is for this branch, not one of the same name in a fork, and for main.
 func (m MergeRequest) Merges(branch string) bool {
-	return m.SourceBranch == branch && m.TargetBranch == mainBranch
+	return m.SourceBranch == branch && m.SourceProject == m.TargetProject && m.TargetBranch == mainBranch
 }
 
 // MergedSHA is the commit that main got.
@@ -229,9 +273,13 @@ func (p *Project) CommitsOf(ctx context.Context, number int) ([]ListedCommit, er
 	return list[ListedCommit](ctx, p, "/merge_requests/"+strconv.Itoa(number)+"/commits", url.Values{})
 }
 
-// CameWith returns the merge requests, of any account, that brought a commit to GitLab.
+// CameWith returns the merge requests, of any account, that brought a commit to main. GitLab also
+// lists those that only contain it, for example one from main into another branch.
 func (p *Project) CameWith(ctx context.Context, sha string) ([]MergeRequest, error) {
-	return list[MergeRequest](ctx, p, "/repository/commits/"+url.PathEscape(sha)+"/merge_requests", url.Values{})
+	all, err := list[MergeRequest](ctx, p, "/repository/commits/"+url.PathEscape(sha)+"/merge_requests", url.Values{})
+	return slices.DeleteFunc(all, func(m MergeRequest) bool {
+		return m.TargetBranch != mainBranch || m.State != "merged" && m.State != "locked" // which is being merged
+	}), err
 }
 
 // PageSize is the number of merge requests on a full page.
@@ -281,9 +329,15 @@ func (p *Project) Difference(ctx context.Context, branch string) (Difference, bo
 
 // Pipeline is a pipeline of main.
 type Pipeline struct {
-	ID     int    `json:"id"`
-	SHA    string `json:"sha"`
-	WebURL string `json:"web_url"`
+	ID        int       `json:"id"`
+	SHA       string    `json:"sha"`
+	WebURL    string    `json:"web_url"`
+	Status    string    `json:"status"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (p Pipeline) finished() bool {
+	return slices.Contains([]string{"success", "failed", "canceled", "skipped"}, p.Status) && !p.UpdatedAt.IsZero()
 }
 
 // Pipelines returns the latest pipelines of main, the newest first.
@@ -295,12 +349,16 @@ func (p *Project) Pipelines(ctx context.Context) ([]Pipeline, error) {
 
 // JobStatus returns the status of a job of a pipeline by its name, or "" without such a job.
 // Of a job that was run again, GitLab lists the last run.
-func (p *Project) JobStatus(ctx context.Context, pipeline int, name string) (string, error) {
+func (p *Project) JobStatus(ctx context.Context, pipeline Pipeline, name string) (string, error) {
+	job := jobOf{pipeline.ID, pipeline.UpdatedAt.UnixNano(), name}
+	if status, ok := p.jobs.get(job); ok {
+		return status, nil
+	}
 	status := ""
 	query := url.Values{}
 	err := pages(query, func() (http.Header, int, error) {
 		var jobs []struct{ Name, Status string }
-		header, err := p.get(ctx, fmt.Sprintf("/pipelines/%d/jobs", pipeline), query, &jobs)
+		header, err := p.get(ctx, fmt.Sprintf("/pipelines/%d/jobs", pipeline.ID), query, &jobs)
 		for _, j := range jobs {
 			if j.Name == name && status == "" {
 				status = j.Status
@@ -308,6 +366,10 @@ func (p *Project) JobStatus(ctx context.Context, pipeline int, name string) (str
 		}
 		return header, len(jobs), err
 	})
+	// One that runs in a pipeline that has finished was started again since that was read.
+	if err == nil && pipeline.finished() && slices.Contains([]string{"", "success", "failed", "canceled", "skipped"}, status) {
+		p.jobs.put(job, status)
+	}
 	return status, err
 }
 

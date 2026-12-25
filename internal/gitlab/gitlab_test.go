@@ -147,11 +147,12 @@ func TestReads(t *testing.T) {
 		case "/api/v4/projects/7/repository/commits/pushed/merge_requests":
 			fmt.Fprint(w, `[]`)
 		case "/api/v4/projects/7/repository/commits/ours/merge_requests":
-			fmt.Fprint(w, `[{"iid":1,"target_branch":"main","author":{"username":"mallory"}},{"iid":2,"target_branch":"main","author":{"username":"a2p-server"}}]`)
+			fmt.Fprint(w, `[{"iid":1,"state":"merged","target_branch":"main","author":{"username":"mallory"}},{"iid":2,"state":"locked","target_branch":"main","author":{"username":"a2p-server"}},
+				{"iid":3,"state":"opened","target_branch":"main","author":{"username":"mallory"}}]`)
 		case "/api/v4/projects/7/repository/commits/theirs/merge_requests":
-			fmt.Fprint(w, `[{"iid":1,"target_branch":"main","author":{"username":"mallory"}}]`)
+			fmt.Fprint(w, `[{"iid":1,"state":"merged","target_branch":"main","author":{"username":"mallory"}}]`)
 		case "/api/v4/projects/7/repository/commits/elsewhere/merge_requests":
-			fmt.Fprint(w, `[{"iid":1,"target_branch":"other","author":{"username":"a2p-server"}}]`)
+			fmt.Fprint(w, `[{"iid":1,"state":"merged","target_branch":"other","author":{"username":"a2p-server"}}]`)
 		case "/api/v4/projects/7/repository/compare":
 			if q.Get("from") != "main" || q.Get("to") != "a2p/namespace/x/1" {
 				w.WriteHeader(http.StatusNotFound)
@@ -233,7 +234,7 @@ func TestReads(t *testing.T) {
 	if cs, err := p.CommitsOf(ctx, 4); err != nil || len(cs) != 1 || cs[0].ID != "c1" || cs[0].Message != "hello" {
 		t.Errorf("CommitsOf: %v, %v", cs, err)
 	}
-	for commit, want := range map[string]string{"pushed": "", "ours": "false true ", "theirs": "false ", "elsewhere": "false "} {
+	for commit, want := range map[string]string{"pushed": "", "ours": "false true ", "theirs": "false ", "elsewhere": ""} {
 		ms, err := p.CameWith(ctx, commit)
 		got := ""
 		for i := range ms {
@@ -270,7 +271,7 @@ func TestReads(t *testing.T) {
 	if ps, err := p.Pipelines(ctx); err != nil || len(ps) != 2 || ps[0].SHA != "b" {
 		t.Errorf("Pipelines: %v, %v", ps, err)
 	}
-	if s, err := p.JobStatus(ctx, 2, "apply"); err != nil || s != "success" {
+	if s, err := p.JobStatus(ctx, Pipeline{ID: 2}, "apply"); err != nil || s != "success" {
 		t.Errorf("JobStatus: %q, %v", s, err)
 	}
 	if ms, err := p.MergeRequestsOf(ctx, "b"); err != nil || len(ms) != 1 || ms[0].Number != 4 || ms[0].UpdatedAt.IsZero() || ms[0].MergeUser.Username != "owner" {
@@ -368,5 +369,57 @@ func TestTokenRotation(t *testing.T) {
 	}
 	if err := p.Ping(context.Background()); !errors.Is(err, upstream.ErrRefused) {
 		t.Errorf("without a token: %v", err)
+	}
+}
+
+// What cannot change is asked once, and a full memory starts again.
+func TestMemory(t *testing.T) {
+	calls, status := 0, "failed"
+	p := project(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if strings.HasSuffix(r.URL.Path, "/merge_base") {
+			fmt.Fprint(w, `{"id":"x"}`)
+			return
+		}
+		fmt.Fprintf(w, `[{"name":"apply","status":%q}]`, status)
+	})
+	job := func(want int, wanted string, of Pipeline, name string) {
+		t.Helper()
+		calls = 0
+		if got, err := p.JobStatus(t.Context(), of, name); err != nil || got != wanted || calls != want {
+			t.Errorf("%s of %v: %q after %d calls, %v", name, of, got, calls, err)
+		}
+	}
+	at := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	finished := Pipeline{ID: 1, Status: "failed", UpdatedAt: at}
+	job(1, "failed", finished, "apply")
+	job(0, "failed", finished, "apply")
+	job(1, "", finished, "other")
+	job(0, "", finished, "other")
+	job(1, "failed", Pipeline{ID: 2, Status: "failed", UpdatedAt: at}, "apply")
+	status = "running" // again, and the list is from before
+	job(1, "running", Pipeline{ID: 3, Status: "failed", UpdatedAt: at}, "apply")
+	job(1, "running", Pipeline{ID: 3, Status: "failed", UpdatedAt: at}, "apply")
+	status = "success"
+	job(1, "success", Pipeline{ID: 1, Status: "running", UpdatedAt: at.Add(time.Second)}, "apply")
+	job(1, "success", Pipeline{ID: 1, Status: "running", UpdatedAt: at.Add(time.Second)}, "apply")
+	job(1, "success", Pipeline{ID: 1, Status: "success", UpdatedAt: at.Add(time.Minute)}, "apply")
+	job(1, "success", Pipeline{ID: 1, Status: "success"}, "apply")
+	job(1, "success", Pipeline{ID: 1, Status: "success"}, "apply") // without its time nothing is sure
+
+	calls = 0
+	for _, commit := range []string{"a", "a", "b", "b"} {
+		if yes, err := p.Contains(t.Context(), commit, "x"); err != nil || !yes {
+			t.Errorf("Contains(%s): %v, %v", commit, yes, err)
+		}
+	}
+	if calls != 2 {
+		t.Errorf("%d calls", calls)
+	}
+	for i := range 3 * remembered {
+		p.contains.put([2]string{fmt.Sprint(i), "x"}, true)
+	}
+	if n := len(p.contains.known); n > remembered {
+		t.Errorf("%d answers are kept", n)
 	}
 }

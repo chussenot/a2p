@@ -6,7 +6,9 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: a2p-cache-removed
 spec:
-  failurePolicy: Fail
+  # When the API server cannot read the Applications, for example because Argo CD is not installed, a namespace of
+  # anybody must still be possible: the conditions below are looked at after that.
+  failurePolicy: Ignore
   paramKind:
     apiVersion: argoproj.io/v1alpha1
     kind: Application

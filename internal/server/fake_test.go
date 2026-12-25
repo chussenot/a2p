@@ -80,6 +80,7 @@ type fakeRequest struct {
 	created, merged            time.Time
 	sha, squash                string
 	plan, mergeStatus          string
+	fork                       bool // its branch is that of another project
 
 	commits []string // their messages
 	shown   string   // the state GitLab told last
@@ -103,6 +104,11 @@ type fakePipeline struct {
 	job        string
 }
 
+type toldJob struct {
+	job string
+	at  time.Time // when it was first told
+}
+
 // fakeGitLab keeps what the real one would, with a linear history: commit n contains every
 // commit up to n.
 type fakeGitLab struct {
@@ -118,7 +124,8 @@ type fakeGitLab struct {
 	clock     time.Time // of the last update of a merge request
 	lastMerge time.Time
 	pipelines []fakePipeline
-	apply     string // the status of the apply job of the next pipelines
+	told      map[int]toldJob // of the pipelines
+	apply     string          // the status of the apply job of the next pipelines
 	calls     int
 	searches  int
 	writes    []string
@@ -129,7 +136,7 @@ type fakeGitLab struct {
 func sha(n int) string { return fmt.Sprintf("%040d", n) }
 
 func newFakeGitLab(t *testing.T) *fakeGitLab {
-	g := &fakeGitLab{head: 1, files: map[string]string{}, last: map[string]int{}, branches: map[string]fakeCommit{}, apply: "success"}
+	g := &fakeGitLab{head: 1, files: map[string]string{}, last: map[string]int{}, branches: map[string]fakeCommit{}, told: map[int]toldJob{}, apply: "success"}
 	g.Server = httptest.NewServer(http.HandlerFunc(g.serve))
 	t.Cleanup(g.Close)
 	return g
@@ -302,8 +309,16 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 		return 404, nil
 	case path == "/pipelines":
 		list := []any{}
-		for _, p := range slices.Backward(g.pipelines) {
-			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id)})
+		for i := range slices.Backward(g.pipelines) {
+			// It has the state of its only job, and the time of the last change of that.
+			p := g.pipelines[i]
+			last, ok := g.told[p.id]
+			if !ok || last.job != p.job {
+				last = toldJob{p.job, time.Now()}
+				g.told[p.id] = last
+			}
+			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id),
+				"status": cmp.Or(p.job, "success"), "updated_at": last.at})
 		}
 		return 200, list
 	case strings.HasSuffix(path, "/jobs"):
@@ -359,7 +374,11 @@ func (g *fakeGitLab) describe(m *fakeRequest) map[string]any {
 		"author": map[string]any{"username": m.author}, "created_at": m.created, "merged_at": nil,
 		"updated_at": m.updated, "sha": m.sha,
 		"squash_commit_sha": nil, "detailed_merge_status": m.mergeStatus, "head_pipeline": nil,
-		"web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/merge_requests/%d", m.number),
+		"web_url":           fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/merge_requests/%d", m.number),
+		"source_project_id": 7, "target_project_id": 7,
+	}
+	if m.fork {
+		d["source_project_id"] = 8
 	}
 	if m.squash != "" {
 		d["squash_commit_sha"] = m.squash
@@ -447,7 +466,11 @@ func (g *fakeGitLab) push(branch string) {
 		g.files[c.path] = c.content
 	}
 	g.last[c.path] = g.head
-	g.history = append(g.history, fakeListed{c.path, sha(g.head), c.message, time.Date(2026, 12, 24, 10, len(g.requests), 0, 0, time.UTC)})
+	committed := time.Date(2026, 12, 24, 10, len(g.requests), 0, 0, time.UTC)
+	if !committed.After(g.lastMerge) { // what it found on main was merged before
+		committed = g.lastMerge.Add(time.Millisecond)
+	}
+	g.history = append(g.history, fakeListed{c.path, sha(g.head), c.message, committed})
 }
 
 func (g *fakeGitLab) edit(f func()) {

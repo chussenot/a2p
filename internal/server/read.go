@@ -31,6 +31,7 @@ type target struct {
 	// From the facts: the last commit of the file, and the pipeline whose job was the evidence.
 	accepted string
 	pipeline *gitlab.Pipeline
+	silent   error // of Kubernetes, once it did not answer
 }
 
 func targetOf(k *capacity.Kind, name string, latest *store.Request) *target {
@@ -207,8 +208,9 @@ func lastSeen(o *store.Observed) (onMain bool, p capacity.Parameters) {
 	if o.Seen != nil {
 		return o.Seen.OnMain, o.Seen.Parameters
 	}
-	t := targetOf(nil, "", o.Latest())
-	return t.action == capacity.Create && t.state == capacity.Merged || t.action == capacity.Change || t.action == capacity.Release && t.state != capacity.Merged, t.parameters
+	r := o.Latest()
+	merged := targetOf(nil, "", r).state == capacity.Merged
+	return r.Action == capacity.Create && merged || r.Action == capacity.Change || r.Action == capacity.Release && !merged, r.OnMain()
 }
 
 func (s *Server) list(ctx context.Context, r request) (answer, error) {
@@ -240,7 +242,7 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 	if err != nil {
 		return answer{}, databaseError(err)
 	}
-	if o == nil || o.Latest() == nil { // the second when it ended in between
+	if o == nil {
 		return answer{}, errNotFound
 	}
 	onMain, parameters := lastSeen(o)
@@ -251,6 +253,9 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 	conditions, resources := []capacity.Condition{}, []capacity.Resource{}
 	if o.Seen != nil {
 		conditions, resources = o.Seen.Conditions, o.Seen.Resources
+		if len(o.Seen.Projected) > 0 && !o.Stale() { // a stale answer says what was seen
+			conditions = o.Seen.Projected
+		}
 	} else {
 		for i, source := range []string{"gitlab", k.Executes, k.Provides} {
 			conditions = append(conditions, capacity.Condition{

@@ -12,8 +12,12 @@ import (
 	"github.com/chussenot/a2p/internal/capacity"
 )
 
-// NotObserved is the reason of the phase of a Capacity that nobody looked at yet.
-const NotObserved = "not_observed"
+const (
+	// NotObserved is the reason of the phase of a Capacity that nobody looked at yet.
+	NotObserved = "not_observed"
+	// placeTaken is that of one that ended since another one has its name. Nobody looked at what it left.
+	placeTaken = "place_taken"
+)
 
 // Observation is what was last seen of a Capacity, besides its phase.
 type Observation struct {
@@ -21,6 +25,8 @@ type Observation struct {
 	Parameters capacity.Parameters  `json:"parameters"` // nil when a2p does not understand the file
 	Conditions []capacity.Condition `json:"conditions"`
 	Resources  []capacity.Resource  `json:"resources"`
+	// Projected are the conditions that follow of what was recorded since, which nobody has seen.
+	Projected []capacity.Condition `json:"projected,omitempty"`
 	// Commit is the last one of the file that was compared with the requests.
 	Commit string `json:"commit,omitempty"`
 	// Request is the one whose merge request the next two are about.
@@ -61,6 +67,14 @@ func (o *Observed) LatestSubmitted() *Request {
 	return o.first(func(r *Request) bool { return r.MergeRequest != 0 && r.SubmittedAt != nil })
 }
 
+// OnMain returns the parameters that main had last, as far as this request says.
+func (r *Request) OnMain() capacity.Parameters {
+	if r.Action == capacity.Release || r.Action == capacity.Change && !r.wasMerged() {
+		return r.PreviousParameters
+	}
+	return r.Parameters
+}
+
 func (o *Observed) first(wanted func(*Request) bool) *Request {
 	for i := range o.Requests {
 		if wanted(&o.Requests[i]) {
@@ -75,37 +89,52 @@ func (o *Observed) readRequests(ctx context.Context, db querier) (err error) {
 	return err
 }
 
+// snapshot reads a Capacity and its requests as they were at one time: a merge that is recorded in
+// between would be shown beside the phase of before.
+func snapshot(ctx context.Context, pool *pgxpool.Pool, read func(pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, read)
+}
+
 // OwnCapacity returns this agent's Capacity of this name, the living one or else the last that
 // ended, or nil when it never had one that was submitted.
-func OwnCapacity(ctx context.Context, pool *pgxpool.Pool, agentID, kind, name string) (*Observed, error) {
-	found, err := collect[Observed](ctx, pool, "SELECT "+observedColumns+` FROM capacity c JOIN agent a ON a.id = c.agent_id
-		WHERE c.agent_id = $1 AND c.kind = $2 AND c.name = $3
-		  AND EXISTS (SELECT FROM request WHERE capacity_uid = c.uid AND status <> 'not_submitted')
-		ORDER BY coalesce(c.ended_at, 'infinity') DESC LIMIT 1`, agentID, kind, name)
-	if err != nil || len(found) == 0 {
-		return nil, err
-	}
-	return &found[0], found[0].readRequests(ctx, pool)
+func OwnCapacity(ctx context.Context, pool *pgxpool.Pool, agentID, kind, name string) (o *Observed, err error) {
+	err = snapshot(ctx, pool, func(tx pgx.Tx) error {
+		found, err := collect[Observed](ctx, tx, "SELECT "+observedColumns+` FROM capacity c JOIN agent a ON a.id = c.agent_id
+			WHERE c.agent_id = $1 AND c.kind = $2 AND c.name = $3
+			  AND EXISTS (SELECT FROM request WHERE capacity_uid = c.uid AND status <> 'not_submitted')
+			ORDER BY coalesce(c.ended_at, 'infinity') DESC LIMIT 1`, agentID, kind, name)
+		if err != nil || len(found) == 0 {
+			return err
+		}
+		o = &found[0]
+		return o.readRequests(ctx, tx)
+	})
+	return o, err
 }
 
 // LivingCapacities returns those of this agent, in the order of their names.
 func LivingCapacities(ctx context.Context, pool *pgxpool.Pool, agentID string) ([]Observed, error) {
-	living, err := collect[Observed](ctx, pool, "SELECT "+observedColumns+` FROM capacity c JOIN agent a ON a.id = c.agent_id
-		WHERE c.agent_id = $1 AND c.ended_at IS NULL ORDER BY c.kind COLLATE "C", c.name COLLATE "C"`, agentID)
-	if err != nil {
-		return nil, err
-	}
+	var living []Observed
+	var all []Request
+	err := snapshot(ctx, pool, func(tx pgx.Tx) (err error) {
+		living, err = collect[Observed](ctx, tx, "SELECT "+observedColumns+` FROM capacity c JOIN agent a ON a.id = c.agent_id
+			WHERE c.agent_id = $1 AND c.ended_at IS NULL ORDER BY c.kind COLLATE "C", c.name COLLATE "C"`, agentID)
+		if err != nil {
+			return err
+		}
+		all, err = requests(ctx, tx, "WHERE c.agent_id = $1 AND c.ended_at IS NULL AND r.status <> 'not_submitted' ORDER BY "+latestFirst, agentID)
+		return err
+	})
 	of := map[string]*Observed{}
 	for i := range living {
 		of[living[i].UID] = &living[i]
 	}
-	all, err := requests(ctx, pool, "WHERE c.agent_id = $1 AND c.ended_at IS NULL AND r.status <> 'not_submitted' ORDER BY "+latestFirst, agentID)
 	for _, r := range all {
 		if o := of[r.CapacityUID]; o != nil {
 			o.Requests = append(o.Requests, r)
 		}
 	}
-	return slices.DeleteFunc(living, func(o Observed) bool { return len(o.Requests) == 0 }), err // it ended in between
+	return slices.DeleteFunc(living, func(o Observed) bool { return len(o.Requests) == 0 }), err
 }
 
 // LeaseObservation takes the Capacity that is due first for one observation, or returns nil when
@@ -132,7 +161,7 @@ type Sight struct {
 	Observation
 	// The file has a commit that no request explains.
 	ByHand bool
-	// Main has a merge that the registry does not know yet: whose execution was seen is not sure.
+	// GitLab has a merge that the registry does not know yet: whose execution was seen is not sure.
 	Unrecorded bool
 	// The pipeline whose job was the evidence, for a kind that Terraform provides.
 	PipelineID  int
@@ -141,11 +170,12 @@ type Sight struct {
 
 // RecordObservation records what a leased observation found, with an event for each difference, and
 // what follows for the requests and the Capacity. When a request changed since the observation
-// began, nothing is recorded, and the Capacity is due again.
+// began, nothing is recorded, and the Capacity is due again. After the end of the lease nothing is
+// recorded either: what was read is too old, whether or not another server looked since.
 func RecordObservation(ctx context.Context, pool *pgxpool.Pool, leased *Observed, s *Sight) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		now, err := collect[Observed](ctx, tx, "SELECT "+observedColumns+` FROM capacity c JOIN agent a ON a.id = c.agent_id
-			WHERE c.uid = $1 AND c.observation_number = $2 FOR NO KEY UPDATE OF c`, leased.UID, leased.Number)
+			WHERE c.uid = $1 AND c.observation_number = $2 AND c.observation_lease_until > now() FOR NO KEY UPDATE OF c`, leased.UID, leased.Number)
 		if err != nil {
 			return err
 		}
@@ -177,16 +207,20 @@ func (o *Observed) Stale() bool {
 }
 
 func (o *Observed) record(ctx context.Context, tx pgx.Tx, began time.Time, s *Sight) error {
-	latest := o.Latest()
-	if latest != nil { // else it was never asked for
-		if err := latest.differences(ctx, tx, o.Seen, began, s); err != nil {
+	latest, merged := o.Latest(), o.LatestMerged()
+	about := merged // what was seen is what became of it, not of one that nobody merged
+	if about == nil {
+		about = latest
+	}
+	if about != nil { // else it was never asked for
+		if err := about.differences(ctx, tx, o.Seen, began, s); err != nil {
 			return err
 		}
-		if err := latest.setPhase(ctx, tx, capacity.Status{Phase: s.Phase, Reason: s.Reason, Conditions: s.Conditions}, began); err != nil {
+		if err := about.setPhase(ctx, tx, capacity.Status{Phase: s.Phase, Reason: s.Reason, Conditions: s.Conditions}, began); err != nil {
 			return err
 		}
 	}
-	if merged := o.LatestMerged(); merged != nil && !s.Unrecorded {
+	if merged != nil && !s.Unrecorded {
 		if err := merged.conclude(ctx, tx, s); err != nil {
 			return err
 		}
@@ -199,8 +233,8 @@ func (o *Observed) record(ctx context.Context, tx pgx.Tx, began time.Time, s *Si
 		 WHERE uid = $1`, o.UID, s.Observation, began); err != nil {
 		return err
 	}
-	if s.Phase == capacity.Released && o.EndedAt == nil && latest != nil && !latest.isOpen() {
-		return latest.end(ctx, tx, capacity.Released)
+	if s.Phase == capacity.Released && !s.Unrecorded && o.EndedAt == nil && latest != nil && !latest.isOpen() {
+		return about.end(ctx, tx, capacity.Released)
 	}
 	return nil
 }
@@ -211,7 +245,7 @@ func RetryObservation(ctx context.Context, pool *pgxpool.Pool, leased *Observed,
 	_, err := pool.Exec(ctx, `
 		UPDATE capacity SET observation_lease_until = NULL, observation_error = $3, observation_failures = least(observation_failures + 1, 1000000000),
 		       next_observation_at = now() + least(60, 5 * 2 ^ least(observation_failures, 4)) * interval '1 second'
-		 WHERE uid = $1 AND observation_number = $2`, leased.UID, leased.Number, errorClass)
+		 WHERE uid = $1 AND observation_number = $2 AND observation_lease_until > now()`, leased.UID, leased.Number, errorClass)
 	return err
 }
 
@@ -385,6 +419,26 @@ func (r *Request) projectMerge(ctx context.Context, tx pgx.Tx) error {
 	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "UPDATE capacity SET observation = observation || $2 WHERE uid = $1", r.CapacityUID, map[string]any{"conditions": s.Conditions})
+	_, err = tx.Exec(ctx, "UPDATE capacity SET observation = observation || $2 WHERE uid = $1", r.CapacityUID, map[string]any{"projected": s.Conditions})
+	return err
+}
+
+// losePlace is the last word on a Capacity that ended without a look: its name is another one's, whose
+// file and resources a look would find.
+func (r *Request) losePlace(ctx context.Context, tx pgx.Tx) error {
+	const nobody = "Another Capacity has its name since. Nobody has looked "
+	s := capacity.Status{Phase: capacity.Released, Reason: placeTaken, Conditions: []capacity.Condition{
+		{Type: "Accepted", Status: "False", Reason: "not_on_main", Message: "Its file is not on main any more.", Source: "gitlab"},
+		{Type: "Applied", Status: "Unknown", Reason: placeTaken, Message: nobody + "at the execution of its removal."},
+		{Type: "Available", Status: "Unknown", Reason: placeTaken, Message: nobody + "for what is left of its resources."},
+	}}
+	if k := capacity.Lookup(r.Kind); k != nil {
+		s.Conditions[1].Source, s.Conditions[2].Source = k.Executes, k.Provides
+	}
+	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "UPDATE capacity SET observation = $2::jsonb || coalesce(observation, '{}') || $3, next_observation_at = NULL WHERE uid = $1", r.CapacityUID,
+		Observation{Parameters: r.OnMain(), Conditions: []capacity.Condition{}}, map[string]any{"on_main": false, "resources": []capacity.Resource{}, "projected": s.Conditions})
 	return err
 }

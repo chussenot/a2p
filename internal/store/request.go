@@ -577,13 +577,15 @@ func (r *Request) decided(ctx context.Context, tx pgx.Tx, status string, m *Merg
 	return r.move(ctx, tx, status, e)
 }
 
-// move changes the state, which ends a lease and makes the Capacity due to be observed.
+// move changes the state, which ends a lease and makes the Capacity due to be observed: also one that
+// was released, when the merge of its release is recorded after its end.
 func (r *Request) move(ctx context.Context, tx pgx.Tx, status string, e act) error {
 	_, err := tx.Exec(ctx, "UPDATE request SET status = $2, lease_until = NULL, next_attempt_at = NULL, last_error = NULL, updated_at = now() WHERE id = $1", r.ID, status)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE capacity SET next_observation_at = now() WHERE uid = $1 AND ended_at IS NULL", r.CapacityUID); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE capacity SET next_observation_at = now() WHERE uid = $1 AND (ended_at IS NULL OR $2 AND phase = 'released' AND reason <> $3)",
+		r.CapacityUID, status == Merged, placeTaken); err != nil {
 		return err
 	}
 	e.from, e.to = r.Status, status
@@ -641,18 +643,18 @@ func (r *Request) takePlace(ctx context.Context, tx pgx.Tx, m *MergeRequest) err
 	if err != nil || last == nil {
 		return err
 	}
-	order := 0 // unknown
+	order := 0 // unknown. That of what was merged without a merge request is when the commit was made.
 	if m.State == capacity.Merged && !m.DecidedAt.IsZero() && last.DecidedAt != nil {
 		order = m.DecidedAt.Compare(*last.DecidedAt)
 	}
-	if order > 0 || order == 0 && last.Action == capacity.Release {
-		return last.end(ctx, tx, nameFree)
+	if order > 0 || last.Action == capacity.Release {
+		return last.end(ctx, tx, placeTaken)
 	}
 	return nil
 }
 
-// neverWas ends the Capacity of a creation that did not get to main. The name goes back to one whose
-// creation was merged meanwhile, against this one.
+// neverWas ends the Capacity of a creation that did not get to main. The name goes back to the one
+// that was merged last, if that was not a release: its file can be on main.
 func (r *Request) neverWas(ctx context.Context, tx pgx.Tx, reason string) error {
 	if r.Action != capacity.Create {
 		return nil
@@ -666,11 +668,9 @@ func (r *Request) neverWas(ctx context.Context, tx pgx.Tx, reason string) error 
 		return err
 	}
 	merged, err := firstRequest(ctx, tx, `
-		WHERE c.kind = $1 AND c.name = $2 AND c.ended_at IS NOT NULL AND r.action = 'create' AND r.status IN ('merged', 'succeeded', 'failed')
-		  AND (SELECT max(id) FROM event WHERE request_id = r.id AND type = 'request.merged') >
-		      (SELECT max(id) FROM event WHERE capacity_uid = c.uid AND type = 'capacity.ended')
+		WHERE c.kind = $1 AND c.name = $2 AND r.status IN ('merged', 'succeeded', 'failed')
 		ORDER BY r.decided_at DESC`, r.Kind, r.Name)
-	if err != nil || merged == nil {
+	if err != nil || merged == nil || merged.Action == capacity.Release || merged.EndedAt == nil {
 		return err
 	}
 	if err := merged.revive(ctx, tx); err != nil {
@@ -706,7 +706,8 @@ func (r *Request) supersede(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// nameFree is the reason of an end that no observation saw: another request found nothing left.
+// nameFree is the reason of an end that no observation saw: whoever asked for the name next looked,
+// and found nothing left.
 const nameFree = "name_free"
 
 // end ends the Capacity of a request, which frees its name. It is not observed any more, unless its
@@ -716,6 +717,11 @@ func (r *Request) end(ctx context.Context, tx pgx.Tx, reason string) error {
 		UPDATE capacity SET ended_at = now(), observation_lease_until = NULL, next_observation_at = CASE WHEN $2 THEN now() END
 		 WHERE uid = $1`, r.CapacityUID, reason == nameFree); err != nil {
 		return err
+	}
+	if reason == placeTaken {
+		if err := r.losePlace(ctx, tx); err != nil {
+			return err
+		}
 	}
 	return r.recorded(ctx, tx, act{eventType: CapacityEnded, category: lifecycle, from: "living", to: "ended", data: details{Reason: reason}})
 }
