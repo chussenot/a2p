@@ -568,6 +568,49 @@ func TestServerCannotDelayRevocation(t *testing.T) {
 	}
 }
 
+// Whoever holds the server's credential writes when a token was used, and events. Neither may
+// stop an administrator, nor pass for another's act.
+func TestServerCannotStopAdministrators(t *testing.T) {
+	_, admin, server := registry(t)
+	a, _ := create(t, admin, "alice")
+	for _, at := range []string{"infinity", "-infinity", "294000-01-01"} {
+		if _, err := server.Exec(t.Context(), "UPDATE credential_use SET last_used_at = $1::text::timestamptz", at); err != nil {
+			t.Fatal(err)
+		}
+		if used := inspect(t, admin, "alice").Credentials[0].LastUsedAt; used == nil || time.Since(*used).Abs() > 2*time.Minute {
+			t.Errorf("%s: used at %v", at, used)
+		}
+	}
+	const add = "INSERT INTO event (type, category, actor_type, actor_id, source, agent_id) VALUES ($1, 'intent', $2, 'operator', 'a2p', $3)"
+	for _, forged := range [][2]string{
+		{"agent.revoked ", "agent"}, {"x.y\n4\tadministrator operator\tagent.suspended", "agent"}, {"\u202ex.y", "agent"},
+		{"request.accepted", "administrator "}, {"request.accepted", "agent\n"}, {"request.accepted", "Administrator"},
+	} {
+		if _, err := server.Exec(t.Context(), add, forged[0], forged[1], a.ID); err == nil {
+			t.Errorf("%q by %q was recorded", forged[0], forged[1])
+		}
+	}
+	tx, err := server.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), add, "request.accepted", "agent", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	profile := "https://new.example/profile.json"
+	if _, err := store.UpdateAgent(t.Context(), admin, "alice", store.AgentChanges{Name: new("alicia"), Profile: &profile}); err != nil {
+		t.Errorf("a new name and profile while the server adds an event: %v", err)
+	}
+	if err := store.SetAgentStatus(t.Context(), admin, "alicia", store.Revoked); err != nil {
+		t.Error(err)
+	}
+	var limit int
+	if err := admin.QueryRow(t.Context(), "SELECT rolconnlimit FROM pg_roles WHERE rolname = 'a2p_server'").Scan(&limit); err != nil || limit != 50 {
+		t.Errorf("limit of connections: %d, %v", limit, err)
+	}
+}
+
 // An act and its event are one: when the event cannot be written, the act does not happen.
 func TestActWithoutEvent(t *testing.T) {
 	db, admin, _ := registry(t)

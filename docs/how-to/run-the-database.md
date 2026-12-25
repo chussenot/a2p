@@ -114,5 +114,6 @@ Use that service's own backups.
 |---|---|
 | `the database does not run` | `scripts/platform.sh status`, then `kubectl --context kind-a2p -n a2p-database describe pod a2p-database-0` |
 | `no password in …/admin.url` | `scripts/database.sh setup` |
+| `out of shared memory`, `remaining connection slots are reserved`, or `migrate` waits | A session of `a2p_server` holds what you need. Stop the servers. If it stays: [the server's password](run-the-server.md) is in other hands |
 | A restore names who is connected | Stop these programs. `a2p serve` is `a2p_server` |
 | The namespace `a2p-database` is missing in Argo CD's error | `scripts/platform.sh up`: it makes the namespace and the superuser's password, which Argo CD must not own |

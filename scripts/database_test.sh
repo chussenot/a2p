@@ -154,6 +154,9 @@ rm "$dir/former.url"
 run admin operator || fail "admin operator"
 works admin.url || fail "operator's new credential is not in admin.url"
 before="$(roles)"
+for name in postgres template1; do
+  if docker exec "$CONTAINER" psql -U a2p_server -d "$name" -c 'SELECT 1' >"$tmp/out" 2>&1; then fail "the server's role can connect to $name"; fi
+done
 for name in a2p_server a2p_admin a2p_other pg_monitor postgres; do refused "admin $name" "is reserved" admin "$name"; done
 for name in Alice 'x"y' "x'y" ../x "$(printf 'x%.0s' {1..64})"; do refused "admin $name" "is not a name" admin "$name"; done
 refused "a name PostgreSQL reserves" "reserved" admin none
@@ -265,10 +268,26 @@ CREATE FUNCTION public.format(text, name) RETURNS text LANGUAGE sql AS $$ SELECT
 CREATE TABLE trap (id int CHECK (public.grab()));
 INSERT INTO trap VALUES (1);
 SQL
+docker exec -i "$CONTAINER" psql -q -v ON_ERROR_STOP=1 -U alice -d e2e <<'SQL'
+CREATE DOMAIN public.text AS pg_catalog.text CHECK (public.grab());
+CREATE TABLE note (x int);
+ALTER DATABASE e2e SET search_path = public, pg_catalog;
+SQL
+# What the server's role can add in the database must not stop a restore.
+docker exec -i "$CONTAINER" psql -q -v ON_ERROR_STOP=1 -U a2p_server -d e2e >/dev/null <<'SQL'
+SELECT lo_create(0) FROM generate_series(1, 5000);
+ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;
+SQL
 run create e2e || fail "create, again, with an administrator's functions in the database"
 A2P_DATABASE=e2e run backup "$tmp/trap.dump" || fail "backup, with an administrator's functions in the database"
 A2P_DATABASE=e2e run restore "$tmp/trap.dump" || fail "restore, with an administrator's functions in the database"
 [ "$(q postgres "SELECT rolsuper FROM pg_roles WHERE rolname = 'alice'")" = f ] || fail "an administrator became a superuser"
+
+for table in trap note; do
+  [ "$(q e2e "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = '$table'")" = a2p_admin ] || fail "$table was not restored, or belongs to another"
+done
+[ "$(rights e2e | grep -v '^trap\|^note')" = "$(rights a2p)" ] || fail "after what the roles added, a restored database has other rights"
 
 run drop e2e || fail "drop"
 run drop e2e || fail "drop, again, as after one that was interrupted"

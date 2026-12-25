@@ -136,7 +136,7 @@ func Authenticate(ctx context.Context, pool *pgxpool.Pool, token string) (*Agent
 	if found.Stale {
 		// Apart, and its error is left: a database that only reads still authenticates.
 		// Of several requests at once, the first writes.
-		_, _ = pool.Exec(ctx, `UPDATE credential_use SET last_used_at = date_trunc('minute', now())
+		_, _ = pool.Exec(ctx, `UPDATE credential_use SET last_used_at = now()
 			WHERE credential_id = $1 AND coalesce(last_used_at, '-infinity') < date_trunc('minute', now())`, found.CredentialID)
 	}
 	return &found.Agent, nil
@@ -429,8 +429,11 @@ func insertCredential(ctx context.Context, tx pgx.Tx, agentID string, digest [sh
 	return administered(ctx, tx, agentID, CredentialCreated, "", "", &change{CredentialID: id, After: ends{}})
 }
 
+// validCredentials leaves out when they were last used: the server writes that, and no act of an
+// administrator reads what the server writes.
 func validCredentials(ctx context.Context, tx pgx.Tx, agentID string) ([]Credential, error) {
-	return collect[Credential](ctx, tx, "SELECT "+credentialColumns+" FROM "+credentialTables+" WHERE c.agent_id = $1 AND "+credentialValid, agentID)
+	return collect[Credential](ctx, tx, `SELECT c.id, c.created_at, c.created_by, c.expires_at, c.revoked_at, NULL::timestamptz AS last_used_at
+		FROM credential c WHERE c.agent_id = $1 AND `+credentialValid, agentID)
 }
 
 // endCredentials ends them after the overlap, or at their own end if that is sooner.
@@ -500,9 +503,9 @@ func samePolicy(a, b *capacity.Policy) bool {
 func (a *Agent) explain(err error) error {
 	if refused, ok := errors.AsType[*pgconn.PgError](err); ok {
 		switch refused.ConstraintName {
-		case "agent_name_key":
+		case "agent_name":
 			return fmt.Errorf("the name %s belongs to another agent", a.Name)
-		case "agent_profile_key":
+		case "agent_profile":
 			return fmt.Errorf("the profile %s belongs to another agent", a.Profile)
 		}
 	}
