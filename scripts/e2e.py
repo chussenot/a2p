@@ -442,21 +442,24 @@ class Stage:
         """Until Argo CD has compared the cluster with GitLab's main."""
         until("Argo CD reads GitLab's main", lambda seen: seen == {self.main()}, lambda: {argo(name)[0] for name in ("a2p-caches", "a2p-groups")}, 120)
 
+    def retire(self, project):
+        """The project of the run ends: nobody has a token for it, and its name is free."""
+        for account in self.api("GET", f"projects/{project}/service_accounts"):
+            for token in self.api("GET", f"personal_access_tokens?state=active&user_id={account['id']}"):
+                self.api("DELETE", f"personal_access_tokens/{token['id']}")
+        for token in self.api("GET", f"projects/{project}/deploy_tokens"):
+            self.api("DELETE", f"projects/{project}/deploy_tokens/{token['id']}")
+        # Last: the next run cleans up only what still has this name.
+        name = f"a2p-e2e-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
+        rename(self.api, PROJECT, name)
+        say(f"the project of the run is root/{name}, its tokens are revoked")
+
     def put_back(self):
         """The first project is root/a2p again, and its main is what is provisioned."""
         if self.api.status("GET", f"projects/root%2F{PROJECT}")[0] == 200:
             project = self.api("GET", f"projects/root%2F{PROJECT}")
             Owner(self.api, project["id"]).wait_for_main()
-            accounts = self.api("GET", f"projects/{project['id']}/service_accounts")
-            for account in accounts:
-                for token in self.api("GET", f"personal_access_tokens?state=active&user_id={account['id']}"):
-                    self.api("DELETE", f"personal_access_tokens/{token['id']}")
-            for token in self.api("GET", f"projects/{project['id']}/deploy_tokens"):
-                self.api("DELETE", f"projects/{project['id']}/deploy_tokens/{token['id']}")
-            # Last: the next run cleans up only what still has this name.
-            name = f"a2p-e2e-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
-            rename(self.api, PROJECT, name)
-            say(f"the project of the run is root/{name}, its tokens are revoked")
+            self.retire(project["id"])
         rename(self.api, ASIDE, PROJECT)
         first = self.project = self.api("GET", f"projects/root%2F{PROJECT}")
         run("scripts/gitlab.sh", "argocd")
@@ -612,7 +615,7 @@ def terraform(stage):
     check(f"the quota on the cluster is {quota}", quota == {"requests.cpu": "500m", "requests.memory": "512Mi", "limits.memory": "512Mi", "pods": "5"})
     check("the namespace names its owner", get("namespace", "a2p-ns-e2e-a")["metadata"]["annotations"][OWNER] == json.loads(stage.a2p("inspect", "alice", "--json"))["id"])
     start = time.monotonic()
-    # GitLab allows an account 30 searches in each minute, and a read is one: 61 cannot fit in the two that a run can touch.
+    # GitLab allows an account 30 searches in each minute: a read that needs one would fail here.
     with ThreadPoolExecutor(4) as pool:
         answers = list(pool.map(lambda _: stage.call("alice", "GET", f"/capacities/{a}")[0], range(61)))
     took = time.monotonic() - start
@@ -1384,8 +1387,103 @@ def recovery(stage):
     until("it is given up", lambda s: s == [("not_submitted", "agent_inactive")], lambda: status("e2e-s"), 150)
     check("nothing of it is in GitLab", merge_requests_of("e2e-s") == [])
 
-    stage.owner.merge(stage.submit("alice", "POST", f"{path}/cache.e2e-m/release"))
-    stage.reaches("cache.e2e-m", "released")
+    def registry(*arguments):
+        """`a2p registry import`: what it records, and what it leaves."""
+        done = subprocess.run(["dist/a2p", "registry", "import", "--config", str(config), "--database", str(stage.database / "admin.url"), *arguments],
+                              text=True, capture_output=True)
+        print("".join(f"           {line}\n" for line in (done.stdout + done.stderr).splitlines()), end="", flush=True)
+        check(f"registry import {' '.join(arguments)} exits with 0", done.returncode == 0)
+        return done.stdout.splitlines()
+
+    def take_over():
+        """The commands of the documentation: look, record, look again."""
+        before = [requests(name) for name in ("e2e-m", "e2e-t", "e2e-u")]
+        planned = registry()
+        check("without --apply nothing is recorded", planned[-1].startswith("nothing was recorded") and before == [requests(name) for name in ("e2e-m", "e2e-t", "e2e-u")])
+        check("--apply records what was announced", registry("--apply") == planned[:-1] + ["recorded"])
+        check("once more, there is nothing left", registry() == ["nothing to record"])
+
+    def again(name):
+        """An agent that the import made again gets what only an administrator can give."""
+        stage.former.append(stage.tokens[name])
+        check(f"{name} is known again, and suspended", json.loads(stage.a2p("inspect", name, "--json"))["status"] == "suspended")
+        stage.a2p("update", name, "--owner", "e2e", "--profile", stage.profile(name), "--policy", stage.policy())
+        stage.tokens[name] = stage.a2p("rotate-token", name)
+        stage.a2p("reactivate", name)
+
+    def identity(name):
+        return json.loads(stage.a2p("inspect", name, "--json"))["id"]
+
+    database = os.environ | {"A2P_DATABASE": "e2e"}
+    say("--- the database is restored from a backup, and GitLab has gone on since")
+    run("scripts/database.sh", "backup", str(stage.dir / "backup.dump"), env=database)
+    stage.tokens["carol"] = stage.a2p("create", "--name", "carol", "--owner", "e2e", "--profile", stage.profile("carol"), "--policy", stage.policy())
+    carol, keys = identity("carol"), {name: secrets.token_hex(16) for name in ("e2e-t", "e2e-u")}
+    receipts = {"e2e-t": ask("e2e-t", keys["e2e-t"]), "e2e-u": ask("e2e-u", keys["e2e-u"], "carol")}
+    check("alice and carol have a request each", {r[0] for r in receipts.values()} == {202}, receipts)
+    stage.owner.merge(merge_requests_of("e2e-t")[0])
+    stage.reaches("cache.e2e-t", "ready")
+    larger = {"parameters": {"memory_mib": 64}}
+    stage.submit("alice", "PUT", f"{path}/cache.e2e-m", larger)
+    writes = stage.writes()
+    check("the server stops with 0", stage.stop() == 0)
+    former = re.search(r"the former one is (\S+),", run("scripts/database.sh", "restore", str(stage.dir / "backup.dump"), env=database))[1]
+    run("scripts/database.sh", "drop", former)
+    check("the database knows nothing of them", requests("e2e-t") == requests("e2e-u") == [])
+    take_over()
+    check("carol has the id that GitLab knows", identity("carol") == carol)
+    stage.start()
+    check("the key used after the backup gets the same receipt", ask("e2e-t", keys["e2e-t"]) == receipts["e2e-t"], receipts["e2e-t"])
+    check("alice has her Capacity", stage.phase("cache.e2e-t").startswith("ready"), stage.phase("cache.e2e-t"))
+    check("her open change is still the only one", stage.outcome("alice", "PUT", f"{path}/cache.e2e-m", larger) == "change_in_progress")
+    check("carol's former token is refused", stage.call("carol", "GET", path)[0] == 401)
+    again("carol")
+    check("carol's key gets the same receipt", ask("e2e-u", keys["e2e-u"], "carol") == receipts["e2e-u"], receipts["e2e-u"])
+    one("e2e-t", "restored")
+    one("e2e-u", "restored")
+    check("GitLab got nothing twice", stage.writes() == writes, (writes, stage.writes()))
+
+    say("--- GitLab is made again from a backup of main: no merge request is left")
+    kept = living("e2e-t")
+    run("scripts/gitlab.sh", "backup", str(stage.dir / "main.bundle"))
+    check("the server stops with 0", stage.stop() == 0)
+    stage.retire(stage.project["id"])
+    run("scripts/gitlab.sh", "push", env=os.environ | {"GITLAB_MAIN": str(stage.dir / "main.bundle")})
+    stage.project = stage.api("GET", f"projects/root%2F{PROJECT}")
+    stage.owner = Owner(stage.api, stage.project["id"])
+    run("scripts/gitlab.sh", "argocd")
+    check("main of the new project is applied", stage.owner.wait_for_main(pushed=True) == "success")
+    stage.followed()
+    stage.config["gitlab"] |= {"project_id": stage.project["id"], "username": f"a2p-server-{stage.project['id']}"}
+    config.write_text(json.dumps(stage.config))
+    run("scripts/a2p.sh", "setup", env=database | {"A2P_SERVE_DIR": str(stage.dir)})
+    check("nothing is asked for there", stage.writes() == (0, 0), stage.writes())
+    take_over()
+    stage.start()
+    check("the key still gets its receipt", ask("e2e-t", keys["e2e-t"]) == receipts["e2e-t"])
+    check("alice has both Capacities", all(stage.phase(f"cache.{n}").startswith("ready") for n in ("e2e-m", "e2e-t")))
+    until("the lost change does not block another", lambda s: s == 202, lambda: stage.call("alice", "PUT", f"{path}/cache.e2e-m", larger)[0], 60, 5)
+    check("carol's request ended with its merge request", status("e2e-u") == [("rejected", "merge_request_gone")], status("e2e-u"))
+
+    say("--- the database is lost as well, without a backup: main is all there is")
+    alice = identity("alice")
+    stage.owner.merge(max(merge_requests_of("e2e-m")))
+    stage.reaches("cache.e2e-m", "ready")
+    check("the server stops with 0", stage.stop() == 0)
+    run("scripts/database.sh", "drop", "e2e")
+    run("scripts/database.sh", "create", "e2e")
+    take_over()
+    check("alice has the id that main knows", identity("alice") == alice)
+    again("alice")
+    stage.start()
+    check("alice has both Capacities, as they are", all(stage.phase(f"cache.{n}").startswith("ready") for n in ("e2e-m", "e2e-t")) and
+          stage.capacity("cache.e2e-m")["parameters"] == larger["parameters"], stage.capacity("cache.e2e-m"))
+    check("nothing was restarted meanwhile", living("e2e-t") == kept, kept)
+
+    for name in "e2e-m", "e2e-t":
+        stage.owner.merge(stage.submit("alice", "POST", f"{path}/cache.{name}/release"))
+    for name in "e2e-m", "e2e-t":
+        stage.reaches(f"cache.{name}", "released")
     stage.stop()
     stage.config["gitlab"]["url"] = gitlab
     config.write_text(json.dumps(stage.config))
