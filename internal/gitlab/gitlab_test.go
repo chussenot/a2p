@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/chussenot/a2p/internal/upstream"
@@ -31,6 +32,10 @@ func project(t *testing.T, handler http.HandlerFunc) *Project {
 	}
 	return New(server.URL, 7, "a2p-server", token)
 }
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // The promise of ADR-0007, checked in the source: two calls write, and no code outside the
 // package upstream builds a request to a system.
@@ -80,6 +85,19 @@ func TestMergeRequestOfANewBranch(t *testing.T) {
 		t.Errorf("%v, %v after %d calls", m.Number, err, calls)
 	}
 	calls, refusals = 0, 99
+	synctest.Test(t, func(t *testing.T) { // the pauses take no real time
+		p := New("http://gitlab", 7, "a2p-server", p.client.TokenFile)
+		p.client.HTTP = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: http.StatusBadRequest, Body: http.NoBody}, nil
+		})}
+		start := time.Now()
+		_, err := p.CreateMergeRequest(t.Context(), "b", "t", "d")
+		if took := time.Since(start); !errors.Is(err, upstream.ErrInvalid) || calls != 5 || took != 7500*time.Millisecond {
+			t.Errorf("%v after %d calls and %s", err, calls, took)
+		}
+	})
+	calls = 0
 	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
 	defer cancel()
 	if _, err := p.CreateMergeRequest(ctx, "b", "t", "d"); !errors.Is(err, upstream.ErrInvalid) || calls != 2 {

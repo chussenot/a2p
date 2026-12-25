@@ -165,7 +165,8 @@ accepted revision is the listed commit if it contains the other, and the other i
 For Terraform the execution is read from the apply jobs of the pipelines of `main`
 whose commit contains the accepted one, `merge_base(pipeline, accepted)` being the accepted
 commit. It succeeded when one of them did, since each apply covers all of `main`; otherwise
-its state is that of the newest. A later pipeline for somebody else's request thus does not
+a job that runs counts before one that waits, and one that waits before the newest that
+ended. A later pipeline for somebody else's request thus does not
 bring back an execution that ended. The walk goes from the newest pipeline to the first
 success, or to the first that does not contain the commit. After 20 without an answer the
 execution is not known. A push that does not
@@ -248,8 +249,10 @@ sequenceDiagram
   retried by the server: the agent retries with its key, and the rule above finds what was
   done. One exception: a 400 on the merge request, which GitLab gives for a moment when its
   cached list of branches is older than the branch (seen once in some 60 requests, 83 ms after the
-  commit). It says that nothing was made, so the server asks again. On a read, 404 is an absence where the design expects one, 429 is `upstream_unavailable`
-  and any other 4xx `upstream_refused`.
+  commit). It says that nothing was made, so the server asks again, four times within 8 seconds.
+  Other writes wait meanwhile, as they do for any slow answer of GitLab. On a read, 404 is an
+  absence where the design expects one, 429 is `upstream_unavailable` and any other 4xx
+  `upstream_refused`.
 - **No proxy** is used by any of the server's clients, whatever the environment says: the check
   of special-use addresses would see the proxy's instead of the profile's.
 - **`change.url`** is `gitlab.url` of the configuration with the path GitLab gives: GitLab's own

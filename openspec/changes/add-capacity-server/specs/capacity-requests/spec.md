@@ -11,7 +11,7 @@ The server SHALL write nothing but, per accepted request, one commit on one new 
 
 #### Scenario: Calls made for an accepted request
 - **WHEN** a request is accepted
-- **THEN** the only calls to GitLab that are not reads are one creation of a commit on a new branch and one creation of a merge request, and Kubernetes received reads only
+- **THEN** the only calls to GitLab that are not reads are one creation of a commit on a new branch and one creation of a merge request, repeated only while GitLab refuses it with 400, and Kubernetes received reads only
 
 #### Scenario: Merge request left to the owner
 - **WHEN** the merge request exists
