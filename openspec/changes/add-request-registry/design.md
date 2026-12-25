@@ -236,7 +236,9 @@ lacks. With `--apply` it first brings the requests it has up to date, by the rul
 of Capacities; those of another `project_id` that are open, or have their merge request in the configured project, move to that one), since a later request may only exist because an earlier one ended. Then it adds the others in the order in which their merge requests were made. All in one transaction, as an administrator: Capacities, requests with their state in GitLab, and an event
 `capacity.imported` or `request.imported` each, of the category `administration`, which the server's role cannot write. Running it again finds nothing.
 
-GitLab is read before the transaction, which locks the two tables: a server that runs waits, and what it recorded meanwhile is found by its id. Without `--apply` the
+GitLab is read before the transaction, which locks the tables `capacity`, `request` and `follower`: a server that runs waits, and what it recorded meanwhile is found by its id. A connection of `a2p_server` that
+keeps the import from this lock for a second is ended, for which `roles.sql` makes `a2p_admin` a member of `a2p_server`: whoever has the server's password must not be able to hold up an administrator. For the same reason
+the database accepts no value from the server's role that a reader could not take, such as the time `infinity`. Without `--apply` the
 same transaction is taken back. What is on `main` and in no merge request is known only once these are recorded, so the transaction is made twice, the first time to be taken back.
 What cannot be recorded as GitLab has it goes to stderr, each time, and does not stop the others. An error of GitLab or of the database stops all: nothing is recorded, and the command can be run again.
 

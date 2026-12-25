@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -59,6 +60,9 @@ var errNotApplied = errors.New("not applied")
 func Import(ctx context.Context, pool *pgxpool.Pool, t Takeover, apply bool) (*Taken, error) {
 	i := importer{Takeover: t, agents: map[string]Agent{}}
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := keepOut(ctx, pool, tx); err != nil {
+			return err
+		}
 		i.tx = tx
 		if err := i.run(ctx); err != nil {
 			return err
@@ -72,6 +76,34 @@ func Import(ctx context.Context, pool *pgxpool.Pool, t Takeover, apply bool) (*T
 		return nil, err
 	}
 	return &i.taken, nil
+}
+
+// patience is how long a server that runs may take to finish what it writes.
+const patience = time.Second
+
+// keepOut makes the servers wait until the end of the transaction. They should be stopped; one that
+// is not, or whoever has its password, could hold a lock for ever, so its connection is ended.
+func keepOut(ctx context.Context, pool *pgxpool.Pool, tx pgx.Tx) error {
+	watching, stop := context.WithCancel(ctx)
+	var watch sync.WaitGroup
+	defer watch.Wait()
+	defer stop()
+	waiting := tx.Conn().PgConn().PID()
+	watch.Go(func() {
+		for {
+			select {
+			case <-watching.Done():
+				return
+			case <-time.After(patience):
+			}
+			// Without its error: the lock then says that it cannot be had.
+			_, _ = pool.Exec(watching, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+				WHERE usename = 'a2p_server' AND pid = ANY (pg_blocking_pids($1))`, waiting)
+		}
+	})
+	// Against rows that are locked too. The server's role has no right to a lock like this one.
+	_, err := tx.Exec(ctx, "LOCK TABLE capacity, request, follower IN EXCLUSIVE MODE")
+	return err
 }
 
 type importer struct {
@@ -90,11 +122,6 @@ func (i *importer) left(format string, args ...any) {
 }
 
 func (i *importer) run(ctx context.Context) error {
-	// The servers should be stopped. One that is not waits, and the server's role has no right to
-	// this lock, with which it could stop an administrator.
-	if _, err := i.tx.Exec(ctx, "LOCK TABLE capacity, request IN EXCLUSIVE MODE"); err != nil {
-		return err
-	}
 	for _, k := range i.Known {
 		if err := i.update(ctx, k); err != nil {
 			return fmt.Errorf("request %s: %w", k.RequestID, err)

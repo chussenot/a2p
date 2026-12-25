@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/chussenot/a2p/internal/capacity"
@@ -627,5 +628,86 @@ func TestServerCannotStopAdministrator(t0 *testing.T) {
 	})
 	if err != nil {
 		t.Error(err)
+	}
+}
+
+// No value that the server's role may write stops who reads the requests.
+func TestServerCannotStopReaders(t0 *testing.T) {
+	t := newRequestTest(t0)
+	r := t.merged(t.ask(t.alice, capacity.Create, "team-a"), 1)
+	t.sql("INSERT INTO follower VALUES (7, now())")
+	for _, column := range []string{"gitlab_updated_at", "submitted_at", "decided_at", "refused_since", "next_attempt_at", "lease_until", "updated_at"} {
+		for _, at := range []string{"infinity", "-infinity"} {
+			refusedValue(t, "UPDATE request SET "+column+" = '"+at+"'")
+		}
+	}
+	refusedValue(t, "UPDATE capacity SET ended_at = 'infinity'")
+	refusedValue(t, "UPDATE follower SET since = '-infinity'")
+	for i, value := range []string{`[1]`, `"x"`, `1`, `null`, `{"a": 1.5}`, `{"a": 1.0}`, `{"a": 1e30}`, `{"a": null}`, `{"a": {"b": 1}}`, `{"a": [1]}`, `{"a": true}`, `{"a": 1, "b": {}}`,
+		`{"a\n": 1}`, `{"a": "", "b": []}`} {
+		for _, column := range []string{"parameters", "previous_parameters"} {
+			other := map[string]string{"parameters": "previous_parameters", "previous_parameters": "parameters"}[column]
+			refusedValue(t, fmt.Sprintf(`INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, %s, %s, status, branch)
+				VALUES ('req-%d', '%s', '%s', '%[5]s', 'change', '%s', '{}', 'not_submitted', 'x')`, column, other, i, r.CapacityUID, t.alice.ID, value))
+		}
+	}
+	if _, err := t.server.Exec(t.Context(), `INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, parameters, status, branch)
+		VALUES ('req-x', $1, $2, $2, 'change', '{"a": -5, "b_2": "x\"}\\ é\n", "c": ""}', 'not_submitted', 'x')`, r.CapacityUID, t.alice.ID); err != nil {
+		t.Error(err)
+	}
+	all, err := store.AllRequests(t.Context(), t.admin)
+	if err != nil || len(all) != 2 || all[1].Parameters["b_2"] != "x\"}\\ é\n" || all[1].Parameters["a"] != -5 {
+		t.Errorf("%+v, %v", all, err)
+	}
+}
+
+func refusedValue(t *requestTest, sql string) {
+	t.Helper()
+	_, err := t.server.Exec(t.Context(), sql)
+	if refused, ok := errors.AsType[*pgconn.PgError](err); !ok || refused.Code != "23514" {
+		t.Errorf("%s: %v, want a check to refuse it", sql, err)
+	}
+}
+
+// The import ends a connection of the server that keeps a lock, whatever it holds.
+func TestServerCannotStopImport(t0 *testing.T) {
+	t := newRequestTest(t0)
+	t.merged(t.ask(t.alice, capacity.Create, "team-a"), 1)
+	t.sql("INSERT INTO follower VALUES (7, now())")
+	alice := "'" + t.alice.ID + "'"
+	past := store.Past{
+		Record: capacity.Record{
+			Capacity: "namespace.x", Kind: "namespace", Name: "x", Action: capacity.Create, Agent: "alice", AgentID: t.alice.ID,
+			Parameters: capacity.Parameters{"pods": 1}, Request: strings.Repeat("1", 64), Fingerprint: strings.Repeat("2", 64),
+		},
+		MergeRequest: store.MergeRequest{Branch: "a2p/namespace/x/1", Number: 9, SubmittedAt: gitlabTime(5), State: capacity.Open, UpdatedAt: gitlabTime(5)},
+	}
+	for _, apply := range []bool{false, true} {
+		for _, held := range [][]string{
+			{
+				"INSERT INTO capacity (uid, kind, name, agent_id) VALUES ('cap-x', 'namespace', 'x', " + alice + ")",
+				`INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, policy_version, status, branch)
+					VALUES ('req-x', 'cap-x', ` + alice + ", " + alice + ", 'release', 1, 'queued', 'x')",
+				"INSERT INTO event (type, category, actor_type, actor_id, source, agent_id, capacity_uid, request_id) VALUES ('request.accepted', 'intent', 'agent', 'x', 'a2p', " + alice + ", 'cap-x', 'req-x')",
+			},
+			{"SELECT FROM capacity FOR UPDATE", "SELECT FROM request FOR UPDATE"}, {"SELECT FROM follower FOR UPDATE"},
+		} {
+			tx, err := t.server.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, sql := range held {
+				if _, err := tx.Exec(t.Context(), sql); err != nil {
+					t.Fatalf("%s: %v", sql, err)
+				}
+			}
+			if _, err := store.Import(t.Context(), t.admin, store.Takeover{ProjectID: project, Since: gitlabTime(6), Unknown: []store.Past{past}}, apply); err != nil {
+				t.Errorf("apply = %v: %v", apply, err)
+			}
+			_ = tx.Rollback(t.Context())
+		}
+	}
+	if got := value(t.T, t.admin, "SELECT count(*)::text FROM request WHERE actor_type = 'import'"); got != "1" {
+		t.Errorf("%s requests were imported", got)
 	}
 }

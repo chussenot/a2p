@@ -127,6 +127,10 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 		if seen[r.ID] || r.Status != store.Queued && r.Status != store.Submitted {
 			continue
 		}
+		if capacity.Lookup(r.Kind) == nil {
+			left = append(left, fmt.Sprintf("request %s: %v", r.ID, errUnknownKind(r.Kind)))
+			continue
+		}
 		d, err := s.unlisted(ctx, r)
 		if err != nil {
 			return nil, nil, err

@@ -819,12 +819,14 @@ func TestImportInterrupted(t *testing.T) {
 		}
 	}
 
-	// Killed while it writes: it waits for a lock that this holds, once it has recorded all else.
+	// Killed while it writes: its last write waits for a lock that this holds.
+	w.exec(`CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(99); RETURN NEW; END $$;
+		CREATE TRIGGER wait BEFORE INSERT ON follower FOR EACH ROW EXECUTE FUNCTION wait()`)
 	tx, err := w.admin.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(t.Context(), "SELECT FROM follower FOR UPDATE"); err != nil {
+	if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock(99)"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, kill := context.WithCancel(t.Context())
@@ -833,7 +835,7 @@ func TestImportInterrupted(t *testing.T) {
 		_, err := w.importing(ctx, true)
 		done <- err
 	}()
-	waiting := "SELECT count(*)::text FROM pg_locks WHERE NOT granted AND pid IN (SELECT pid FROM pg_locks WHERE relation = 'follower'::regclass)"
+	waiting := "SELECT count(*)::text FROM pg_locks WHERE NOT granted AND locktype = 'advisory' AND pid IN (SELECT pid FROM pg_locks WHERE relation = 'follower'::regclass)"
 	for start := time.Now(); w.query(waiting) == "0"; time.Sleep(10 * time.Millisecond) {
 		if time.Since(start) > 4*time.Second {
 			t.Fatal("the import does not reach the place of the follower")
@@ -858,6 +860,25 @@ func (w *world) restoreTo(records string) {
 	w.restore()
 	if w.records() != records {
 		w.t.Fatal("the backup was not restored")
+	}
+}
+
+// Whoever has the server's password writes a request of a kind that nobody knows.
+func TestImportOfForgedKind(t *testing.T) {
+	w := newWorld(t)
+	alice := w.id("alice")
+	for _, sql := range []string{
+		"INSERT INTO capacity (uid, kind, name, agent_id) VALUES ('cap-x', 'invented', 'x', '" + alice + "')",
+		"INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, status, branch, project_id) VALUES ('req-x', 'cap-x', '" + alice + "', '" + alice + "', 'release', 'queued', 'x', 7)",
+	} {
+		if _, err := w.server.database.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.gitlab.merge(w.former("alice", "create", "team-a", small, 1, 1))
+	w.wantLeft(w.taken(), `request req-x: this program does not know the kind "invented"`)
+	if w.listed("bob") != "" || w.query("SELECT count(*)::text FROM request WHERE status = 'merged'") != "1" {
+		t.Error("the others were not imported")
 	}
 }
 

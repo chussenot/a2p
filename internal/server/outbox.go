@@ -200,6 +200,10 @@ func (s *Server) attempt(ctx context.Context, log *slog.Logger, r *store.Request
 	return s.delivered(ctx, r, s.decision(&m))
 }
 
+func errUnknownKind(kind string) error {
+	return fmt.Errorf("this program does not know the kind %q", kind)
+}
+
 // written returns what GitLab gets for a request.
 func written(r *store.Request) (capacity.Record, gitlab.Commit, error) {
 	record := capacity.Record{
@@ -209,7 +213,7 @@ func written(r *store.Request) (capacity.Record, gitlab.Commit, error) {
 	}
 	k := capacity.Lookup(r.Kind)
 	if k == nil {
-		return record, gitlab.Commit{}, fmt.Errorf("this server does not know the kind %q", r.Kind)
+		return record, gitlab.Commit{}, errUnknownKind(r.Kind)
 	}
 	commit := gitlab.Commit{
 		Branch: r.Branch, Message: record.CommitMessage(), AuthorName: r.AgentName, AuthorEmail: r.AgentID + "@a2p.invalid",
@@ -282,7 +286,11 @@ func (s *Server) foundOnMain(ctx context.Context, r *store.Request) (bool, error
 // commitOnMain returns the commit of a request on main, or "". It is there without a merge
 // request when somebody merged the branch in another way, or built GitLab again from a copy.
 func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (string, error) {
-	commits, err := s.gitlab.FileCommits(ctx, capacity.Lookup(r.Kind).Path(r.Name))
+	k := capacity.Lookup(r.Kind)
+	if k == nil {
+		return "", errUnknownKind(r.Kind)
+	}
+	commits, err := s.gitlab.FileCommits(ctx, k.Path(r.Name))
 	for _, c := range commits {
 		if capacity.IsCommitOf(c.Message, r.ID) {
 			return c.ID, err

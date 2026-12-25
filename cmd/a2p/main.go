@@ -185,10 +185,10 @@ func registry(args []string, stdout, stderr io.Writer) int {
 			return err
 		}
 		for _, line := range taken.Left {
-			fmt.Fprintf(stderr, "not as in GitLab: %s\n", line)
+			fmt.Fprintf(stderr, "not as in GitLab: %s\n", visible(line))
 		}
 		for _, line := range taken.Recorded {
-			fmt.Fprintln(stdout, line)
+			fmt.Fprintln(stdout, visible(line))
 		}
 		switch {
 		case len(taken.Recorded) == 0:

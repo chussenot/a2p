@@ -33,6 +33,8 @@ func TestRegistryImport(t *testing.T) {
 				},
 				map[string]any{"iid": 2, "target_branch": "other", "author": map[string]any{"username": "a2p-server"}},
 			})
+		case "/merge_requests/44":
+			fmt.Fprint(w, "{}")
 		case "/merge_requests/1/commits":
 			_ = json.NewEncoder(w).Encode([]any{map[string]any{"id": "c1", "message": record.CommitMessage()}})
 		default:
@@ -86,4 +88,10 @@ func TestRegistryImport(t *testing.T) {
 		t.Errorf("the requests are %s", got)
 	}
 	check(0, "nothing to record\n", "", append(imported, "--apply")...)
+
+	// The server's role chose the name of this one.
+	storetest.Exec(t, db.URL, `INSERT INTO capacity (uid, kind, name, agent_id) SELECT 'cap-x', 'namespace', E'x\nrecorded\033[2K', id FROM agent;
+		INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, status, branch, project_id, merge_request)
+		SELECT 'req-x', 'cap-x', id, id, 'release', 'submitted', 'x', 7, 44 FROM agent`)
+	check(0, `release of namespace.x\nrecorded\x1b[2K by alice, rejected`, "", imported...)
 }
