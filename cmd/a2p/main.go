@@ -1,4 +1,4 @@
-// Command a2p serves Capacity to agents: a2p serve. See docs/reference/cli.md.
+// Command a2p serves Capacity to agents, a2p serve, and keeps its database. See docs/reference/cli.md.
 package main
 
 import (
@@ -11,7 +11,10 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/chussenot/a2p/internal/server"
+	"github.com/chussenot/a2p/internal/store"
 )
 
 // version is set at link time by the build and release tasks:
@@ -25,10 +28,34 @@ var version string
 const usage = `a2p: Capacity for agents, by merge request.
 
 Usage:
-  a2p serve --config <file>  Serve agents until SIGTERM or SIGINT
-  a2p version                Print the version and exit
-  a2p --version              Same as version
-  a2p --help                 Print this help
+  a2p serve --config <file>    Serve agents until SIGTERM or SIGINT
+  a2p database migrate         Apply the missing migrations
+  a2p database status          Print the schema's version and the number of records
+  a2p agent create --name <name> --owner <text> --profile <address> --policy <file>
+                   [--description <text>]
+                               Record an agent and print its token, once
+  a2p agent list [--json]      Print every agent
+  a2p agent inspect <agent> [--json]
+                               Print an agent, its credentials, its policies and its events
+  a2p agent update <agent> [--owner <text>] [--description <text>] [--profile <address>]
+                   [--policy <file>]
+                               Change what is given
+  a2p agent rotate-token <agent> [--overlap <duration>]
+                               Print a new token, once, and end the former ones, at once or
+                               after the overlap, such as 1h, of at most 168h
+  a2p agent revoke-token <agent> <credential>
+                               End one token at once
+  a2p agent suspend <agent>    Refuse its requests until it is reactivated
+  a2p agent reactivate <agent> Serve a suspended agent again, with the same tokens
+  a2p agent revoke <agent>     Refuse its requests for ever and end its tokens
+  a2p agent import --config <file>
+                               Record the agents of a former configuration of a2p serve
+  a2p version                  Print the version and exit
+  a2p --version                Same as version
+  a2p --help                   Print this help
+
+An <agent> is a name or an id. The commands of database and agent also need --database <file>,
+or the variable A2P_DATABASE_URL_FILE: the file has an administrator's connection string.
 `
 
 func main() {
@@ -37,10 +64,16 @@ func main() {
 
 // run is main without the process: it takes the arguments after the program
 // name and returns the exit code, so tests drive it directly.
-// Exit codes: 0 success, 1 the server failed, 2 usage error.
+// Exit codes: 0 success, 1 the server or the command failed, 2 usage error.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "serve" {
 		return serve(args[1:], stderr)
+	}
+	if len(args) > 0 && args[0] == "database" {
+		return database(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "agent" {
+		return agent(args[1:], stdout, stderr)
 	}
 	if len(args) != 1 {
 		fmt.Fprint(stderr, usage)
@@ -69,18 +102,116 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	config, err := server.LoadConfig(*path)
-	if err == nil {
-		var s *server.Server
-		if s, err = server.New(config, stderr); err == nil {
-			err = s.Run(ctx)
+	if err := serveFrom(ctx, *path, stderr); err != nil {
+		fmt.Fprintf(stderr, "a2p: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func serveFrom(ctx context.Context, path string, logs io.Writer) error {
+	config, err := server.LoadConfig(path)
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, config.Database.URLFile)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := store.CheckSchema(ctx, pool); err != nil {
+		return err
+	}
+	s, err := server.New(config, pool, logs)
+	if err != nil {
+		return err
+	}
+	return s.Run(ctx)
+}
+
+func database(args []string, stdout, stderr io.Writer) int {
+	var command func(context.Context, *pgxpool.Pool, io.Writer) error
+	if len(args) > 0 {
+		switch args[0] {
+		case "migrate":
+			command = migrate
+		case "status":
+			command = status
 		}
+	}
+	if command == nil {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	flags, file := administratorFlags()
+	names, err := parse(flags, args[1:])
+	if err != nil || *file == "" || len(names) > 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	return administer(*file, stderr, func(ctx context.Context, pool *pgxpool.Pool) error {
+		return command(ctx, pool, stdout)
+	})
+}
+
+// administratorFlags has the option of every command of an administrator.
+func administratorFlags() (*flag.FlagSet, *string) {
+	flags := flag.NewFlagSet("a2p", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	return flags, flags.String("database", os.Getenv("A2P_DATABASE_URL_FILE"), "")
+}
+
+// parse returns what is not an option. Options may come after it, where flag would stop.
+func parse(flags *flag.FlagSet, args []string) ([]string, error) {
+	var names []string
+	for {
+		if err := flags.Parse(args); err != nil || flags.NArg() == 0 {
+			return names, err
+		}
+		names, args = append(names, flags.Arg(0)), flags.Args()[1:]
+	}
+}
+
+// administer runs f as the administrator of the connection string in file.
+func administer(file string, stderr io.Writer, f func(context.Context, *pgxpool.Pool) error) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	pool, err := store.OpenAdmin(ctx, file)
+	if err == nil {
+		defer pool.Close()
+		err = f(ctx, pool)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "a2p: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func migrate(ctx context.Context, pool *pgxpool.Pool, stdout io.Writer) error {
+	applied, err := store.Migrate(ctx, pool)
+	for _, name := range applied {
+		fmt.Fprintf(stdout, "applied %s\n", name)
+	}
+	if err == nil && len(applied) == 0 {
+		fmt.Fprintln(stdout, "nothing to apply")
+	}
+	return err
+}
+
+func status(ctx context.Context, pool *pgxpool.Pool, stdout io.Writer) error {
+	s, err := store.ReadStatus(ctx, pool)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "schema version %d, this program needs %d\n", s.Version, s.Program)
+	for _, name := range s.Missing {
+		fmt.Fprintf(stdout, "missing %s\n", name)
+	}
+	for _, t := range s.Tables {
+		fmt.Fprintf(stdout, "%s: %d records\n", t.Name, t.Records)
+	}
+	return store.CheckSchema(ctx, pool)
 }
 
 // resolveVersion prefers the link-time version, then the module version of a

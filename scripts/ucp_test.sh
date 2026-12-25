@@ -20,7 +20,7 @@ OPENAPI_SPEC_VALIDATOR="${OPENAPI_SPEC_VALIDATOR:-$(pin openapi-spec-validator)}
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/samples"
-A2P_SAMPLES="$tmp/samples" go test -count=1 -run '^TestSamples$' ./...
+A2P_SAMPLES="$tmp/samples" scripts/with-postgres.sh go test -count=1 -run '^TestSamples$' ./...
 
 cat >"$tmp/check.py" <<'PY'
 import copy, ipaddress, json, sys

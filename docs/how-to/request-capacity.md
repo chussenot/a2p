@@ -15,8 +15,8 @@ You need, from the owner of the platform:
 
 - the address of the [server](run-the-server.md) and its certificate, `tls.crt`;
 - your agent's token, in a file that only the agent can read;
-- an entry for the agent in the server's configuration, with the `https` address of its UCP
-  profile and the kinds it may request.
+- a [record of the agent](manage-agents.md), with the `https` address of its UCP profile and the kinds it
+  may request.
 
 The profile is a JSON file you publish. It must name the capability, or the server answers
 `capabilities_incompatible`:

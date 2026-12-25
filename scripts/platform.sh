@@ -6,8 +6,8 @@
 #                                token to read it, and let it install what platform/apps/ lists
 #                                (GitLab itself, Crossplane, its provider for GitLab and the
 #                                provider's token, the GitLab groups, the runner that applies
-#                                terraform/). Then wait until each is healthy: minutes for a
-#                                first start of GitLab
+#                                terraform/, a2p's database). Then wait until each is healthy:
+#                                minutes for a first start of GitLab
 #   scripts/platform.sh up --no-wait   the same, left to a background process once Argo CD runs
 #   scripts/platform.sh status   the Applications, their pods, the GitLab groups, and what is
 #                                wrong with Argo CD's access to GitLab
@@ -17,9 +17,9 @@
 #                                send the correction (scripts/gitlab.sh push), run it again
 #   scripts/platform.sh load [DIRECTORY]   load the images and packages that the platform/ of
 #                                this checkout, or of DIRECTORY, needs
-#   scripts/platform.sh down     save GitLab's main, then remove everything, and what Terraform
-#                                made, from the cluster; the cluster stays. It stops when it
-#                                cannot save, unless given --no-backup
+#   scripts/platform.sh down     save GitLab's main and the database a2p, then remove everything,
+#                                and what Terraform made, from the cluster; the cluster stays.
+#                                It stops when it cannot save, unless given --no-backup
 #
 # Argo CD reads the cluster's own GitLab, not GitHub: a pod has no outbound network in a cloud
 # session, and GitLab has what agents requested. What it installs is GitLab's main.
@@ -158,6 +158,19 @@ wait_gitlab() {
   return 1
 }
 
+# What the database needs and Argo CD must not own, as it could remove it: the namespace its volume
+# is in, and the superuser's password.
+prepare_database() {
+  local found password
+  found="$(k get namespace a2p-database --ignore-not-found -o name)"
+  [ -n "$found" ] || k create namespace a2p-database
+  found="$(k -n a2p-database get secret superuser --ignore-not-found -o name)"
+  if [ -z "$found" ]; then
+    password="$(openssl rand -hex 32)"
+    printf %s "$password" | k -n a2p-database create secret generic superuser --from-file=password=/dev/stdin
+  fi
+}
+
 # The repair that stopped Argo CD, if any.
 repairing() {
   k -n argocd get statefulset argocd-application-controller --ignore-not-found \
@@ -221,6 +234,7 @@ case "${1:-}" in
       k apply -f "$platform/gitlab"
     fi
     wait_gitlab
+    prepare_database
     "$here/gitlab.sh" push
     "$here/gitlab.sh" argocd --if-needed
     k apply -f "$platform/root.yaml"
@@ -261,6 +275,7 @@ case "${1:-}" in
     k get pods -n crossplane-system
     k get pods -n gitlab
     k get pods -n gitlab-runner
+    k get pods -n a2p-database
     k get groups.groups.gitlab.m.crossplane.io --all-namespaces 2>/dev/null || true
     k -n argocd get secret a2p-repository --ignore-not-found -o json |
       jq -r '"Argo CD\u0027s token for GitLab ends on \(.metadata.annotations["a2p.chussenot.github.io/expires-at"][:10])"'
@@ -281,6 +296,13 @@ case "${1:-}" in
       mkdir -p "$state"
       "$here/gitlab.sh" backup "$state/gitlab-main-$(date -u +%Y%m%dT%H%M%SZ).bundle" ||
         { echo "nothing was removed: GitLab's main could not be saved. If GitLab does not run, scripts/platform.sh up starts it; --no-backup removes it all the same" >&2; exit 1; }
+    fi
+    # The volume, not the pod: without the pod the records are still there, and cannot be saved.
+    volume="$(k -n a2p-database get persistentvolumeclaims -o name)"
+    if [ "${2:-}" != --no-backup ] && [ -n "$volume" ]; then
+      mkdir -p "$state"
+      "$here/database.sh" backup "$state/a2p-database-$(date -u +%Y%m%dT%H%M%SZ).dump" ||
+        { echo "nothing was removed: the database could not be saved (--no-backup removes it all the same)" >&2; exit 1; }
     fi
     # Applications first, while Argo CD runs: it removes what they installed.
     if k get crd applications.argoproj.io >/dev/null 2>&1; then
@@ -303,6 +325,7 @@ case "${1:-}" in
     k get crds -o name | { grep 'crossplane\.io$' || true; } | xargs -r kubectl --context "kind-$name" delete --timeout=120s
     # With GitLab's volume, which Argo CD may not remove.
     k delete namespace gitlab --ignore-not-found --timeout=180s
+    k delete namespace a2p-database --ignore-not-found --timeout=180s
     docker rm --force "$name-registry" >/dev/null 2>&1 || true
     ;;
   images) images | sort -u ;; # what `up` would load: for scripts/platform_test.sh

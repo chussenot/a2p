@@ -1,0 +1,119 @@
+---
+title: Run the database
+description: Set up the PostgreSQL in which a2p keeps its records, add an administrator, back it up, restore it, and use one that runs elsewhere.
+audience: contributors
+---
+
+# Run the database
+
+a2p keeps its records in a PostgreSQL of its own. It decides nothing about infrastructure: what
+exists is what GitLab's `main` and the cluster say
+([why](../explanation/decisions/0010-postgresql.md)). GitLab and Argo CD run without it.
+
+## Set it up
+
+[`scripts/platform.sh up`](run-platform.md#start) installs PostgreSQL in the cluster. Then:
+
+```bash
+scripts/database.sh setup
+```
+
+It makes the roles and the database `a2p`, applies the migrations, and writes in
+`~/.config/a2p/database/`, readable by you alone:
+
+| File | Connects as | For |
+|---|---|---|
+| `server.url` | `a2p_server`, which can neither delete a record nor change a table | `a2p serve` |
+| `admin.url` | `operator`, an administrator | The `a2p` commands with `--database` |
+
+Run it again at any time: after a [migration](#migrate) was added, or when the cluster was made
+again and its address changed. Passwords and records stay. If the volume is gone
+with the cluster, [restore](#back-up-and-restore) the records after it.
+
+```bash
+go run ./cmd/a2p database status --database ~/.config/a2p/database/admin.url
+```
+
+It prints the schema's version, what is missing, and the number of records of each table.
+
+## Add an administrator, or replace a lost password
+
+```bash
+scripts/database.sh admin NAME      # writes ~/.config/a2p/database/admin-NAME.url
+```
+
+Give each person a name of their own: PostgreSQL checks it, and a2p records it with each change.
+The same command gives an existing administrator a new password and keeps the name. Whoever
+controls the cluster can run it.
+
+## Back up and restore
+
+```bash
+scripts/database.sh backup FILE     # while servers work
+scripts/database.sh restore FILE    # stop the servers first
+```
+
+`restore` fills a copy, migrates it, and only then puts it in the place of `a2p`. Until that moment
+nothing changes, so a command that failed or was stopped can be run again. The former database
+stays, under the name the command prints. Remove it when you no longer need it:
+
+```bash
+scripts/database.sh drop a2p_before_TIME
+```
+
+**A restore also brings back rights.** A token or an agent revoked after the backup works again, and a limit lowered since is
+the former one. Before you start the server, compare `a2p agent list` and
+[`a2p agent inspect`](manage-agents.md#see-who-they-are) with what you changed, and do it again.
+
+A restore does not touch GitLab or the cluster. Requests made after the backup are still there as
+merge requests and files, but their records are not.
+
+`scripts/platform.sh down` first saves the database to `~/.local/state/a2p/a2p-database-TIME.dump`.
+After the next `up`, run `setup`, then `restore` with that file. A copy has no
+roles: run `scripts/database.sh admin NAME` again for each administrator but `operator`. It saves `a2p` only, not a former
+database or one made with `create`. `scripts/kind.sh down` saves nothing.
+
+A backup has no token, only digests. Records are never removed; an event takes about 1 KB.
+
+## Migrate
+
+```bash
+scripts/database.sh backup before.dump
+go run ./cmd/a2p database migrate --database ~/.config/a2p/database/admin.url
+```
+
+Migrate before you start a newer server: it refuses an older schema. The server that runs meanwhile
+works on the schema of the next release.
+
+## Bump PostgreSQL
+
+The tag is in `platform/a2p-database/postgresql.yaml` and in `scripts/with-postgres.sh`, which the
+tests use: change both, and run `mise run test`. For a minor version, send the commit and run
+`scripts/platform.sh up`.
+
+A new major version does not read the data of the former one, and starts empty beside it: make a
+backup first, and after `up` run `setup`, then `restore`. This was not tried yet.
+
+## Use a PostgreSQL that runs elsewhere
+
+`scripts/database.sh` is for the one in the cluster. With another, version 15 or later:
+
+1. As its administrator, create the database, then run
+   [`internal/store/roles.sql`](../../internal/store/roles.sql) in it.
+2. Give `a2p_server` a password. Create a role that can log in for each person, and grant it `a2p_admin`.
+3. Write each connection string to a file only its user can read, with `sslmode=verify-full`:
+   `postgres://a2p_server:PASSWORD@HOST:5432/a2p?sslmode=verify-full`. When the service has an authority of its
+   own, add `&sslrootcert=FILE`.
+4. Run `a2p database migrate` with the string of one of these persons.
+
+Use that service's own backups.
+
+## When something is wrong
+
+| You see | Do |
+|---|---|
+| `the database does not run` | `scripts/platform.sh status`, then `kubectl --context kind-a2p -n a2p-database describe pod a2p-database-0` |
+| `no password in …/admin.url` | `scripts/database.sh setup` |
+| `out of shared memory`, `remaining connection slots are reserved`, or `migrate` waits | A session of `a2p_server` holds what you need. Stop the servers. If it stays: [the server's password](run-the-server.md) is in other hands |
+| A restore names who is connected | Stop these programs. `a2p serve` is `a2p_server` |
+| The namespace `a2p-database` is missing in Argo CD's error | `scripts/platform.sh up`: it makes the namespace and the superuser's password, which Argo CD must not own |

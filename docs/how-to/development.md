@@ -109,7 +109,7 @@ documentation theme (`MKDOCS_MATERIAL` in `mise.toml`'s `[env]`). `mise run lint
 fails when the copies of the first two disagree.
 
 `mise run outdated` also lists Argo CD, Crossplane, its provider for GitLab, GitLab, its
-runner, and the registry image of the cluster:
+runner, PostgreSQL, and the registry image of the cluster:
 [bump them there](run-platform.md#bump-argo-cd-crossplane-or-gitlab). For Terraform's
 Kubernetes provider, see [Bump the provider](provide-resources-with-terraform.md#bump-the-provider).
 

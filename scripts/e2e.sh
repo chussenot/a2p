@@ -8,6 +8,8 @@
 #   scripts/e2e.sh gitops       Argo CD and GitLab: a merge reaches the cluster by itself, and
 #                               neither the loss of GitLab nor of the token removes anything.
 #                               It stops, deletes and breaks GitLab: about 25 minutes
+#   scripts/e2e.sh agents       the registry of agents: made, limited, suspended, given new tokens
+#                               and revoked, while the server runs
 #   scripts/e2e.sh rebuild      deletes the cluster with GitLab and all it has, and makes it
 #                               again; then takes GitLab's volume away. Alone
 #
@@ -16,17 +18,18 @@
 # It acts as an agent, and as the owner who merges, with the administrator's token. It works
 # in a project of its own: root/a2p is renamed for the time of the run and put back at the
 # end, whatever happens; the project of the run stays, under a dated name. Argo CD follows
-# root/a2p, so it reads the project of the run meanwhile. If the machine stops during a run,
-# the next one starts by putting root/a2p back.
+# root/a2p, so it reads the project of the run meanwhile. The records are in a database of the run,
+# `e2e`, removed at the end. If the machine stops during a run, the next one starts by
+# putting root/a2p back.
 #
 # The cluster, Terraform's state and the runners are shared, so it refuses to start while a
 # Capacity exists. Needs scripts/platform.sh up; tests what is committed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -gt 0 ] || usage
 [ "$*" = rebuild ] || for scenario in "$@"; do
-  case "$scenario" in terraform | crossplane | argocd | gitops) ;; *) usage ;; esac
+  case "$scenario" in terraform | crossplane | argocd | gitops | agents) ;; *) usage ;; esac
 done
 
 if [ -n "$(git status --porcelain -- cmd internal go.mod scripts terraform platform templates .gitlab-ci.yml)" ]; then

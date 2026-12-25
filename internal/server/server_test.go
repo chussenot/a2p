@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/chussenot/a2p/internal/store"
 )
 
 func TestConfig(t *testing.T) {
@@ -25,16 +27,6 @@ func TestConfig(t *testing.T) {
 		"other case":             {`"listen"`, `"Listen"`},
 		"missing field":          {`"username":"a2p-server",`, ``},
 		"no project":             {`"project_id":7`, `"project_id":0`},
-		"alice: cpu_milicores":   {`"cpu_millicores":1000`, `"cpu_milicores":1000`},
-		"alice: other kind":      {`{"namespace":{"max"`, `{"other":{},"namespace":{"max"`},
-		"limit below minimum":    {`"cpu_millicores":1000`, `"cpu_millicores":50`},
-		"repeated name":          {`"name":"bob"`, `"name":"alice"`},
-		"malformed name":         {`"name":"bob"`, `"name":"Bob"`},
-		"repeated token":         {digestOf("token-bob"), digestOf("token-alice")},
-		"repeated token, case":   {digestOf("token-bob"), strings.ToUpper(digestOf("token-alice"))},
-		"short digest":           {digestOf("token-bob"), "abc"},
-		"repeated profile":       {"/bob", "/alice"},
-		"profile without TLS":    {`"profile":"https://`, `"profile":"http://`},
 		"token file":             {w.path("gitlab"), w.path("absent")},
 		"empty token file":       {w.path("gitlab"), os.DevNull},
 		"public without TLS":     {"127.0.0.1:0", "0.0.0.0:0"},
@@ -42,11 +34,10 @@ func TestConfig(t *testing.T) {
 		"half a TLS":             {`"listen"`, `"tls":{"key_file":"x"},"listen"`},
 		"public_url with a path": {"https://a2p.example", "https://a2p.example/x"},
 		"public_url without TLS": {"https://a2p.example", "http://a2p.example"},
-		"no agents":              {`"agents":[`, `"agents":[],"x":[`},
-		"kinds missing":          {`"kinds":{"namespace":{}}`, `"kinds":{}`},
-		"no open changes":        {`"name":"bob",`, `"name":"bob","max_open_changes":0,`},
+		"agents":                 {`"listen"`, `"agents":[{"name":"alice"}],"listen"`},
+		"no database":            {w.database.ServerFile, ``},
 		"not JSON":               {`{"listen"`, `"listen"`},
-		"twice":                  {`]}`, `]} {}`},
+		"twice":                  {`"}}`, `"}} {}`},
 	} {
 		if !strings.Contains(w.config, edit[0]) {
 			t.Fatalf("%s: the configuration has no %s", name, edit[0])
@@ -55,11 +46,13 @@ func TestConfig(t *testing.T) {
 		if err := os.WriteFile(file, []byte(strings.Replace(w.config, edit[0], edit[1], 1)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadConfig(file); err == nil {
+		_, err := LoadConfig(file)
+		if err == nil {
 			t.Errorf("%s: accepted", name)
-		} else if name == "alice: cpu_milicores" && (!strings.Contains(err.Error(), "alice") || !strings.Contains(err.Error(), "cpu_milicores")) {
-			t.Errorf("%s: %v", name, err)
-		} else if name == "token file" && !strings.Contains(err.Error(), w.path("absent")) {
+			continue
+		}
+		wanted := map[string]string{"agents": "a2p agent import", "no database": "database.url_file is missing", "token file": w.path("absent")}
+		if !strings.Contains(err.Error(), wanted[name]) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -68,7 +61,7 @@ func TestConfig(t *testing.T) {
 func TestHealth(t *testing.T) {
 	w := newWorld(t)
 	get := func(path string) reply { return send(w.server, httptest.NewRequest(http.MethodGet, path, nil)) }
-	if a := get("/readyz"); a.status != 200 || a.body["gitlab"] != "ok" || a.body["kubernetes"] != "ok" {
+	if a := get("/readyz"); a.status != 200 || a.body["database"] != "ok" || a.body["gitlab"] != "ok" || a.body["kubernetes"] != "ok" {
 		t.Errorf("readyz: %d %s", a.status, a.raw)
 	}
 	w.gitlab.Close()
@@ -135,15 +128,6 @@ func TestAuthentication(t *testing.T) {
 	w.want(w.get("alice", capacities), 200, "")
 }
 
-func TestAgentRemoved(t *testing.T) {
-	w := newWorld(t)
-	w.ready()
-	w.config = strings.Replace(w.config, digestOf("token-alice"), digestOf("another"), 1)
-	w.server = w.start()
-	w.want(w.get("alice", teamA), 401, "unauthorized")
-	w.wantWrites(2)
-}
-
 func TestRoutes(t *testing.T) {
 	w := newWorld(t)
 	for _, tt := range []struct {
@@ -161,6 +145,14 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/v1//capacities", 404, ""},
 		{"GET", "/v1/capacities/../kinds", 404, ""},
 		{"GET", teamA + "/other", 404, ""},
+		// The registry is managed by the command line only.
+		{"GET", "/v1/agents", 404, ""},
+		{"POST", "/v1/agents", 404, ""},
+		{"POST", "/v1/agents/alice/suspend", 404, ""},
+		{"PUT", "/v1/policies/alice", 404, ""},
+		{"GET", "/v1/admin", 404, ""},
+		{"GET", "/admin", 404, ""},
+		{"GET", "/agents", 404, ""},
 	} {
 		a := send(w.server, requestOf("alice", tt.method, tt.path, "", key(1)))
 		if a.status != tt.status || a.header.Get("Allow") != tt.allow || a.code() == "" {
@@ -383,8 +375,18 @@ func TestSecrets(t *testing.T) {
 	w.gitlab.set(nil, nil)
 	w.kube.fail(403)
 	keep(w.create("bob", 3))
+	token, err := store.RotateToken(t.Context(), w.admin, "alice", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := requestOf("alice", http.MethodGet, capacities, "", "")
+	r.Header.Set("Authorization", "Bearer "+token)
+	keep(send(w.server, r))
+	w.server.database.Close() // its errors are logged too
+	w.want(send(w.server, r), 503, "upstream_unavailable")
+	password, _ := w.database.URL.User.Password()
 	written, _ := json.Marshal(w.gitlab.requests[0].description + fmt.Sprint(w.gitlab.branches))
-	for _, secret := range []string{"token-alice", "token-bob", digestOf("token-alice"), "gitlab-secret", "kube-secret", key(1), key(2), key(3), "Bearer", "details of GitLab", "search="} {
+	for _, secret := range []string{"token-alice", "token-bob", digestOf("token-alice"), token, digestOf(token), password, "gitlab-secret", "kube-secret", key(1), key(2), key(3), "Bearer", "details of GitLab", "search="} {
 		for name, text := range map[string]string{"answer": answers.String(), "log": w.logs.String(), "merge request or commit": string(written)} {
 			if strings.Contains(text, secret) {
 				t.Errorf("an %s has %q", name, secret)
@@ -407,6 +409,7 @@ func TestLimits(t *testing.T) {
 		"answer":    {h.WriteTimeout, 60 * time.Second},
 		"idle":      {h.IdleTimeout, 120 * time.Second},
 		"work":      {s.requestLimit, 45 * time.Second},
+		"database":  {s.databaseLimit, 10 * time.Second},
 		"stop":      {s.stopLimit, 50 * time.Second},
 		"readiness": {readyFor, 5 * time.Second},
 	} {

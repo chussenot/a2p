@@ -58,8 +58,8 @@ needs it: no cycle. `up` makes the namespace `a2p-database` and in it the Secret
 password before the Application exists; neither is in the Application. The volume's claim comes from the StatefulSet's template, which Argo CD does not own. So
 nothing Argo CD removes takes the volume with it; only `down` deletes the namespace, after its backup.
 
-`scripts/database.sh setup` (idempotent) creates the roles and the database through `kubectl exec`, sets new
-passwords, writes `server.url` and `admin.url` (mode 0600) under `~/.config/a2p/database/`, and migrates. Its administrator is `operator`.
+`scripts/database.sh setup` (idempotent) creates the roles and the database through `kubectl exec`, sets the
+passwords of its two files, new ones the first time, writes `server.url` and `admin.url` (mode 0600) under `~/.config/a2p/database/`, and migrates. Its administrator is `operator`.
 `admin NAME` creates or repairs one administrator and writes `admin-NAME.url`; a name that begins with `a2p_` or `pg_`, or `postgres`, is refused: also the answer to a lost credential, since it only needs
 the right to `exec` in the pod. SQL with a password goes through standard input.
 
@@ -75,9 +75,10 @@ GitLab token of the same server. Everywhere else the documentation asks for `ver
 and renamed at the end so that a cut-off dump never looks whole. `platform.sh down` makes one first in
 `~/.local/state/a2p/`, and stops when it cannot, unless `--no-backup` is given.
 
-`restore FILE`: into a new database `<name>_restore`, made like the first one (a leftover of an interrupted restore is dropped), in one transaction. Then both renames in one
-transaction: the former becomes `<name>_before_<time>`, which stays until the administrator drops it, and the new one takes its name. It ends with `a2p database migrate`, as the backup can be
-older than the binary, and prints `a2p database status`. Refused while a server
+`restore FILE`: into a new database `<name>_restore`, made like the first one (a leftover of an interrupted restore is dropped), in one transaction. `a2p database migrate` follows on the copy, as the backup can be
+older than the binary: should it fail, the database in use is untouched. Then both renames in one
+transaction: the former becomes `<name>_before_<time>`, which stays until the administrator drops it, and the new one takes its name. It prints `a2p database status`. The copy is filled as `operator`, not as the superuser: administrators own the tables,
+and a restore calls the functions that these name. For the same reason `roles.sql` looks names up in `pg_catalog` only, from its first statement on. Large objects and default privileges are left out: any role can add some, and one of the server's would stop the restore. Refused while a server
 is connected. The roles must exist: `setup` first. What happened after the backup is found again from GitLab
 (`add-request-registry`).
 

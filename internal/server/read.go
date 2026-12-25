@@ -11,6 +11,7 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/store"
 )
 
 // change is a merge request of the server with its record.
@@ -240,7 +241,7 @@ func (s *Server) describeChange(ctx context.Context, c *change) (map[string]any,
 func (s *Server) listKinds(_ context.Context, r request) (answer, error) {
 	kinds := []any{}
 	for _, k := range capacity.Kinds() {
-		policy, ok := r.agent.Kinds[k.Name]
+		policy, ok := r.agent.Policy.Kinds[k.Name]
 		if !ok {
 			continue
 		}
@@ -301,7 +302,7 @@ func (s *Server) list(ctx context.Context, r request) (answer, error) {
 	return answer{status: http.StatusOK, body: map[string]any{"capacities": capacities}}, nil
 }
 
-func (s *Server) openChanges(ctx context.Context, a *Agent) ([]change, error) {
+func (s *Server) openChanges(ctx context.Context, a *store.Agent) ([]change, error) {
 	return s.changes(ctx, "opened", "", func(r capacity.Record) bool { return r.Agent == a.Name })
 }
 

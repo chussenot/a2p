@@ -32,7 +32,8 @@ nobody will know which is right.
 - **Ownership never comes from Git.** Whoever maintains the project can edit a file or a description; that must not move a Capacity to
   another agent.
 - **Events are appended in the transaction of what they describe**, typed and by category. A trigger refuses changes to everyone, and the server's
-  role has no right to them. PostgreSQL stamps each with the login that recorded it. Only the owner of the database could, by removing the trigger.
+  role has no right to them. PostgreSQL stamps each with the login that recorded it. Only the owner of the database could, by removing the trigger, and
+  every administrator has that role: the history holds against agents and the server, not against an administrator who sets out to change it.
 - **Refusals stay in the log.** They change nothing, and an agent in a loop could otherwise fill the database of all.
 - **Records are kept without limit.** They hold no secret, about 1 KB each.
 
