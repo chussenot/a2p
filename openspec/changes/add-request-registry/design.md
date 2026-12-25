@@ -101,19 +101,20 @@ Capacity, not of a request; *partially applied* is the reason of `failed`. The t
 2. Look up the agent and the key's digest, SHA-256 of the agent's id and the key. Found, with another fingerprint: 409. With a merge request: its receipt.
    `queued`: go to step 6 with that row.
 3. Policy and parameters.
-4. Read from GitLab the Capacity's file on `main` and, for a creation, from the provider what is left under the name.
+4. Read from the database the latest request of the living Capacity of that name, whoever owns it. Then read from GitLab the Capacity's file on `main` and, for a creation, from the provider what is left under the name.
    GitLab or Kubernetes not answering: 503 `upstream_unavailable`, nothing recorded, the key is not used up.
 5. One transaction, with an advisory lock on the agent: step 2 is made again, for a second call with the same key that came meanwhile; the agent is still active and its policy version the same; the
    open requests are counted; the living Capacity is found or made; the request is inserted as `queued`, leased to
-   this server; event `request.accepted`. The former row of a name is ended here when its latest request is neither
-   `queued` nor `submitted` and the evidence of step 4 says the name is free: a release was merged, or the owner took the file off `main` by hand.
+   this server; event `request.accepted`. The former row of a name is ended here when its latest request is still the one
+   that step 4 read first, in the same state, that state was neither `queued` nor `submitted`, and the evidence read after it says the name is free. When that request changed meanwhile,
+   steps 4 and 5 run again: the evidence may be older than a merge. A row is ended because a release was merged, or the owner took the file off `main` by hand.
 6. Deliver (below), within the time left of the 45 seconds.
 7. The receipt, or 503 `outcome_unknown` while it is still `queued`: "Recorded. Repeat it with the same key for the receipt."
 
 Nothing after step 5 depends on the agent: the request is delivered even if it never comes back.
 
 A refusal that rests on a stored state (`change_in_progress`, `too_many_changes`, `name_unavailable` for an open creation) is
-checked first: the open merge requests it counted are read once from GitLab, their decisions are recorded, and step 5 runs
+checked first: the open merge requests it counted are read once from GitLab, their decisions are recorded, and steps 4 and 5 run
 again. So an agent never waits for the follower to see a merge it already knows of.
 
 When a connection fails during the commit of step 5, the row may or may not exist: 503 `outcome_unknown`, and the
@@ -122,7 +123,8 @@ same key finds out.
 ## Delivering a request
 
 The row is the outbox. Whoever delivers takes a lease: an `UPDATE` that sets `lease_until` to 60 seconds ahead where it is past or null and
-returns `attempts + 1`. A server takes only rows with the `project_id` of its own configuration, here and when it follows. All the work of a lease has a deadline of 45 seconds, so a slow server is done before another
+returns `attempts + 1`. A server takes only rows with the `project_id` of its own configuration, here and when it follows, and those that have none (a release by an administrator, who has no
+configuration), to which it gives its own with the lease. All the work of a lease has a deadline of 45 seconds, so a slow server is done before another
 starts; every later write to the row requires the same `attempts`, so one that was paused cannot overwrite its successor.
 
 ```mermaid
@@ -231,12 +233,15 @@ of Capacities, open ones of another `project_id` moved to the configured project
 - A record is taken only from a merge request of the server's own account whose commit has the same record.
 - A Capacity whose file is on `main` and that no merge request explains (GitLab was filled from a bundle) is taken from the commits of that file: the last one with
   a record gives the owner and the request, `merged`, without a number.
+- A file on `main` whose Capacity has ended in the database (the owner put it back, or GitLab was filled after the servers had seen it empty): the last commit of the file with a
+  record names the request. Its Capacity lives again with the owner recorded in the database, unless the name has a living owner, which the output names; an event `capacity.imported`.
 - The digests are taken over, so a key used after the backup, or before the upgrade, still gets its receipt. Before this change the digest was made with the agent's name
   instead of its id: step 2 looks for both, so those older keys work as long as the agent keeps its name. A request without a number has no receipt: its repeat is `outcome_unknown`,
   never a second change.
 
 After a restore, before a server starts: (1) **review rights**, since a token revoked, an agent suspended or a limit lowered after the backup is valid again; `restore`
-prints each agent with its state, its credentials and the date of its policy, and the former database, when it still exists, has the later events; (2) import; (3) start. A server started before says so in its log for each request it does not know.
+prints each agent with its state, its credentials and the date of its policy, and the former database, when it still exists, has the later events; (2) when GitLab was built again too, fill it from its own
+backup, not from GitHub; (3) import; (4) start. A server started before says so in its log for each request it does not know.
 
 ## Several servers
 

@@ -24,7 +24,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. Import
 
-- [ ] 4.1 `a2p registry import`, with and without `--apply`; tests of the upgrade, of a restore and of an agent newer than the backup
+- [ ] 4.1 `a2p registry import`, with and without `--apply`; tests of the upgrade, of a file put back on `main`, of a restore and of an agent newer than the backup
 - Proof: `mise run test`
 
 ## 5. End to end

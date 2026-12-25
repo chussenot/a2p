@@ -31,4 +31,4 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## Workflow follow-up
 
-- Independent review of the merged change, then `openspec archive` and removal of the empty `checkout-delivery`.
+- Independent review of the merged change, then `openspec archive`, which also retires `checkout-delivery` (`retire_capabilities`).

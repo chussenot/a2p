@@ -128,7 +128,7 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 - **THEN** each agent sees its own Capacity only
 
 ### Requirement: What GitLab knows can be taken over
-`a2p registry import` SHALL list the Capacities and requests that GitLab has and the database lacks, and with `--apply` record them all or none, by an administrator. It SHALL first bring the requests that exist to their state in GitLab, and change nothing else that exists. A second run SHALL find nothing.
+`a2p registry import` SHALL list the Capacities and requests that GitLab has and the database lacks, and with `--apply` record them all or none, by an administrator. It SHALL first bring the requests that exist to their state in GitLab, let a Capacity live again whose file is on `main`, and change nothing else that exists. A second run SHALL find nothing.
 
 #### Scenario: Upgrade
 - **WHEN** Capacities were requested with the former server, and the import is applied
@@ -149,6 +149,10 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 #### Scenario: Merged, then changed again, after the backup
 - **WHEN** a request that is `submitted` in the backup was merged since and another one was opened for the same Capacity
 - **THEN** the import records the merge and the new request
+
+#### Scenario: File put back on main
+- **WHEN** a Capacity ended because its file was taken off `main` by hand, the file was put back, and the import is applied
+- **THEN** its former owner can inspect, change and release it, unless another agent has the name since
 
 #### Scenario: Agent newer than the backup
 - **WHEN** a record names an agent id that the database lacks

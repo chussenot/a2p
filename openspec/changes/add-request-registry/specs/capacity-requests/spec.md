@@ -21,6 +21,10 @@ The server SHALL refuse a new change of a Capacity that has an open one with the
 - **WHEN** the owner merged the open change and the agent asks for the next one at once
 - **THEN** it is accepted, although no server had noticed the merge yet
 
+#### Scenario: Merged while another agent asks for the name
+- **WHEN** a creation is merged after another agent's request for that name read GitLab and before it was recorded
+- **THEN** the other agent gets `name_unavailable`, and the owner of the merged creation keeps the Capacity
+
 #### Scenario: Same key twice at once
 - **WHEN** an agent repeats a request while the first call is still being checked
 - **THEN** both calls lead to one request, and neither gets `change_in_progress`
