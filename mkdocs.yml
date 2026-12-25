@@ -78,6 +78,7 @@ nav:
       - Provide resources with Terraform: how-to/provide-resources-with-terraform.md
       - Run the database: how-to/run-the-database.md
       - Run the server: how-to/run-the-server.md
+      - Manage agents: how-to/manage-agents.md
       - Request a Capacity: how-to/request-capacity.md
       - Configure the GitHub repository: how-to/configure-github.md
       - Write documentation: how-to/write-documentation.md

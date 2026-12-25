@@ -1,6 +1,6 @@
 ---
 title: Run the server
-description: Make the credentials and the configuration of a2p serve, start it against the kind cluster, change what agents may request, rotate or revoke its tokens, and bring accepted requests back to GitHub.
+description: Make the credentials and the configuration of a2p serve, start it against the kind cluster, rotate or revoke its tokens, and bring accepted requests back to GitHub.
 audience: contributors
 ---
 
@@ -19,7 +19,7 @@ the repository [sent to its GitLab](run-platform.md#send-this-repository-to-gitl
 scripts/a2p.sh setup
 ```
 
-It makes a GitLab account for the server, `a2p-server-N` for the project number `N`, and
+It sets up [the database](run-the-database.md), and makes a GitLab account for the server, `a2p-server-N` for the project number `N`, and
 these files in `~/.config/a2p/serve/`, readable by you alone:
 
 | File | Is | A second `setup` |
@@ -28,8 +28,8 @@ these files in `~/.config/a2p/serve/`, readable by you alone:
 | `kubernetes-token` | A token of the service account `a2p/server`, for 30 days | Replaces it |
 | `kubernetes-ca.crt` | The cluster's certificate authority | Writes it again |
 | `tls.crt`, `tls.key` | A self-signed certificate for `127.0.0.1` and `localhost`, for a year | Leaves them |
-| `config.json` | An example configuration with one agent, `alice` | Leaves it |
-| `alice.token` | The bearer token `alice` sends to a2p | Leaves it |
+| `config.json` | The configuration | Leaves it |
+| `alice.token` | The bearer token of `alice`, an example agent it records when there is none | Leaves it |
 
 To use another directory, set `A2P_SERVE_DIR` for both `setup` and `mise run serve`. The
 server's account has one GitLab token at a time: a `setup` in a second directory, for the same
@@ -41,9 +41,10 @@ otherwise allows an account 30 searches a minute, for all your agents together. 
 whose settings you cannot change, expect `upstream_unavailable` above that, and `429` in the
 server's log.
 
-In `config.json`, replace the `profile` of `alice`: `https://alice.example/ucp-profile.json`
-is a placeholder. It must be the `https` address of the agent's own UCP profile, which the
-server fetches; until then, every request of `alice` is refused.
+The profile of `alice`, `https://alice.example/ucp-profile.json`, is a placeholder: the server
+fetches it, and refuses every request of `alice` until you
+[give the address of a real one](manage-agents.md#change-what-an-agent-may-request) with `--profile`. For your own agents, see
+[Manage agents](manage-agents.md).
 
 ## Start it and check it
 
@@ -58,30 +59,13 @@ curl --cacert ~/.config/a2p/serve/tls.crt https://127.0.0.1:8443/readyz
 ```
 
 ```json
-{"gitlab":"ok","kubernetes":"ok"}
+{"database":"ok","gitlab":"ok","kubernetes":"ok"}
 ```
 
-The status is 200 when GitLab and Kubernetes both accept the server's tokens, else 503, and
+The status is 200 when the database, GitLab and Kubernetes all accept the server, else 503, and
 the log says which call failed.
 
-A client must trust `tls.crt`. Give an agent its token through a file or a secret store, not
-in a message: whoever has it can request in its name.
-
-## Change what agents may request
-
-Edit `agents` in `config.json` ([every field](../reference/cli.md#configuration-of-serve)), then
-restart the server, which reads the file only when it starts.
-
-- **Limits.** `kinds` lists what the agent may request, and `max` the highest value of a
-  parameter. `max_open_changes` limits its merge requests waiting for you.
-- **Another agent.** Make its token, and put the digest this prints in `token_sha256`:
-
-  ```bash
-  (umask 077; openssl rand -hex 32 >~/.config/a2p/serve/bob.token)
-  tr -d '\n' <~/.config/a2p/serve/bob.token | sha256sum
-  ```
-
-- **Remove an agent.** Delete its entry. What it obtained stays.
+A client must trust `tls.crt`.
 
 ## Rotate the tokens
 
@@ -91,8 +75,8 @@ Before the 30 days are over, and with the server running if you like:
 scripts/a2p.sh setup
 ```
 
-The server reads its tokens at each call: no restart. For an agent's token, make a new one as
-above, change the digest and restart. For the certificate, delete `tls.crt` and `tls.key`, run
+The server reads its tokens at each call: no restart. For an agent's token, see
+[Replace a token](manage-agents.md#replace-a-token). For the certificate, delete `tls.crt` and `tls.key`, run
 `setup`, restart the server, and give the new `tls.crt` to its clients.
 
 If the cluster was recreated, `setup` says which addresses in `config.json` are no longer
@@ -158,4 +142,4 @@ scripts/a2p.sh setup
 ```
 
 **An agent's token** can request, change and release what that agent may, but nothing is
-applied until you merge. Replace it as [above](#rotate-the-tokens).
+applied until you merge. [Replace it](manage-agents.md#replace-a-token), without an overlap.

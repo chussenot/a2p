@@ -11,11 +11,39 @@ audience: users
 | `a2p serve --config <file>` | Serves agents until SIGTERM or SIGINT, then finishes the requests under way, for at most 50 seconds |
 | `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them |
 | `a2p database status --database <file>` | Prints the schema's version, the missing migrations and the number of records of each table. Exits with 1 when one is missing |
+| `a2p agent …` | [Manages the agents](#a2p-agent) |
 | `a2p version`, `--version`, `-v` | Prints `a2p <version>` |
 | `a2p help`, `--help`, `-h` | Prints the usage |
 
 The version is the one set at link time, else the module version of a
 `go install`ed binary, else `dev`.
+
+## `a2p agent`
+
+`<agent>` is a name or an id. Each needs an administrator's connection, with `--database <file>` or the variable
+`A2P_DATABASE_URL_FILE`, as `a2p database` does. [How to use them](../how-to/manage-agents.md).
+
+| Command | Does |
+|---|---|
+| `create --name <name> --owner <text> --profile <address> --policy <file> [--description <text>]` | Records an agent and prints its token, alone on stdout, once |
+| `list [--json]` | Prints every agent. With `--json`, one object per line |
+| `inspect <agent> [--json]` | Prints an agent, its credentials without their tokens, every version of its policy, and its events |
+| `update <agent> [--owner <text>] [--description <text>] [--profile <address>] [--policy <file>]` | Changes what is given. A policy is replaced as a whole |
+| `rotate-token <agent> [--overlap <duration>]` | Prints a new token, once, and ends the former ones, at once or after the overlap, `168h` at most |
+| `revoke-token <agent> <credential>` | Ends one token at once |
+| `suspend <agent>`, `reactivate <agent>` | Refuses its requests with 403 until it is reactivated |
+| `revoke <agent>` | Ends all its tokens, for ever |
+| `import --config <file>` | Records the agents of a configuration from before the registry, all or none |
+
+A name has 1 to 39 lower-case letters, digits and hyphens, and starts with a letter, but not with `agt-`. A token is recorded
+as its SHA-256 digest only.
+
+A policy is a JSON object. An unknown field, kind or parameter is refused:
+
+| Field | Value |
+|---|---|
+| `max_open_changes` | Most open merge requests at a time, 5 by default |
+| `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies |
 
 ## Exit codes
 
@@ -52,20 +80,12 @@ nothing. `scripts/a2p.sh setup` writes a first one ([how](../how-to/run-the-serv
 | `gitlab.project_id` | The project that gets the merge requests |
 | `gitlab.username` | The server's own account. Merge requests of others are ignored |
 | `gitlab.token_file` | Its token, read at each call: a rotation needs no restart |
+| `database.url_file` | The [connection string](#connection-to-the-database) of the server's role, read at each new connection |
 | `kubernetes.url`, `kubernetes.ca_file` | The API server and its authority |
 | `kubernetes.token_file` | The token of the read-only service account, read at each call |
 | `log_level` | `debug`, `info` (default), `warn` or `error` |
-| `agents[]` | At least one |
 
-Each agent:
-
-| Field | Value |
-|---|---|
-| `name` | 1 to 39 lower-case letters, digits and hyphens, starting with a letter. Owns what it requests: do not reuse a name |
-| `token_sha256` | SHA-256 of its bearer token, in hexadecimal: `printf %s "$token" \| sha256sum` |
-| `profile` | The `https` address of its UCP profile, which it sends in `UCP-Agent` |
-| `max_open_changes` | Most open merge requests at a time, 5 by default |
-| `kinds` | The kinds it may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies |
+Agents and their policies are not in it: they are [records in the database](../how-to/manage-agents.md).
 
 `HTTP_PROXY` and `HTTPS_PROXY` are ignored: the server calls GitLab, Kubernetes and the profiles
 directly.
@@ -75,7 +95,7 @@ directly.
 | Path | Answer |
 |---|---|
 | `GET /healthz` | 200 while the process serves |
-| `GET /readyz` | 200 when GitLab and Kubernetes accept the server's credentials, else 503 with the one that does not. A result is reused for 5 seconds |
+| `GET /readyz` | 200 when the database, GitLab and Kubernetes accept the server's credentials, else 503 with the one that does not. A result is reused for 5 seconds |
 
 ## Logs
 

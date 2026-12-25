@@ -20,12 +20,13 @@ All tasks and tools: `docs/reference/harness.md`.
 ## Architecture Overview
 
 `a2p serve` lets agents request Capacity: each request becomes a merge request in GitLab,
-and the server writes nothing else (ADR-0007). It keeps no state: every answer is read from
-GitLab and Kubernetes. Behaviour: `openspec/`; API: `docs/reference/capacity-api.md`.
+and the server writes nothing else (ADR-0007). It keeps its agents in PostgreSQL (ADR-0010);
+what exists is read from GitLab and Kubernetes, never from there. Behaviour: `openspec/`; API: `docs/reference/capacity-api.md`.
 
 - `internal/capacity`: the model, without input or output. Kinds, records, the phase function.
 - `internal/gitlab`, `internal/kube` over `internal/upstream`: all the calls. `TestOnlyWrites`
   fails on a third write.
+- `internal/store`: PostgreSQL. Migrations are in `migrations/`; one that was merged never changes.
 - `internal/ucp`: discovery and negotiation. `internal/server`: configuration, operations.
 - Decisions: `docs/explanation/decisions/` (an ADR is required for a change of
   language, a data model, or a new runtime dependency).

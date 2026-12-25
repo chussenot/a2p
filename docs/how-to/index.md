@@ -15,6 +15,7 @@ audience: contributors
 - [Provide resources with Terraform](provide-resources-with-terraform.md)
 - [Run the database](run-the-database.md)
 - [Run the server](run-the-server.md)
+- [Manage agents](manage-agents.md)
 - [Request a Capacity](request-capacity.md)
 - [Configure the GitHub repository](configure-github.md)
 - [Write documentation](write-documentation.md)
