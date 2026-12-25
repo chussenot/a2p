@@ -174,12 +174,19 @@ class Owner:
         def state():
             return self.api("GET", path)["detailed_merge_status"]
 
-        until(f"merge request {number} can be merged", lambda s: s in ("mergeable", "need_rebase"), state)
-        if state() == "need_rebase":
-            self.api("PUT", f"{path}/rebase")
-            until(f"merge request {number} is rebased", lambda m: not m["rebase_in_progress"] and m["detailed_merge_status"] == "mergeable",
-                  lambda: self.api("GET", f"{path}?include_rebase_in_progress=true"))
-        self.api("PUT", f"{path}/merge", {"squash": squash})
+        # Just after another merge GitLab can still say "mergeable" of a branch that is behind, and then refuse: look again.
+        for _ in range(5):
+            until(f"merge request {number} can be merged", lambda s: s in ("mergeable", "need_rebase"), state)
+            if state() == "need_rebase":
+                self.api("PUT", f"{path}/rebase")
+                until(f"merge request {number} is rebased", lambda m: not m["rebase_in_progress"] and m["detailed_merge_status"] == "mergeable",
+                      lambda: self.api("GET", f"{path}?include_rebase_in_progress=true"))
+            status, text, _ = self.api.status("PUT", f"{path}/merge", {"squash": squash})
+            if status not in (405, 409):
+                break
+            time.sleep(2)
+        if status != 200:
+            raise RuntimeError(f"merge request {number} is not merged: {status} {text}")
         say(f"    the owner merged merge request {number}")
 
     def correct(self, path, old, new):
