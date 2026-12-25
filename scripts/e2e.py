@@ -1238,7 +1238,7 @@ def recovery(stage):
     def closed(*names):
         """The owner closes them; the server records it by itself."""
         for name in names:
-            stage.owner.close(merge_requests_of(name)[-1])
+            stage.owner.close(max(merge_requests_of(name)))
         until("the server has seen that they are closed", lambda s: s == {"rejected"}, lambda: {requests(name)[-1]["status"] for name in names}, 30, 1)
 
     def kill():
