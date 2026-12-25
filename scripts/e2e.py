@@ -706,8 +706,7 @@ def terraform(stage):
         check(f"{i}: its namespace is gone", get("namespace", "a2p-ns-" + i.split(".")[1]) is None)
     check("it cannot be released twice", stage.outcome("alice", "POST", f"/capacities/{a}/release") == "already_released")
     last = stage.submit("bob", "POST", "/capacities", body("e2e-a"))
-    check("the name is free for another agent, and the first one does not see it any more",
-          stage.outcome("alice", "GET", f"/capacities/{a}") == "not_found")
+    check("the name is free for another agent, and the first one sees its own as it ended", stage.phase(a).startswith("released"), stage.phase(a))
     stage.owner.close(last)
 
 
@@ -1404,7 +1403,8 @@ def recovery(stage):
     until("bob gets the name once nothing is left of it", lambda o: o == 202, lambda: ask("e2e-p", None, "bob")[0], 300, 5)
     owners = [(r["agent"], r["lives"]) for r in requests("e2e-p")]
     check("the name has another owner, and its history stays", owners == [("alice", False), ("bob", True)], owners)
-    check("alice does not see it", stage.outcome("alice", "GET", f"{path}/cache.e2e-p") == "not_found")
+    check("alice sees how hers ended, not bob's", stage.phase("cache.e2e-p").startswith("released") and
+          stage.outcome("alice", "PUT", f"{path}/cache.e2e-p", {"parameters": {"memory_mib": 64}}) == "already_released", stage.phase("cache.e2e-p"))
     closed("e2e-p")
 
     say("--- an agent is revoked before its request reached GitLab")

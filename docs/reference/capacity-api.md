@@ -37,7 +37,8 @@ The endpoint is the one that `GET /.well-known/ucp` announces: `<public_url>/v1`
 | `POST /capacities/{id}/release` | Releases one. The body is empty or `{}` | 202 `receipt` |
 
 The id is `<kind>.<name>`. A name has 1 to 40 lower-case letters, digits and hyphens, starts with
-a letter and does not end with a hyphen. Only the agent that requested a Capacity sees it.
+a letter and does not end with a hyphen. Only the agent that requested a Capacity sees it, and it still sees how its last one of that name ended when the
+name is another agent's by now.
 
 A receipt means that a merge request exists, and nothing more: read the Capacity to follow it.
 
