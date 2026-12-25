@@ -82,9 +82,9 @@ GitLab's `main` is what is provisioned: GitHub's `main` plus the accepted reques
 - A project deploy token `argocd`, scope `read_repository`, 90 days. In `argocd/a2p-repository`, a Secret
   labelled `argocd.argoproj.io/secret-type: repository`, with `type`, `url`, `username`, `password`, and
   as annotations the token's id and its expiry. Applied server side, so that no annotation repeats it.
-- `gitlab.sh argocd` makes a new one, replaces the Secret, asks Argo CD to refresh `platform`, waits until
-  it compared after the change without an error, then deletes the older tokens of that name. When that
-  fails, the command puts the former Secret back, which it kept in memory, deletes the new token and exits with 1.
+- `gitlab.sh argocd` makes a new one and reads `main` with it from Argo CD's repository server, before anything is replaced: that Argo CD
+  "compared without an error" proves nothing, since it hides a failed fetch for 3 minutes. When that fails, the new token is deleted and the command exits
+  with 1; the Secret was not touched. Otherwise it replaces the Secret, then deletes the older tokens of that name.
 - `up` runs it when the Secret is missing, its token is not active in GitLab, or it ends within 30 days.
   `status` shows the expiry, and any Application whose comparison is older than 5 minutes: the
   defect that Argo CD itself hides for 3 minutes.
@@ -122,8 +122,8 @@ the namespace itself, since Argo CD may not.
 
 `up` on a platform of the former kind: sends `main`, registers the token, applies the root, which changes
 every Application's source. Once every Application in the cluster names GitLab, it deletes the Service and the EndpointSlice
-`checkout`, stops the daemon it finds by its base path, and removes the link. It refuses at the start when the commit to be sent still
-names the former source, as an `origin/main` older than this change does. Cache files name the source of the chart. One written
+`checkout`, stops the daemon it finds by its base path, and removes the link. `push` refuses a commit whose
+`platform/root.yaml` does not read GitLab, as an `origin/main` older than this change does. Cache files name the source of the chart. One written
 before must be rewritten on GitLab's `main`; the upgrade notes give the `sed` command. None exists today.
 
 ## Security

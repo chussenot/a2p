@@ -141,7 +141,7 @@ func TestWhatEachKindWrites(t *testing.T) {
 				"finalizers": ["resources-finalizer.argocd.argoproj.io"]},
 			"spec": {
 				"project": "default",
-				"source": {"repoURL": "git://checkout.argocd.svc/a2p", "targetRevision": "HEAD", "path": "platform/cache",
+				"source": {"repoURL": "http://gitlab.gitlab.svc/root/a2p.git", "targetRevision": "main", "path": "platform/cache",
 					"helm": {"valuesObject": {"name": "x", "owner": "alice", "memoryMiB": 32}}},
 				"destination": {"server": "https://kubernetes.default.svc"},
 				"syncPolicy": {"automated": {"prune": true, "selfHeal": true}}}}`},

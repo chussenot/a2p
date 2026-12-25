@@ -5,12 +5,17 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: gitlab
+  annotations:
+    # What agents requested is in the volume and nowhere else: no commit can remove it.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: gitlab
   namespace: gitlab
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes: [ReadWriteOnce]
   resources:

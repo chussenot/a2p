@@ -54,7 +54,7 @@ Argo CD SHALL authenticate with a deploy token of the project whose only scope i
 - **THEN** GitLab refuses
 
 ### Requirement: The credential is renewed without a gap
-`scripts/gitlab.sh argocd` SHALL replace the token and delete the former one only after Argo CD compared with the new one. The token SHALL expire after 90 days, `scripts/platform.sh status` SHALL show when, and `up` SHALL replace one that is missing, not active or within 30 days of its end.
+`scripts/gitlab.sh argocd` SHALL replace the token and delete the former one only after Argo CD's repository server read `main` with the new one, since Argo CD hides a failed fetch for minutes. The token SHALL expire after 90 days, `scripts/platform.sh status` SHALL show when, and `up` SHALL replace one that is missing, not active or within 30 days of its end.
 
 #### Scenario: Rotation
 - **WHEN** the command runs on a working platform
@@ -65,8 +65,8 @@ Argo CD SHALL authenticate with a deploy token of the project whose only scope i
 - **THEN** nothing in the cluster is removed, `status` shows that the comparison is old or failed, and the command makes Argo CD work again
 
 #### Scenario: New token does not work
-- **WHEN** Argo CD cannot compare with the new token within 3 minutes
-- **THEN** the command exits with 1, the new token is deleted, and Argo CD reconciles with the former one
+- **WHEN** Argo CD's repository server cannot read `main` with the new token
+- **THEN** the command exits with 1, the new token is deleted, and Argo CD still has the former one
 
 ### Requirement: A merge is applied within two minutes
 Argo CD SHALL ask GitLab for changes, without a webhook, so that a merged change is applied within 120 seconds on a platform that works. It SHALL correct what was changed by hand and remove what was removed from `main`, also when nothing requested is left.

@@ -18,8 +18,15 @@ built="$(kubectl kustomize platform/argocd)" || fail "platform/argocd does not b
 for app in platform/root.yaml platform/apps/*.yaml; do
   path="$(awk '$1 == "path:" {print $2}' "$app")"
   [ -d "$path" ] || fail "$app points at '$path', which is not a directory"
-  grep -q 'repoURL: git://checkout.argocd.svc/a2p$' "$app" || fail "$app does not read the local checkout"
+  grep -q '^    repoURL: http://gitlab.gitlab.svc/root/a2p.git$' "$app" && grep -q '^    targetRevision: main$' "$app" ||
+    fail "$app does not read GitLab's main"
 done
+
+# What agents requested is in GitLab's volume: no commit may remove it.
+[ "$(KUBECONFIG=/dev/null kubectl annotate --local -f platform/gitlab test=1 -o json | jq -s '[.[] |
+  select(.kind == "Namespace" or .kind == "PersistentVolumeClaim") |
+  select(.metadata.annotations["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false")] | length')" = 2 ] ||
+  fail "Argo CD could remove GitLab's namespace or volume"
 
 # Outside the two upstream directories, scripts/platform.sh loads the images the manifests
 # name: each must be pinned, and none may be pulled by the node.

@@ -9,8 +9,8 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: git://checkout.argocd.svc/a2p
-    targetRevision: HEAD
+    repoURL: http://gitlab.gitlab.svc/root/a2p.git
+    targetRevision: main
     path: platform/gitlab-groups
   destination:
     server: https://kubernetes.default.svc
