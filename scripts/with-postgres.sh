@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # with-postgres.sh COMMAND [ARGUMENT...]: runs the command with a PostgreSQL of its own in
 # Docker, in memory, and removes it at the end, also when the command fails or is interrupted.
-# A2P_TEST_DATABASE_URL is the superuser's address; a2p_server has the same password.
+# A2P_TEST_DATABASE_URL is the superuser's address; a2p_server has the same password, and no
+# limit of connections: the tests are many servers at once.
 set -euo pipefail
 image=postgres:18.7-alpine
 roles="$(dirname "$0")/../internal/store/roles.sql"
@@ -33,7 +34,7 @@ for ((i = 0; ; i++)); do
   fi
   sleep 0.5
 done
-{ cat "$roles"; echo "ALTER ROLE a2p_server PASSWORD '$POSTGRES_PASSWORD';"; } |
+{ cat "$roles"; echo "ALTER ROLE a2p_server CONNECTION LIMIT -1 PASSWORD '$POSTGRES_PASSWORD';"; } |
   docker exec --interactive "$name" psql --quiet --no-psqlrc --set ON_ERROR_STOP=1 --username postgres
 address="$(docker port "$name" 5432/tcp)"
 export A2P_TEST_DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@$address/postgres?sslmode=disable"

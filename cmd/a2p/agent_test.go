@@ -304,3 +304,16 @@ func TestAgentImport(t *testing.T) {
 		t.Errorf("bob = %+v, %v", b, err)
 	}
 }
+
+func TestVisible(t *testing.T) {
+	for text, want := range map[string]string{
+		`{"reason": "é"}`: `{"reason": "é"}`,
+		"x\n5\toperator":  `"x\n5\toperator"`,
+		"\x1b[2K":         `"\x1b[2K"`,
+		"a\u009bb\u202ec": `"a\u009bb\u202ec"`,
+	} {
+		if got := visible(text); got != want {
+			t.Errorf("%q is shown as %s", text, got)
+		}
+	}
+}

@@ -1,9 +1,9 @@
 CREATE TABLE agent (
   id             text PRIMARY KEY,
-  name           text NOT NULL UNIQUE,
+  name           text NOT NULL,
   owner          text NOT NULL,
   description    text NOT NULL,
-  profile        text UNIQUE,
+  profile        text,
   status         text NOT NULL CHECK (status IN ('active', 'suspended', 'revoked')),
   policy_version integer,
   created_at     timestamptz NOT NULL DEFAULT now(),
@@ -12,6 +12,11 @@ CREATE TABLE agent (
   -- An agent recovered from Git has neither, until an administrator gives them.
   CHECK (status <> 'active' OR profile IS NOT NULL AND policy_version IS NOT NULL)
 );
+
+-- With a condition: a column of a full unique index cannot change while another transaction has
+-- added an event of the agent, and the server must not be able to hold up an administrator.
+CREATE UNIQUE INDEX agent_name ON agent (name) WHERE name IS NOT NULL;
+CREATE UNIQUE INDEX agent_profile ON agent (profile) WHERE profile IS NOT NULL;
 
 CREATE TABLE credential (
   id           text PRIMARY KEY,
@@ -29,6 +34,14 @@ CREATE TABLE credential_use (
   credential_id text PRIMARY KEY REFERENCES credential,
   last_used_at  timestamptz
 );
+-- The server says that a credential was used, not when: a time like infinity would stop whoever reads it.
+CREATE FUNCTION credential_used() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.last_used_at := date_trunc('minute', now());
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER credential_used BEFORE UPDATE ON credential_use FOR EACH ROW EXECUTE FUNCTION credential_used();
 
 CREATE TABLE policy (
   agent_id   text REFERENCES agent,
@@ -44,10 +57,10 @@ ALTER TABLE agent ADD FOREIGN KEY (id, policy_version) REFERENCES policy DEFERRA
 CREATE TABLE event (
   id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   at             timestamptz NOT NULL DEFAULT now(),
-  type           text NOT NULL,
+  type           text NOT NULL CHECK (type ~ '^[a-z_]+\.[a-z_]+$'),
   category       text NOT NULL CHECK (category IN
     ('intent', 'administration', 'gitlab_write', 'gitlab_observation', 'provider_observation', 'lifecycle')),
-  actor_type     text NOT NULL,
+  actor_type     text NOT NULL CHECK (actor_type ~ '^[a-z_]+$'),
   actor_id       text NOT NULL,
   recorded_by    text NOT NULL,
   agent_id       text REFERENCES agent,

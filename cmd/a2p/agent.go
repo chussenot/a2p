@@ -11,8 +11,11 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -273,11 +276,20 @@ func printRecord(stdout io.Writer, r *store.AgentRecord) error {
 		}
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", p.Version, stamp(&p.CreatedAt), p.CreatedBy, document)
 	}
-	fmt.Fprintln(w, "\nEVENT\tAT\tBY\tTYPE\tDATA")
+	fmt.Fprintln(w, "\nEVENT\tAT\tRECORDED BY\tACTOR\tTYPE\tDATA")
 	for _, e := range r.Events {
-		fmt.Fprintf(w, "%d\t%s\t%s %s\t%s\t%s\n", e.ID, stamp(&e.At), e.ActorType, e.ActorID, e.Type, e.Data)
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s %s\t%s\t%s\n", e.ID, stamp(&e.At), e.RecordedBy, e.ActorType, visible(e.ActorID), e.Type, visible(string(e.Data)))
 	}
 	return w.Flush()
+}
+
+// visible quotes what could look like another line or command a terminal: the server's role writes
+// these texts, and may be in other hands.
+func visible(s string) string {
+	if strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return strconv.Quote(s)
+	}
+	return s
 }
 
 func stamp(t *time.Time) string {

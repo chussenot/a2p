@@ -52,6 +52,7 @@ check_replaceable() {
 
 # Prints the database's name, or nothing. Not inside a test: a call that failed is not "none".
 find_database() { echo "SELECT datname FROM pg_database WHERE datname = '$1'" | sql postgres --tuples-only --no-align; }
+oid_of() { echo "SELECT oid FROM pg_database WHERE datname = '$1'" | sql postgres --tuples-only --no-align; }
 
 make_database() {
   echo "SELECT 'CREATE DATABASE \"$1\"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '$1') \gexec" | sql postgres
@@ -113,6 +114,8 @@ case "${1:-}" in
   setup)
     k rollout status statefulset/a2p-database --timeout=10m >/dev/null || fail "the database does not run: scripts/platform.sh up"
     make_database a2p
+    # A session in template1 stops every CREATE DATABASE, and nobody of a2p has work in these two.
+    echo 'REVOKE CONNECT, TEMPORARY ON DATABASE postgres, template1 FROM PUBLIC' | sql postgres
     password="$(password_in server.url)"
     password="${password:-$(openssl rand -hex 16)}"
     credential a2p_server server.url "$password"
@@ -184,10 +187,15 @@ case "${1:-}" in
     # What an interrupted restore left, with the sessions it may still have.
     echo "DROP DATABASE IF EXISTS \"${name}_restore\" WITH (FORCE)" | sql postgres
     make_database "${name}_restore"
-    copy="$(echo "SELECT oid FROM pg_database WHERE datname = '${name}_restore'" | sql postgres --tuples-only --no-align)"
-    # Not as the superuser: a restore calls the functions that the copy's tables name.
-    in_pod pg_restore --username operator --role a2p_admin --dbname "${name}_restore" --single-transaction <"$file" ||
+    copy="$(oid_of "${name}_restore")"
+    # Not what a role can add outside a2p's tables, as the server's can: it would stop a restore.
+    contents="$(in_pod pg_restore --list --schema=public <"$file" | sed -E '/^[0-9]+; [0-9]+ [0-9]+ DEFAULT ACL /d')" ||
       fail "$file could not be restored: $name is unchanged"
+    # Not as the superuser: a restore calls the functions that the copy's tables name. What an
+    # administrator made in their own name goes to a2p_admin.
+    # shellcheck disable=SC2016 # the pod's shell expands them
+    in_pod bash -c 'pg_restore --use-list=<(echo "$1") --no-owner --username operator --role a2p_admin --dbname "$2" --single-transaction' \
+      - "$contents" "${name}_restore" <"$file" || fail "$file could not be restored: $name is unchanged"
     # Before the renames: the copy can be older than this program, and $name works at every moment.
     a2p migrate "${name}_restore"
     former="${name}_before_$(date -u +%Y%m%d%H%M%S)"
@@ -204,8 +212,8 @@ END \$\$;
 COMMIT;
 SQL
       # The connection can be lost after the commit.
-      found="$(find_database "$former")" || fail "the connection was lost: if there is a database $former, $name is restored; else it is unchanged"
-      [ -n "$found" ] || fail "$name could not be replaced and is unchanged"
+      now="$(oid_of "$name")" || fail "the connection was lost: if there is a database $former, $name is restored; else it is unchanged"
+      [ "$now" = "$copy" ] || fail "$name could not be replaced and is unchanged"
     fi
     echo "$name is restored from $file; the former one is $former, until: scripts/database.sh drop $former"
     a2p status "$name"

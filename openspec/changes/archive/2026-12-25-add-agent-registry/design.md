@@ -69,9 +69,15 @@ erDiagram
 - The document of a policy is today's object: `{"max_open_changes": 5, "kinds": {"namespace": {"max": {...}}}}`, checked by
   the same code. A policy for an organisation would be one more place to look before this one.
 
-The server's role may read these tables, insert events that are not of the category `administration`, and set `credential_use.last_used_at`, a table of
-its own because who may write to a row may also lock it, and could hold up a revocation. It cannot change an
+The server's role may read these tables, insert events that are not of the category `administration`, and say in `credential_use` that a credential was used, a table of
+its own because who may write to a row may also lock it, and could hold up a revocation. PostgreSQL writes the time, and no act of an administrator reads it. It cannot change an
 agent, a credential or a policy: PostgreSQL refuses, so no fault of the server lets an agent widen its rights.
+
+Who has the server's password can still use up what PostgreSQL shares between sessions, its memory for locks above all. The role may open 50 of the
+100 connections. Against the rest, end its sessions: stop the servers, or delete the pod.
+
+`type` and `actor_type` have one form, lower-case words, so that no event passes for another. `a2p agent inspect` shows
+`recorded_by`, which PostgreSQL writes, and quotes what is not printable.
 
 ## Tokens
 

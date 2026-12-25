@@ -142,8 +142,9 @@ scripts/a2p.sh setup
 ```
 
 **The database's password**, in `server.url`, can read every record: who the agents are, their policies and what they did, and digests of
-tokens, not tokens. It can add events, though none that says an administrator acted, and cannot change an agent, a policy or an event. Give
-the role a new one, and end the sessions that use the former:
+tokens, not tokens. It cannot change an agent, a policy or an event. It can add events, but PostgreSQL writes in `recorded_by` who
+added each one, and refuses the acts of an administrator from anybody else. It can also fill PostgreSQL's memory, so that nobody
+gets through: the last line below ends that. Give the role a new password, and end the sessions that use the former:
 
 ```bash
 rm ~/.config/a2p/database/server.url
