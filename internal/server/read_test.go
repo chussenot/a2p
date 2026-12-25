@@ -67,6 +67,7 @@ func TestLifecycle(t *testing.T) {
 
 	w.gitlab.edit(func() { w.gitlab.apply = "pending" })
 	w.gitlab.merge(1)
+	w.follow()
 	w.wantPhase("provisioning awaiting_execution")
 	w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "running" })
 	w.wantPhase("provisioning executing")
@@ -120,13 +121,18 @@ func TestLifecycle(t *testing.T) {
 	if a := w.get("bob", teamA); a.phase() != "requested awaiting_merge" || a.capacity()["owner"] != "bob" {
 		t.Errorf("the next owner: %s", a.raw)
 	}
-	w.want(w.get("alice", teamA), 200, "not_found")
+	// Until she asks for the name again, alice sees how hers ended.
+	if a := w.get("alice", teamA); a.phase() != "released resources_gone" || a.capacity()["owner"] != "alice" {
+		t.Errorf("the former owner: %s", a.raw)
+	}
+	w.want(w.change("alice", 5), 200, "already_released")
 }
 
 func TestRejected(t *testing.T) {
 	w := newWorld(t)
 	w.want(w.create("alice", 1), 202, "")
-	w.gitlab.edit(func() { w.gitlab.requests[0].state = "closed" })
+	w.state(1, "closed")
+	w.follow()
 	w.wantPhase("rejected closed_without_merge")
 	w.want(w.create("alice", 2), 202, "")
 	if len(w.gitlab.branches) != 2 {
@@ -200,6 +206,7 @@ func TestEvidence(t *testing.T) {
 			for _, do := range tt.do {
 				do(w)
 			}
+			w.observe()
 			a := w.get("alice", teamA)
 			if a.phase() != tt.phase {
 				t.Fatalf("phase %q: %s", a.phase(), a.raw)
@@ -224,15 +231,16 @@ func TestHistoryHiddenByAMerge(t *testing.T) {
 	w.ready()
 	w.want(w.release("alice", 2), 202, "")
 	w.gitlab.merge(2)
-	w.kube.remove()
-	w.wantPhase("released resources_gone")
+	w.follow()
+	w.kube.edit(func() { w.kube.objects[namespacePath] = `{"status":{"phase":"Terminating"}}` }) // else it ends
+	w.wantPhase("releasing awaiting_provider")
 	w.gitlab.edit(func() { delete(w.gitlab.last, "terraform/platform/capacity/team-a.json") })
-	w.wantPhase("released resources_gone")
+	w.wantPhase("releasing awaiting_provider")
 	// The merge is squashed: the head of the branch is not on main.
 	w.gitlab.edit(func() {
 		w.gitlab.requests[1].squash, w.gitlab.requests[1].sha = w.gitlab.requests[1].sha, sha(99)
 	})
-	w.wantPhase("released resources_gone")
+	w.wantPhase("releasing awaiting_provider")
 	// An older commit is listed: the merged change is the later one.
 	w.gitlab.edit(func() {
 		w.gitlab.last["terraform/platform/capacity/team-a.json"] = 1
@@ -244,10 +252,11 @@ func TestHistoryHiddenByAMerge(t *testing.T) {
 func TestGitLabBuiltAgain(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
+	w.follow()
 	w.gitlab.edit(func() { w.gitlab.requests = nil })
 	w.wantPhase("ready observed")
-	if _, ok := w.get("alice", teamA).capacity()["change"]; ok {
-		t.Error("there is a change that nobody made")
+	if c := w.get("alice", teamA).capacity()["change"].(map[string]any); c["state"] != "merged" || c["plan"] != "none" { // the registry remembers
+		t.Errorf("the change is %v", c)
 	}
 	// A commit of the former GitLab is unknown to this one.
 	w.want(w.change("alice", 2), 202, "")
@@ -265,6 +274,7 @@ func TestChangeReport(t *testing.T) {
 		"unchecked": "checking", "checking": "checking", "ci_must_pass": "blocked", "draft_status": "blocked",
 	} {
 		w.gitlab.edit(func() { w.gitlab.requests[0].mergeStatus = status })
+		w.observe()
 		if c := w.get("alice", teamA).capacity()["change"].(map[string]any); c["mergeability"] != want {
 			t.Errorf("%s: %v", status, c["mergeability"])
 		}
@@ -273,6 +283,7 @@ func TestChangeReport(t *testing.T) {
 		"": "none", "skipped": "none", "success": "passed", "failed": "failed", "canceled": "failed", "running": "running", "created": "running",
 	} {
 		w.gitlab.edit(func() { w.gitlab.requests[0].plan = status })
+		w.observe()
 		a := w.get("alice", teamA)
 		if c := a.capacity()["change"].(map[string]any); c["plan"] != want || a.phase() != "requested awaiting_merge" {
 			t.Errorf("%s: %v, %s", status, c["plan"], a.phase())
@@ -282,7 +293,9 @@ func TestChangeReport(t *testing.T) {
 	w = newWorld(t)
 	w.ready()
 	w.want(w.change("alice", 2), 202, "")
-	w.gitlab.edit(func() { w.gitlab.requests[1].state = "closed" })
+	w.state(2, "closed")
+	w.follow()
+	w.observe()
 	got := w.get("alice", teamA)
 	if got.phase() != "ready observed" || got.capacity()["change"].(map[string]any)["state"] != "closed" || got.capacity()["parameters"].(map[string]any)["cpu_millicores"] != 500.0 {
 		t.Errorf("refused change: %s", got.raw)
@@ -318,32 +331,119 @@ func TestList(t *testing.T) {
 	w.want(w.get("alice", capacities+"/namespace.broken"), 200, "not_found")
 }
 
-func TestReadFailures(t *testing.T) {
+// Reads are answered from the registry, whatever GitLab and Kubernetes do, and cost them nothing.
+func TestReadsAskNobody(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
-	for _, path := range []string{teamA, capacities} {
-		for status, want := range map[int]string{500: "upstream_unavailable", 429: "upstream_unavailable", cut: "upstream_unavailable", 401: "upstream_refused", 403: "upstream_refused"} {
-			w.gitlab.set(func(*http.Request) int { return status }, nil)
-			a := w.get("alice", path)
-			httpStatus := map[string]int{"upstream_unavailable": 503, "upstream_refused": 502}[want]
-			w.want(a, httpStatus, want)
-			if (a.header.Get("Retry-After") != "") != (httpStatus == 503) {
-				t.Errorf("%d: Retry-After %q", status, a.header.Get("Retry-After"))
-			}
-			w.gitlab.set(nil, nil)
+	w.want(w.send("bob", http.MethodPost, capacities, with("his", small), 1), 202, "")
+	gitlab, kube := w.gitlab.calls, w.kube.calls
+	first, list := w.get("alice", teamA), w.get("alice", capacities)
+	w.want(first, 200, "")
+	w.want(list, 200, "")
+	w.gitlab.set(func(*http.Request) int { return cut }, nil)
+	w.kube.fail(500)
+	for range 98 {
+		if a := w.get("alice", teamA); a.raw != first.raw {
+			t.Fatalf("got %s, before %s", a.raw, first.raw)
+		}
+		if a := w.get("alice", capacities); a.raw != list.raw {
+			t.Fatalf("got %s, before %s", a.raw, list.raw)
 		}
 	}
-	// Each call can be the one that fails.
-	w.gitlab.edit(func() {
-		w.gitlab.head++
-		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{2, w.gitlab.head, "failed"})
-	})
-	for _, end := range []string{"/raw", "/repository/commits", "/pipelines", "/jobs", "/merge_requests/1", "/merge_base"} {
-		w.gitlab.set(on(http.MethodGet, end, 500), nil)
-		w.want(w.get("alice", teamA), 503, "upstream_unavailable")
+	w.want(w.get("bob", teamA), 200, "not_found")
+	if a := w.listed("bob"); a != "his" {
+		t.Errorf("bob lists %q", a)
+	}
+	if w.gitlab.calls != gitlab || w.kube.calls != kube {
+		t.Errorf("200 reads made %d calls to GitLab and %d to Kubernetes", w.gitlab.calls-gitlab, w.kube.calls-kube)
 	}
 	for _, id := range []string{"other.team-a", "namespace.Team", "namespace", "namespace.a%2Fb"} {
 		w.want(w.get("alice", capacities+"/"+id), 200, "not_found")
+	}
+}
+
+// Three minutes without an observation: a2p does not know any more, and says what it knew.
+func TestStaleObservation(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.wantPhase("ready observed")
+	before := w.get("alice", teamA).capacity()
+	w.gitlab.set(func(*http.Request) int { return 502 }, nil)
+	age := func(age string) { w.exec("UPDATE capacity SET observed_at = now() - $1::interval", age) }
+	age("170 seconds")
+	w.wantPhase("ready observed")
+	age("190 seconds")
+	w.wantPhase("unknown observation_stale")
+	a := w.get("alice", teamA).capacity()
+	at := a["observed_at"].(string)
+	for i, c := range a["conditions"].([]any) {
+		c, was := c.(map[string]any), before["conditions"].([]any)[i].(map[string]any)
+		if message := c["message"].(string); c["status"] != "Unknown" || c["reason"] != "observation_stale" || c["source"] != was["source"] ||
+			!strings.Contains(message, at) || !strings.Contains(message, "It was True") || !strings.Contains(message, was["message"].(string)) {
+			t.Errorf("condition: %v", c)
+		}
+	}
+	for _, key := range []string{"parameters", "resources", "change"} {
+		if !reflect.DeepEqual(a[key], before[key]) {
+			t.Errorf("%s: %v, before %v", key, a[key], before[key])
+		}
+	}
+	if n := w.query("SELECT count(*)::text FROM event WHERE data->>'reason' = 'observation_stale'"); n != "0" {
+		t.Error("the age of an observation is recorded as a transition")
+	}
+	w.gitlab.set(nil, nil)
+	w.wantPhase("ready observed")
+	// One that ended does not get old.
+	w.want(w.release("alice", 2), 202, "")
+	w.gitlab.merge(2)
+	w.kube.remove()
+	w.follow()
+	w.wantPhase("released resources_gone")
+	age("1 year")
+	w.wantPhase("released resources_gone")
+}
+
+// What an import brought, or an older release left, was never observed.
+func TestNotObservedYet(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.want(w.send("bob", http.MethodPost, capacities, with("on-main", small), 2), 202, "")
+	w.gitlab.merge(2)
+	w.want(w.send("bob", http.MethodPost, capacities, with("open", small), 3), 202, "")
+	w.follow()
+	forget(w)
+	w.taken()
+	w.kube.fail(500)
+	a := w.get("alice", teamA)
+	if a.phase() != "unknown not_observed" || len(a.capacity()["resources"].([]any)) != 0 || a.capacity()["parameters"].(map[string]any)["pods"] != 5.0 {
+		t.Errorf("not observed: %s", a.raw)
+	}
+	sources := ""
+	for _, c := range a.capacity()["conditions"].([]any) {
+		c := c.(map[string]any)
+		sources += fmt.Sprint(c["type"], c["status"], c["reason"], c["source"], " ")
+	}
+	if sources != "AcceptedUnknownnot_observedgitlab AppliedUnknownnot_observedgitlab AvailableUnknownnot_observedkubernetes " {
+		t.Errorf("conditions: %s", sources)
+	}
+	if c := a.capacity()["change"].(map[string]any); c["state"] != "open" || c["plan"] != "none" || c["mergeability"] != "checking" {
+		t.Errorf("change: %v", c)
+	}
+	list := func() (list string) {
+		for _, c := range w.get("bob", capacities).body["capacities"].([]any) {
+			c := c.(map[string]any)
+			list += fmt.Sprint(c["name"], " ", c["on_main"], " ")
+		}
+		return list
+	}
+	if got := list(); got != "on-main true open false " {
+		t.Errorf("bob lists %s", got)
+	}
+	w.kube.fail(0)
+	w.wantPhase("requested awaiting_merge")
+	if got := list(); got != "on-main true open false " {
+		t.Errorf("after an observation bob lists %s", got)
 	}
 }
 

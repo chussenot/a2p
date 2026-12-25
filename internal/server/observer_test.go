@@ -87,14 +87,14 @@ func TestTransitionsOfAGroup(t *testing.T) {
 	w.wantSeen("degraded provider_error", "succeeded")
 	w.crossplane("Data team", 1, 1, "True", "True")
 	w.wantSeen("ready observed", "succeeded")
-	if got, want := w.phases(), "requested awaiting_merge gitlab, provisioning awaiting_execution argocd, reconciling awaiting_provider crossplane, "+
+	if got, want := w.phases(), "requested awaiting_merge gitlab, provisioning awaiting_execution gitlab, reconciling awaiting_provider crossplane, "+
 		"ready observed crossplane, degraded provider_error crossplane, ready observed crossplane"; got != want {
 		t.Errorf("the transitions are %s", got)
 	}
-	if n := w.query("SELECT count(*)::text FROM event WHERE type = 'capacity.phase_changed' AND data->>'observed_at' IS NOT NULL"); n != "5" {
+	if n := w.query("SELECT count(*)::text FROM event WHERE type = 'capacity.phase_changed' AND data->>'observed_at' IS NOT NULL"); n != "4" { // not the request and its merge
 		t.Errorf("%s transitions have the time of an observation", n)
 	}
-	if got := w.query("SELECT string_agg(DISTINCT source, ' ' ORDER BY source) FROM event WHERE type = 'capacity.observed'"); got != "argocd crossplane gitlab" {
+	if got := w.query("SELECT string_agg(DISTINCT source, ' ' ORDER BY source) FROM event WHERE type = 'capacity.observed'"); got != "argocd crossplane" {
 		t.Errorf("the sources are %s", got)
 	}
 
@@ -441,6 +441,99 @@ func TestObserverPanics(t *testing.T) {
 	observers["namespace"] = k
 	w.observe()
 	if got := w.seen(); got != "drifted differs_from_main" {
+		t.Errorf("the phase is %s", got)
+	}
+}
+
+// The merge is recorded, and no observation has got through since: an agent that waits for its new
+// parameters must not take the state of before for them.
+func TestMergedNotObservedYet(t *testing.T) {
+	w := newWorld(t)
+	noticed := func(phase, state string, onMain bool, cpu float64) {
+		t.Helper()
+		w.gitlab.set(nil, nil)
+		w.follow()
+		w.gitlab.set(func(*http.Request) int { return 502 }, nil)
+		w.wantPhase(phase)
+		a := w.get("alice", teamA).capacity()
+		c := a["conditions"].([]any)[0].(map[string]any)
+		if a["change"].(map[string]any)["state"] != state || a["parameters"].(map[string]any)["cpu_millicores"] != cpu || (c["status"] == "True") != onMain {
+			t.Errorf("after the merge: %v", a)
+		}
+		if got := w.listed("alice"); (got == "team-a") != (phase != "released resources_gone") {
+			t.Errorf("alice lists %q", got)
+		}
+	}
+	w.want(w.create("alice", 1), 202, "")
+	w.gitlab.merge(1)
+	noticed("provisioning awaiting_execution", "merged", true, 500)
+	w.gitlab.set(nil, nil)
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	w.wantPhase("ready observed")
+
+	w.want(w.change("alice", 2), 202, "")
+	w.wantPhase("ready observed")
+	before := w.query("SELECT concat(observed_at, observation->'resources', observation->'parameters') FROM capacity")
+	w.gitlab.merge(2)
+	noticed("provisioning awaiting_execution", "merged", true, 500)
+	if after := w.query("SELECT concat(observed_at, observation->'resources', observation->'parameters') FROM capacity"); after != before {
+		t.Errorf("what was seen is %s, before %s", after, before)
+	}
+	w.gitlab.set(nil, nil)
+	w.kube.provision(w.id("alice"), "1", "1Gi", "5")
+	w.wantPhase("ready observed")
+
+	w.want(w.release("alice", 3), 202, "")
+	w.gitlab.merge(3)
+	noticed("releasing awaiting_execution", "merged", false, 1000)
+	if got, want := w.phases(), "requested awaiting_merge gitlab, provisioning awaiting_execution gitlab, ready observed kubernetes, "+
+		"provisioning awaiting_execution gitlab, ready observed kubernetes, releasing awaiting_execution gitlab"; got != want {
+		t.Errorf("the transitions are %s", got)
+	}
+	if got := w.query("SELECT status FROM request WHERE action = 'release'"); got != "merged" {
+		t.Errorf("the release is %s", got)
+	}
+}
+
+// An observation saw the merge before the follower did: nothing goes back.
+func TestObservedBeforeTheMergeWasNoticed(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	for n, resources := range []func(){
+		func() { w.kube.provision(w.id("alice"), "500m", "512Mi", "5") },
+		func() { w.kube.provision(w.id("alice"), "1", "1Gi", "5") },
+		w.kube.remove,
+	} {
+		w.gitlab.merge(n + 1)
+		resources()
+		w.observe()
+		phases := w.phases()
+		w.follow()
+		if got := w.phases(); got != phases {
+			t.Errorf("merge %d: %s, before it was noticed %s", n+1, got, phases)
+		}
+		w.observe()
+		switch n {
+		case 0:
+			w.want(w.change("alice", 2), 202, "")
+		case 1:
+			w.want(w.release("alice", 3), 202, "")
+		}
+	}
+	if got := w.seen(); got != "released resources_gone ended" {
+		t.Errorf("in the end it is %s", got)
+	}
+}
+
+// What was never observed stays so, whoever notices the merge.
+func TestMergeOfTheNeverObserved(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	forget(w)
+	w.taken()
+	w.gitlab.merge(1)
+	w.follow()
+	if got := w.seen(); got != "unknown not_observed" {
 		t.Errorf("the phase is %s", got)
 	}
 }

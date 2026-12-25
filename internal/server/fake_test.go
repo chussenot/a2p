@@ -818,8 +818,10 @@ func (w *world) want(a reply, status int, code string) {
 	}
 }
 
+// wantPhase fails unless alice reads this phase of team-a after an observation.
 func (w *world) wantPhase(phase string) {
 	w.t.Helper()
+	w.observe()
 	if got := w.get("alice", teamA); got.phase() != phase {
 		w.t.Fatalf("phase %q, want %q: %s", got.phase(), phase, got.raw)
 	}

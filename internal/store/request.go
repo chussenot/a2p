@@ -154,21 +154,6 @@ func latest(ctx context.Context, db querier, kind, name string) (*Request, error
 	return firstRequest(ctx, db, "WHERE c.kind = $1 AND c.name = $2 AND c.ended_at IS NULL ORDER BY "+latestFirst, kind, name)
 }
 
-// OwnRequest returns the same of this agent's own Capacity, living or else the last that ended,
-// or nil. What was never submitted counts as never asked for.
-func OwnRequest(ctx context.Context, pool *pgxpool.Pool, agentID, kind, name string) (*Request, error) {
-	return firstRequest(ctx, pool, `
-		WHERE r.agent_id = $1 AND c.kind = $2 AND c.name = $3 AND r.status <> 'not_submitted'
-		ORDER BY coalesce(c.ended_at, 'infinity') DESC, `+latestFirst, agentID, kind, name)
-}
-
-// LivingRequests returns, for each living Capacity of this agent, its open request, else the latest.
-func LivingRequests(ctx context.Context, pool *pgxpool.Pool, agentID string) ([]Request, error) {
-	return requests(ctx, pool, `
-		WHERE r.id IN (SELECT DISTINCT ON (r.capacity_uid) r.id FROM request r JOIN capacity c ON c.uid = r.capacity_uid
-		                WHERE c.agent_id = $1 AND c.ended_at IS NULL ORDER BY r.capacity_uid, `+latestFirst+`)`, agentID)
-}
-
 // RequestsOf returns the requests of a project that have these branches, by branch.
 func RequestsOf(ctx context.Context, pool *pgxpool.Pool, projectID int64, branches []string) (map[string]Request, error) {
 	found, err := requests(ctx, pool, "WHERE r.project_id = $1 AND r.branch = ANY($2) ORDER BY r.created_at", projectID, branches)
@@ -402,7 +387,7 @@ func RecordDelivery(ctx context.Context, pool *pgxpool.Pool, leased *Request, m 
 		if r.Attempts != leased.Attempts {
 			return ErrLeaseLost
 		}
-		if _, err = r.decide(ctx, tx, &m); err != nil {
+		if _, err = r.follow(ctx, tx, &m); err != nil {
 			return err
 		}
 		r, err = firstRequest(ctx, tx, "WHERE r.id = $1", leased.ID)
@@ -482,7 +467,7 @@ func RecordDecisions(ctx context.Context, pool *pgxpool.Pool, projectID int64, n
 			if err != nil {
 				return err
 			}
-			conflict, err := r.decide(ctx, tx, &m)
+			conflict, err := r.follow(ctx, tx, &m)
 			if err != nil {
 				return err
 			}
@@ -511,6 +496,16 @@ type details struct {
 	MergeRequest int    `json:"merge_request,omitempty"`
 	URL          string `json:"url,omitempty"`
 	Reason       string `json:"reason,omitempty"`
+}
+
+// follow records what GitLab says of the merge request of a locked request, and what follows of a
+// merge for its Capacity.
+func (r *Request) follow(ctx context.Context, tx pgx.Tx, m *MergeRequest) (conflict bool, err error) {
+	before := r.Status
+	if conflict, err = r.decide(ctx, tx, m); err != nil || r.Status != Merged || before == Merged {
+		return conflict, err
+	}
+	return conflict, r.projectMerge(ctx, tx)
 }
 
 // decide brings a locked request to what GitLab says of its merge request, and says whether

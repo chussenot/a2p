@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -85,6 +86,26 @@ func OwnCapacity(ctx context.Context, pool *pgxpool.Pool, agentID, kind, name st
 		return nil, err
 	}
 	return &found[0], found[0].readRequests(ctx, pool)
+}
+
+// LivingCapacities returns those of this agent, in the order of their names.
+func LivingCapacities(ctx context.Context, pool *pgxpool.Pool, agentID string) ([]Observed, error) {
+	living, err := collect[Observed](ctx, pool, "SELECT "+observedColumns+` FROM capacity c JOIN agent a ON a.id = c.agent_id
+		WHERE c.agent_id = $1 AND c.ended_at IS NULL ORDER BY c.kind COLLATE "C", c.name COLLATE "C"`, agentID)
+	if err != nil {
+		return nil, err
+	}
+	of := map[string]*Observed{}
+	for i := range living {
+		of[living[i].UID] = &living[i]
+	}
+	all, err := requests(ctx, pool, "WHERE c.agent_id = $1 AND c.ended_at IS NULL AND r.status <> 'not_submitted' ORDER BY "+latestFirst, agentID)
+	for _, r := range all {
+		if o := of[r.CapacityUID]; o != nil {
+			o.Requests = append(o.Requests, r)
+		}
+	}
+	return slices.DeleteFunc(living, func(o Observed) bool { return len(o.Requests) == 0 }), err // it ended in between
 }
 
 // LeaseObservation takes the Capacity that is due first for one observation, or returns nil when
@@ -279,7 +300,7 @@ func (r *Request) setPhase(ctx context.Context, tx pgx.Tx, s capacity.Status, be
 	// Whose word made the phase.
 	source := s.Conditions[2].Source
 	switch {
-	case s.Phase == capacity.Requested || s.Phase == capacity.Rejected:
+	case began.IsZero() || s.Phase == capacity.Requested || s.Phase == capacity.Rejected: // nobody else was asked
 		source = s.Conditions[0].Source
 	case s.Conditions[1].Reason == s.Reason:
 		source = s.Conditions[1].Source
@@ -332,5 +353,38 @@ func (r *Request) project(ctx context.Context, tx pgx.Tx, state capacity.ChangeS
 		Conditions []capacity.Condition `json:"conditions"`
 		Resources  []capacity.Resource  `json:"resources"`
 	}{false, r.Parameters, s.Conditions, []capacity.Resource{}})
+	return err
+}
+
+// projectMerge records what follows of a merge without a look: that main waits to be executed. What
+// was last seen of the file and of the resources stays, with its time. An observation that saw the
+// merge before it was recorded knows better, and what was never observed stays so.
+func (r *Request) projectMerge(ctx context.Context, tx pgx.Tx) error {
+	found, err := collect[Observed](ctx, tx, "SELECT "+observedColumns+" FROM capacity c JOIN agent a ON a.id = c.agent_id WHERE c.uid = $1 AND c.ended_at IS NULL", r.CapacityUID)
+	if err != nil || len(found) == 0 || found[0].Seen == nil {
+		return err
+	}
+	o := &found[0]
+	if err := o.readRequests(ctx, tx); err != nil {
+		return err
+	}
+	if merged := o.LatestMerged(); merged == nil || merged.ID != r.ID { // it is noticed after a later one
+		return nil
+	}
+	onMain := r.Action != capacity.Release
+	if onMain && o.Seen.OnMain && maps.Equal(o.Seen.Parameters, r.Parameters) ||
+		!onMain && !o.Seen.OnMain && o.Phase != capacity.Provisioning { // else its creation was not seen on main yet
+		return nil
+	}
+	f := capacity.Facts{OnMain: onMain, Action: r.Action, State: capacity.Merged, Execution: capacity.Awaiting, ExecutionMessage: "It was merged. Nobody has looked at its execution yet."}
+	if k := capacity.Lookup(r.Kind); k != nil {
+		f.ExecutionSource, f.AvailableSource = k.Executes, k.Provides
+	}
+	s, _ := capacity.Decide(f)
+	s.Conditions[2].Message = "Nobody has looked at the resources since the merge."
+	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "UPDATE capacity SET observation = observation || $2 WHERE uid = $1", r.CapacityUID, map[string]any{"conditions": s.Conditions})
 	return err
 }

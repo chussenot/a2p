@@ -482,7 +482,7 @@ func TestDecisionsAtOnce(t0 *testing.T) {
 		})
 		for _, r := range all {
 			t.wantState(r, "merged living")
-			if n := len(t.events(r)); n != 4 {
+			if n := len(t.events(r)); n != 5 {
 				t.Errorf("%d events: %v", n, t.events(r))
 			}
 		}

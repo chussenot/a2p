@@ -53,6 +53,9 @@ func (p *Parameters) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
+	if *p = nil; raw == nil {
+		return nil
+	}
 	*p = Parameters{}
 	for name, value := range raw {
 		v, err := scalar(value)

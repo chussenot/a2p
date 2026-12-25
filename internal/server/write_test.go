@@ -569,21 +569,27 @@ func TestTwins(t *testing.T) {
 	first := w.create("alice", 1)
 	w.want(first, 202, "")
 	w.gitlab.set(nil, nil)
-	number := func() any { return w.get("alice", teamA).capacity()["change"].(map[string]any)["number"] }
-	if a := w.create("alice", 1); a.raw != first.raw || number() != 1.0 {
-		t.Errorf("the receipt is %s, then %s, and the change %v", first.raw, a.raw, number())
+	// The number stays the one of the receipt.
+	change := func() string {
+		c := w.get("alice", teamA).capacity()["change"].(map[string]any)
+		return fmt.Sprint(c["number"], " ", c["state"])
+	}
+	if a := w.create("alice", 1); a.raw != first.raw || change() != "1 open" {
+		t.Errorf("the receipt is %s, then %s, and the change %v", first.raw, a.raw, change())
 	}
 	w.policy("alice", `{"max_open_changes":2,"kinds":{"namespace":{"max":{"cpu_millicores":1000}}}}`) // there is one
 	w.want(w.send("alice", http.MethodPost, capacities, with("b", small), 2), 202, "")
 	w.gitlab.edit(func() { w.gitlab.requests[0].state = "closed" })
-	if w.wantPhase("requested awaiting_merge"); number() != 2.0 {
-		t.Errorf("the open one is not shown: %v", number())
+	w.follow()
+	if w.wantPhase("requested awaiting_merge"); change() != "1 open" {
+		t.Errorf("the open one does not count: %v", change())
 	}
 	w.gitlab.edit(func() { w.gitlab.apply = "pending" })
 	w.gitlab.merge(2)
+	w.follow()
 	w.wantPhase("provisioning awaiting_execution")
-	if number() != 2.0 {
-		t.Errorf("the merged one is not shown: %v", number())
+	if change() != "1 merged" {
+		t.Errorf("the merged one does not count: %v", change())
 	}
 }
 
@@ -654,7 +660,11 @@ func TestSamples(t *testing.T) {
 		}
 	}
 	w := newWorld(t)
-	inspect := func(name string) { t.Helper(); keep("capacity_answer", name, w.get("alice", teamA).raw) }
+	inspect := func(name, phase string) {
+		t.Helper()
+		w.wantPhase(phase)
+		keep("capacity_answer", name, w.get("alice", teamA).raw)
+	}
 	outcome := func(a reply, code string) {
 		t.Helper()
 		w.want(a, 200, code)
@@ -677,36 +687,46 @@ func TestSamples(t *testing.T) {
 	outcome(w.create("bob", 2), "name_unavailable")
 	w.policy("alice", `{"max_open_changes":1,"kinds":{"namespace":{"max":{"cpu_millicores":1000}}}}`)
 	outcome(w.send("alice", http.MethodPost, capacities, with("b", small), 2), "too_many_changes")
-	inspect("requested")
+	inspect("requested", "requested awaiting_merge")
 	w.gitlab.edit(func() { w.gitlab.requests[0].plan = "" })
-	inspect("requested-no-plan")
+	inspect("requested-no-plan", "requested awaiting_merge")
 	w.gitlab.edit(func() { w.gitlab.apply = "running" })
 	w.gitlab.merge(1)
-	inspect("provisioning")
+	w.follow()
+	w.gitlab.set(func(*http.Request) int { return 500 }, nil)
+	inspect("merged", "provisioning awaiting_execution")
+	w.gitlab.set(nil, nil)
+	inspect("provisioning", "provisioning executing")
 	w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "failed" })
-	inspect("failed")
+	inspect("failed", "failed execution_failed")
 	w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "success" })
-	inspect("drifted")
+	inspect("drifted", "drifted differs_from_main")
 	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
-	inspect("ready")
+	inspect("ready", "ready observed")
 	keep("capacities_answer", "one", w.get("alice", capacities).raw)
 	w.kube.fail(500)
-	inspect("unknown")
+	inspect("unknown", "unknown kubernetes_unavailable")
 	w.kube.fail(0)
 	outcome(w.send("alice", http.MethodPut, teamA, `{"parameters":`+small+`}`, 2), "no_change")
 	outcome(w.send("alice", http.MethodPut, teamA, `{"parameters":{}}`, 2), "invalid_parameters")
 	outcome(w.send("alice", http.MethodPut, teamA, `{"parameters":{"cpu_millicores":2000,"memory_mib":512,"pods":5}}`, 2), "limit_exceeded")
 	keep("receipt_answer", "change", w.change("alice", 2).raw)
-	inspect("open-change")
-	w.gitlab.edit(func() { w.gitlab.requests[1].state = "closed" })
-	inspect("refused-change")
+	inspect("open-change", "ready observed")
+	w.gitlab.set(func(*http.Request) int { return 500 }, nil)
+	w.exec("UPDATE capacity SET observed_at = now() - interval '4 minutes'")
+	inspect("stale", "unknown observation_stale")
+	w.gitlab.set(nil, nil)
+	w.state(2, "closed")
+	w.follow()
+	inspect("refused-change", "ready observed")
 	keep("receipt_answer", "release", w.release("alice", 3).raw)
 	w.gitlab.edit(func() { w.gitlab.apply = "success" })
 	w.gitlab.merge(3)
-	inspect("releasing")
+	w.follow()
+	inspect("releasing", "releasing awaiting_provider")
 	outcome(w.release("alice", 4), "already_released")
 	w.kube.remove()
-	inspect("released")
+	inspect("released", "released resources_gone")
 
 	failure(w.release("alice", 1), 409, "idempotency_key_reused")
 	failure(send(w.server, requestOf("nobody", http.MethodGet, teamA, "", "")), 401, "unauthorized")
@@ -721,18 +741,23 @@ func TestSamples(t *testing.T) {
 	w.gitlab.set(on(http.MethodPost, "/repository/commits", cut), nil)
 	failure(w.create("alice", 9), 503, "outcome_unknown")
 	w.gitlab.set(func(*http.Request) int { return 500 }, nil)
-	failure(w.get("alice", teamA), 503, "upstream_unavailable")
+	failure(w.send("bob", http.MethodPost, capacities, with("other", small), 9), 503, "upstream_unavailable")
 	w.gitlab.set(func(*http.Request) int { return 401 }, nil)
-	failure(w.get("alice", teamA), 502, "upstream_refused")
+	failure(w.send("bob", http.MethodPost, capacities, with("other", small), 9), 502, "upstream_refused")
 	w.server.gitlab = nil
-	failure(w.get("alice", teamA), 500, "internal_error")
+	failure(w.send("bob", http.MethodPost, capacities, with("other", small), 9), 500, "internal_error")
 
 	w = newGroupWorld(t)
 	keep("create_request", "gitlab-group", createGroup)
 	keep("kinds_answer", "gitlab-group", w.get("alice", "/v1/kinds").raw)
 	keep("receipt_answer", "gitlab-group", w.send("alice", http.MethodPost, capacities, createGroup, 1).raw)
 	w.gitlab.merge(1)
-	keep("capacity_answer", "gitlab-group-unknown", w.get("alice", data).raw)
+	keep("capacity_answer", "gitlab-group-unknown", w.group("unknown execution_unknown").raw)
+	forget(w)
+	w.taken()
+	w.exec("UPDATE capacity SET next_observation_at = NULL")
+	keep("capacity_answer", "gitlab-group-not-observed", w.group("unknown not_observed").raw)
+	w.exec("UPDATE capacity SET next_observation_at = now()")
 	w.argo(argo{compared: 2, own: "Synced"})
 	w.crossplane("Data team", 1, 1, "True", "True")
 	keep("capacity_answer", "gitlab-group-ready", w.group("ready observed").raw)

@@ -176,7 +176,7 @@ func TestDifferencesAreEvents(t0 *testing.T) {
 	}
 	const from1, by = "capacity.observed provider_observation server S ", "capacity.phase_changed lifecycle server S "
 	t.observe(awaiting)
-	want(from1+"gitlab ->-", from1+"kubernetes ->-", by+"gitlab requested>provisioning")
+	want(from1 + "kubernetes ->-") // the rest is known since the merge
 	t.observe(ready)
 	want(from1+"gitlab ->-", from1+"kubernetes ->-", by+"kubernetes provisioning>ready", "request.succeeded lifecycle server S a2p merged>succeeded")
 	for i := range 20 {

@@ -24,6 +24,10 @@ An inspection and a list SHALL be answered from the database alone, for the Capa
 - **WHEN** agents read Capacities 200 times within a minute
 - **THEN** each read is answered, and neither GitLab nor Kubernetes received a call because of them
 
+#### Scenario: Merged creation in a list
+- **WHEN** a creation was merged and its Capacity was not observed since
+- **THEN** a list still has it
+
 #### Scenario: GitLab restarts
 - **WHEN** GitLab does not answer for one minute
 - **THEN** an inspection still gives the last state and its time
@@ -45,6 +49,17 @@ At one time, one server SHALL observe a Capacity. The work of a server that stop
 #### Scenario: Late result
 - **WHEN** a server is paused longer than its lease and then goes on
 - **THEN** what it read is dropped
+
+### Requirement: A merge is visible at once
+When the merge of a request is recorded, the phase SHALL in the same transaction no longer be the one of before the merge: `provisioning`, or `releasing` for a release, with the reason `awaiting_execution`, unless an observation has seen what was merged already. What was last seen of the parameters and the resources SHALL stay, with its time.
+
+#### Scenario: Merged, not observed yet
+- **WHEN** the merge of a change is recorded for a `ready` Capacity, and no observation succeeds afterwards
+- **THEN** an inspection gives the change as `merged` and the phase `provisioning` with the reason `awaiting_execution`, never `ready`
+
+#### Scenario: Observed before the merge was noticed
+- **WHEN** an observation found a Capacity `ready` with the merged parameters before the merge was recorded
+- **THEN** the phase stays `ready`, and no transition is recorded
 
 ### Requirement: Failures do not erase knowledge
 An observation that cannot be completed because GitLab or the database does not answer SHALL leave the former one in place and be tried again at growing intervals of at most 60 seconds.

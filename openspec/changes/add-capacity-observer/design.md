@@ -18,13 +18,17 @@ Whoever changes what a Capacity is without observing it writes its projection in
 |---|---|
 | a creation is accepted, or reopened | `requested`, not on `main` |
 | a creation is rejected | `rejected`, and the Capacity ends |
+| the merge of any request is recorded, by the follower or by a delivery that finds it merged | `provisioning`, or `releasing` for a release, with the reason `awaiting_execution`; the parameters, `on_main`, the resources and `observed_at` stay as last seen. Not when an observation saw the merge first (`main` has the parameters of the request, or no file after a release), and not when nobody has looked yet |
 | a creation becomes `not_submitted` | none: the Capacity ends and is `not_found`, as if it had never been asked for |
 | imported, revived after its end, or older than this change | `unknown`, reason `not_observed`, dated by its creation; due at once, once even when it has ended: its phase is then that of its end, and nothing is read but its merge request, since the name can be another's |
 
 What the role of the server writes stays within bounds that the database checks (times are finite, the two counters have a limit), and an observer passes over a Capacity that has
 reached them: no row can stop the others.
 
-`change` in an answer is the latest request that has a merge request, and is absent when none has: the schema has no other form. Until it was
+So `change.state` is never `merged` beside the `ready` of before.
+
+`change` in an answer is the latest request that has a merge request, and is absent when none has: the schema has no other form. Its number is the one of the receipt, also when the
+request has a second merge request. Until it was
 observed, its `plan` is `none` and its `mergeability` `checking`.
 
 ## The loop
@@ -58,7 +62,7 @@ flowchart LR
 
 `observed_at` is the time the observation started. When it is more than 3 minutes ago and the Capacity lives, the answer has the phase
 `unknown` with the reason `observation_stale`, and each condition is `Unknown` with that reason and a message with its last status
-and time; parameters, change and resources stay as last seen. Three minutes are two missed observations at the slowest.
+and time; parameters, change and resources stay as last seen. A list has no phase and no age: it is as last seen. Three minutes are two missed observations at the slowest.
 
 ## Concluding a request
 

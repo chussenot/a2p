@@ -8,7 +8,6 @@ import (
 	"maps"
 	"math/big"
 	"regexp"
-	"slices"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
@@ -168,5 +167,3 @@ func quantity(s string) *big.Rat {
 	}
 	return v.Mul(v, power)
 }
-
-func sortedKeys(m map[string]any) []string { return slices.Sorted(maps.Keys(m)) }
