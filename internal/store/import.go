@@ -190,7 +190,7 @@ func (i *importer) update(ctx context.Context, k Known) error {
 		}
 		r.GitLabUpdatedAt = nil
 	}
-	conflict, err := r.decide(ctx, i.tx, &k.MergeRequest)
+	conflict, err := r.follow(ctx, i.tx, &k.MergeRequest)
 	if err != nil {
 		return err
 	}
@@ -321,7 +321,7 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 		if err := i.yield(ctx, living, NameUnavailable); err != nil {
 			return err
 		}
-		if err := living.end(ctx, i.tx, nameFree); err != nil {
+		if err := living.end(ctx, i.tx, placeTaken); err != nil {
 			return err
 		}
 		ended = status == Rejected
@@ -414,6 +414,11 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 			return err
 		}
 		i.recorded("capacity %s: of %s, %s", name, a.Name, r.lives())
+		if ended && (p.Action != capacity.Create || status != Rejected) {
+			if err := r.losePlace(ctx, i.tx); err != nil {
+				return err
+			}
+		}
 	}
 	if err := r.recorded(ctx, i.tx, act{eventType: RequestImported, category: administration, to: status, data: struct {
 		Kind       string              `json:"kind"`
@@ -428,7 +433,10 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 	if status != Merged {
 		return nil
 	}
-	return r.supersede(ctx, i.tx)
+	if err := r.supersede(ctx, i.tx); err != nil {
+		return err
+	}
+	return r.projectMerge(ctx, i.tx)
 }
 
 func (r *Request) wasMerged() bool {
@@ -476,7 +484,7 @@ func (i *importer) file(ctx context.Context, id string) error {
 	}
 	// The place of one that was released is that of whose file came after.
 	if living != nil && !living.isOpen() && (r == nil || r.CapacityUID != living.CapacityUID) {
-		if err := living.end(ctx, i.tx, nameFree); err != nil {
+		if err := living.end(ctx, i.tx, placeTaken); err != nil {
 			return err
 		}
 		i.recorded("capacity %s: of %s, ended, since it was released and its file on main is not of it", id, living.AgentName)

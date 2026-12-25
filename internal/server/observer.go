@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 )
 
 const (
-	// shortcut: 4 at once, each of about 7 calls, keep up with several hundred Capacities that are
+	// shortcut: 4 at once, each of 5 to 7 calls, keep up with several hundred Capacities that are
 	// observed once a minute; skip GitLab while the head of main is the same when there are more.
 	observing    = 4
 	observeEvery = time.Second // when none is due
@@ -98,7 +99,8 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 	}
 	f := capacity.Facts{Action: t.action, State: t.state, ExecutionSource: k.Executes, AvailableSource: k.Provides}
 	if o.EndedAt != nil {
-		// Its name, its file and its resources can be another's by now.
+		// Its name, its file and its resources can be another's by now. Whoever took the name found it free,
+		// or the last word was said already.
 		f.Execution, f.ExecutionMessage = capacity.Executed, "The Capacity had ended before it was observed."
 	} else {
 		if err := s.readFile(ctx, log, t); err != nil {
@@ -125,36 +127,65 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 		sight.PipelineID, sight.PipelineURL = t.pipeline.ID, s.reachable(t.pipeline.WebURL)
 	}
 
-	// That of an open request can have been merged since the follower looked.
-	open := t.state == capacity.Open
-	unrecorded := open && latest.MergeRequest == 0
+	answered := t.onMain || t.accepted != ""
 	if submitted := o.LatestSubmitted(); submitted != nil {
 		m, err := s.gitlab.MergeRequest(ctx, submitted.MergeRequest)
 		if err != nil && !errors.Is(err, upstream.ErrNotFound) {
 			return nil, err
 		}
+		answered = answered || err == nil
 		sight.Request, sight.Plan, sight.Mergeability = submitted.ID, "none", "checking"
 		if err == nil && m.Merges(submitted.Branch) { // else GitLab was built again
 			sight.Plan, sight.Mergeability = planOf(&m), mergeabilityOf(&m)
-			unrecorded = unrecorded || open && stateOf(&m) == capacity.Merged
+			// It can have been merged since the follower looked, or be on main and not said to be merged yet.
+			sight.Unrecorded = targetOf(nil, "", submitted).state != capacity.Merged && (stateOf(&m) == capacity.Merged || m.State == "locked")
 		}
 	}
-	explained := ""
-	if merged != nil {
-		explained = merged.MergedSHA
+	if !answered { // GitLab says that nothing exists, as it does when the token lost the project
+		if err := s.gitlab.Ping(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if o.Seen != nil {
 		sight.Commit = o.Seen.Commit
 	}
 	switch {
-	case t.accepted == "", merged != nil && explained == "": // nothing to compare
-	case t.accepted == explained:
+	case t.accepted == "", t.accepted == sight.Commit, sight.Unrecorded: // nothing new, or not sure
+	case merged != nil && t.accepted == merged.MergedSHA:
 		sight.Commit = t.accepted
-	case unrecorded:
-		sight.Unrecorded = true
 	default:
-		sight.ByHand = t.accepted != sight.Commit
-		sight.Commit = t.accepted
+		var recorded bool
+		var err error
+		if recorded, sight.Unrecorded, err = s.cameWith(ctx, o, t.accepted); err != nil {
+			return nil, err
+		}
+		if !sight.Unrecorded {
+			sight.ByHand = !recorded && (merged == nil || merged.MergedSHA != "") // else nothing to compare
+			sight.Commit = t.accepted
+		}
 	}
 	return sight, nil
+}
+
+// cameWith says whether a merge request of the server brought a commit to main, and whether the
+// registry knows of that merge: any request can have been opened again and merged.
+func (s *Server) cameWith(ctx context.Context, o *store.Observed, commit string) (recorded, unrecorded bool, err error) {
+	found, err := s.gitlab.CameWith(ctx, commit)
+	if err != nil && !errors.Is(err, upstream.ErrNotFound) {
+		return false, false, err
+	}
+	for i := range found {
+		m := &found[i]
+		if !s.gitlab.Own(m) || stateOf(m) == capacity.Closed { // or somebody took the commit of a refused one
+			continue
+		}
+		if slices.ContainsFunc(o.Requests, func(r store.Request) bool {
+			return r.Branch == m.SourceBranch && targetOf(nil, "", &r).state == capacity.Merged
+		}) {
+			recorded = true
+		} else {
+			unrecorded = true
+		}
+	}
+	return recorded, unrecorded, nil
 }

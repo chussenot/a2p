@@ -63,7 +63,7 @@ func applicationPath(name string) string {
 func delivered(ctx context.Context, s *Server, log *slog.Logger, t *target, accepted, parent, kind, namespace string) (capacity.Execution, string, error) {
 	const unknown = "Argo CD does not say whether it applied it."
 	var app application
-	switch ok, err := s.kube.Get(ctx, applicationPath(parent), &app); {
+	switch ok, err := s.live(ctx, t, applicationPath(parent), &app); {
 	case err != nil:
 		log.Warn("kubernetes", "error", err.Error())
 		return capacity.NotKnown, "Argo CD's Application " + parent + " could not be read.", nil
