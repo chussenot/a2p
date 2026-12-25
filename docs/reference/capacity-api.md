@@ -47,6 +47,9 @@ Repeat a write with the same key and the same bytes whenever its answer is missi
 gets the receipt of the first time, and there is still one merge request. The same key with
 another request is refused with 409. A refusal does not use up its key.
 
+`outcome_unknown` is the one 503 after which the request can be recorded. If it is, the server brings it to GitLab by itself, whether you repeat it or not. Keys never
+expire.
+
 ## Kinds
 
 | Kind | Provisioned by | Parameters | Release destroys |

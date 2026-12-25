@@ -66,7 +66,7 @@ the former one. Before you start the server, compare `a2p agent list` and
 [`a2p agent inspect`](manage-agents.md#see-who-they-are) with what you changed, and do it again.
 
 A restore does not touch GitLab or the cluster. Requests made after the backup are still there as
-merge requests and files, but their records are not.
+merge requests and files, but their records are not: [take them over](#after-a-restore).
 
 `scripts/platform.sh down` first saves the database to `~/.local/state/a2p/a2p-database-TIME.dump`.
 After the next `up`, run `setup`, then `restore` with that file. A copy has no
@@ -74,6 +74,52 @@ roles: run `scripts/database.sh admin NAME` again for each administrator but `op
 database or one made with `create`. `scripts/kind.sh down` saves nothing.
 
 A backup has no token, only digests. Records are never removed; an event takes about 1 KB.
+
+## After a restore
+
+GitLab has gone on since the backup. Before you start the server:
+
+1. Withdraw again the rights that came back, as above.
+2. Look at what the database lacks, then record it:
+
+   ```bash
+   mise run build
+   export A2P_DATABASE_URL_FILE=~/.config/a2p/database/admin.url
+   dist/a2p registry import --config ~/.config/a2p/serve/config.json
+   dist/a2p registry import --config ~/.config/a2p/serve/config.json --apply
+   ```
+
+3. An agent recorded after the backup is there again, `suspended`: GitLab knows its id and its name, and nothing else. Give it the rest.
+   It is called `recovered-…` if its name was taken meanwhile; `--name` changes that.
+
+   ```bash
+   dist/a2p agent update bob --owner "Team Data" --profile https://bob.example/ucp-profile.json --policy bob.json
+   (umask 077; dist/a2p agent rotate-token bob >bob.token)
+   dist/a2p agent reactivate bob
+   ```
+
+4. Start the server. A key used after the backup gives its receipt again.
+
+The import records everything it prints or nothing, and only reads GitLab. Run it again whenever you like: then it says `nothing to record`. What starts with
+`not as in GitLab:` was left out, with the reason. It believes the merge requests of the server's own account whose commit has the same record, and the
+commits of `main` that nobody else's merge request brought. The rest stays without an owner, and no agent can take its name. If
+a record names an agent only by a name nobody has, the import stops: `dist/a2p agent create` that agent, and run it again.
+
+## After GitLab was made again
+
+Its merge requests are gone, and the project has another number. Fill it from [its backup](run-platform.md#save-and-restore-gitlabs-main), then:
+
+1. In `~/.config/a2p/serve/config.json`, set `gitlab.project_id` to the new number `N` and `gitlab.username` to `a2p-server-N`:
+
+   ```bash
+   scripts/gitlab.sh api projects/root%2Fa2p | jq .id
+   ```
+
+2. `scripts/a2p.sh setup` makes the new account and its token.
+3. Run the import as [after a restore](#after-a-restore). Requests that were not merged yet end as `rejected`: the agents ask again.
+
+If the database is lost too, and without a backup: `scripts/database.sh setup`, then the import. It finds the Capacities, their owners and the last
+request of each on `main`; policies, tokens and the history are gone, and step 3 of a restore applies to every agent.
 
 ## Migrate
 
