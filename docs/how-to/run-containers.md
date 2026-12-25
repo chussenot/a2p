@@ -68,7 +68,7 @@ scripts/kind.sh down
 ```
 
 This frees the node's disk and memory, and deletes the data of what ran in it, without a copy. If the platform
-is in it, run [`scripts/platform.sh down`](run-platform.md#remove) first: it saves the requests you accepted, which are nowhere
+is in it, run [`scripts/platform.sh down`](run-platform.md#remove) first: it saves the requests you accepted and a2p's database, which are nowhere
 else. The node
 image (1.3 GB) stays for the next `up`; `docker system prune --all` removes it, with
 every other image no container uses.

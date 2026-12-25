@@ -76,6 +76,7 @@ nav:
       - Run Argo CD, Crossplane and GitLab in the cluster: how-to/run-platform.md
       - Add or remove a GitLab group: how-to/manage-gitlab-groups.md
       - Provide resources with Terraform: how-to/provide-resources-with-terraform.md
+      - Run the database: how-to/run-the-database.md
       - Run the server: how-to/run-the-server.md
       - Request a Capacity: how-to/request-capacity.md
       - Configure the GitHub repository: how-to/configure-github.md

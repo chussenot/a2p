@@ -13,6 +13,7 @@ audience: contributors
 - [Run Argo CD, Crossplane and GitLab in the cluster](run-platform.md)
 - [Add or remove a GitLab group](manage-gitlab-groups.md)
 - [Provide resources with Terraform](provide-resources-with-terraform.md)
+- [Run the database](run-the-database.md)
 - [Run the server](run-the-server.md)
 - [Request a Capacity](request-capacity.md)
 - [Configure the GitHub repository](configure-github.md)

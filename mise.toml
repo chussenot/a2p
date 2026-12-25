@@ -170,12 +170,16 @@ description = "The kind cluster of this machine: mise run kind -- up | load IMAG
 run = "scripts/kind.sh"
 
 [tasks.platform]
-description = "Argo CD, Crossplane, GitLab, its groups and its runner in the kind cluster, from platform/: mise run platform -- up [--no-wait] | status | down"
+description = "Argo CD, Crossplane, GitLab, its groups and its runner in the kind cluster, from platform/: mise run platform -- up [--no-wait] | status | repair-gitlab | load | down"
 run = "scripts/platform.sh"
 
 [tasks.gitlab]
-description = "This repository in the cluster's GitLab, as the remote gitlab: mise run gitlab -- push | pull | pipeline | token | secret | groups | url"
+description = "This repository in the cluster's GitLab, as the remote gitlab: mise run gitlab -- push | main | backup | argocd | pipeline | token | secret | groups | url"
 run = "scripts/gitlab.sh"
+
+[tasks.database]
+description = "a2p's PostgreSQL in the kind cluster: mise run database -- setup | admin NAME | create NAME | drop NAME | backup FILE | restore FILE"
+run = "scripts/database.sh"
 
 [tasks.serve]
 description = "Build a2p and serve Capacity with the configuration scripts/a2p.sh setup made"

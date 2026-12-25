@@ -43,8 +43,8 @@ In this order, stopping when there is enough:
 2. `scripts/kind.sh down` if the cluster is not needed: 1.2 GB of disk and 0.6 GB of
    memory for the cluster alone,
    [several times that](../reference/harness.md#session-machine) with Argo CD,
-   Crossplane and GitLab. It deletes GitLab's data: run
-   [`scripts/platform.sh down`](run-platform.md#remove) first, which saves the requests you accepted.
+   Crossplane and GitLab. It deletes the data of GitLab and of a2p: run
+   [`scripts/platform.sh down`](run-platform.md#remove) first, which saves them.
 3. `docker system prune` removes stopped containers and untagged images; with
    `--all`, every image no container uses. Add `--volumes` only for data you created.
 4. Delete what you built: `dist/`, `site/`, your files in the scratch directory.

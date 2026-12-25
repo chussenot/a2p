@@ -23,7 +23,8 @@ In order, `up`:
    the [image of the Terraform jobs](provide-resources-with-terraform.md) it lacks, as a node cannot
    download; serves Crossplane's packages from a registry container
    ([why](../explanation/decisions/0004-crossplane-packages.md));
-2. installs Argo CD, and GitLab when there is none; waits until GitLab answers;
+2. installs Argo CD, and GitLab when there is none; waits until GitLab answers; makes the namespace and the
+   superuser's password of [a2p's database](run-the-database.md), which Argo CD must not own;
 3. [sends this repository to GitLab](#send-this-repository-to-gitlab);
 4. gives Argo CD a token that can only read that project;
 5. applies [`platform/root.yaml`](../../platform/root.yaml), from which Argo CD installs the rest;
@@ -289,6 +290,7 @@ resources with `scripts/gitlab.sh push --accept-removal`. Users, merge requests 
 
 - **Crossplane's provider for GitLab.** Change the tag of `package:` in
   `platform/gitlab-provider/provider.yaml`.
+- **PostgreSQL.** See [Bump PostgreSQL](run-the-database.md#bump-postgresql).
 - **Terraform and its provider.** See
   [Provide resources with Terraform](provide-resources-with-terraform.md#bump-terraform).
 - **The registry.** Change `registry_image` in `scripts/platform.sh`, and remove the
@@ -302,7 +304,7 @@ Then run `scripts/platform_test.sh`, which says what a new release needs in
 ## Remove
 
 ```bash
-scripts/platform.sh down      # saves GitLab's main, then removes Argo CD, Crossplane, GitLab and its data, Terraform's namespaces; the cluster stays
+scripts/platform.sh down      # saves GitLab's main and the database, then removes Argo CD, Crossplane, GitLab, the database, Terraform's namespaces; the cluster stays
 ```
 
 The namespaces labelled `app.kubernetes.io/managed-by=terraform` go first, with everything
@@ -316,6 +318,8 @@ start it from the backup:
 ```bash
 GITLAB_MAIN=~/.local/state/a2p/gitlab-main-TIME.bundle scripts/platform.sh up
 ```
+
+[Restore the database](run-the-database.md#back-up-and-restore) the same way.
 
 `down` stops when it cannot save, for example because GitLab does not run; `--no-backup` goes on without.
 

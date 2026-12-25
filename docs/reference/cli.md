@@ -9,6 +9,8 @@ audience: users
 | Command | Does |
 |---|---|
 | `a2p serve --config <file>` | Serves agents until SIGTERM or SIGINT, then finishes the requests under way, for at most 50 seconds |
+| `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them |
+| `a2p database status --database <file>` | Prints the schema's version, the missing migrations and the number of records of each table. Exits with 1 when one is missing |
 | `a2p version`, `--version`, `-v` | Prints `a2p <version>` |
 | `a2p help`, `--help`, `-h` | Prints the usage |
 
@@ -20,8 +22,20 @@ The version is the one set at link time, else the module version of a
 | Code | Meaning |
 |---|---|
 | 0 | Success, or `serve` stopped as asked |
-| 1 | `serve` could not start or listen, or cut a request off while stopping. One line on stderr says why |
+| 1 | `serve` could not start or listen, or cut a request off while stopping; or the command failed. One line on stderr says why |
 | 2 | Usage error: no argument, a missing or unknown one. The usage goes to stderr |
+
+## Connection to the database
+
+The file of `--database` has one connection string, of an administrator
+([how to get one](../how-to/run-the-database.md)):
+
+```text
+postgres://USER:PASSWORD@HOST:PORT/DATABASE?sslmode=verify-full
+```
+
+`sslmode` is required, and is `verify-full` or `disable`. A special character of the password is
+percent-encoded. The file is read again for each new connection, and its content is never printed.
 
 ## Configuration of `serve`
 
