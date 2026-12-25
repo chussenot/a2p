@@ -918,14 +918,16 @@ def rebuild():
     """The cluster is deleted and made again from the commit, then GitLab loses its volume."""
     path, name = "platform/a2p-caches/e2e-x.json", "a2p-cache-e2e-x"
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "a2p"
-    if found := existing(administrator()):
+    api = administrator()
+    if found := existing(api):
         raise SystemExit("e2e: a Capacity exists, and this run would destroy it:\n  " + "\n  ".join(found))
 
     say("--- from an empty cluster")
+    main = api("GET", f"projects/root%2F{PROJECT}/repository/branches/main")["commit"]["id"]
     code, said = platform_script("down")
     check("scripts/platform.sh down saves GitLab's main and removes everything", code == 0, said[-1500:])
     saved = max(state.glob("gitlab-main-*.bundle"), key=lambda f: f.stat().st_mtime)
-    check(f"the backup is whole: {saved.name}", "refs/heads/main" in run("git", "bundle", "list-heads", str(saved)))
+    check(f"the backup is whole: {saved.name}", run("git", "bundle", "verify", str(saved)) and run("git", "bundle", "list-heads", str(saved)).startswith(main))
     run("scripts/kind.sh", "down")
     check("there is no cluster", CONTEXT.removeprefix("kind-") not in run("kind", "get", "clusters").split())
     start = time.monotonic()
