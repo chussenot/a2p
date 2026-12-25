@@ -90,6 +90,7 @@ type fakeRequest struct {
 type fakeCommit struct {
 	branch, message, author, action, path, content string
 
+	made                   time.Time
 	email                  string
 	moreCommits, moreFiles []any
 }
@@ -403,7 +404,7 @@ func (g *fakeGitLab) commit(body []byte) (int, any) {
 		return 400, nil
 	}
 	g.branches[c.Branch] = fakeCommit{
-		branch: c.Branch, message: c.CommitMessage, author: c.AuthorName, email: c.AuthorEmail, action: a.Action, path: a.FilePath, content: a.Content,
+		branch: c.Branch, message: c.CommitMessage, author: c.AuthorName, email: c.AuthorEmail, action: a.Action, path: a.FilePath, content: a.Content, made: g.now(),
 	}
 	g.made = append(g.made, c.Branch)
 	return 201, map[string]any{"id": "commit of " + c.Branch}
@@ -442,6 +443,15 @@ func (g *fakeGitLab) merge(n int) {
 	g.pipelines = append(g.pipelines, fakePipeline{len(g.pipelines) + 1, g.head, g.apply})
 }
 
+// now is a time after all that was made and merged.
+func (g *fakeGitLab) now() time.Time {
+	now := time.Date(2026, 12, 24, 10, len(g.requests), 0, 0, time.UTC)
+	if !now.After(g.lastMerge) {
+		return g.lastMerge.Add(time.Millisecond)
+	}
+	return now
+}
+
 // push brings the commit of a branch to main.
 func (g *fakeGitLab) push(branch string) {
 	c := g.branches[branch]
@@ -452,11 +462,8 @@ func (g *fakeGitLab) push(branch string) {
 		g.files[c.path] = c.content
 	}
 	g.last[c.path] = g.head
-	committed := time.Date(2026, 12, 24, 10, len(g.requests), 0, 0, time.UTC)
-	if !committed.After(g.lastMerge) { // what it found on main was merged before
-		committed = g.lastMerge.Add(time.Millisecond)
-	}
-	g.history = append(g.history, fakeListed{c.path, sha(g.head), c.message, committed})
+	// A commit keeps its date, which can be before merges that came first.
+	g.history = append(g.history, fakeListed{c.path, sha(g.head), c.message, cmp.Or(c.made, g.now())})
 }
 
 func (g *fakeGitLab) edit(f func()) {

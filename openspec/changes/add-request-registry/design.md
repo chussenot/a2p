@@ -214,11 +214,11 @@ an open one with another number than the recorded one; nothing more is read for 
 | closed | `rejected`, by whom, when; a creation ends its Capacity |
 | open, was `rejected` | `submitted` again; the Capacity lives again. If the name was given to another meanwhile, or another request is open: an event `request.conflict` and an error in the log, and nothing else changes |
 | merged, was `rejected` | first as the line above, then as `merged`. In the conflict: `merged` and the event, and the owner of the name does not change |
-| a creation opened again, or merged, and the last thing merged for the living Capacity of the name is its release | that Capacity ends, and the one of the creation lives, whatever the times say: what was found on `main` without a merge request has the time of its commit only |
+| a creation opened again, or merged, and the last thing merged for the living Capacity of the name is its release | that Capacity ends, and the one of the creation lives, whatever the times say: what was found on `main` without a merge request has the time of its commit only, which can be before merges that came first. Until the next import the name can then be of an agent that the file does not name: nobody can use it |
 | a creation merged after the last merge for the living Capacity of the name | the same: GitLab merges a creation only when `main` has no file |
 | closed, a creation, and the last request of the name that was merged, of any Capacity, is not a release | as above, and the Capacity of that one lives again: its file can be on `main`. The same when the newer creation is `not_submitted` |
 | the branch of a `queued` request | its number and state, as the delivery would |
-| a merge request that GitLab cannot tell more about | nothing of it, nor of what comes after for the same Capacity. The rest of the page is recorded, unless GitLab fails three times, and the next round begins before it |
+| a merge request that GitLab cannot tell more about | nothing of it, nor of what comes after for the same Capacity. The rest of the page is recorded, unless GitLab fails three times, and the next round begins before it. So one that fails for long holds up what comes after 100 updates, and three hold up all that comes after them: the log says it at each round |
 | a request the database does not have | an error in the log that names `a2p registry import`, once for each time it was updated |
 
 Whoever reads the merge request of a `submitted` request by its number (a refusal, later the observer) and gets a 404, or one with another
@@ -270,7 +270,7 @@ What cannot be recorded as GitLab has it goes to stderr, each time, and does not
 - A file on `main` whose Capacity has ended in the database (the owner put it back, or GitLab was filled after the servers had seen it empty): the last commit of the file with a
   record names the request. Its Capacity lives again with the owner recorded in the database, unless the name has a living owner, which the output names. A living one that was released ends; an event `capacity.imported`.
   The same when the file names another agent than the living owner: `main` has the last word over any order of times, since people can merge a branch by hand, in any order and without a merge request. Both must agree on it, the
-  owner in the file and the record of the commit that brought it; else nobody gets it, and the output says so. This costs one call for each file.
+  owner in the file and the record of the commit that brought it; else nobody gets it, and the output says so. So it does when the file cannot be read, and when the living owner has an open request: the first import after it is closed corrects the owner. A name that changed hands while the import read GitLab is left to the next one. This costs one call for each file.
 - The digests are taken over, so a key used after the backup, or before the upgrade, still gets its receipt. Before this change the digest was made with the agent's name
   instead of its id: step 2 looks for both, so those older keys work as long as the agent keeps its name. A request without a number has no receipt: its repeat is `outcome_unknown`,
   never a second change.

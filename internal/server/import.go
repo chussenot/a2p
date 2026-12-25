@@ -34,7 +34,8 @@ func Import(ctx context.Context, c *Config, admin *pgxpool.Pool, named map[strin
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range taken.Unexplained {
+	t.Looked = taken.Unexplained
+	for _, id := range slices.Sorted(maps.Keys(t.Looked)) {
 		if t.Files[id], err = s.behind(ctx, id, t.Owners[id]); err != nil {
 			return nil, err
 		}
@@ -161,9 +162,11 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 			if err != nil {
 				return nil, nil, err
 			}
-			if owner, _, err := k.Parse(name, content); err == nil { // else no agent can use it either
-				t.Owners[id] = owner
+			owner, _, err := k.Parse(name, content)
+			if err != nil {
+				left = append(left, fmt.Sprintf("%s: its file on main cannot be read, so nobody can use it: %v. Correct it, then import again", id, err))
 			}
+			t.Owners[id] = owner
 		}
 	}
 	return t, left, nil
@@ -202,9 +205,6 @@ func (s *Server) behind(ctx context.Context, id, owner string) (*store.Past, err
 		if !ok || record.Capacity != id {
 			continue
 		}
-		if owner != "" && owner != cmp.Or(record.AgentID, record.Agent) {
-			return nil, nil
-		}
 		all, err := s.gitlab.CameWith(ctx, c.ID)
 		if err != nil {
 			return nil, err
@@ -215,6 +215,9 @@ func (s *Server) behind(ctx context.Context, id, owner string) (*store.Past, err
 			}
 		} else if len(all) > 0 {
 			continue
+		}
+		if owner != "" && owner != record.AgentID && owner != record.Agent { // by its name before the registry
+			return nil, nil
 		}
 		p := &store.Past{Record: record, CommitSHA: c.ID, MergeRequest: store.MergeRequest{
 			State: capacity.Merged, SubmittedAt: c.CommittedAt, DecidedAt: c.CommittedAt, MergedSHA: c.ID,
