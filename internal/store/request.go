@@ -162,6 +162,13 @@ func OwnRequest(ctx context.Context, pool *pgxpool.Pool, agentID, kind, name str
 		ORDER BY coalesce(c.ended_at, 'infinity') DESC, `+latestFirst, agentID, kind, name)
 }
 
+// LivingRequests returns, for each living Capacity of this agent, its open request, else the latest.
+func LivingRequests(ctx context.Context, pool *pgxpool.Pool, agentID string) ([]Request, error) {
+	return requests(ctx, pool, `
+		WHERE r.id IN (SELECT DISTINCT ON (r.capacity_uid) r.id FROM request r JOIN capacity c ON c.uid = r.capacity_uid
+		                WHERE c.agent_id = $1 AND c.ended_at IS NULL ORDER BY r.capacity_uid, `+latestFirst+`)`, agentID)
+}
+
 // Acceptance is a request that passed every check outside the database.
 type Acceptance struct {
 	Agent                *Agent // as it was when its policy was checked

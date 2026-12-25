@@ -1,6 +1,6 @@
 // Package server is a2p serve: the HTTP server through which agents discover, request,
-// inspect, change and release Capacity. Its state is in the database: the registry of
-// agents, GitLab and Kubernetes are read for each request.
+// inspect, change and release Capacity. Its state is in the database: the
+// agents and what they requested. GitLab and Kubernetes are read for each call.
 package server
 
 import (
@@ -52,7 +52,7 @@ type Kubernetes struct {
 	TokenFile string `json:"token_file"`
 }
 
-// Database is where the agents and their policies are.
+// Database is where the agents and their requests are.
 type Database struct {
 	URLFile string `json:"url_file"`
 }

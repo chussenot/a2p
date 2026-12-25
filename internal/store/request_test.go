@@ -590,9 +590,26 @@ func TestOwnership(t0 *testing.T) {
 	// Released, then the name is used again: each sees its own.
 	released := t.merged(t.ask(t.alice, capacity.Release, "team-a"), 2)
 	t.wantState(released, "merged living") // until its resources are gone
+	living := func(agent *store.Agent) (ids string) {
+		t.Helper()
+		found, err := store.LivingRequests(t.Context(), t.server, agent.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range found {
+			ids += r.ID + " "
+		}
+		return ids
+	}
+	if a, b := living(t.alice), living(t.bob); a != released.ID+" " || b != "" { // the latest of two
+		t.Errorf("living: alice has %q, bob %q", a, b)
+	}
 	mine := t.merged(t.ask(t.bob, capacity.Create, "team-a"), 3)
 	if mine.CapacityUID == created.CapacityUID {
 		t.Error("the second owner has the first one's Capacity")
+	}
+	if a, b := living(t.alice), living(t.bob); a != "" || b != mine.ID+" " {
+		t.Errorf("living: alice has %q, bob %q", a, b)
 	}
 	if r := own(t.alice, "team-a"); r == nil || r.ID != released.ID || r.EndedAt == nil {
 		t.Errorf("the former owner sees %+v", r)

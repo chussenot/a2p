@@ -72,7 +72,7 @@ func TestLifecycle(t *testing.T) {
 	w.wantPhase("provisioning executing")
 	w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "success" })
 	w.wantPhase("drifted differs_from_main") // nothing exists, whatever the pipeline says
-	w.kube.provision("alice", "500m", "512Mi", "5")
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
 	w.wantPhase("ready observed")
 	got = w.get("alice", teamA).capacity()
 	if c := got["change"].(map[string]any); c["state"] != "merged" || c["merged_at"] != "2026-12-24T10:02:00Z" || c["mergeability"] != nil {
@@ -98,7 +98,7 @@ func TestLifecycle(t *testing.T) {
 	w.gitlab.merge(2)
 	w.wantPhase("provisioning executing")
 	w.gitlab.edit(func() { w.gitlab.pipelines[1].job = "success" })
-	w.kube.provision("alice", "1", "1Gi", "5") // as Kubernetes writes them
+	w.kube.provision(w.id("alice"), "1", "1Gi", "5") // as Kubernetes writes them
 	w.wantPhase("ready observed")
 
 	w.want(w.release("alice", 3), 202, "")
@@ -129,7 +129,7 @@ func TestRejected(t *testing.T) {
 	w.gitlab.edit(func() { w.gitlab.requests[0].state = "closed" })
 	w.wantPhase("rejected closed_without_merge")
 	w.want(w.create("alice", 2), 202, "")
-	if _, ok := w.gitlab.branches["a2p/namespace/team-a/2"]; !ok || len(w.gitlab.branches) != 2 {
+	if len(w.gitlab.branches) != 2 {
 		t.Errorf("branches: %v", w.gitlab.branches)
 	}
 	w.wantPhase("requested awaiting_merge")
@@ -141,7 +141,7 @@ func TestEvidence(t *testing.T) {
 		return func(w *world) {
 			w.kube.edit(func() {
 				if delete(w.kube.objects, path); content != "" {
-					w.kube.objects[path] = content
+					w.kube.objects[path] = strings.ReplaceAll(content, "ALICE", w.id("alice"))
 				}
 			})
 		}
@@ -173,7 +173,7 @@ func TestEvidence(t *testing.T) {
 		{"quota with one more limit", []func(*world){object(quotaPath, `{"spec":{"hard":{"requests.cpu":"0.5","requests.memory":"512Mi","limits.memory":"512Mi","pods":"5","secrets":"1"}}}`)}, "drifted differs_from_main", "matching different matching"},
 		{"the same quantities", []func(*world){object(quotaPath, `{"spec":{"hard":{"requests.cpu":"0.5","requests.memory":"536870912","limits.memory":"0.5Gi","pods":"5"}}}`)}, "ready observed", "matching matching matching"},
 		{"namespace of another owner", []func(*world){object(namespacePath, `{"metadata":{"labels":{"app.kubernetes.io/managed-by":"terraform"},"annotations":{"a2p.chussenot.github.io/owner":"bob"}},"status":{"phase":"Active"}}`)}, "drifted differs_from_main", "different matching matching"},
-		{"namespace without the label", []func(*world){object(namespacePath, `{"metadata":{"annotations":{"a2p.chussenot.github.io/owner":"alice"}},"status":{"phase":"Active"}}`)}, "drifted differs_from_main", "different matching matching"},
+		{"namespace without the label", []func(*world){object(namespacePath, `{"metadata":{"annotations":{"a2p.chussenot.github.io/owner":"ALICE"}},"status":{"phase":"Active"}}`)}, "drifted differs_from_main", "different matching matching"},
 		{"limits deleted", []func(*world){object(limitsPath, "")}, "drifted differs_from_main", "matching matching absent"},
 		{"everything deleted", []func(*world){gone}, "drifted differs_from_main", "absent absent absent"},
 		{"apply stopped half way", []func(*world){job("failed"), object(quotaPath, ""), object(limitsPath, "")}, "failed partially_applied", "matching absent absent"},

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"io"
 	"net"
 	"net/http"
@@ -25,6 +26,52 @@ type relay struct {
 	listener net.Listener
 	conns    []net.Conn
 	silent   bool // accept, and never answer
+	commit   int  // what to do with the next COMMIT, see cutCommit
+}
+
+const (
+	loseCommit = iota + 1
+	loseAnswer
+)
+
+// cutCommit closes the connection at the next COMMIT, before or after PostgreSQL gets it.
+func (r *relay) cutCommit(arrives bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.commit = loseCommit; arrives {
+		r.commit = loseAnswer
+	}
+}
+
+// forward copies what a server sends.
+func (r *relay) forward(to, from net.Conn) {
+	defer func() { _ = to.Close() }()
+	buffer := make([]byte, 64<<10)
+	for {
+		n, err := from.Read(buffer)
+		if err != nil {
+			return
+		}
+		r.mu.Lock()
+		what := 0
+		if bytes.Contains(buffer[:n], []byte("commit\x00")) {
+			what, r.commit = r.commit, 0
+		}
+		r.mu.Unlock()
+		if what != 0 {
+			_ = from.Close()
+		}
+		if what == loseCommit {
+			return
+		}
+		if _, err := to.Write(buffer[:n]); err != nil {
+			return
+		}
+		if what == loseAnswer {
+			time.Sleep(200 * time.Millisecond) // for PostgreSQL to finish
+			return
+		}
+	}
 }
 
 func (r *relay) start(silent bool) {
@@ -60,7 +107,7 @@ func (r *relay) start(silent bool) {
 			r.mu.Lock()
 			r.conns = append(r.conns, to)
 			r.mu.Unlock()
-			go func() { _, _ = io.Copy(to, from); _ = to.Close() }()
+			go r.forward(to, from)
 			go func() { _, _ = io.Copy(from, to); _ = from.Close() }()
 		}
 	}()
