@@ -179,13 +179,32 @@ func (p *Project) MergeRequestsOf(ctx context.Context, branch string) ([]MergeRe
 		"scope": {"all"}, "state": {"all"}, "author_username": {p.username}, "target_branch": {mainBranch},
 		"source_branch": {branch}, "per_page": {"100"},
 	}, &found)
-	for _, m := range found {
+	for i := range found {
 		// The filters are GitLab's; what is trusted is checked here too.
-		if m.Author.Username == p.username && m.Merges(branch) {
-			own = append(own, m)
+		if m := &found[i]; p.Own(m) && m.Merges(branch) {
+			own = append(own, *m)
 		}
 	}
 	return own, err
+}
+
+// Own says whether the server made it, to merge into main.
+func (p *Project) Own(m *MergeRequest) bool {
+	return m.Author.Username == p.username && m.TargetBranch == mainBranch
+}
+
+// PageSize is the number of merge requests on a full page.
+const PageSize = 100
+
+// UpdatedMergeRequests returns a page of the server's merge requests that were updated at this
+// time or later, the oldest update first. Some can turn out not to be Own.
+func (p *Project) UpdatedMergeRequests(ctx context.Context, since time.Time, page int) ([]MergeRequest, error) {
+	var found []MergeRequest
+	_, err := p.get(ctx, "/merge_requests", url.Values{
+		"scope": {"all"}, "state": {"all"}, "author_username": {p.username}, "updated_after": {since.UTC().Format(time.RFC3339Nano)},
+		"order_by": {"updated_at"}, "sort": {"asc"}, "per_page": {strconv.Itoa(PageSize)}, "page": {strconv.Itoa(page)},
+	}, &found)
+	return found, err
 }
 
 // MergeRequest returns one merge request with its pipeline.

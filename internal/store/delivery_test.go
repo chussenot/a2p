@@ -431,6 +431,15 @@ func TestFollower(t0 *testing.T) {
 		t.Errorf("another project: %+v, %v", left, err)
 	}
 
+	// A GitLab that was built again can give the same branch once more: the last request has it.
+	t.sql("UPDATE request SET branch = 'x'")
+	if found, err := store.RequestsOf(t.Context(), t.server, project, []string{"x", "y"}); err != nil || len(found) != 1 || found["x"].ID != b.ID {
+		t.Errorf("requests of a branch: %+v, %v", found, err)
+	}
+	if found, err := store.RequestsOf(t.Context(), t.server, 8, []string{"x"}); err != nil || len(found) != 0 {
+		t.Errorf("requests of a branch of another project: %+v, %v", found, err)
+	}
+
 	// All or none, with the place.
 	t.sql("ALTER TABLE event ADD CONSTRAINT full_disk CHECK (type <> 'request.merged') NOT VALID")
 	c, d := t.accept(t.ask(t.alice, capacity.Create, "team-c")), t.accept(t.ask(t.alice, capacity.Create, "team-d"))

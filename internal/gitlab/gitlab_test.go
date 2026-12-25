@@ -154,6 +154,14 @@ func TestReads(t *testing.T) {
 		case "/api/v4/projects/7/pipelines/2/jobs":
 			fmt.Fprint(w, `[{"name":"other","status":"failed"},{"name":"apply","status":"success"}]`)
 		case "/api/v4/projects/7/merge_requests":
+			if q.Has("updated_after") {
+				if want := "author_username=a2p-server&order_by=updated_at&page=2&per_page=100&scope=all&sort=asc&state=all&updated_after=2026-12-24T10%3A00%3A00.005Z"; q.Encode() != want {
+					t.Errorf("query %s, want %s", q.Encode(), want)
+				}
+				fmt.Fprint(w, `[{"iid":3,"target_branch":"main","author":{"username":"mallory"}},{"iid":2,"target_branch":"other","author":{"username":"a2p-server"}},
+					{"iid":1,"target_branch":"main","author":{"username":"a2p-server"},"updated_at":"2026-12-24T10:00:00.005Z","closed_by":{"username":"owner"}}]`)
+				return
+			}
 			if q.Get("author_username") != "a2p-server" || q.Get("source_branch") != "b" || q.Get("target_branch") != "main" ||
 				q.Get("state") != "all" || q.Get("scope") != "all" || q.Has("search") {
 				t.Errorf("query %v", q)
@@ -211,6 +219,10 @@ func TestReads(t *testing.T) {
 	}
 	if ms, err := p.MergeRequestsOf(ctx, "b"); err != nil || len(ms) != 1 || ms[0].Number != 4 || ms[0].UpdatedAt.IsZero() || ms[0].MergeUser.Username != "owner" {
 		t.Errorf("MergeRequestsOf: %v, %v", ms, err)
+	}
+	since := time.Date(2026, 12, 24, 11, 0, 0, 5e6, time.FixedZone("", 3600))
+	if ms, err := p.UpdatedMergeRequests(ctx, since, 2); err != nil || len(ms) != 3 || p.Own(&ms[0]) || p.Own(&ms[1]) || !p.Own(&ms[2]) || !ms[2].UpdatedAt.Equal(since) || ms[2].ClosedBy.Username != "owner" {
+		t.Errorf("UpdatedMergeRequests: %v, %v", ms, err)
 	}
 }
 

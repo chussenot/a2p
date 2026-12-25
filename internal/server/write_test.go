@@ -337,7 +337,13 @@ func TestReopened(t *testing.T) {
 		w.want(w.send("bob", http.MethodPost, capacities, strings.Replace(createA, "500", "700", 1), 2), 202, "")
 		state(w, 2, "closed")
 		w.wantPhase("rejected closed_without_merge") // hers, not his
+		if a, b := w.listed("alice"), w.listed("bob"); a != "" || b != "" {
+			t.Errorf("closed, and listed: %q, %q", a, b)
+		}
 		state(w, 1, "opened")
+		if a, b := w.listed("alice"), w.listed("bob"); a != "team-a" || b != "" {
+			t.Errorf("opened again, and listed: %q, %q", a, b)
+		}
 		w.wantPhase("requested awaiting_merge")
 		if c := w.get("alice", teamA).capacity(); c["parameters"].(map[string]any)["cpu_millicores"] != 500.0 || c["change"].(map[string]any)["number"] != 1.0 {
 			t.Errorf("another agent's request is shown: %v", c)
