@@ -68,5 +68,6 @@ directly.
 JSON lines on stderr. Every request has a `request` line with `request_id`, `method`, `route`,
 `status`, `duration_ms` and `agent`. Every write, accepted or refused, also has a `write` line, the
 audit trail: `agent`, `action`, `capacity`, `outcome` and `merge_request`. `outcome` is `submitted`,
-`replayed`, or the code of the refusal. An agent can choose the id with the header `Request-Id`. No
+`replayed`, `completed` (the merge request of an earlier request that was cut off) or the code of
+the refusal. An agent can choose the id with the header `Request-Id`. No
 token or idempotency key is ever logged.

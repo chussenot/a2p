@@ -75,7 +75,7 @@ nothing outside the cloud (`CLAUDE_CODE_REMOTE` is not `true` on a laptop).
 
 If the probe reports a blocked host, add it to the environment's allowed domains:
 Go modules need `proxy.golang.org` and `sum.golang.org`, the docs build needs
-`pypi.org` and `files.pythonhosted.org`, and `mise install` needs `dl.k8s.io` for `kubectl` and
+`pypi.org` and `files.pythonhosted.org`, and `mise install` needs `dl.k8s.io` for `kubectl`, `get.helm.sh` for `helm` and
 `releases.hashicorp.com` for `terraform`. `mise run lint-scripts` downloads Terraform's
 provider, which also needs `registry.terraform.io`.
 
