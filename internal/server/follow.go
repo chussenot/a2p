@@ -93,6 +93,7 @@ func (f *follower) record(ctx context.Context, page []gitlab.MergeRequest) (whol
 
 	whole = true
 	var failed error
+	failures := 0
 	var next time.Time
 	var decided []store.MergeRequest
 	for i := range page {
@@ -108,9 +109,13 @@ func (f *follower) record(ctx context.Context, page []gitlab.MergeRequest) (whol
 		// Unless this one is merged, another one of the branch can be the one that counts.
 		case state == capacity.Closed || state == capacity.Open && m.Number != r.MergeRequest:
 			counts, err := f.mergeRequestOf(ctx, m.SourceBranch)
-			if err != nil { // those before it are recorded all the same, or this page would never end
-				whole, failed = false, err
-				break
+			if err != nil {
+				// The others are recorded all the same, and the place stays before this one.
+				// shortcut: while it lasts, only one page is read; go on past it if GitLab ever fails for one branch for long.
+				if failures++; failed == nil {
+					failed = err
+				}
+				continue
 			}
 			if counts == nil { // deleted since
 				counts = m
@@ -119,10 +124,12 @@ func (f *follower) record(ctx context.Context, page []gitlab.MergeRequest) (whol
 		default:
 			decided = append(decided, f.decision(m))
 		}
-		if !whole {
+		if !whole || failures == 3 { // GitLab is away
 			break
 		}
-		next = m.UpdatedAt.Add(-followOverlap)
+		if failed == nil {
+			next = m.UpdatedAt.Add(-followOverlap)
+		}
 	}
 	// A clock of GitLab that was ahead for a while must not carry the place with it.
 	if latest := time.Now().Add(-followOverlap); next.After(latest) {
@@ -143,7 +150,7 @@ func (f *follower) record(ctx context.Context, page []gitlab.MergeRequest) (whol
 				"branch", u.Branch, "merge_request", u.Number, "state", u.State)
 		}
 	}
-	return whole, failed
+	return whole && failed == nil, failed
 }
 
 // note says whether this is the first round that meets this update of a merge request.

@@ -364,26 +364,27 @@ func TestFilePutBack(t *testing.T) {
 				w.gitlab.merge(2)
 			}
 			w.follow()
-			w.want(w.get("alice", teamA), 200, "not_found")
+			if other == "" { // the name is hers again, without a file until it is put back
+				w.want(w.get("alice", teamA), 200, "")
+			} else {
+				w.want(w.get("alice", teamA), 200, "not_found")
+			}
 			w.gitlab.edit(func() {
 				w.gitlab.files[file] = content
 				w.gitlab.history = append(w.gitlab.history, fakeListed{file, sha(50), "Revert \"chore: by hand\"", time.Time{}})
 			})
 			taken := w.taken()
+			if len(taken.Recorded) != 0 {
+				t.Errorf("recorded %q", taken.Recorded)
+			}
 			if other != "" {
 				if other == "open" {
 					w.wantLeft(taken, "namespace.team-a: its file on main is of alice, and the name belongs to bob")
-				}
-				if len(taken.Recorded) != 0 {
-					t.Errorf("recorded %q", taken.Recorded)
 				}
 				w.want(w.get("alice", teamA), 200, "not_found")
 				return
 			}
 			w.wantLeft(taken)
-			if len(taken.Recorded) != 1 || !strings.Contains(taken.Recorded[0], "capacity namespace.team-a: of alice, living again") {
-				t.Errorf("recorded %q", taken.Recorded)
-			}
 			w.want(w.get("alice", teamA), 200, "")
 			w.want(w.change("alice", 3), 202, "")
 			w.gitlab.merge(3)

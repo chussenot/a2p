@@ -81,8 +81,9 @@ func Import(ctx context.Context, pool *pgxpool.Pool, t Takeover, apply bool) (*T
 	return &i.taken, nil
 }
 
-// patience is how long a server that runs may take to finish what it writes.
-const patience = time.Second
+// patience is how long a server that runs may take to finish what it writes. PostgreSQL ends whoever
+// waits in a deadlock after a second, unless told otherwise: that must not be the administrator.
+const patience = 400 * time.Millisecond
 
 // clearWay ends the connections of the server's role that conn waits for, whatever they hold, until
 // it is stopped. The servers should be stopped; one that is not, or whoever has its password, could
@@ -223,6 +224,13 @@ func (i *importer) agent(ctx context.Context, p *Past) error {
 		return &found[0], nil
 	}
 	if id, ok := i.Named[p.Agent]; ok && p.AgentID == "" {
+		if other := i.recordOf(func(q *Past) bool { return q.AgentID == id }); other != nil { // which can make it again
+			if err := i.agent(ctx, other); err != nil {
+				return err
+			}
+			i.agents[key] = i.agents[id]
+			return nil
+		}
 		a, err := find("a.id = $1", id)
 		if err != nil {
 			return err
@@ -252,7 +260,12 @@ func (i *importer) agent(ctx context.Context, p *Past) error {
 			return fmt.Errorf("%s: its record names the agent %q, without an id, and another agent had this name before: %v. Say whose it is with --agent %s=ID", p.source(), p.Agent, former, p.Agent)
 		}
 		if a == nil {
-			return fmt.Errorf("%s: its record names the agent %q, without an id, and there is none of this name: create it first", p.source(), p.Agent)
+			return fmt.Errorf("%s: its record names the agent %q, without an id, and there is none of this name. If it has another name now, say which one it is with --agent %s=ID, else create it first",
+				p.source(), p.Agent, p.Agent)
+		}
+		if other := i.recordOf(func(q *Past) bool { return q.Agent == p.Agent && q.AgentID != "" && q.AgentID != a.ID }); other != nil {
+			return fmt.Errorf("%s: its record names the agent %q, without an id, which is %s here and %s in the record of %s. Say whose it is with --agent %s=ID",
+				p.source(), p.Agent, a.ID, other.AgentID, other.source(), p.Agent)
 		}
 		i.agents[key] = *a
 		return nil
@@ -285,6 +298,21 @@ func (i *importer) agent(ctx context.Context, p *Past) error {
 	return nil
 }
 
+// recordOf returns a record from GitLab, or nil.
+func (i *importer) recordOf(wanted func(*Past) bool) *Past {
+	for n := range i.Unknown {
+		if wanted(&i.Unknown[n]) {
+			return &i.Unknown[n]
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(i.Files)) {
+		if p := i.Files[id]; p != nil && wanted(p) {
+			return p
+		}
+	}
+	return nil
+}
+
 func (p *Past) agentKey() string {
 	if p.AgentID != "" {
 		return p.AgentID
@@ -314,15 +342,18 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 	status := map[capacity.ChangeState]string{capacity.Open: Submitted, capacity.Merged: Merged, capacity.Closed: Rejected}[p.State]
 
 	// GitLab's order is the order in which the servers accepted: whoever made a later request saw
-	// that the earlier ones left the place.
+	// that the earlier ones left the place. Of two that were merged, the later merge counts, since a
+	// creation that had been closed can be merged after a newer one.
 	living, err := latest(ctx, i.tx, p.Kind, p.Name)
 	if err != nil {
 		return err
 	}
 	newer := false
 	if living != nil {
-		if err := i.tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM request WHERE capacity_uid = $1 AND coalesce(submitted_at, created_at) > $2)",
-			living.CapacityUID, p.SubmittedAt).Scan(&newer); err != nil {
+		if err := i.tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT FROM request WHERE capacity_uid = $1 AND (coalesce(submitted_at, created_at) > $2
+			                  OR $3 AND status IN ('merged', 'succeeded', 'failed') AND decided_at > $4))`,
+			living.CapacityUID, p.SubmittedAt, status == Merged, orNull(p.DecidedAt)).Scan(&newer); err != nil {
 			return err
 		}
 	}

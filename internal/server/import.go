@@ -85,8 +85,11 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 			left = append(left, fmt.Sprintf("merge request %d is not one of the server into main", m.Number))
 		}
 	}
-	// In GitLab's time, as the place of the follower.
-	if !latest.IsZero() && latest.Before(t.Since) {
+	// In GitLab's time, as the place of the follower. Without any merge request, this machine's has to do.
+	if latest.IsZero() {
+		latest = t.Since.Add(-time.Hour)
+	}
+	if latest.Before(t.Since) {
 		t.Since = latest
 	}
 	t.Since = t.Since.Add(-followOverlap)

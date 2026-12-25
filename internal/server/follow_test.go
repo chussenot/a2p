@@ -304,9 +304,9 @@ func TestPageWithFailures(t *testing.T) {
 		return 0
 	}, nil)
 	f := w.follower()
-	for i, want := range []string{"4", "8", "12"} {
+	for i, want := range []string{"10", "12"} { // the 5th and the 10th fail
 		err := f.round(t.Context())
-		if got := w.query("SELECT count(*)::text FROM request WHERE status = 'rejected'"); got != want || (err == nil) != (i == 2) {
+		if got := w.query("SELECT count(*)::text FROM request WHERE status = 'rejected'"); got != want || (err == nil) != (i == 1) {
 			t.Errorf("round %d: %s are recorded, want %s: %v", i, got, want, err)
 		}
 	}
