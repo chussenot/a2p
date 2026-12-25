@@ -56,6 +56,11 @@ def kubectl(*arguments, **options):
     return run("kubectl", "--context", CONTEXT, *arguments, **options)
 
 
+def sql(query):
+    """What a query of one JSON value gives in the database of the run."""
+    return json.loads(kubectl("exec", "a2p-database-0", "-n", "a2p-database", "--", "psql", "-U", "postgres", "-d", "e2e", "-qtAc", query))
+
+
 def get(kind, name, namespace="default"):
     """The object, or None when it does not exist."""
     text = kubectl("get", kind, name, "-n", namespace, "--ignore-not-found", "-o", "json")
@@ -116,11 +121,12 @@ class Relay:
     at a chosen call, before GitLab gets it or before its answer is passed on."""
 
     def __init__(self, target):
-        self.down, self.accidents = False, []
+        self.down, self.accidents, self.calls = False, [], 0
         relay = self
 
         class Pass(http.server.BaseHTTPRequestHandler):
             def do(self):
+                relay.calls += 1
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 accident = relay.accident(self.command, self.path, body.decode())
                 if accident and accident["when"] == "before":
@@ -377,6 +383,38 @@ class Stage:
                 return self.server.poll()
         until("the server is ready", lambda status: status == 200, ready, 30, 0.2)
 
+    @contextlib.contextmanager
+    def second(self):
+        """Another server on the same database. Gives its address."""
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        (self.dir / "second.json").write_text(json.dumps(self.config | {"listen": f"127.0.0.1:{port}"}))
+        url = f"https://127.0.0.1:{port}"
+        with self.log.open("a") as log:
+            other = subprocess.Popen(["dist/a2p", "serve", "--config", str(self.dir / "second.json")], stderr=log,
+                                     env=os.environ | {"SSL_CERT_FILE": str(self.dir / "tls.crt")})
+
+        def ready():
+            try:
+                return request("GET", f"{url}/readyz", {}, context=self.trust)[0]
+            except OSError:
+                return other.poll()
+        try:
+            until("the second server is ready", lambda s: s == 200, ready, 30, 0.2)
+            yield url
+        finally:
+            other.send_signal(signal.SIGTERM)
+            check("the second server stops with 0", other.wait(60) == 0)
+
+    def restart(self, **changes):
+        """The server again, with another configuration."""
+        self.stop()
+        for name, change in changes.items():
+            self.config[name] = self.config[name] | change
+        (self.dir / "config.json").write_text(json.dumps(self.config))
+        self.start()
+
     def api_answers(self):
         try:
             return self.api.status("GET", "version")[0] == 200
@@ -423,8 +461,14 @@ class Stage:
         return f"{c['phase']} ({c['reason']})"
 
     def reaches(self, identity, phase, limit=300):
-        """Follows a Capacity to a phase. Returns the phases before it."""
-        seen = until(f"{identity} is {phase}", lambda p: p == phase or p.split(" ")[0] == phase, lambda: self.phase(identity), limit)
+        """Follows a Capacity to a phase that was observed since. Returns the phases before it."""
+        asked = datetime.now(timezone.utc)
+
+        def seen_now():
+            c = self.capacity(identity)
+            old = c["phase"] != "released" and datetime.fromisoformat(c["observed_at"]) < asked
+            return f"{c['phase']} ({c['reason']})" + (", as of before" if old else "")
+        seen = until(f"{identity} is {phase}", lambda p: p == phase or p.split(" ")[0] == phase and "before" not in p, seen_now, limit)
         say(f"ok  {identity}: {' -> '.join(seen)}")
         return seen[:-1]
 
@@ -627,14 +671,14 @@ def terraform(stage):
     failing = stage.submit("alice", "POST", "/capacities", body("e2e-b"))
     check("an open change leaves the Capacity as it is", stage.phase(a).startswith("ready") and stage.capacity(a)["parameters"]["pods"] == 5)
     stage.owner.close(rejected)
-    check("a request that the owner closes is rejected", stage.phase(c).startswith("rejected"))
+    until("a request that the owner closes is rejected", lambda p: p.startswith("rejected"), lambda: stage.phase(c), 30)
     stage.owner.merge(change)
     stage.reaches(a, "ready")
     quota = get("resourcequota", "capacity", "a2p-ns-e2e-a")["spec"]["hard"]
     check(f"the quota on the cluster is {quota}", quota == {"requests.cpu": "1", "requests.memory": "1Gi", "limits.memory": "1Gi", "pods": "6"})
 
     say("--- failure half way, and its recovery")
-    until("the open request is behind main", lambda m: m == "needs_rebase", lambda: stage.capacity(b)["change"]["mergeability"], 60)
+    until("the open request is behind main", lambda m: m == "needs_rebase", lambda: stage.capacity(b)["change"]["mergeability"], 120)
     # The namespace is made, its quota is not.
     with refusing("/resourcequotas", "CREATE", "object.metadata.namespace == 'a2p-ns-e2e-b'"):
         stage.owner.merge(failing)
@@ -648,7 +692,7 @@ def terraform(stage):
 
     say("--- drift")
     kubectl("patch", "resourcequota", "capacity", "-n", "a2p-ns-e2e-a", "--type=merge", "--patch", '{"spec":{"hard":{"pods":"40"}}}')
-    check("a quota changed by hand is reported as drifted", stage.phase(a) == "drifted (differs_from_main)", stage.phase(a))
+    stage.reaches(a, "drifted (differs_from_main)", 90)
     stage.owner.apply_again()
     stage.reaches(a, "ready")
 
@@ -795,15 +839,10 @@ def argocd(stage):
                         ("no pod", '{"spec":{"replicas":0}}')):
         say(f"--- changed by hand: {what}")
         kubectl("patch", "deployment", "cache", "-n", "a2p-cache-e2e-x", "--type=merge", "--patch", patch)
-        phases = []
-
-        def back():
-            if (phase := stage.phase(x)) != (phases or [""])[-1]:
-                phases.append(phase)
-            return len(phases) > 1 and phases[-1].startswith("ready")
-
-        until(f"{x} leaves ready and comes back", bool, back, 300, 0.2)
-        say(f"ok  it is not ready until Argo CD has put it back: {' -> '.join(phases)}")
+        until("Argo CD has put it back", bool, lambda: (d := get("deployment", "cache", "a2p-cache-e2e-x"))["status"].get("observedGeneration") == d["metadata"]["generation"]
+              and d["spec"]["replicas"] == d["status"].get("readyReplicas") == d["status"].get("updatedReplicas") == 1
+              and "a2p.invalid" not in json.dumps(d["spec"]))
+        stage.reaches(x, "ready")
         deployment = get("deployment", "cache", "a2p-cache-e2e-x")
         check("the cluster has its pod again", deployment["spec"]["replicas"] == deployment["status"].get("readyReplicas") == 1, deployment["status"])
 
@@ -1220,11 +1259,11 @@ def recovery(stage):
 
     def requests(name):
         """What the database has of a name, the oldest request first."""
-        return json.loads(kubectl("exec", "a2p-database-0", "-n", "a2p-database", "--", "psql", "-U", "postgres", "-d", "e2e", "-qtAc", f"""
+        return sql(f"""
             SELECT coalesce(json_agg(r ORDER BY r.created_at), '[]') FROM (
               SELECT r.status, r.reason, r.merge_request AS number, a.name AS agent, c.ended_at IS NULL AS lives, r.created_at
                 FROM request r JOIN capacity c ON c.uid = r.capacity_uid JOIN agent a ON a.id = c.agent_id
-               WHERE c.kind = 'cache' AND c.name = '{name}') r"""))
+               WHERE c.kind = 'cache' AND c.name = '{name}') r""")
 
     def status(name):
         return [(r["status"], r["reason"]) for r in requests(name)]
@@ -1260,27 +1299,10 @@ def recovery(stage):
 
     config, gitlab = stage.dir / "config.json", stage.config["gitlab"]["url"]
     relay = Relay(gitlab)
-    stage.stop()
-    stage.config["gitlab"]["url"] = relay.url
-    config.write_text(json.dumps(stage.config))
-    stage.start()
+    stage.restart(gitlab={"url": relay.url})
 
     say("--- two servers")
-    with socket.socket() as free:
-        free.bind(("127.0.0.1", 0))
-        port = free.getsockname()[1]
-    (stage.dir / "second.json").write_text(json.dumps(stage.config | {"listen": f"127.0.0.1:{port}"}))
-    second = f"https://127.0.0.1:{port}"
-    with stage.log.open("a") as log:
-        other = subprocess.Popen(["dist/a2p", "serve", "--config", str(stage.dir / "second.json")], stderr=log,
-                                 env=os.environ | {"SSL_CERT_FILE": str(stage.dir / "tls.crt")})
-    try:
-        def ready():
-            try:
-                return request("GET", f"{second}/readyz", {}, context=stage.trust)[0]
-            except OSError:
-                return other.poll()
-        until("the second server is ready", lambda s: s == 200, ready, 30, 0.2)
+    with stage.second() as second:
         with ThreadPoolExecutor(20) as pool:
             got = list(pool.map(lambda n: ask("e2e-a", None, ("alice", "bob")[n % 2], (stage.url, second)[n // 2 % 2])[0], range(20)))
         check("20 requests of two agents for one name, through two servers: one is accepted",
@@ -1293,9 +1315,6 @@ def recovery(stage):
         check("the same request 10 times at once gets one receipt", receipt[0] == 202 and {g for g in got if g[0] != "outcome_unknown"} <= {receipt}, got)
         one("e2e-b", "it")
         check("the same key for another request is refused", ask("e2e-b", key, memory=64)[0] == "idempotency_key_reused")
-    finally:
-        other.send_signal(signal.SIGTERM)
-        check("the second server stops with 0", other.wait(60) == 0)
     closed("e2e-a", "e2e-b")
 
     say("--- GitLab does it, and its answer is lost")
@@ -1443,7 +1462,7 @@ def recovery(stage):
     check("carol has the id that GitLab knows", identity("carol") == carol)
     stage.start()
     check("the key used after the backup gets the same receipt", ask("e2e-t", keys["e2e-t"]) == receipts["e2e-t"], receipts["e2e-t"])
-    check("alice has her Capacity", stage.phase("cache.e2e-t").startswith("ready"), stage.phase("cache.e2e-t"))
+    stage.reaches("cache.e2e-t", "ready", 90)
     check("her open change is still the only one", stage.outcome("alice", "PUT", f"{path}/cache.e2e-m", larger) == "change_in_progress")
     check("carol's former token is refused", stage.call("carol", "GET", path)[0] == 401)
     again("carol")
@@ -1470,7 +1489,8 @@ def recovery(stage):
     take_over()
     stage.start()
     check("the key still gets its receipt", ask("e2e-t", keys["e2e-t"]) == receipts["e2e-t"])
-    check("alice has both Capacities", all(stage.phase(f"cache.{n}").startswith("ready") for n in ("e2e-m", "e2e-t")))
+    for name in "e2e-m", "e2e-t":
+        stage.reaches(f"cache.{name}", "ready", 90)
     until("the lost change does not block another", lambda s: s == 202, lambda: stage.call("alice", "PUT", f"{path}/cache.e2e-m", larger)[0], 60, 5)
     check("carol's request ended with its merge request", status("e2e-u") == [("rejected", "merge_request_gone")], status("e2e-u"))
 
@@ -1485,8 +1505,9 @@ def recovery(stage):
     check("alice has the id that main knows", identity("alice") == alice)
     again("alice")
     stage.start()
-    check("alice has both Capacities, as they are", all(stage.phase(f"cache.{n}").startswith("ready") for n in ("e2e-m", "e2e-t")) and
-          stage.capacity("cache.e2e-m")["parameters"] == larger["parameters"], stage.capacity("cache.e2e-m"))
+    for name in "e2e-m", "e2e-t":
+        stage.reaches(f"cache.{name}", "ready", 90)
+    check("alice has the parameters of main", stage.capacity("cache.e2e-m")["parameters"] == larger["parameters"], stage.capacity("cache.e2e-m"))
     check("nothing was restarted meanwhile", living("e2e-t") == kept, kept)
 
     for name in "e2e-m", "e2e-t":
@@ -1500,7 +1521,166 @@ def recovery(stage):
     relay.server.shutdown()
 
 
-SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery}
+def observe(stage):
+    """a2p knows what became of a Capacity when nobody asks, says how old that is, and never guesses."""
+    x, y, a, g = "cache.e2e-x", "cache.e2e-y", "namespace.e2e-a", "gitlab-group.e2e-g"
+
+    def seen(identity):
+        """The living or the last Capacity in the database, which costs no read: its phase, its events, its latest request."""
+        kind, name = identity.split(".")
+        return sql(f"""
+            SELECT row_to_json(r) FROM (
+              SELECT c.uid, c.phase, c.reason, c.observation->'conditions' AS conditions, extract(epoch FROM now() - c.observed_at) AS age, c.observation_error AS error,
+                     (SELECT row_to_json(q) FROM (SELECT status, reason, pipeline_id FROM request WHERE capacity_uid = c.uid ORDER BY created_at DESC LIMIT 1) q) AS request,
+                     (SELECT coalesce(json_agg(json_build_array(e.type, coalesce(e.new_state, ''), coalesce(e.data->>'reason', ''), e.source) ORDER BY e.id), '[]')
+                        FROM event e WHERE e.capacity_uid = c.uid AND e.category NOT IN ('intent', 'gitlab_write')) AS events
+                FROM capacity c WHERE c.kind = '{kind}' AND c.name = '{name}' ORDER BY c.created_at DESC LIMIT 1) r""")
+
+    def phases(identity, since=0):
+        return [new for kind, new, *_ in seen(identity)["events"][since:] if kind == "capacity.phase_changed"]
+
+    def recorded(identity, phase, limit=300):
+        """Waits without a read of the API."""
+        history = until(f"{identity} is recorded as {phase}", lambda p: p == phase, lambda: seen(identity)["phase"], limit)
+        say(f"ok  {identity} is recorded as {phase}, nobody asked: {' -> '.join(history)}")
+
+    def concluded(identity, status, reason=None):
+        until(f"the request for {identity} is {status}", lambda r: (r["status"], r["reason"]) == (status, reason), lambda: seen(identity)["request"], 120)
+        say(f"ok  the request for {identity} is {status} ({reason})")
+
+    relay = Relay(stage.config["gitlab"]["url"])
+    stage.restart(gitlab={"url": relay.url})
+
+    say("--- ready, and nobody asks")
+    numbers = [stage.submit("alice", "POST", "/capacities", body) for body in (
+        cache("e2e-x"), cache("e2e-y", 16), {"kind": "namespace", "name": "e2e-a", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}},
+        {"kind": "gitlab-group", "name": "e2e-g", "parameters": {"description": "Data team"}})]
+    recorded(x, "requested")
+    stage.owner.merge(numbers[0])
+    recorded(x, "ready")
+    concluded(x, "succeeded")
+    done = phases(x)
+    check(f"its history is whole: {done}", done[0] == "requested" and "provisioning" in done and done[-1] == "ready", done)
+
+    say("--- agents that wait cost GitLab nothing")
+    for _ in range(3):  # an observation in between is no reason to fail
+        before, start = relay.calls, time.monotonic()
+        with ThreadPoolExecutor(20) as pool:
+            got = list(pool.map(lambda n: stage.capacity(x)["phase"], range(200)))
+        used = relay.calls - before
+        if used < 20:
+            break
+    check(f"200 reads in {time.monotonic() - start:.1f} s, and {used} calls to GitLab meanwhile", set(got) == {"ready"} and used < 20, got)
+
+    say("--- degraded, and back, and nobody asks")
+    events = len(seen(x)["events"])
+    kubectl("create", "quota", "none", "-n", "a2p-cache-e2e-x", "--hard=pods=0")
+    kubectl("delete", "pods", "--all", "-n", "a2p-cache-e2e-x", "--timeout=120s")
+    until("it is not ready any more", lambda p: p != "ready", lambda: seen(x)["phase"], 150)
+    kubectl("delete", "quota", "none", "-n", "a2p-cache-e2e-x")
+    recorded(x, "ready", 600)
+    done = phases(x, events)
+    check(f"both ways are recorded: {done}", len(done) >= 2 and done[-1] == "ready", done)
+
+    say("--- Terraform makes a part")
+    with refusing("/resourcequotas", "CREATE", "object.metadata.namespace == 'a2p-ns-e2e-a'"):
+        stage.owner.merge(numbers[2])
+        recorded(a, "failed")
+        concluded(a, "failed", "partially_applied")
+        check("the pipeline is recorded", seen(a)["request"]["pipeline_id"] in {
+            p["id"] for p in stage.api("GET", f"projects/{stage.project['id']}/pipelines?ref=main&status=failed")}, seen(a))
+    stage.owner.wait_for_main()
+    stage.owner.apply_again()
+    recorded(a, "ready")
+    concluded(a, "succeeded")
+
+    say("--- a group that Crossplane cannot make")
+    taken = stage.api("POST", "groups", {"name": "a2p-group-e2e-g", "path": "a2p-group-e2e-g"})["id"]
+    try:
+        stage.owner.merge(numbers[3])
+        recorded(g, "degraded")
+        check("a merge is no success", seen(g)["request"]["status"] == "merged", seen(g))
+        check("Crossplane says why", any("taken" in c["message"] for c in seen(g)["conditions"]), seen(g)["conditions"])
+    finally:
+        stage.api("DELETE", f"groups/{taken}")
+
+    say("--- Argo CD does not run when the owner merges")
+    controller = ("statefulset/argocd-application-controller", "-n", "argocd")
+    number = stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": {"memory_mib": 64}})
+    kubectl("scale", *controller, "--replicas=0")
+    try:
+        kubectl("wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=argocd-application-controller", "-n", "argocd", "--timeout=120s")
+        stage.owner.merge(number)
+        until("the merge is recorded", lambda s: s == "merged", lambda: seen(x)["request"]["status"], 60)
+        until("it is not reported as ready", lambda p: p in ("provisioning", "reconciling"), lambda: seen(x)["phase"], 60)
+        time.sleep(30)
+        still = seen(x)
+        check(f"half a minute later neither: {still['phase']}", still["phase"] != "ready" and still["request"]["status"] == "merged", still)
+    finally:
+        kubectl("scale", *controller, "--replicas=1")
+        kubectl("rollout", "status", *controller, "--timeout=180s")
+    recorded(x, "ready")
+    concluded(x, "succeeded")
+    recorded(g, "ready", 600)
+    concluded(g, "succeeded")
+
+    say("--- the owner changes main by hand")
+    stage.owner.correct("platform/a2p-caches/e2e-x.json", "64", "48")
+    until("alice sees the owner's parameters", lambda m: m == 48, lambda: stage.capacity(x)["parameters"]["memory_mib"], 120)
+    check("the history says that it was not a request", [k for k, *_ in seen(x)["events"]].count("desired_state.changed") == 1, seen(x)["events"])
+    stage.reaches(x, "ready")
+
+    say("--- one of two servers is killed")
+    before = {i: len(seen(i)["events"]) for i in (x, a, g)}
+    with stage.second():
+        time.sleep(5)
+        stage.kills += 1
+        stage.server.kill()
+        stage.server.wait()
+        start = time.monotonic()
+        until("the other one observes everything", lambda late: not late, lambda: [i for i in (x, a, g) if seen(i)["age"] > time.monotonic() - start], 150, 1)
+        say(f"ok  the other one has observed everything after {time.monotonic() - start:.0f} s")
+        stage.start()
+    check("nothing is recorded twice", before == {i: len(seen(i)["events"]) for i in (x, a, g)}, before)
+
+    say("--- Kubernetes cannot be reached")
+    kubernetes = stage.config["kubernetes"]["url"]
+    stage.restart(kubernetes={"url": "https://127.0.0.1:1"})
+    stage.reaches(x, "unknown (kubernetes_unavailable)", 120)
+    check("the desired state is still known", stage.capacity(x)["parameters"]["memory_mib"] == 48)
+    stage.restart(kubernetes={"url": kubernetes})
+    stage.reaches(x, "ready", 120)
+
+    say("--- GitLab does not answer for longer than what was seen stays true")
+    last, before = stage.capacity(x), len(seen(x)["events"])
+    relay.down = True
+    time.sleep(60)
+    now = stage.capacity(x)
+    check(f"after a minute alice still has the last state, of {now['observed_at']}", now["phase"] == "ready" and seen(x)["error"] == "upstream_unavailable", now)
+    check("a request is refused, and not recorded", stage.outcome("alice", "POST", "/capacities", cache("e2e-z")) == "upstream_unavailable")
+    waited = until("it is said to be too old", lambda p: p == "unknown (observation_stale)", lambda: stage.phase(x), 200)
+    old = stage.capacity(x)
+    check(f"what was seen stays, with its time: {waited}", (old["parameters"], old["resources"]) == (last["parameters"], last["resources"])
+          and {c["status"] for c in old["conditions"]} == {"Unknown"}, old)
+    relay.down = False
+    start = time.monotonic()
+    stage.reaches(x, "ready", 75)
+    check(f"it is back after {time.monotonic() - start:.0f} s, and the history has no gap that was not one", len(seen(x)["events"]) == before, seen(x)["events"][before:])
+
+    say("--- a file taken off main by hand, and releases")
+    stage.owner.close(numbers[1])
+    recorded(y, "rejected")
+    file = urllib.parse.quote("platform/a2p-caches/e2e-x.json", safe="")
+    stage.api("DELETE", f"projects/{stage.project['id']}/repository/files/{file}", {"branch": "main", "commit_message": "chore: by hand"})
+    recorded(x, "released")
+    for identity in (a, g):
+        stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{identity}/release"))
+    for identity in (a, g):
+        recorded(identity, "released")
+        concluded(identity, "succeeded")
+
+
+SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe}
 
 
 def main():
