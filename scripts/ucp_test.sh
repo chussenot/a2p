@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 # There must be a sample of each. Add a $def here with the first answer that has it.
 samples=(profile ucp-error ucp_success ucp_error outcome error
-  create_request change_request release_request kinds_answer capacities_answer capacity_answer receipt_answer)
+  create_request change_request release_request kinds_answer capacities_answer capacity_answer receipt_answer history_answer)
 
 # mise sets the pins in a task; a direct call reads them from mise.toml.
 pin() { grep -oE -m1 "\"$1(\[[a-z-]+\])?==[0-9.]+\"" mise.toml | tr -d '"'; }

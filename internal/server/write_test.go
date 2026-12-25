@@ -727,6 +727,8 @@ func TestSamples(t *testing.T) {
 	outcome(w.release("alice", 4), "already_released")
 	w.kube.remove()
 	inspect("released", "released resources_gone")
+	keep("history_answer", "all", w.get("alice", teamA+"/history?limit=100").raw)
+	keep("history_answer", "page", w.get("alice", teamA+"/history?limit=1").raw)
 
 	failure(w.release("alice", 1), 409, "idempotency_key_reused")
 	failure(send(w.server, requestOf("nobody", http.MethodGet, teamA, "", "")), 401, "unauthorized")

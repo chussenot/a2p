@@ -5,3 +5,5 @@ var (
 	Embedded    = embedded
 	MigrateFrom = migrate
 )
+
+const AgentEvents = agentEvents

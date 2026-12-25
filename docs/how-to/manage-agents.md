@@ -86,8 +86,7 @@ dist/a2p agent revoke bob         # for ever
 ```
 
 Neither removes what the agent obtained, and merge requests that are open stay open: close them in
-[GitLab](run-platform.md#use-gitlab) if you do not want them. Only the agent can release its Capacity through a2p. After a
-revocation, remove its files from GitLab's `main` yourself.
+[GitLab](run-platform.md#use-gitlab) if you do not want them. To give back what a revoked agent had, [release it for the agent](read-the-history.md#release-the-capacity-of-an-agent-that-is-gone).
 
 ## Take over the agents of a former configuration
 

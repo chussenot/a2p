@@ -392,6 +392,87 @@
         }
       }
     },
+    "/capacities/{id}/history": {
+      "get": {
+        "operationId": "get_history",
+        "summary": "Read the history of a Capacity",
+        "description": "The calling agent's own requests and their events, also of a Capacity that ended.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ucp_agent"
+          },
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many events.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The next of the page before.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The history, or a business outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "capacity.json#/$defs/history_answer"
+                    },
+                    {
+                      "$ref": "capacity.json#/$defs/outcome"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "422": {
+            "$ref": "#/components/responses/profile_refused"
+          },
+          "424": {
+            "$ref": "#/components/responses/profile_unreachable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal_error"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
     "/capacities/{id}/release": {
       "post": {
         "operationId": "release_capacity",

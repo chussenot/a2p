@@ -12,6 +12,7 @@ audience: users
 | `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them. A server's connection that is in its way for 0.4 seconds is ended |
 | `a2p database status --database <file>` | Prints the schema's version, the missing migrations and the number of records of each table. Exits with 1 when one is missing |
 | `a2p agent …` | [Manages the agents](#a2p-agent) |
+| `a2p capacity …`, `a2p audit` | [Read and release every Capacity](#a2p-capacity-and-a2p-audit), as an administrator |
 | `a2p registry import --config <file> --database <file> [--agent <name>=<id>]... [--apply]` | Prints which requests and owners GitLab has and the database lacks, for the server of this configuration, and with `--apply` records them, all or none ([when](../how-to/run-the-database.md#after-a-restore)). What it cannot take goes to stderr, and is no failure. `--agent` says whose the former records are that have a name and no id, when two agents had that name |
 | `a2p version`, `--version`, `-v` | Prints `a2p <version>` |
 | `a2p help`, `--help`, `-h` | Prints the usage |
@@ -45,6 +46,18 @@ A policy is a JSON object. An unknown field, kind or parameter is refused:
 |---|---|
 | `max_open_changes` | Most open merge requests at a time, 5 by default |
 | `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies |
+
+## `a2p capacity` and `a2p audit`
+
+They need an administrator's connection, like `a2p agent`. `<id>` is that of the API, such as `namespace.team-a`.
+[How to use them](../how-to/read-the-history.md).
+
+| Command | Does |
+|---|---|
+| `capacity list [--agent <agent>] [--all] [--json]` | Prints the living Capacities, or every one with `--all`: owner, phase, last observation and open request |
+| `capacity show <id> [--json]` | Prints every Capacity that ever had this id, each with its owner, its requests and its events. With `--json` also the policy that allowed each request |
+| `capacity release <id>` | Records a release in the name of the login, and prints its id. A running server submits it as a merge request. Refused while another request is open. The login becomes the author of the commit: letters, digits, `_`, `.` and `-` only |
+| `audit [--agent <agent>] [--capacity <id>] [--request <request>] [--type <type>] [--since <time>] [--limit <number>] [--json]` | Prints the latest events that match, 100 unless told otherwise, the newest last. A time is such as `2026-12-24T10:00:00Z` |
 
 ## Exit codes
 

@@ -33,6 +33,7 @@ The endpoint is the one that `GET /.well-known/ucp` announces: `<public_url>/v1`
 | `GET /capacities` | Its Capacities on `main` and its open creations, without a phase | 200 `capacities` |
 | `POST /capacities` | Requests one: `kind`, `name`, `parameters` | 202 `receipt` |
 | `GET /capacities/{id}` | One Capacity with its evidence | 200 `capacity` |
+| `GET /capacities/{id}/history` | What this agent asked for under that id, and what became of it | 200 `history` |
 | `PUT /capacities/{id}` | Changes one: all the `parameters` | 202 `receipt` |
 | `POST /capacities/{id}/release` | Releases one. The body is empty or `{}` | 202 `receipt` |
 
@@ -50,6 +51,14 @@ another request is refused with 409. A refusal does not use up its key.
 
 `outcome_unknown` is the one 503 after which the request can be recorded. If it is, the server brings it to GitLab by itself, whether you repeat it or not. Keys never
 expire.
+
+### Reading the history
+
+`requests` has the latest 100 requests of this agent for the id, `events` what happened to them and to the Capacity, both the
+newest first and also after the end of the Capacity. `limit` (1 to 100, 50 when absent) is the number of events. When there
+are more, `next` is there: repeat with `before=<next>`.
+
+It has nothing of another agent that had the same name, and does not say who decided in GitLab: an administrator can.
 
 ## Kinds
 
@@ -95,7 +104,7 @@ with the reason `kubernetes_unavailable`.
 | `drifted` | Applied, then changed or deleted outside git. Not repaired by the server |
 | `failed` | Execution failed or canceled. `partially_applied`: some resources match. `release_failed`: some are left |
 | `releasing` | The removal is merged, and something is left or not executed |
-| `released` | The removal was executed and nothing is left |
+| `released` | The removal was executed and nothing is left. `place_taken`: another Capacity has the name since, and nobody looked at what is left |
 | `unknown` | A system did not answer, the execution is not known, the last observation is too old (`observation_stale`), or there is none yet (`not_observed`) |
 
 `failed` is not final: the phase follows the evidence when the owner runs the job again. A change or

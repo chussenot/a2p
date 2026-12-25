@@ -5,10 +5,13 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/store"
 )
 
 // Two agents want one name of two servers, while the owner merges, closes and opens again, and
@@ -155,6 +158,186 @@ func history(t *testing.T, seed uint64, observed bool) {
 	wantOwner("at the end", "false")
 	w.wantLeft(w.taken())
 	wantOwner("after an import", "false")
+}
+
+// past is what an agent reads of its history of team-a, page by page.
+func (w *world) past(agent, query string) (requests, events []map[string]any) {
+	w.t.Helper()
+	before := ""
+	for {
+		a := w.get(agent, teamA+"/history?"+query+before)
+		w.want(a, 200, "")
+		h := a.body["history"].(map[string]any)
+		if requests == nil {
+			for _, r := range h["requests"].([]any) {
+				requests = append(requests, r.(map[string]any))
+			}
+		}
+		for _, e := range h["events"].([]any) {
+			events = append(events, e.(map[string]any))
+		}
+		next, more := h["next"]
+		if !more {
+			return requests, events
+		}
+		before = fmt.Sprintf("&before=%.0f", next)
+	}
+}
+
+// Two agents have one name in turn.
+func TestHistory(t *testing.T) {
+	w := newWorld(t)
+	path := teamA + "/history"
+	w.want(w.get("alice", path), 200, "not_found")
+	first := requestOf("alice", http.MethodPost, capacities, createA, key(1))
+	first.Header.Set("Request-Id", "ticket-42")
+	w.want(send(w.server, first), 202, "")
+	w.want(w.get("bob", path), 200, "not_found") // the same as for what does not exist
+	w.gitlab.merge(1)
+	w.follow()
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	w.wantPhase("ready observed")
+	w.want(w.change("alice", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.kube.provision(w.id("alice"), "1", "1Gi", "5")
+	w.wantPhase("ready observed")
+	w.kube.edit(func() { delete(w.kube.objects, quotaPath) })
+	w.wantPhase("drifted differs_from_main")
+	w.want(w.release("alice", 3), 202, "")
+	w.gitlab.merge(3)
+	w.follow()
+	w.kube.remove()
+	w.wantPhase("released resources_gone")
+	w.want(w.create("bob", 4), 202, "")
+	name := "carol"
+	if _, err := store.UpdateAgent(t.Context(), w.admin, "alice", store.AgentChanges{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+
+	requests, events := w.past("alice", "") // by her token
+	summary := ""
+	for _, r := range requests {
+		summary += fmt.Sprint(r["action"], " ", r["status"], " ", r["requested_by"], " ", r["change"].(map[string]any)["number"], " ", r["execution"].(map[string]any)["pipeline"], ", ")
+	}
+	if summary != "release succeeded agent 3 3, change succeeded agent 2 2, create succeeded agent 1 1, " {
+		t.Errorf("the requests are %s", summary)
+	}
+	creation := requests[2]
+	if creation["parameters"].(map[string]any)["cpu_millicores"] != 500.0 || creation["policy_version"] != 1.0 || creation["correlation_id"] != "ticket-42" ||
+		requests[1]["previous_parameters"].(map[string]any)["cpu_millicores"] != 500.0 ||
+		creation["change"].(map[string]any)["decided_at"] != "2026-12-24T10:02:00Z" ||
+		creation["execution"].(map[string]any)["url"] != w.gitlab.URL+"/root/a2p/-/pipelines/1" {
+		t.Errorf("the requests are %v", requests)
+	}
+	phases := ""
+	for _, e := range slices.Backward(events) {
+		if e["type"] == "capacity.phase_changed" {
+			phases += fmt.Sprint(e["to"], " ")
+		}
+		if e["at"] == "" || e["source"] == "" {
+			t.Errorf("event %v", e)
+		}
+	}
+	if phases != "requested provisioning ready provisioning ready drifted releasing released " {
+		t.Errorf("the phases are %s", phases)
+	}
+	if i := slices.IndexFunc(events, func(e map[string]any) bool { return e["resources"] != nil && e["conditions"] != nil }); i < 0 ||
+		!strings.Contains(fmt.Sprint(events[i]["resources"]), "absent") {
+		t.Errorf("no event says what was missing")
+	}
+
+	// Each reads its own part, and nobody learns who decided or what administrators did.
+	his, hisEvents := w.past("bob", "")
+	if len(his) != 1 || his[0]["status"] != "submitted" {
+		t.Errorf("bob's requests are %v", his)
+	}
+	all := fmt.Sprint(events)
+	for _, e := range hisEvents {
+		if slices.ContainsFunc(events, func(her map[string]any) bool { return her["id"] == e["id"] }) || e["request"] != his[0]["id"] {
+			t.Errorf("bob reads %v", e)
+		}
+	}
+	for _, a := range []string{all, fmt.Sprint(requests), fmt.Sprint(hisEvents), fmt.Sprint(his)} {
+		for _, secret := range []string{"owner", "agent.updated", "policy", w.id("bob"), "carol"} {
+			if strings.Contains(strings.ReplaceAll(a, "policy_version", ""), secret) {
+				t.Errorf("%q is in %s", secret, a)
+			}
+		}
+	}
+
+	// Page by page, while more happens.
+	for _, limit := range []int{1, 2, 7, 100} {
+		if _, paged := w.past("alice", fmt.Sprint("limit=", limit)); !reflect.DeepEqual(paged, events) {
+			t.Errorf("by pages of %d: %d events, want %d", limit, len(paged), len(events))
+		}
+	}
+	if _, more := w.get("alice", path+fmt.Sprint("?limit=", len(events))).body["history"].(map[string]any)["next"]; more {
+		t.Error("a page that has all says that there are more")
+	}
+	page := w.get("bob", path+"?limit=2").body["history"].(map[string]any)
+	w.state(4, "closed")
+	w.follow()
+	rest := w.get("bob", path+fmt.Sprintf("?before=%.0f", page["next"])).body["history"].(map[string]any)
+	var got []map[string]any
+	for _, e := range append(page["events"].([]any), rest["events"].([]any)...) {
+		got = append(got, e.(map[string]any))
+	}
+	if !reflect.DeepEqual(got, hisEvents) {
+		t.Errorf("while more happened: %v, want %v", got, hisEvents)
+	}
+
+	for _, query := range []string{"limit=0", "limit=101", "limit=x", "limit=", "before=0", "before=-1", "before=x"} {
+		w.want(w.get("alice", path+"?"+query), 400, "invalid_request")
+	}
+	w.want(w.get("alice", capacities+"/namespace/history"), 200, "not_found")
+}
+
+// It is read from the registry alone, and does not need the Capacity, GitLab or its branches.
+func TestHistoryWithoutGitLab(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.observe()
+	before := w.get("alice", teamA+"/history").raw
+	w.gitlab.Close()
+	w.kube.Close()
+	w.server = w.start()
+	if after := w.get("alice", teamA+"/history").raw; after != before || !strings.Contains(after, "ready") {
+		t.Errorf("after a restart %s, before %s", after, before)
+	}
+}
+
+// What an administrator does with the registry is not for agents.
+func TestHistoryAfterAnImport(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	forget(w)
+	w.taken()
+	w.wantPhase("ready observed")
+	if n := w.query("SELECT count(*)::text FROM event WHERE category = 'administration' AND capacity_uid IS NOT NULL"); n == "0" {
+		t.Error("the import is not recorded")
+	}
+	requests, events := w.past("alice", "")
+	if all := fmt.Sprint(events); len(requests) != 1 || len(events) == 0 || strings.Contains(all, "import") {
+		t.Errorf("alice reads %v, %s", requests, all)
+	}
+}
+
+// Why nothing came of a request, which an inspection does not tell.
+func TestHistoryOfWhatWasNeverSubmitted(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.set(on(http.MethodPost, commitCall, cut), nil)
+	w.want(w.create("alice", 1), 503, "outcome_unknown")
+	w.gitlab.edit(func() { w.gitlab.files[teamAFile] = "{}" })
+	w.gitlab.set(nil, nil)
+	w.deliver(1)
+	w.want(w.get("alice", teamA), 200, "not_found")
+	requests, _ := w.past("alice", "")
+	if len(requests) != 1 || requests[0]["status"] != "not_submitted" || requests[0]["reason"] != "main_changed" || requests[0]["change"] != nil {
+		t.Errorf("the requests are %v", requests)
+	}
 }
 
 // Histories with a provider, and with observations of two servers in the middle of which anything
