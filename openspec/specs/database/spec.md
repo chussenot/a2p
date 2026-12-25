@@ -40,7 +40,7 @@ The server SHALL connect with a role that owns no table and cannot delete, trunc
 - **THEN** the command exits with 1 and no right changed
 
 ### Requirement: Versioned migrations
-`a2p database migrate` SHALL apply the migrations of the binary in order, each once and each whole, and record its version, checksum, time and administrator. Two runs at once SHALL give the result of one. A migration SHALL NOT remove or rewrite a record of a Capacity, a request or an event.
+`a2p database migrate` SHALL apply the migrations of the binary in order, each once and each whole, and record its version, checksum, time and administrator. Two runs at once SHALL give the result of one. Nothing that the role of the server holds open SHALL keep it from its end. A migration SHALL NOT remove or rewrite a record of a Capacity, a request or an event.
 
 #### Scenario: Interrupted
 - **WHEN** the process is killed during a migration and run again
@@ -57,6 +57,10 @@ The server SHALL connect with a role that owns no table and cannot delete, trunc
 #### Scenario: Records kept
 - **WHEN** a database with records, at any earlier version, is migrated
 - **THEN** every record is still there and unchanged
+
+#### Scenario: Held up by the server's role
+- **WHEN** a session of the server's role keeps the lock of the migrations, or has read a table that a migration changes, and stays open
+- **THEN** its connection is ended after a second, and the migration is applied
 
 ### Requirement: Schema and program agree
 A program SHALL refuse to work on a schema older than its own, naming both versions and the command to run. It SHALL work on the schema of the next release. `a2p database status` SHALL show the version, whether a migration is missing, and the number of records of each table.

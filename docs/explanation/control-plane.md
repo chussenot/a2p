@@ -1,0 +1,106 @@
+---
+title: The capacity control plane
+description: Which part of a2p knows what, who decides, how a request becomes a running resource, what each layer may do, and what still holds when one of them is lost.
+audience: everyone
+---
+
+# The capacity control plane
+
+Agents ask, a person decides, and existing tools provision. a2p is the part between them: it checks who
+asks, turns the request into a merge request, and records what became of it. It has no way to create a resource.
+
+```mermaid
+flowchart LR
+    A[agent] -- "request, by token" --> S[a2p serve]
+    S -- "records first" --> D[(PostgreSQL)]
+    S -- "one branch, one merge request" --> G[GitLab]
+    O[owner] -- "merges or closes" --> G
+    G -- "main, every 30 s" --> C[Argo CD]
+    G -- "pipeline of main" --> T[Terraform]
+    C --> R[caches]
+    C --> X[Crossplane] --> L[GitLab groups]
+    T --> N[namespaces]
+    S -. "reads only" .-> G
+    S -. "reads only" .-> K[Kubernetes]
+    M[administrator] -- "a2p agent, a2p registry" --> D
+```
+
+## Five things that are easily confused
+
+| | Question | Where it is true | In an answer of a2p |
+|---|---|---|---|
+| Desired state | What should exist? | The files on GitLab's `main` | `parameters` |
+| Accepted change | Did the owner agree to this request? | The merge request | `change`, condition `Accepted` |
+| Provisioning operation | Did a tool execute it? | The Terraform pipeline, or Argo CD's synchronisation | condition `Applied` |
+| Observed provider state | What does the tool say of each resource? | Kubernetes, Crossplane, Argo CD | `resources` |
+| Availability | Can the agent use it now? | The resources themselves, read together | condition `Available`, phase `ready` |
+
+None follows from the one before. A merged request may wait for a runner. A pipeline that passed may be followed by a deletion by hand.
+A synchronised Application may have a pod that cannot start. So a2p says `ready` only after it has read every resource, compared it with `main` and found
+it working, and gives the time at which it looked.
+
+## Who is the authority
+
+| Fact | Authority | If it disagrees with the database |
+|---|---|---|
+| What should exist | GitLab's `main` | `main` wins, and the difference is recorded |
+| Whether a request was accepted | GitLab | GitLab wins |
+| What exists | Kubernetes, and GitLab for its groups | What exists wins, at the next observation |
+| Who an agent is, what it may ask for | PostgreSQL | |
+| Who owns a Capacity, which key was used | PostgreSQL, with a copy in GitLab | Nobody can see, change or release the Capacity until the owner has corrected `main` |
+| What happened, and when | PostgreSQL | |
+
+The database is therefore not a second description of the platform. Nothing is provisioned from it, and losing it stops requests, not resources.
+
+## From a request to `ready`
+
+1. The server checks the token, the profile, the policy and the parameters, and that the name is free.
+2. It records the Capacity, the request and its key in one transaction. From here on the request cannot be lost or doubled, whoever stops.
+3. It creates one branch with one commit in the agent's name, and one merge request. If GitLab or the server fails, any server goes on later.
+4. The owner reads the change, for a namespace also Terraform's plan, and merges or closes.
+5. Argo CD or the pipeline of `main` applies the file. a2p has no part in it.
+6. The server notices the decision, looks at the execution and at the resources, and records each difference until the phase is `ready`. Then it looks once a minute.
+
+A change and a release take the same way. An administrator has no other one either.
+
+[Three ways to provide capacity](providing-resources.md) says why each resource has one tool, and one only.
+
+## Who may do what
+
+| Who | Holds | Can | Cannot |
+|---|---|---|---|
+| Agent | A token of a2p, of which the database has the digest only | Ask for the kinds in its policy, within its limits; see and release its own | See another agent's, or learn that they exist; reach GitLab |
+| Server | A GitLab account for one project; a database role; a Kubernetes identity that only reads | Create branches and merge requests; record | Merge, approve, close, write to `main`; change an agent, a policy or an event; read a Secret; write to the cluster |
+| Administrator of a2p | A database login of their own | Make, limit, suspend and revoke agents; read everything | Get around the merge request; change or remove an event, unless they first remove the trigger that refuses it |
+| Owner | The GitLab project | Accept or refuse; correct `main` | |
+| Argo CD, Terraform's runner | A token that reads; the runner's own rights | Apply `main` | Write to Git |
+
+The limits are set in GitLab, PostgreSQL and Kubernetes, not only in the code: a fault in the server does not give it more rights.
+What a thief of each token could do is in [Run the server](../how-to/run-the-server.md#if-a-token-of-the-server-is-stolen).
+
+An agent is recognised by an id that never changes. Its name, its token and its policy can change without a Capacity changing hands, and the name of a
+revoked agent is not given to another one's history.
+
+## What still holds when something is lost
+
+| Lost | Resources | Requests | Then |
+|---|---|---|---|
+| A server | Run on | Another server goes on, or the same one at its next start | Nothing to do |
+| GitLab, for a time | Run on. Argo CD changes nothing | Refused; those recorded wait | They go on by themselves |
+| GitLab, for good | Run on | As above | Restore it, or make it again from its `main` |
+| The database, for a time | Run on | Refused with 503 | Nothing to do |
+| The database, for good | Run on | Refused | Restore a backup; `a2p registry import` takes the rest from GitLab |
+| Kubernetes' answer | | Accepted; the phase is `unknown` | Nothing to do |
+| The cluster | Lost | | Make it again: Argo CD and the pipeline apply `main` |
+
+The commands: [Run the platform](../how-to/run-platform.md), [Run the database](../how-to/run-the-database.md).
+
+## What it does not do
+
+- **It approves nothing.** Rules for merging small changes without a person would belong to GitLab.
+- **It repairs nothing.** Argo CD and Crossplane do so continuously, Terraform at the next pipeline. a2p says `drifted`.
+- **It does not guess.** If a system does not answer, the phase is `unknown`, and if two records of an owner disagree, nobody owns the Capacity.
+
+The reasons: [ADR-0007](decisions/0007-git-only-writes.md) (two writes), [ADR-0009](decisions/0009-gitlab-gitops-source.md) (GitLab as the source),
+[ADR-0010](decisions/0010-postgresql.md) (the database), [ADR-0011](decisions/0011-agent-identity.md) (identity),
+[ADR-0012](decisions/0012-request-and-audit-data.md) (records) and [ADR-0013](decisions/0013-consistency-and-observation.md) (consistency).

@@ -267,6 +267,7 @@ func TestImportAfterRestore(t *testing.T) {
 	if want := w.query("SELECT to_char((max(gitlab_updated_at) - interval '1 minute') AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM request"); w.place() != want {
 		t.Errorf("the follower goes on from %s, want %s", w.place(), want)
 	}
+	w.observe()
 	if w.id("bob") != id || w.listed("bob") != "team-b" || w.listed("alice") != "team-a" {
 		t.Errorf("bob has %q, alice %q", w.listed("bob"), w.listed("alice"))
 	}
@@ -364,24 +365,28 @@ func TestFilePutBack(t *testing.T) {
 				w.gitlab.merge(2)
 			}
 			w.follow()
-			if other == "" { // the name is hers again, without a file until it is put back
-				w.want(w.get("alice", teamA), 200, "")
-			} else {
-				w.want(w.get("alice", teamA), 200, "not_found")
+			former := func() {
+				t.Helper()
+				w.observe()
+				if a := w.get("alice", teamA); a.phase() != "released resources_gone" {
+					t.Errorf("alice sees %s", a.raw)
+				}
+				w.want(w.change("alice", 5), 200, "already_released")
 			}
+			former()
 			w.gitlab.edit(func() {
 				w.gitlab.files[file] = content
 				w.gitlab.history = append(w.gitlab.history, fakeListed{file, sha(50), "Revert \"chore: by hand\"", time.Time{}})
 			})
 			taken := w.taken()
-			if len(taken.Recorded) != 0 {
-				t.Errorf("recorded %q", taken.Recorded)
-			}
 			if other != "" {
 				if other == "open" {
 					w.wantLeft(taken, "namespace.team-a: its file on main is of alice, and the name belongs to bob")
 				}
-				w.want(w.get("alice", teamA), 200, "not_found")
+				if len(taken.Recorded) != 0 {
+					t.Errorf("recorded %q", taken.Recorded)
+				}
+				former()
 				return
 			}
 			w.wantLeft(taken)
@@ -1054,7 +1059,8 @@ func TestImportAfterTheRelease(t *testing.T) {
 	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
 	w.wantLeft(w.taken(), "merge request 1: its create of namespace.team-a by alice was merged, and is recorded as past")
 	w.wantPhase("ready observed")
-	w.want(w.release("bob", 4), 200, "not_found")
+	w.want(w.release("bob", 4), 200, "already_released") // his own
+	w.want(w.change("bob", 6), 200, "already_released")
 
 	// Released, and put back by hand: it is the same Capacity still.
 	w.want(w.release("alice", 5), 202, "")

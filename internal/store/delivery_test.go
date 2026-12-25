@@ -137,7 +137,7 @@ func TestRetryLater(t0 *testing.T) {
 		}
 	}
 	failed := "request.delivery_failed gitlab_write server S a2p ->- "
-	t.wantEvents(r, "request.accepted intent agent A a2p ->queued", failed+"unavailable")
+	t.wantEvents(r, "request.accepted intent agent A a2p ->queued", nowRequested, failed+"unavailable")
 
 	since := make([]string, 2)
 	for i := range since {
@@ -145,7 +145,7 @@ func TestRetryLater(t0 *testing.T) {
 		r = t.lease(t.server, project, r.ID)
 		since[i] = r.RefusedSince.String()
 	}
-	t.wantEvents(r, "request.accepted intent agent A a2p ->queued", failed+"unavailable", failed+"refused")
+	t.wantEvents(r, "request.accepted intent agent A a2p ->queued", nowRequested, failed+"unavailable", failed+"refused")
 	if r.Refusals != 2 || r.LastError != "refused" || since[0] != since[1] {
 		t.Errorf("refusals = %d since %v, last %q", r.Refusals, r.RefusedSince, r.LastError)
 	}
@@ -178,6 +178,7 @@ func TestGiveUp(t0 *testing.T) {
 	t.wantState(r, "not_submitted ended")
 	t.wantEvents(r,
 		"request.accepted intent agent A a2p ->queued",
+		nowRequested,
 		"request.not_submitted lifecycle server S a2p queued>not_submitted",
 		"capacity.ended lifecycle server S a2p living>ended")
 	if reason := value(t.T, t.admin, "SELECT reason || ' ' || (lease_until IS NULL) FROM request"); reason != "main_changed true" {
@@ -312,10 +313,13 @@ func TestReopened(t0 *testing.T) {
 	}
 	t.wantEvents(r,
 		"request.accepted intent agent A a2p ->queued",
+		nowRequested,
 		"request.submitted gitlab_write server S a2p queued>submitted",
 		"request.rejected gitlab_observation gitlab_user owner gitlab submitted>rejected",
+		"capacity.phase_changed lifecycle server S gitlab requested>rejected",
 		"capacity.ended lifecycle server S a2p living>ended",
 		"request.reopened gitlab_observation gitlab_user unknown gitlab rejected>submitted",
+		"capacity.phase_changed lifecycle server S gitlab rejected>requested",
 		"capacity.revived lifecycle server S a2p ended>living")
 
 	// The name was given to another agent.
@@ -478,7 +482,7 @@ func TestDecisionsAtOnce(t0 *testing.T) {
 		})
 		for _, r := range all {
 			t.wantState(r, "merged living")
-			if n := len(t.events(r)); n != 3 {
+			if n := len(t.events(r)); n != 5 {
 				t.Errorf("%d events: %v", n, t.events(r))
 			}
 		}
@@ -534,7 +538,8 @@ func TestServerCannotForgeRequests(t0 *testing.T) {
 	}
 	state := " merge_request merge_request_url gitlab_updated_at submitted_at decided_at decided_by merged_sha pipeline_id pipeline_url refusals refused_since next_attempt_at last_error"
 	may := map[string]map[string]map[string]bool{
-		"capacity": {"INSERT": of("uid kind name agent_id"), "UPDATE": of("ended_at")},
+		"capacity": {"INSERT": of("uid kind name agent_id"), "UPDATE": of(`ended_at phase reason phase_since observation observed_at next_observation_at
+			observation_lease_until observation_number observation_failures observation_error`)},
 		"request": {
 			"INSERT": of(`id capacity_uid agent_id actor_id action parameters previous_parameters policy_version correlation_id key_digest fingerprint
 				status project_id branch attempts lease_until`),
@@ -568,7 +573,7 @@ func TestServerCannotForgeRequests(t0 *testing.T) {
 			}
 		}
 	}
-	if columns != 6+34+2 {
+	if columns != 6+10+34+2 {
 		t.Errorf("%d columns", columns)
 	}
 
@@ -641,19 +646,47 @@ func TestServerCannotStopReaders(t0 *testing.T) {
 			refusedValue(t, "UPDATE request SET "+column+" = '"+at+"'")
 		}
 	}
+	for _, column := range []string{"ended_at", "phase_since", "observed_at", "next_observation_at", "observation_lease_until"} {
+		refusedValue(t, "UPDATE capacity SET "+column+" = 'infinity'")
+	}
+	refusedValue(t, "UPDATE capacity SET phase = 'other'")
+	refusedValue(t, "UPDATE capacity SET observation_failures = 2147483647")
+	refusedValue(t, "UPDATE capacity SET observation_number = 9223372036854775807")
+	refusedValue(t, "UPDATE capacity SET reason = 'Two words'")
 	for _, column := range []string{"attempts", "refusals"} { // one more would not be an integer
 		refusedValue(t, "UPDATE request SET "+column+" = 2147483647")
 		refusedValue(t, "UPDATE request SET "+column+" = -1")
 	}
-	refusedValue(t, "UPDATE capacity SET ended_at = 'infinity'")
 	refusedValue(t, "UPDATE follower SET since = '-infinity'")
 	for i, value := range []string{`[1]`, `"x"`, `1`, `null`, `{"a": 1.5}`, `{"a": 1.0}`, `{"a": 1e30}`, `{"a": null}`, `{"a": {"b": 1}}`, `{"a": [1]}`, `{"a": true}`, `{"a": 1, "b": {}}`,
 		`{"a\n": 1}`, `{"a": "", "b": []}`} {
+		if value != "null" { // a file that a2p does not understand
+			refusedValue(t, `UPDATE capacity SET observation = observation || '{"parameters": `+value+`}'`)
+		}
 		for _, column := range []string{"parameters", "previous_parameters"} {
 			other := map[string]string{"parameters": "previous_parameters", "previous_parameters": "parameters"}[column]
 			refusedValue(t, fmt.Sprintf(`INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, %s, %s, status, branch)
 				VALUES ('req-%d', '%s', '%s', '%[5]s', 'change', '%s', '{}', 'not_submitted', 'x')`, column, other, i, r.CapacityUID, t.alice.ID, value))
 		}
+	}
+	for _, value := range []string{
+		`[]`, `1`, `null`, `"x"`, `{"on_main": "true"}`, `{"commit": 1}`, `{"request": {}}`, `{"plan": null}`, `{"mergeability": ["x"]}`,
+		`{"conditions": {}}`, `{"conditions": null}`, `{"conditions": [1]}`, `{"conditions": [[]]}`, `{"conditions": [{"type": "Accepted"}, {"type": 1}]}`, `{"conditions": [{"type": {}}]}`,
+		`{"resources": null}`, `{"resources": ["x"]}`, `{"resources": [{"kind": null}]}`, `{"resources": [{"state": ["matching"]}]}`,
+		`{"projected": null}`, `{"projected": {}}`, `{"projected": [1]}`, `{"projected": [{"type": 1}]}`,
+	} {
+		if value[0] == '{' {
+			refusedValue(t, "UPDATE capacity SET observation = observation || '"+value+"'")
+		} else {
+			refusedValue(t, "UPDATE capacity SET observation = '"+value+"'")
+		}
+	}
+	if _, err := t.server.Exec(t.Context(), `UPDATE capacity SET observation = '{"on_main": true, "parameters": null, "commit": "", "request": "x", "plan": "", "mergeability": "",
+		"conditions": [{"type": "", "x": "\"}"}, {}], "resources": [{"kind": "a"}], "later": [1]}'`); err != nil {
+		t.Error(err)
+	}
+	if o, err := store.OwnCapacity(t.Context(), t.admin, t.alice.ID, "namespace", "team-a"); err != nil || !o.Seen.OnMain || len(o.Seen.Conditions) != 2 || o.Seen.Resources[0].Kind != "a" {
+		t.Errorf("%+v, %v", o, err)
 	}
 	if _, err := t.server.Exec(t.Context(), `INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, parameters, status, branch)
 		VALUES ('req-x', $1, $2, $2, 'change', '{"a": -5, "b_2": "x\"}\\ é\n", "c": ""}', 'not_submitted', 'x')`, r.CapacityUID, t.alice.ID); err != nil {

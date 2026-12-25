@@ -91,6 +91,7 @@ nav:
   - Explanation:
       - explanation/index.md
       - Agent workflow and harness: explanation/agent-workflow.md
+      - The capacity control plane: explanation/control-plane.md
       - Three ways to provide capacity: explanation/providing-resources.md
       - Decisions:
           - explanation/decisions/index.md

@@ -12,6 +12,7 @@ Epic: a2p-0hz. The first bead implements the requirement; the others prove it en
 | capacity-lifecycle | Phases of a Capacity | a2p-0hz.1, a2p-0hz.3 |
 | capacity-lifecycle | Ready needs live evidence | a2p-0hz.1, a2p-0hz.3 |
 | capacity-observation | A Capacity ends only on evidence | a2p-0hz.1, a2p-0hz.3 |
+| capacity-observation | A merge is visible at once | a2p-0hz.2, a2p-0hz.3 |
 | capacity-observation | Age is visible | a2p-0hz.2, a2p-0hz.3 |
 | capacity-observation | Every living Capacity is observed | a2p-0hz.1, a2p-0hz.3 |
 | capacity-observation | Failures do not erase knowledge | a2p-0hz.1, a2p-0hz.3 |

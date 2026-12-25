@@ -121,5 +121,5 @@ Any other failure SHALL use its HTTP status with a JSON object that has a `code`
 - **THEN** the answer is 503 `upstream_unavailable` with a `Retry-After` header
 
 #### Scenario: GitLab refuses the server
-- **WHEN** GitLab answers the server's own credential with 401 or 403
-- **THEN** the answer is 502 `upstream_refused`, and the log names the operation that was refused
+- **WHEN** GitLab answers the server's own credential with 401 or 403 while a request is checked
+- **THEN** the answer is 502 `upstream_refused`, and the log names the operation that was refused; for a request that was recorded already it is 503 `outcome_unknown`

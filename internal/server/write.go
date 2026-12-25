@@ -319,6 +319,13 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 		return nil, false, databaseError(err)
 	}
 	if w.action != capacity.Create && (latest == nil || latest.AgentID != w.agent.ID) {
+		former, err := store.OwnCapacity(ctx, s.database, w.agent.ID, w.kind.Name, w.name)
+		if err != nil {
+			return nil, false, databaseError(err)
+		}
+		if former != nil && former.EndedAt != nil && former.Phase == capacity.Released {
+			return nil, false, errReleased
+		}
 		return nil, false, errNotFound
 	}
 	a := store.Acceptance{
@@ -326,7 +333,7 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 		Keys: w.digests(), Fingerprint: w.fingerprint, CorrelationID: w.call.id, ProjectID: int64(s.config.GitLab.ProjectID), Seen: latest,
 	}
 	if t := targetOf(w.kind, w.name, latest); t.state != capacity.Open { // the store refuses an open one, whatever main has
-		if err := s.readFile(ctx, w.request, t); err != nil {
+		if err := s.readFile(ctx, w.log, t); err != nil {
 			return nil, false, err
 		}
 		if w.action == capacity.Create {
@@ -343,10 +350,12 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 	return r, accepted, databaseError(err)
 }
 
+var errReleased = refuse("already_released", "This Capacity is released or being released.")
+
 func (w *write) checkFile(t *target) error {
 	switch {
 	case !t.onMain:
-		return refuse("already_released", "This Capacity is released or being released.")
+		return errReleased
 	case t.parameters == nil: // the owner wrote something else in its place
 		return errNotFound
 	case w.action == capacity.Change && maps.Equal(w.parameters, t.parameters):
@@ -391,7 +400,7 @@ func (s *Server) nameIsFree(ctx context.Context, w *write, t *target) (bool, err
 	if t.onMain {
 		return false, nil
 	}
-	f, err := s.facts(ctx, w.request, t)
+	f, err := s.facts(ctx, w.log, t)
 	if err != nil {
 		return false, err
 	}

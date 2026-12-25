@@ -6,7 +6,7 @@
 `GET /capacities/{id}` SHALL return the Capacity as last observed (`capacity-observation`): id, kind, name, owner, provisioner, parameters, phase, reason, conditions, resources, latest change and `observed_at`, the time of the observation. The latest change SHALL be the latest request that has a merge request, as the registry knows it.
 
 #### Scenario: Parameters shown
-- **WHEN** a Capacity is on `main` and a change of its parameters is open
+- **WHEN** a Capacity is on `main` and a change of its parameters is open or was rejected, whether or not it was observed since
 - **THEN** the parameters are those of `main`
 
 #### Scenario: Not yet on main
