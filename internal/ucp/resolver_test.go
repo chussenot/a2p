@@ -184,13 +184,16 @@ func TestProfileUnreachable(t *testing.T) {
 			w.Header().Set("Content-Length", "100000")
 			_, _ = w.Write([]byte(good))
 		}},
-		{"silent", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }},
+		{"silent", func(_ http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+			panic(http.ErrAbortHandler) // to return would answer 200, which can still arrive
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r, url, hits := agent(t, tt.handler)
 			if tt.name == "silent" {
-				r.client.Timeout = 50 * time.Millisecond
+				r.client.Timeout = time.Second // enough for the handshake on a busy machine
 			}
 			wantError(t, r.Negotiate(t.Context(), url), http.StatusFailedDependency, "profile_unreachable")
 			if hits.Load() != 1 {
