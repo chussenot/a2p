@@ -71,7 +71,7 @@ A change and a release take the same way. An administrator has no other one eith
 |---|---|---|---|
 | Agent | A token of a2p, of which the database has the digest only | Ask for the kinds in its policy, within its limits; see and release its own | See another agent's, or learn that they exist; reach GitLab |
 | Server | A GitLab account for one project; a database role; a Kubernetes identity that only reads | Create branches and merge requests; record | Merge, approve, close, write to `main`; change an agent, a policy or an event; read a Secret; write to the cluster |
-| Administrator of a2p | A database login of their own | Make, limit, suspend and revoke agents; read everything | Get around the merge request; change an event without being the owner of the tables |
+| Administrator of a2p | A database login of their own | Make, limit, suspend and revoke agents; read everything | Get around the merge request; change or remove an event, unless they first remove the trigger that refuses it |
 | Owner | The GitLab project | Accept or refuse; correct `main` | |
 | Argo CD, Terraform's runner | A token that reads; the runner's own rights | Apply `main` | Write to Git |
 
