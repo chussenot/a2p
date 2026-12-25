@@ -199,7 +199,7 @@ has no `in_use`.
 | The job fails, the service being down | `reconciling` with the failure while Argo CD retries, then `degraded`; the former credential is as it was | a new rotation |
 | The job stops after it altered the user | `reconciling`, `degraded` after the last attempt; logins fail | Argo CD's next attempt runs the job again, which makes another password; after the last attempt, a new rotation |
 | The service was made again without its users, or a user was dropped by hand | `ready` until the next whole synchronization of the attachment, whose job finds that the login fails and delivers again | a new rotation at any time |
-| The Secret is deleted by hand | `degraded`: Argo CD made an empty one | a new rotation |
+| The Secret is deleted by hand | `degraded` where Argo CD made an empty one by a repair; `ready` with a new password where it synchronized everything | a new rotation, where it is `degraded` |
 | The data of the Secret is changed by hand | `ready`: nobody reads the Secret | a new rotation. The documentation says so |
 | The service or the namespace came to another agent, or the service is gone, as after a rejected request that the owner reopened | `degraded`, with the refusal; nothing is delivered, and a rotation does not help | the release of the attachment; when the service is concerned, the operator's procedure |
 | The attachment is released while its synchronization fails, or before it was delivered | `releasing` for the retries, sixteen minutes at most, then as below; a user that does not exist counts as dropped | nothing to do. A repair that Argo CD begins meanwhile is refused by the second admission policy |
