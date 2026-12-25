@@ -453,11 +453,16 @@ func TestNotObservedYet(t *testing.T) {
 
 // Before a first look, main has what it had before a change that nobody merged.
 func TestChangeNotObservedYet(t *testing.T) {
-	for _, state := range []string{"opened", "closed", "merged"} {
+	for _, state := range []string{"opened", "closed", "merged", "release"} {
 		w := newWorld(t)
 		w.ready()
 		w.follow()
-		w.want(w.change("alice", 2), 202, "")
+		if state == "release" {
+			w.want(w.release("alice", 2), 202, "")
+			state = "opened"
+		} else {
+			w.want(w.change("alice", 2), 202, "")
+		}
 		want := 500.0
 		if state == "merged" {
 			w.gitlab.merge(2)

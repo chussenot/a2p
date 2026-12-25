@@ -171,7 +171,7 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 // registry knows of that merge: any request can have been opened again and merged.
 func (s *Server) cameWith(ctx context.Context, o *store.Observed, commit string) (recorded, unrecorded bool, err error) {
 	found, err := s.gitlab.CameWith(ctx, commit)
-	if err != nil && !errors.Is(err, upstream.ErrNotFound) {
+	if err != nil {
 		return false, false, err
 	}
 	for i := range found {
