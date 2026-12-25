@@ -94,7 +94,7 @@ person. Expect `requested`, `provisioning`, perhaps `reconciling`, then `ready`.
 | `ready` | Use it. Only this phase says that it exists and matches |
 | `failed`, `degraded` | Read the condition that is not `True`. The owner [repairs it](run-the-server.md#repair-a-capacity-that-failed), and the phase follows |
 | `drifted` | Somebody changed it outside git. The owner applies `main` again |
-| `unknown` | A system did not answer: read again later, and conclude nothing |
+| `unknown` | A system did not answer, or whether the change was applied is not known: read again later, conclude nothing, and ask the owner if it lasts |
 
 A `gitlab-group` or a `cache` stays `provisioning`, with the reason `awaiting_execution`, until the
 owner has also brought the merge into the checkout that Argo CD reads: ask them if it lasts.

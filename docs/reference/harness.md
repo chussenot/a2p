@@ -27,7 +27,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `platform` | `mise run platform -- up [--no-wait] \| status \| down`: Argo CD, Crossplane, GitLab, its groups and its runner in the kind cluster ([`scripts/platform.sh`](../../scripts/platform.sh)) | |
 | `gitlab` | `mise run gitlab -- push \| pull \| pipeline \| token \| secret \| groups \| url`: this repository in the cluster's GitLab, as the remote `gitlab`; `push` sends GitHub's `main` to it, `pull` merges its `main` into the current branch, `pipeline` prints the last pipeline, its jobs and the end of their logs (`BRANCH=name` limits it to one branch), `secret` gives Crossplane's provider its token, `groups` lists GitLab's groups except those being removed ([`scripts/gitlab.sh`](../../scripts/gitlab.sh)) | |
 | `serve` | Builds a2p and runs `a2p serve` with `config.json` of `~/.config/a2p/serve/` or `$A2P_SERVE_DIR`, which [`scripts/a2p.sh setup`](../../scripts/a2p.sh) made ([how](../how-to/run-the-server.md)) | |
-| `e2e` | [`e2e.sh`](../../scripts/e2e.sh) proves `a2p serve` on the kind cluster: `mise run e2e terraform`. It merges as the owner, in a project of its own, and refuses to start while a Capacity exists | |
+| `e2e` | [`e2e.sh`](../../scripts/e2e.sh) proves `a2p serve` on the kind cluster: `mise run e2e terraform`, `crossplane` or `argocd`, or several. It merges as the owner, in a project of its own, and refuses to start while a Capacity exists | |
 | `resources` | Disk allowance and what uses it, memory, CPU, I/O, Docker ([`scripts/resources.py`](../../scripts/resources.py)) | |
 | `trim` | Prints what would free disk; `mise run trim -- --apply` frees it ([`scripts/trim.sh`](../../scripts/trim.sh)) | |
 | `outdated` | Lists what is pinned, in `mise.toml` or outside it, and has a newer release ([`scripts/outdated.sh`](../../scripts/outdated.sh)) | `tools` |
@@ -269,6 +269,7 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | Path | Contains |
 |---|---|
 | `cmd/a2p/` | The binary's entry point |
+| `internal/` | The server's packages: `capacity`, `gitlab`, `kube`, `server`, `ucp`, `upstream` |
 | `docs/` | This documentation, in four Diátaxis sections |
 | `openspec/` | Specifications (`specs/`) and changes in progress (`changes/`) |
 | `.beads/` | Issue tracker configuration and its committed export, `issues.jsonl` |

@@ -6,8 +6,9 @@ audience: contributors
 
 # Add or remove a GitLab group
 
-Each group of the cluster's GitLab that this repository manages is one `Group` object in
-[`platform/gitlab-groups/`](../../platform/gitlab-groups/). Argo CD applies the object;
+Each group of the cluster's GitLab written by hand is one `Group` object in
+[`platform/gitlab-groups/`](../../platform/gitlab-groups/). Those that agents requested are in
+`platform/a2p-groups/`: do not edit them by hand. Argo CD applies the object;
 Crossplane's provider for GitLab creates the group. The platform must be
 [running](run-platform.md#start), and the commit must be on the branch checked out in
 the main checkout ([what Argo CD sees](run-platform.md#change-what-runs)).
