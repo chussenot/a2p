@@ -191,8 +191,8 @@ A Capacity SHALL belong to the id of the agent that requested it, as recorded in
 - **THEN** the import records the request
 
 #### Scenario: Name that two agents had
-- **WHEN** a record without an id names an agent whose name another one had before
-- **THEN** the import stops, records nothing, and names that other agent
+- **WHEN** a record without an id names an agent whose name another one had before, and the administrator did not say which of them it is
+- **THEN** the import stops, records nothing, and names that other agent; once told, it takes the record for the agent with the given id
 
 #### Scenario: Record with impossible parameters
 - **WHEN** a record has parameters that its kind does not have, or of another type

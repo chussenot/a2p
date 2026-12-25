@@ -106,6 +106,7 @@ server was killed. It tries again after 5 seconds, then less and less often, up 
 | `a request was not submitted` | It was given up, and the agent can ask again. The `reason` is `main_changed` (its file was changed or removed meanwhile), `agent_inactive` (the agent was suspended or revoked before anything was sent), `gitlab_refused` (GitLab refused the merge request 5 times over 5 minutes) or `branch_altered` |
 | `the branch of a request has a merge request that the server did not make` | Close that one: nobody but the server opens merge requests of `a2p/…` branches |
 | `a merge request was opened again, and another request or agent has its place` | Close it. Merged, it would change another agent's Capacity |
+| `a file on main is of another agent than its Capacity` | Its owner on `main` is not the owner in the database, so nobody can see, change or release it. Correct `main` |
 | `GitLab has a merge request of the server that the registry does not know` | The database is older than GitLab: [take over what it lacks](run-the-database.md#after-a-restore) |
 
 `branch_altered` means that somebody pushed to the server's branch before it had a merge request. Find out who, before you accept anything else.

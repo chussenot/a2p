@@ -49,7 +49,7 @@ func (w *world) records() string {
 }
 
 func (w *world) importing(ctx context.Context, apply bool) (*store.Taken, error) {
-	return Import(ctx, w.server.config, w.admin, apply)
+	return Import(ctx, w.server.config, w.admin, w.named, apply)
 }
 
 // taken applies the import, after a look that must say the same and change nothing. A second one
@@ -567,7 +567,7 @@ func TestImportOfFormerAccount(t *testing.T) {
 	w.wantImported("submitted")
 	former := *w.server.config
 	former.GitLab.Username = "former"
-	if _, err := Import(t.Context(), &former, w.admin, true); err != nil {
+	if _, err := Import(t.Context(), &former, w.admin, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	w.wantLeft(w.taken())
@@ -886,7 +886,7 @@ func TestImportOfForgedKind(t *testing.T) {
 func TestOnlyAnAdministratorImports(t *testing.T) {
 	w := newWorld(t)
 	w.gitlab.merge(w.former("alice", "create", "team-a", small, 1, 1))
-	if _, err := Import(t.Context(), w.server.config, w.server.database, true); err == nil || !strings.Contains(err.Error(), "permission denied") {
+	if _, err := Import(t.Context(), w.server.config, w.server.database, nil, true); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("error = %v", err)
 	}
 	for _, event := range []string{"capacity.imported", "request.imported"} {
@@ -999,6 +999,15 @@ func TestNameOfTwoAgents(t *testing.T) {
 	stops(alice + ", now carol")
 	if w.id("alice") != bob {
 		t.Error("bob is not alice")
+	}
+	w.named = map[string]string{"alice": "agt-" + strings.Repeat("0", 32)}
+	stops("there is no agent")
+	w.named = map[string]string{"alice": alice}
+	if _, err := w.importing(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if owner := w.query("SELECT agent_id FROM capacity WHERE name = 'team-a'"); owner != alice {
+		t.Errorf("the owner is %s, want %s", owner, alice)
 	}
 }
 

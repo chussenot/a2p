@@ -59,7 +59,8 @@ func TestRegistryImport(t *testing.T) {
 			t.Errorf("%v shows a secret: %q, %q", args, stdout, stderr)
 		}
 	}
-	for _, args := range [][]string{{}, {"import"}, {"export", "--config", config}, {"--config", config}, {"import", "--config", config, "alice"}, {"import", "--config", config, "--yes"}} {
+	for _, args := range [][]string{{}, {"import"}, {"export", "--config", config}, {"--config", config}, {"import", "--config", config, "alice"}, {"import", "--config", config, "--yes"},
+		{"import", "--config", config, "--agent", "alice"}, {"import", "--config", config, "--agent", "alice=x", "--agent", "alice=y"}} {
 		check(2, "", "Usage:", args...)
 	}
 	imported := []string{"import", "--config", config}
@@ -71,6 +72,8 @@ func TestRegistryImport(t *testing.T) {
 	if code, _, stderr := a2p(t, db.AdminFile, "agent", "create", "--name", "alice", "--owner", "x", "--profile", "https://alice.example/", "--policy", write(t, limited)); code != 0 {
 		t.Fatal(stderr)
 	}
+
+	check(1, "", `there is no agent "agt-x", given for alice`, append(imported, "--agent", "alice=agt-x")...)
 
 	before := rows(t, db)
 	status.Store(http.StatusUnauthorized)

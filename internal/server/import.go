@@ -18,8 +18,9 @@ import (
 )
 
 // Import brings what the registry has to its state in GitLab and adds what it lacks, or only says
-// what it would do. admin is an administrator's: the server's role has no right to it.
-func Import(ctx context.Context, c *Config, admin *pgxpool.Pool, apply bool) (*store.Taken, error) {
+// what it would do. admin is an administrator's: the server's role has no right to it. named says
+// which agent, by id, a name in a record without an id means.
+func Import(ctx context.Context, c *Config, admin *pgxpool.Pool, named map[string]string, apply bool) (*store.Taken, error) {
 	s := &Server{config: c, gitlab: gitlab.New(c.GitLab.URL, c.GitLab.ProjectID, c.GitLab.Username, c.GitLab.TokenFile)}
 	// Everything is read before the transaction, which would hold up the servers, and which
 	// PostgreSQL ends when it waits.
@@ -27,6 +28,7 @@ func Import(ctx context.Context, c *Config, admin *pgxpool.Pool, apply bool) (*s
 	if err != nil {
 		return nil, err
 	}
+	t.Named = named
 	// What the merge requests do not explain is known once they are recorded, so first in vain.
 	taken, err := store.Import(ctx, admin, *t, false)
 	if err != nil {

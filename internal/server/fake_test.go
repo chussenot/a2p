@@ -562,6 +562,7 @@ type world struct {
 	config   string
 	server   *Server
 	logs     *logBuffer
+	named    map[string]string // for the import
 }
 
 func digestOf(token string) string {

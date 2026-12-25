@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -51,9 +53,10 @@ Usage:
   a2p agent revoke <agent>     Refuse its requests for ever and end its tokens
   a2p agent import --config <file>
                                Record the agents of a former configuration of a2p serve
-  a2p registry import --config <file> [--apply]
+  a2p registry import --config <file> [--agent <name>=<id>]... [--apply]
                                Print what GitLab has and the registry lacks, for the server of
-                               this configuration, and record it with --apply
+                               this configuration, and record it with --apply. --agent says
+                               whose former records are that have a name and no id
   a2p version                  Print the version and exit
   a2p --version                Same as version
   a2p --help                   Print this help
@@ -167,6 +170,15 @@ func database(args []string, stdout, stderr io.Writer) int {
 func registry(args []string, stdout, stderr io.Writer) int {
 	flags, file := administratorFlags()
 	path, apply := flags.String("config", "", ""), flags.Bool("apply", false, "")
+	named := map[string]string{}
+	flags.Func("agent", "", func(value string) error {
+		name, id, ok := strings.Cut(value, "=")
+		if _, twice := named[name]; !ok || twice {
+			return errors.New("not a name and an id, or given twice")
+		}
+		named[name] = id
+		return nil
+	})
 	names, err := parse(flags, args)
 	if err != nil || *file == "" || *path == "" || !slices.Equal(names, []string{"import"}) {
 		fmt.Fprint(stderr, usage)
@@ -180,7 +192,7 @@ func registry(args []string, stdout, stderr io.Writer) int {
 		if err := store.CheckSchema(ctx, pool); err != nil {
 			return err
 		}
-		taken, err := server.Import(ctx, config, pool, *apply)
+		taken, err := server.Import(ctx, config, pool, named, *apply)
 		if err != nil {
 			return err
 		}

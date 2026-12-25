@@ -25,6 +25,8 @@ type Takeover struct {
 	// Files has the files on main by the id of their Capacity, with the request that brought them,
 	// or nil while nobody looked.
 	Files map[string]*Past
+	// Named has the ids of the agents that an administrator gives for names in records without an id.
+	Named map[string]string
 }
 
 // Known is what GitLab says of a request that the registry has.
@@ -220,6 +222,17 @@ func (i *importer) agent(ctx context.Context, p *Past) error {
 		}
 		return &found[0], nil
 	}
+	if id, ok := i.Named[p.Agent]; ok && p.AgentID == "" {
+		a, err := find("a.id = $1", id)
+		if err != nil {
+			return err
+		}
+		if a == nil {
+			return fmt.Errorf("there is no agent %q, given for %s", id, p.Agent)
+		}
+		i.agents[key] = *a
+		return nil
+	}
 	if p.AgentID == "" {
 		a, err := find("a.name = $1", p.Agent)
 		if err != nil {
@@ -236,7 +249,7 @@ func (i *importer) agent(ctx context.Context, p *Past) error {
 			return err
 		}
 		if len(former) > 0 {
-			return fmt.Errorf("%s: its record names the agent %q, without an id, and another agent had this name before: %v", p.source(), p.Agent, former)
+			return fmt.Errorf("%s: its record names the agent %q, without an id, and another agent had this name before: %v. Say whose it is with --agent %s=ID", p.source(), p.Agent, former, p.Agent)
 		}
 		if a == nil {
 			return fmt.Errorf("%s: its record names the agent %q, without an id, and there is none of this name: create it first", p.source(), p.Agent)

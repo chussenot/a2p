@@ -255,7 +255,7 @@ What cannot be recorded as GitLab has it goes to stderr, each time, and does not
 
 - An agent is found by the id of the record, else by its name. One whose id is unknown (created after the backup) is made again with that
   id and its name, or `recovered-<8 digits of the id>` when the name is taken; `suspended`, owner `unknown`, without profile, policy or credential.
-  `reactivate` refuses until `update` gave it a profile and a policy. An unknown name without an id stops the import: `a2p agent create` makes the agent. So does a name that another agent had before, which the events tell: the record can be of either.
+  `reactivate` refuses until `update` gave it a profile and a policy. An unknown name without an id stops the import: `a2p agent create` makes the agent. So does a name that another agent had before, which the events tell: the record can be of either, and `--agent NAME=ID` says of whom. a2p does not guess: a wrong guess gives somebody's Capacity away.
 - A record is taken only from a merge request of the server's own account into `main`, whose branch is the one of the record, whose commit has the same record and which has no commit with another one. The name of the agent can differ when its id is the same. The parameters must be those of the kind, without its limits.
 - A request that a server delivered after GitLab was read is left as it is.
 - A record without an id, from before the registry, gets one from its key: `req-` and the first 32 digits of its digest, so that a second import knows it.
