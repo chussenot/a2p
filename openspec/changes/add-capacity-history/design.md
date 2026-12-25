@@ -46,6 +46,12 @@ same outbox and the same review, also when the agent is revoked. The record and 
 the commit's author is that name, with `<login>@administrator.a2p.invalid` as address: an administrator of a2p has no way around Git either. If the file is not on `main`, it ends as
 `not_submitted`, `main_changed`.
 
+The login must have letters, digits, `_`, `.` and `-` only, as it becomes the author of a commit and a trailer: another one is told so. The command
+waits a second for a lock that a connection of the server's role has on the Capacity, then ends that connection, as the import does. An import
+records such a release as the administrator's whom its record names.
+
+`a2p capacity show --json` has the document of the policy beside its version. An argument that matches nothing gives an empty list, except for `show`.
+
 Reading is not recorded as an event: PostgreSQL's log can do it (`log_statement`), and the documentation says how.
 
 ## Who sees what

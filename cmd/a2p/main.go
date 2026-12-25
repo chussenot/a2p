@@ -32,6 +32,15 @@ Usage:
   a2p serve --config <file>    Serve agents until SIGTERM or SIGINT
   a2p database migrate         Apply the missing migrations
   a2p database status          Print the schema's version and the number of records
+  a2p capacity list [--agent <agent>] [--all] [--json]
+                               Print the living Capacities, or with --all every one
+  a2p capacity show <id> [--json]
+                               Print every Capacity that had this id, its requests and its events
+  a2p capacity release <id>    Record a release, which a running server submits as a merge request
+  a2p audit [--agent <agent>] [--capacity <id>] [--request <request>] [--type <type>]
+            [--since <time>] [--limit <number>] [--json]
+                               Print the latest events, 100 unless told otherwise, the newest last.
+                               A time is such as 2026-12-24T10:00:00Z
   a2p agent create --name <name> --owner <text> --profile <address> --policy <file>
                    [--description <text>]
                                Record an agent and print its token, once
@@ -58,7 +67,7 @@ Usage:
   a2p --version                Same as version
   a2p --help                   Print this help
 
-An <agent> is a name or an id. The commands of database, agent and registry also need
+An <agent> is a name or an id. All commands but serve, version and help also need
 --database <file>, or the variable A2P_DATABASE_URL_FILE: the file has an administrator's
 connection string.
 `
@@ -79,6 +88,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "agent" {
 		return agent(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "capacity" {
+		return capacities(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "audit" {
+		return audit(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "registry" {
 		return registry(args[1:], stdout, stderr)

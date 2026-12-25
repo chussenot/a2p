@@ -165,7 +165,9 @@ func record() Record {
 func TestRecord(t *testing.T) {
 	release := record()
 	release.Action, release.Parameters = Release, nil
-	for _, r := range []Record{record(), release} {
+	administrators := release
+	administrators.Request, administrators.Fingerprint, administrators.Administrator = "", "", "jane"
+	for _, r := range []Record{record(), release, administrators} {
 		if got, ok := ParseCommitMessage(r.CommitMessage()); !ok || !reflect.DeepEqual(got, r) {
 			t.Errorf("from the commit: %+v, %v", got, ok)
 		}
@@ -179,6 +181,25 @@ func TestRecord(t *testing.T) {
 			t.Error("the key is recorded")
 		}
 	}
+	message := administrators.CommitMessage()
+	if !strings.HasSuffix(message, "\nA2P-Administrator: jane\n") || strings.Contains(message, "A2P-Request:") || !IsCommitOf(message, release.RequestID) ||
+		!strings.HasPrefix(administrators.Description(), "Administrator `jane` asks to release the Capacity `namespace.team-a` of the agent `alice`") {
+		t.Errorf("a release by an administrator: %s\n%s", message, administrators.Description())
+	}
+	for name, change := range map[string]func(*Record){
+		"no id":              func(r *Record) { r.AgentID, r.RequestID = "", "" },
+		"a digest":           func(r *Record) { r.Request = release.Request },
+		"a fingerprint":      func(r *Record) { r.Fingerprint = release.Fingerprint },
+		"another action":     func(r *Record) { r.Action, r.Parameters = Create, record().Parameters },
+		"another line":       func(r *Record) { r.Administrator = "jane\nA2P-Agent: bob" },
+		"no digest, by none": func(r *Record) { r.Administrator = "" },
+	} {
+		r := administrators
+		change(&r)
+		if _, ok := ParseCommitMessage(r.CommitMessage()); ok {
+			t.Errorf("a record with %s is valid", name)
+		}
+	}
 	former := record()
 	former.AgentID, former.RequestID = "", ""
 	line := `{"capacity":"namespace.team-a","kind":"namespace","name":"team-a","action":"create","agent":"alice","parameters":{"cpu_millicores":500,"memory_mib":512,"pods":5},"request":"` +
@@ -186,7 +207,7 @@ func TestRecord(t *testing.T) {
 	if got, ok := ParseCommitMessage("chore\n\na2p-record: " + line + "\n\nA2P-Agent: alice\n"); !ok || !reflect.DeepEqual(got, former) {
 		t.Errorf("from a commit of before the registry: %+v, %v", got, ok)
 	}
-	message := record().CommitMessage()
+	message = record().CommitMessage()
 	for id, want := range map[string]bool{record().RequestID: true, "req-" + strings.Repeat("b", 31): false, "": false, record().AgentID: false} {
 		if IsCommitOf(message, id) != want || IsCommitOf(strings.ReplaceAll(message, "\n", "\r\n"), id) != want {
 			t.Errorf("the commit is of %q: %v", id, !want)
