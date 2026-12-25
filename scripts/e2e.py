@@ -367,11 +367,11 @@ class Stage:
         path.write_text(json.dumps({"kinds": {"namespace": {"max": {"cpu_millicores": 1000}}, "gitlab-group": {}, "cache": {}}} | changes))
         return str(path)
 
-    def a2p(self, *arguments, database="admin.url", code=0):
+    def a2p(self, *arguments, database="admin.url", code=0, command="agent"):
         """An act of the administrator. Returns the output, or the error when it must fail."""
-        done = subprocess.run(["dist/a2p", "agent", *arguments, "--database", str(self.database / database)], text=True, capture_output=True)
+        done = subprocess.run(["dist/a2p", command, *arguments, "--database", str(self.database / database)], text=True, capture_output=True)
         if done.returncode != code:
-            raise AssertionError(f"a2p agent {arguments[0]}: exit {done.returncode}: {done.stderr}")
+            raise AssertionError(f"a2p {command} {" ".join(arguments)}: exit {done.returncode}: {done.stderr}")
         return (done.stderr if code else done.stdout).strip()
 
     def profile(self, agent):
@@ -1687,7 +1687,177 @@ def observe(stage):
         concluded(identity, "succeeded")
 
 
-SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe}
+def attribution(stage):
+    """Who asked, who allowed it, who decided and what became of it: from the records alone, long after."""
+    n, g, x, larger = "namespace.e2e-n", "gitlab-group.e2e-g", "cache.e2e-x", {"cpu_millicores": 500, "memory_mib": 512, "pods": 6}
+    wanted = {n: {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, g: {"description": "Data team"}, x: {"memory_mib": 32}}
+    changed = {n: larger, g: {"description": "Data people"}, x: {"memory_mib": 64}}
+    owner = {n: "alice", g: "bob", x: "alice"}
+
+    def lines(command, *arguments, **options):
+        return [json.loads(line) for line in stage.a2p(*arguments, "--json", command=command, **options).splitlines()]
+
+    def show(identity):
+        """Every Capacity that had this id, as `a2p capacity show` gives it."""
+        return lines("capacity", "show", identity)
+
+    def settles(phase, limit=600):
+        """Until all three are recorded in this phase, with their last request concluded."""
+        def now():
+            found = {c["id"]: (c.get("phase"), c["requests"][-1]["status"]) for i in wanted for c in show(i)[:1]}
+            return {i: f"{p}, {s}" for i, (p, s) in found.items() if (p, s) != (phase, "succeeded")}
+        until(f"all three are {phase}", lambda left: not left, now, limit, 3)
+        say(f"ok  all three are {phase}")
+
+    def history(agent, identity, query=""):
+        return stage.call(agent, "GET", f"/capacities/{identity}/history{query}")
+
+    def everything():
+        """All that can be asked, without what a new observation changes."""
+        shown = {i: [{k: v for k, v in c.items() if k != "observed_at"} for c in show(i)] for i in wanted}
+        return {"show": shown, "audit": lines("audit", "--limit", "100000"),
+                "alice": {i: history("alice", i)[2] for i in (n, x)}}
+
+    def same(what, before):
+        now = everything()
+        # What an administrator did since, and only that, comes after.
+        now["audit"] = now["audit"][:len(before["audit"])]
+        check(f"{what}: {len(before['audit'])} events, and the answers are the same", now == before, [k for k in now if now[k] != before[k]])
+
+    ids = {name: json.loads(stage.a2p("inspect", name, "--json"))["id"] for name in ("alice", "bob")}
+
+    say("--- two agents create")
+    for i in wanted:
+        kind, name = i.split(".")
+        stage.owner.merge(stage.submit(owner[i], "POST", "/capacities", {"kind": kind, "name": name, "parameters": wanted[i]}))
+    settles("ready")
+
+    say("--- each sees its own, and learns nothing of the other's")
+    for agent, other in ("alice", g), ("bob", n):
+        invented = other.split(".")[0] + ".e2e-0"
+        for what in "", "/history":
+            answers = [stage.call(agent, "GET", f"/capacities/{i}{what}")[2].replace(i, "") for i in (other, invented)]
+            check(f"{agent}: {other}{what} is like one that never was", "not_found" in answers[0] and answers[0] == answers[1], answers)
+        listed = {c["id"] for c in stage.call(agent, "GET", "/capacities")[1]["capacities"]}
+        check(f"{agent} lists {', '.join(sorted(listed))}", listed == {i for i in wanted if owner[i] == agent}, listed)
+    check("the administrator sees all", {c["id"]: c["agent_id"] for c in lines("capacity", "list")} == {i: ids[owner[i]] for i in wanted})
+    for command in ("capacity", "list"), ("audit",):
+        stage.a2p(*command[1:], command=command[0], database="server.url", code=1)
+    say("ok  the server's connection is refused for these commands")
+
+    say("--- another policy, another token, another name, and then they change")
+    stage.a2p("update", "alice", "--policy", stage.policy(max_open_changes=7))
+    stage.former.append(stage.tokens["alice"])
+    stage.tokens["alice"] = stage.a2p("rotate-token", "alice")
+    stage.a2p("update", "alice", "--name", "anna")
+    for i in wanted:
+        stage.owner.merge(stage.submit(owner[i], "PUT", f"/capacities/{i}", {"parameters": changed[i]}))
+    settles("ready")
+
+    say("--- somebody changes the cluster by hand")
+    kubectl("patch", "resourcequota", "capacity", "-n", "a2p-ns-e2e-n", "--type=merge", "--patch", '{"spec":{"hard":{"pods":"40"}}}')
+    until("it is recorded", lambda p: p == "drifted", lambda: show(n)[0]["phase"], 150)
+    stage.owner.wait_for_main()
+    stage.owner.apply_again()
+    settles("ready")
+
+    say("--- bob is revoked, and all is released")
+    stage.a2p("revoke", "bob")
+    check("bob is refused", history("bob", g)[0] == 401)
+    numbers = [stage.submit("alice", "POST", f"/capacities/{i}/release") for i in (n, x)]
+    asked = re.search(r"recorded (req-\w+),", stage.a2p("release", g, command="capacity"))[1]
+    check("a second one is refused while it is open", asked in stage.a2p("release", g, command="capacity", code=1))
+    until("a server submits the administrator's request", bool, lambda: show(g)[0]["requests"][-1].get("merge_request"), 60, 1)
+    for number in [*numbers, show(g)[0]["requests"][-1]["merge_request"]]:
+        stage.owner.merge(number)
+    settles("released")
+    check("nothing is left in the cluster", (get("namespace", "a2p-ns-e2e-n"), get("namespace", "a2p-cache-e2e-x"), get(GROUPS, "a2p-group-e2e-g", "gitlab-groups")) == (None,) * 3)
+
+    say("--- the eleven questions, from `a2p capacity show` alone")
+    merged_by = stage.api("GET", "user")["username"]
+    for i in wanted:
+        [c] = show(i)
+        first, second, third = c["requests"]
+        reached = {e["new_state"]: e["at"] for e in reversed(c["events"]) if e["type"] == "capacity.phase_changed"}
+        answers = {
+            "who created it": (first["action"], first["actor_type"], first["actor_id"], c["agent_id"]) == ("create", "agent", ids[owner[i]], ids[owner[i]]),
+            "what was requested": first["parameters"] == wanted[i],
+            "which policy allowed it": bool(first["policy"]["kinds"]) and (second["policy"].get("max_open_changes") == 7) == (owner[i] == "alice"),
+            "which merge request": all(r["merge_request"] and r["merged_sha"] and r["decided_by"] == merged_by for r in c["requests"]),
+            "who changed it": (second["action"], second["actor_id"]) == ("change", ids[owner[i]]),
+            "which parameters": (second["previous_parameters"], second["parameters"]) == (wanted[i], changed[i]),
+            "when it was provisioned": first["created_at"] < first["decided_at"] < reached["ready"] and (("pipeline_id" in first) == (i == n)),
+            "when it was ready": "ready" in reached,
+            "whether it drifted": ("drifted" in reached) == (i == n),
+            "who released it": (third["action"], third["actor_type"], third["actor_id"]) == (("release", "administrator", "operator") if i == g else ("release", "agent", ids["alice"])),
+            "whether the removal succeeded": (third["status"], c["phase"], bool(c["ended_at"])) == ("succeeded", "released", True),
+        }
+        check(f"{i}: {', '.join(answers)}", all(answers.values()), [q for q, right in answers.items() if not right])
+        for r in c["requests"]:
+            commit = stage.api("GET", f"projects/{stage.project['id']}/repository/commits/{r['merged_sha']}")
+            on_main = {b["name"] for b in stage.api("GET", f"projects/{stage.project['id']}/repository/commits/{r['merged_sha']}/refs?type=branch")}
+            check(f"{i}: the commit of its {r['action']} is on main, and names {commit['author_name']}", "main" in on_main and r["id"] in commit["message"], commit)
+        check(f"{i}: each of its {len(c['events'])} events says who, when and from where", all(e["actor_id"] and e["at"] and e["source"] for e in c["events"]))
+    sources = {e["source"] for i in wanted for e in show(i)[0]["events"] if e["category"] == "provider_observation"}
+    check(f"the providers were read in {', '.join(sorted(sources))}", len(sources) > 1)
+
+    say("--- what the administrator did")
+    for agent, acts in ("anna", {"agent.created", "agent.updated", "policy.changed", "credential.created", "credential.revoked"}), ("bob", {"agent.created", "agent.revoked"}):
+        done = [e for e in lines("audit", "--agent", agent, "--limit", "100000") if e["category"] == "administration"]
+        check(f"{agent}: {', '.join(e['type'] for e in done)}", acts <= {e["type"] for e in done} and {(e["actor_type"], e["actor_id"], e["recorded_by"]) for e in done} == {("administrator", "operator", "operator")}, done)
+    # An observation has no request; whatever was asked for has one, and an actor.
+    intents = lines("audit", "--type", "request.accepted", "--limit", "100000")
+    mine = [e for e in intents if e["request_id"] in {r["id"] for i in wanted for r in show(i)[0]["requests"]}]
+    check("nine requests, of three actors", len(mine) == 9 and {e["actor_id"] for e in mine} == {*ids.values(), "operator"}, mine)
+
+    say("--- alice reads hers over HTTP")
+    status, answer, text = history("alice", n)
+    past = answer["history"]
+    check("three requests, the newest first", [r["action"] for r in past["requests"]] == ["release", "change", "create"], text)
+    pages, before = [], ""
+    while True:
+        page = history("alice", n, f"?limit=5{before}")[1]["history"]
+        pages += page["events"]
+        if "next" not in page:
+            break
+        before = f"&before={page['next']}"
+    check(f"its {len(pages)} events, in pages of 5, are those of the administrator", [e["id"] for e in reversed(pages)] == [
+        e["id"] for e in show(n)[0]["events"] if e["category"] != "administration"])
+    check("she does not learn who decided", merged_by not in {v for r in past["requests"] for v in r.values() if isinstance(v, str)} and "decided_by" not in text)
+
+    say("--- after a restart")
+    before = everything()
+    check("the server stops with 0", stage.stop() == 0)
+    stage.start()
+    same("restarted", before)
+
+    say("--- after a backup and a restore")
+    database = os.environ | {"A2P_DATABASE": "e2e"}
+    run("scripts/database.sh", "backup", str(stage.dir / "history.dump"), env=database)
+    check("the server stops with 0", stage.stop() == 0)
+    former = re.search(r"the former one is (\S+),", run("scripts/database.sh", "restore", str(stage.dir / "history.dump"), env=database))[1]
+    run("scripts/database.sh", "drop", former)
+    stage.start()
+    same("restored", before)
+
+    say("--- the name goes to another agent")
+    stage.tokens["carol"] = stage.a2p("create", "--name", "carol", "--owner", "e2e", "--profile", stage.profile("carol"), "--policy", stage.policy())
+    stage.owner.close(stage.submit("carol", "POST", "/capacities", cache("e2e-x")))
+    until("the administrator sees both", lambda s: s == [("anna", "succeeded"), ("carol", "rejected")],
+          lambda: [(c["agent"], c["requests"][-1]["status"]) for c in show(x)], 60)
+    check("alice still reads only hers, carol only hers", (history("alice", x)[2] == before["alice"][x],
+          [r["action"] for r in history("carol", x)[1]["history"]["requests"]]) == (True, ["create"]))
+
+
+def no_secret_in_the_database(stage):
+    """Whatever the scenarios did: only digests."""
+    dump = kubectl("exec", "a2p-database-0", "-n", "a2p-database", "--", "pg_dump", "--username=postgres", "--inserts", "e2e")
+    looked = [*stage.tokens.values(), *stage.former, *stage.keys, *((stage.dir / f).read_text().strip() for f in ("gitlab-token", "kubernetes-token"))]
+    check(f"none of {len(looked)} tokens and keys is in the database", "INSERT INTO public.event" in dump and not [s for s in looked if s in dump])
+
+
+SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
+             "attribution": attribution}
 
 
 def main():
@@ -1706,6 +1876,7 @@ def main():
             SCENARIOS[name](stage)
         say("--- log")
         no_secret_in_the_log(stage)
+        no_secret_in_the_database(stage)
         check("the server stops with 0", stage.stop() == 0)
     if found := existing(stage.api):
         raise SystemExit(f"e2e: something is left: {found}")
