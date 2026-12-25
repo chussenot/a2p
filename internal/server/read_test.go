@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/chussenot/a2p/internal/capacity"
 )
@@ -444,6 +448,84 @@ func TestNotObservedYet(t *testing.T) {
 	w.wantPhase("requested awaiting_merge")
 	if got := list(); got != "on-main true open false " {
 		t.Errorf("after an observation bob lists %s", got)
+	}
+}
+
+// Before a first look, main has what it had before a change that nobody merged.
+func TestChangeNotObservedYet(t *testing.T) {
+	for _, state := range []string{"opened", "closed", "merged"} {
+		w := newWorld(t)
+		w.ready()
+		w.follow()
+		w.want(w.change("alice", 2), 202, "")
+		want := 500.0
+		if state == "merged" {
+			w.gitlab.merge(2)
+			want = 1000
+		} else {
+			w.state(2, state)
+		}
+		w.follow()
+		forget(w)
+		w.taken()
+		shown := w.get("alice", teamA).capacity()["parameters"].(map[string]any)["cpu_millicores"]
+		listed := w.get("alice", capacities).body["capacities"].([]any)[0].(map[string]any)["parameters"].(map[string]any)["cpu_millicores"]
+		if shown != want || listed != want {
+			t.Errorf("%s: %v millicores, %v in the list", state, shown, listed)
+		}
+	}
+}
+
+// between does something after the first query that reads what was seen.
+type between struct{ then func() }
+
+func (b *between) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, b, strings.Contains(d.SQL, "c.observation AS seen"))
+}
+
+func (b *between) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if first, _ := ctx.Value(b).(bool); first && b.then != nil {
+		then := b.then
+		b.then = nil
+		then()
+	}
+}
+
+// The merge is recorded between the two queries of a read.
+func TestMergeDuringARead(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	w.want(w.change("alice", 2), 202, "")
+	w.wantPhase("ready observed")
+	reader, b := w.start(), &between{}
+	c := reader.database.Config()
+	c.BeforeConnect = nil // it would put the configuration of the file back
+	c.ConnConfig.Tracer = b
+	pool, err := pgxpool.NewWithConfig(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	reader.database = pool
+	w.gitlab.merge(2)
+	b.then = w.follow
+	a := send(reader, requestOf("alice", http.MethodGet, teamA, "", ""))
+	if state := a.capacity()["change"].(map[string]any)["state"]; a.phase() != "ready observed" || state != "open" {
+		t.Errorf("%s beside a change that is %v", a.phase(), state)
+	}
+	w.want(w.release("alice", 3), 202, "")
+	w.gitlab.merge(3)
+	b.then = func() {
+		w.kube.remove()
+		w.follow()
+		w.observe()
+	}
+	if a := send(reader, requestOf("alice", http.MethodGet, capacities, "", "")); len(a.body["capacities"].([]any)) != 1 {
+		t.Errorf("the list was %s before the end", a.raw)
+	}
+	if b.then != nil || w.listed("alice") != "" {
+		t.Error("nothing happened during the read")
 	}
 }
 

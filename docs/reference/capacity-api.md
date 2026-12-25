@@ -91,7 +91,7 @@ Decided at each read from GitLab and from the live resources, never from memory.
 | `drifted` | Applied, then changed or deleted outside git. Not repaired by the server |
 | `failed` | Execution failed or canceled. `partially_applied`: some resources match. `release_failed`: some are left |
 | `releasing` | The removal is merged, and something is left or not executed |
-| `released` | The removal was executed and nothing is left |
+| `released` | The removal was executed and nothing is left. `place_taken`: another Capacity has the name since, and nobody looked at what is left |
 | `unknown` | A system did not answer, or the execution is not known |
 
 `failed` is not final: the phase follows the evidence when the owner runs the job again. A change or

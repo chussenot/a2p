@@ -52,7 +52,7 @@ func terraformExecution(ctx context.Context, s *Server, _ *slog.Logger, t *targe
 		if !contains {
 			break
 		}
-		status, err := s.gitlab.JobStatus(ctx, p.ID, applyJob)
+		status, err := s.gitlab.JobStatus(ctx, p, applyJob)
 		if err != nil {
 			return "", "", err
 		}
@@ -92,11 +92,24 @@ type object struct {
 	} `json:"status"`
 }
 
+// live reads an object from Kubernetes, unless that did not answer during this observation: each such
+// call can take 10 seconds, in which others wait to be observed.
+func (s *Server) live(ctx context.Context, t *target, path string, into any) (bool, error) {
+	if t.silent != nil {
+		return false, t.silent
+	}
+	ok, err := s.kube.Get(ctx, path, into)
+	if errors.Is(err, upstream.ErrUnavailable) {
+		t.silent = err
+	}
+	return ok, err
+}
+
 // observe reads one resource. matches is asked only when main wants the resource: whatever
 // is left after a release differs from what main asks for.
 func (s *Server) observe(ctx context.Context, log *slog.Logger, t *target, kind, name, path string, into any, matches func() bool) capacity.Resource {
 	resource := capacity.Resource{Kind: kind, Name: name, State: capacity.Different, Health: capacity.Working}
-	ok, err := s.kube.Get(ctx, path, into)
+	ok, err := s.live(ctx, t, path, into)
 	switch {
 	case err != nil:
 		log.Warn("kubernetes", "error", err.Error())

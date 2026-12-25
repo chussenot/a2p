@@ -12,3 +12,7 @@ When an observation differs from the last one in the phase, a condition or the s
 #### Scenario: Quiet Capacity
 - **WHEN** a Capacity stays `ready` through 20 observations
 - **THEN** no event is added
+
+#### Scenario: Request that was not merged
+- **WHEN** a resource changes after a later request for its Capacity was rejected
+- **THEN** the events are those of the request that was merged

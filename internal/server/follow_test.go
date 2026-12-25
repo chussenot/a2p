@@ -240,7 +240,7 @@ func TestNameGivenBack(t *testing.T) {
 				w.follow()
 			}
 			w.wantPhase("ready observed")
-			if b := w.get("bob", teamA); b.phase() != "released resources_gone" { // as his ended
+			if b := w.get("bob", teamA); b.phase() != "released place_taken" { // his ended without a look
 				t.Errorf("bob sees %s", b.raw)
 			}
 			w.want(w.change("bob", 4), 200, "already_released")

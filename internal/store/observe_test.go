@@ -179,7 +179,7 @@ func TestDifferencesAreEvents(t0 *testing.T) {
 	}
 	const from1, by = "capacity.observed provider_observation server S ", "capacity.phase_changed lifecycle server S "
 	t.observe(awaiting)
-	want(from1 + "kubernetes ->-") // the rest is known since the merge
+	want(from1+"gitlab ->-", from1+"kubernetes ->-") // the phase is known since the merge
 	t.observe(ready)
 	want(from1+"gitlab ->-", from1+"kubernetes ->-", by+"kubernetes provisioning>ready", "request.succeeded lifecycle server S a2p merged>succeeded")
 	for i := range 20 {
@@ -296,7 +296,9 @@ func TestChangedDuringTheObservation(t0 *testing.T) {
 	t.due()
 	o := t.take(t.server)
 	t.decide(0, seen(r, 1, capacity.Closed, 9))
-	t.record(o, sight(awaiting))
+	if err := store.RecordObservation(t.Context(), t.server, o, sight(awaiting)); !errors.Is(err, store.ErrLeaseLost) {
+		t.Errorf("recorded after the end: %v", err)
+	}
 	if got := t.capacity("phase, reason, ended_at IS NULL, next_observation_at"); got != "rejected closed_without_merge f" {
 		t.Errorf("rejected meanwhile: %s", got)
 	}
@@ -360,11 +362,35 @@ func TestEndOfACapacity(t0 *testing.T) {
 func TestUnrecordedMergeConcludesNothing(t0 *testing.T) {
 	t := newRequestTest(t0)
 	r := t.merged(t.ask(t.alice, capacity.Create, "team-a"), 1)
+	for _, f := range []capacity.Facts{failed, released} {
+		t.due()
+		s := sight(f)
+		s.Unrecorded = true
+		t.record(t.take(t.server), s)
+		t.wantState(r, "merged living")
+	}
+}
+
+// A server that stood still says nothing about now, also when no other one took the Capacity.
+func TestAfterTheLease(t0 *testing.T) {
+	t := newRequestTest(t0)
+	r := t.merged(t.ask(t.alice, capacity.Create, "team-a"), 1)
 	t.due()
-	s := sight(failed)
-	s.Unrecorded = true
-	t.record(t.take(t.server), s)
+	o := t.take(t.server)
+	t.sql("UPDATE capacity SET observation_lease_until = now() - interval '1 second'")
+	before := t.capacity("observation, phase, observation_failures, next_observation_at")
+	if err := store.RecordObservation(t.Context(), t.server, o, sight(ready)); !errors.Is(err, store.ErrLeaseLost) {
+		t.Errorf("recorded: %v", err)
+	}
+	if err := store.RetryObservation(t.Context(), t.server, o, "upstream_refused"); err != nil {
+		t.Error(err)
+	}
+	if after := t.capacity("observation, phase, observation_failures, next_observation_at"); after != before {
+		t.Errorf("before %s, after %s", before, after)
+	}
 	t.wantState(r, "merged living")
+	t.observe(ready)
+	t.wantState(r, "succeeded living")
 }
 
 func TestStale(t *testing.T) {
