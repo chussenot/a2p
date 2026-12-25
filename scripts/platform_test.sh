@@ -186,6 +186,10 @@ if called "apply -f $tmp/scripts/../platform/gitlab"; then fail "up applied GitL
 : >"$tmp/deployment"
 platform up || fail "up without GitLab: $(tail -3 "$tmp/out")"
 called "apply -f $tmp/scripts/../platform/gitlab" || fail "up did not install the first GitLab"
+reset
+: >"$tmp/volume"
+platform up || fail "up without GitLab's volume: $(tail -3 "$tmp/out")"
+[ "$(line 'delete deployment gitlab')" -lt "$(line "apply -f $tmp/scripts/../platform/gitlab")" ] || fail "up left a Deployment that waits for a volume nobody makes"
 for step in push argocd; do
   reset
   touch "$tmp/fail-$step"

@@ -210,6 +210,13 @@ case "${1:-}" in
     # The source of the rest. Only when there is none: Argo CD owns it from then on, and
     # another version than the one it wants would change the volume and be put back.
     deployed="$(gitlab_has deployment)"
+    volume="$(gitlab_has pvc)"
+    if [ -n "$deployed" ] && [ -z "$volume" ]; then
+      # Argo CD can put the Deployment back alone, before it finds that it has no source any more.
+      # Made again too: once it has waited too long for its volume, Kubernetes calls it failed.
+      k -n gitlab delete deployment gitlab
+      deployed=""
+    fi
     if [ -z "$deployed" ]; then
       k apply -f "$platform/gitlab"
     fi

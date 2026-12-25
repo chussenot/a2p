@@ -18,7 +18,7 @@ Every Application of the platform SHALL read the branch `main` of `root/a2p` thr
 - **THEN** every Application compares with GitLab again without any other process
 
 ### Requirement: An empty cluster starts by itself
-`scripts/platform.sh up` SHALL bring an empty cluster to the state where every Application reads GitLab. It SHALL apply GitLab's manifests itself only when GitLab's Deployment does not exist, and otherwise wait for it. Argo CD SHALL then adopt those objects and be their only owner.
+`scripts/platform.sh up` SHALL bring an empty cluster to the state where every Application reads GitLab. It SHALL apply GitLab's manifests itself only when GitLab's Deployment or volume does not exist, and otherwise wait for it. Argo CD SHALL then adopt those objects and be their only owner.
 
 #### Scenario: Empty cluster
 - **WHEN** `up` runs on a cluster with nothing in it

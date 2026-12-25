@@ -19,7 +19,7 @@ sequenceDiagram
     participant G as GitLab
     participant A as Argo CD
     U->>K: kubectl apply platform/argocd (from the checkout)
-    alt GitLab's Deployment does not exist
+    alt GitLab's Deployment or volume does not exist
         U->>K: kubectl apply platform/gitlab (from the checkout)
     end
     U->>G: wait, then gitlab.sh push: project root/a2p, main
@@ -42,7 +42,7 @@ Options, best first:
 `kubectl apply` (client side, as Argo CD does) leaves the same `last-applied` annotation, so that the
 adoption changes nothing and the pod does not restart: a proof of the tasks.
 
-When the Deployment exists, `up` only waits for it: after a restart of the machine GitLab needs minutes, and another
+When both exist, `up` only waits: after a restart of the machine GitLab needs minutes, and another
 image than the one Argo CD wants would migrate the volume and then be put back.
 
 **When a commit breaks GitLab**, Argo CD cannot repair it, since it reads the correction from there, and would undo a repair by
