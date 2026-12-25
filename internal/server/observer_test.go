@@ -445,6 +445,21 @@ func TestObserverPanics(t *testing.T) {
 	}
 }
 
+func TestStopDoesNotCutAnObservation(t *testing.T) {
+	w := newWorld(t)
+	w.want(w.create("alice", 1), 202, "")
+	w.gitlab.merge(1)
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	ctx, stop := context.WithCancel(t.Context())
+	w.gitlab.set(func(*http.Request) int { stop(); return 0 }, nil)
+	if found, err := w.server.observeNext(ctx); !found || err != nil || ctx.Err() == nil {
+		t.Errorf("%v, %v", found, err)
+	}
+	if got := w.seen(); got != "ready observed" {
+		t.Errorf("the phase is %s", got)
+	}
+}
+
 // The merge is recorded, and no observation has got through since: an agent that waits for its new
 // parameters must not take the state of before for them.
 func TestMergedNotObservedYet(t *testing.T) {
