@@ -1,6 +1,7 @@
 # GitLab Runner. PLAN_TOKEN and APPLY_TOKEN in the configuration are replaced by the tokens
-# Crossplane wrote; the pod waits until both Secrets exist. Crossplane writes others when it has to
-# make a runner again: the configuration follows, and GitLab Runner reads it again by itself.
+# Crossplane wrote. It makes each Secret before it has the token, and writes another token when it
+# has to make a runner again: the pod waits for both tokens, the configuration follows them, and
+# GitLab Runner reads it again by itself.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -71,10 +72,11 @@ spec:
           args:
             - |
               configure() {
-                sed -e "s|PLAN_TOKEN|$(cat /tokens/plan/token)|" -e "s|APPLY_TOKEN|$(cat /tokens/apply/token)|" /template/config.toml >/config/next &&
+                plan="$(cat /tokens/plan/token)" && apply="$(cat /tokens/apply/token)" && [ -n "$plan" ] && [ -n "$apply" ] &&
+                  printf 's|PLAN_TOKEN|%s|\ns|APPLY_TOKEN|%s|\n' "$plan" "$apply" | sed -f - /template/config.toml >/config/next &&
                   { cmp -s /config/next /config/config.toml || mv /config/next /config/config.toml; }
               }
-              configure
+              until configure; do sleep 2; done
               while sleep 10; do configure || true; done &
               exec gitlab-runner run --config /config/config.toml --working-directory /config
           securityContext:

@@ -933,6 +933,13 @@ def administrator():
     return GitLab(run("scripts/gitlab.sh", "url"), (store / "gitlab-token").read_text().strip())
 
 
+def numbers():
+    """GitLab's number for each group and runner that Crossplane has."""
+    kinds = "groups.groups.gitlab.m.crossplane.io,runners.instance.gitlab.m.crossplane.io"
+    objects = json.loads(kubectl("get", kinds, "-A", "-o", "json"))["items"]
+    return {f"{o['kind']} {o['metadata']['name']}": o["metadata"]["annotations"].get("crossplane.io/external-name") for o in objects}
+
+
 def made_by_crossplane(api):
     runners = [api("GET", f"runners/{runner['id']}") for runner in api("GET", "runners/all")]
     return sorted(run("scripts/gitlab.sh", "groups").splitlines()), sorted((r["description"], r["access_level"], r["tag_list"]) for r in runners)
@@ -1018,7 +1025,7 @@ def rebuild():
     say("--- GitLab loses its volume while what was requested lives")
     until("GitLab answers", bool, lambda: api.status("GET", "version")[0] == 200, 600, 5)
     before = until("what was requested is there", bool, requested, 300)[-1]
-    made = made_by_crossplane(api)
+    made, former = made_by_crossplane(api), numbers()
     run("scripts/gitlab.sh", "backup", str(backups / "main.bundle"))
     kubectl("delete", "deployment/gitlab", "pvc/gitlab", "-n", "gitlab", "--timeout=180s")
     code, said = platform_script("up")
@@ -1026,14 +1033,18 @@ def rebuild():
     done = subprocess.run(["scripts/gitlab.sh", "push"], text=True, capture_output=True, env=os.environ | {"GITLAB_MAIN": str(backups / "older.bundle")})
     check("nor does push with a backup that is older", done.returncode == 1 and all(path in done.stderr for path in contents), done.stderr)
     api = administrator()
+    # Takes the number that a group of Crossplane had, so that the others come to other numbers too.
+    first = api("POST", "groups", {"name": "e2e-first", "path": "e2e-first"})["id"]
     check("no pipeline was started", api("GET", f"projects/root%2F{PROJECT}/pipelines") == [])
     check("nothing requested was removed or restarted", requested() == before)
     run("scripts/gitlab.sh", "push", env=os.environ | {"GITLAB_MAIN": str(backups / "main.bundle")})
     code, said = platform_script("up")
     check("with the backup, up ends with 0", code == 0, said[-1500:])
-    # Their numbers in the former GitLab are those of other groups in this one.
+    api("DELETE", f"groups/{first}")
     now = made_by_crossplane(api)
     check("Crossplane made the same groups and runners again, each with its own place and rights", all(made) and now == made, f"{made}, then {now}")
+    check("although this GitLab gives their numbers to others", str(first) in former.values() and numbers() != former, (first, former, numbers()))
+    until("both runners take jobs again", lambda s: s == ["online", "online"], lambda: [r["status"] for r in api("GET", "runners/all")], 300)
     project = api("GET", f"projects/root%2F{PROJECT}")["id"]
     check("main is applied", Owner(api, project).wait_for_main(pushed=True) == "success")
     check("nothing requested was removed or restarted", requested() == before)
