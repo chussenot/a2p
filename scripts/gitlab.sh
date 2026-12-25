@@ -156,17 +156,22 @@ missing_requests() {
 
 # The kinds that a2p has Crossplane make in GitLab.
 kinds="groups.groups.gitlab.m.crossplane.io runners.instance.gitlab.m.crossplane.io"
-# forget_numbers: Crossplane finds what it made by GitLab's number for it. Another GitLab gives the
-# same numbers to others, so that one object would take over what belongs to another: the runner
-# that applies, opened to every branch. Without its number, each is made again.
+# forget_numbers INSTALLED: Crossplane finds what it made by GitLab's number for it. Another GitLab
+# gives the same numbers to others, so that one object would take over what belongs to another: the
+# runner that applies, opened to every branch. Without its number, each one that was made before
+# this GitLab was installed is made again.
 forget_numbers() {
-  local crds kind objects made="" patch status namespace object
+  local crds kind objects made="" patch status namespace object left
   crds="$(k get crd -o name)"
   for kind in $kinds; do
     [[ "$crds" == *"/$kind"* ]] || continue
-    objects="$(k get "$kind" --all-namespaces -o json | jq -r --arg kind "$kind" '.items[].metadata | "\($kind) \(.namespace) \(.name)"')"
-    made+="$objects"$'\n'
+    objects="$(k get "$kind" --all-namespaces -o json | jq -r --arg kind "$kind" --arg installed "$1" '
+      def seconds: sub("\\..*"; "Z") | fromdate;
+      .items[].metadata | (.annotations["crossplane.io/external-create-succeeded"] // "") as $made |
+      select($made == "" or ($made | seconds) < ($installed | seconds)) | "\($kind) \(.namespace) \(.name)"')"
+    [ -z "$objects" ] || made+="$objects"$'\n'
   done
+  [ -n "$made" ] || return 0
   # A parent's number is read again from its name, else from its status: so it goes last.
   for patch in '{"metadata": {"annotations": {"crossplane.io/external-name": null}}}' '{"status": {"atProvider": null}}' '{"spec": {"forProvider": {"parentId": null}}}'; do
     status=()
@@ -174,7 +179,11 @@ forget_numbers() {
     while read -r kind namespace object; do
       [ -n "$object" ] || continue
       [[ "$patch" != *parentId* || "$kind" == groups.* ]] || continue
-      k -n "$namespace" patch "$kind" "$object" "${status[@]}" --type merge --patch "$patch" >/dev/null
+      k -n "$namespace" patch "$kind" "$object" "${status[@]}" --type merge --patch "$patch" >/dev/null || {
+        # One that was being deleted may be gone by now, and only that is no error.
+        left="$(k -n "$namespace" get "$kind" "$object" --ignore-not-found -o name)"
+        [ -z "$left" ] || exit 1
+      }
     done <<<"$made"
   done
   echo "secret: GitLab is not the one of before, Crossplane makes its groups and runners again"
@@ -205,11 +214,14 @@ case "${1:-}" in
   secret)
     url="$(address)"
     token
+    # One at a time: a second one would take the numbers that the first let Crossplane write.
+    exec 9>"$store.lock"
+    flock 9
     # Which GitLab this is: no two were installed at the same moment.
     installed="$(api user | jq -r .created_at)"
     known="$(k -n crossplane-system get secret gitlab-token --ignore-not-found -o json | jq -r '.metadata.annotations["a2p.chussenot.github.io/gitlab"] // empty')"
     # Before the provider has a token that works: until then it can make nothing.
-    if [ -n "$known" ] && [ "$known" != "$installed" ]; then forget_numbers; fi
+    if [ "$known" != "$installed" ]; then forget_numbers "$installed"; fi
     # Without the newline the file ends with: the provider sends the value as a header.
     # Server-side: a client-side apply would repeat the token in an annotation.
     tr -d '\n' <"$store" | jq -Rs --arg installed "$installed" '{apiVersion: "v1", kind: "Secret",
