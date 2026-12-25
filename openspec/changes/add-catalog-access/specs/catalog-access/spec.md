@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Readers
-A reader SHALL be a caller that is neither an agent nor an administrator, with an id that never changes, a unique name that begins with neither `rdr-` nor `agt-`, and no policy, profile or Capacity. Only an administrator SHALL make, list, inspect, rotate or revoke readers, with `a2p reader`.
+A reader SHALL be a caller that is neither an agent nor an administrator, with an id that begins with `rdr-` and never changes, a unique name that begins with neither `rdr-` nor `agt-`, and no policy, profile or Capacity. Only an administrator SHALL make, list, inspect, rotate or revoke readers, with `a2p reader`. A revocation SHALL be final, as an agent's.
 
 #### Scenario: Created
 - **WHEN** an administrator runs `a2p reader create --name backstage`
@@ -11,14 +11,14 @@ A reader SHALL be a caller that is neither an agent nor an administrator, with a
 
 #### Scenario: Revoked
 - **WHEN** an administrator revokes a reader
-- **THEN** its next call is answered with 401
+- **THEN** its next call is answered with 401, and `a2p reader rotate-token` refuses it
 
 ### Requirement: The administration of readers is recorded
-A creation, a rotation and a revocation of a reader SHALL each be an event of the category `administration`, of the types `reader.created`, `reader.credential_created` and `reader.revoked`, with the administrator as its actor, the reader's id in its data, and no agent.
+A creation, a rotation and a revocation of a reader SHALL each be an event of the category `administration`, of the types `reader.created`, `reader.credential_created` and `reader.revoked`, with the administrator as its actor, the reader's id in its data, and no agent. The data of `reader.credential_created` SHALL name the credentials that end and when; that of `reader.revoked`, those it ended.
 
 #### Scenario: Rotation in the trail
 - **WHEN** an administrator rotates the token of a reader and runs `a2p audit --type reader.credential_created`
-- **THEN** the event has the administrator and the reader's id, and no token or digest
+- **THEN** the event has the administrator, the reader's id, the id of the new credential and that of the one that ends with its time, and no token or digest
 
 ### Requirement: Token of a reader
 A reader's token SHALL follow the rules of an agent's token: 256 random bits, printed once, kept as a digest, rotated at once or with an overlap of at most 7 days. It SHALL begin with `a2pr_`. The server's database role SHALL NOT be able to make or change a reader or a credential of one.
@@ -36,23 +36,45 @@ A reader's token SHALL follow the rules of an agent's token: 256 random bits, pr
 - **THEN** no token is found
 
 ### Requirement: The catalog lists every living Capacity
-`GET /catalog/v1/capacities` SHALL give a reader the living Capacities of every agent, from the acceptance of their creation until their end was observed, in pages of at most 500, each with its id, kind, name, owner, provisioner, parameters, phase, reason, time of observation, whether it is on `main`, and its `connection` when it has one. `GET /catalog/v1/kinds` SHALL give the kinds with their descriptions.
+`GET /catalog/v1/capacities` SHALL give a reader the living Capacities of every agent, from the acceptance of their creation until their end was observed, in pages, each with its id, kind, name, owner, provisioner, parameters, phase, reason, time of observation, whether it is on `main`, and its `connection` when it has one. `GET /catalog/v1/kinds` SHALL give the kinds with their descriptions.
 
 #### Scenario: Capacities of two agents
 - **WHEN** two agents each have a namespace and a reader lists the catalog
 - **THEN** both are in the list, each with the id and the name of its owner
 
+#### Scenario: Ended Capacity
+- **WHEN** a Capacity was observed `released`, or its creation was rejected
+- **THEN** it is not in the catalog
+
+### Requirement: Pages of the catalog
+The answer SHALL be `{"capacities": [...], "next": "<cursor>"}`. `limit` SHALL be from 1 to 500, 100 without one, and `invalid_request` outside; `after` SHALL be the `next` of the former page, which is absent on the last. The order SHALL be by kind, then name, so that one traversal gives an id once at most. The token SHALL be checked before the parameters.
+
 #### Scenario: Limit too large
 - **WHEN** a reader sends `limit=501` or `limit=0`
 - **THEN** the answer is 400 `invalid_request`: a limit is not rounded
+
+#### Scenario: Bad limit without a token
+- **WHEN** `limit=0` is sent without a token
+- **THEN** the answer is 401
 
 #### Scenario: Pages
 - **WHEN** a reader follows `next` with `limit=1` until it is absent
 - **THEN** every living Capacity was given once
 
-#### Scenario: Ended Capacity
-- **WHEN** a Capacity was observed `released`, or its creation was rejected
-- **THEN** it is not in the catalog
+#### Scenario: Ended and requested again meanwhile
+- **WHEN** a Capacity ends and another agent gets its name while a reader goes through the pages
+- **THEN** the traversal has that id once, in its former or its new state
+
+### Requirement: What the catalog says of one Capacity
+An entry of the catalog SHALL have the parameters, the phase, the reason and the time that an inspection gives its owner, and a Capacity that an inspection answers `not_found` SHALL NOT be listed. Until its first observation an entry SHALL have the phase `unknown`, the reason `not_observed` and no `observed_at`.
+
+#### Scenario: Not observed yet
+- **WHEN** the creation of a Capacity was accepted a second ago
+- **THEN** its entry has the phase `unknown`, the reason `not_observed`, and no `observed_at`
+
+#### Scenario: Same as its owner sees
+- **WHEN** a reader lists the catalog and the owner of a Capacity inspects it at the same time
+- **THEN** both have the same parameters, phase and reason
 
 ### Requirement: Links of a Capacity in the catalog
 A Capacity of the catalog SHALL have `depends_on`, the ids of the Capacities that its parameters name, an empty list when they name none, and `merge_request`, the address of the merge request of its latest request, absent while that request has none.

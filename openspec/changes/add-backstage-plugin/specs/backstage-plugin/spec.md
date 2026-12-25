@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Capacities are Resources of Backstage
-The entity provider SHALL give Backstage one `Resource` for each Capacity of the catalog of a2p, named like its id, with the kind as its type, the agent as its owner, and `dependsOn` for each Capacity it depends on. It SHALL give one `Group` for each agent that owns one. It SHALL replace all its entities at each reading, so that a Capacity that left the catalog leaves Backstage.
+The entity provider SHALL give Backstage one `Resource` for each Capacity of the catalog of a2p, named like its id, with the kind as its type, the agent as its owner, and `dependsOn` for each Capacity it depends on. It SHALL give one `Group` for each agent that owns one, named like the agent's id, with the agent's name as its display name. It SHALL replace all its entities at each reading, so that a Capacity that left the catalog leaves Backstage.
 
 #### Scenario: Attachment
 - **WHEN** the catalog has `redis.orders`, `namespace.team-a` and the attachment `team-a-cache` of one agent
@@ -14,7 +14,7 @@ The entity provider SHALL give Backstage one `Resource` for each Capacity of the
 - **THEN** its Resource is gone
 
 #### Scenario: Reading that fails
-- **WHEN** a2p does not answer, answers 401 as after the reader was revoked, or gives an answer that is not valid against the schema of the catalog
+- **WHEN** a2p does not answer, gives any answer but 200, as a 401 after the reader was revoked or a 503, or gives an answer that is not valid against the schema of the catalog
 - **THEN** the entities stay as they were, and the error is logged without the token
 
 ### Requirement: What a Resource shows
@@ -25,7 +25,7 @@ A Resource of a2p SHALL carry, as annotations and links, the phase, its reason, 
 - **THEN** it names the Secret and its keys, and has no password
 
 ### Requirement: Names of the annotations
-The annotations SHALL begin with `a2p.chussenot.github.io/` and be `phase`, `reason`, `observed-at`, `provisioner`, `plan`, `merge-request`, `on-main`, and for a connection `host` and `port`, or `secret-namespace`, `secret-name` and `secret-keys`, the keys in one value with commas between them. One that has no value SHALL be absent. The annotation of a Component SHALL be `a2p.chussenot.github.io/namespace`.
+The annotations SHALL begin with `a2p.chussenot.github.io/` and be `phase`, `reason`, `observed-at`, `provisioner`, `plan`, `merge-request`, `on-main`, and for a connection `host` and `port`, or `secret-namespace`, `secret-name` and `secret-keys`, the keys in one value with commas between them. One that has no value SHALL be absent; `on-main` SHALL be `true` or `false`. The annotation of a Component SHALL be `a2p.chussenot.github.io/namespace`.
 
 #### Scenario: Attachment to a redis
 - **WHEN** the Resource of an attachment whose namespace is `team-a` and whose alias is `cache` is read
@@ -41,6 +41,14 @@ The frontend plugin SHALL have one card. On a Resource of a2p it SHALL show kind
 #### Scenario: Name that no Capacity has
 - **WHEN** a Component names a namespace that the catalog does not have
 - **THEN** the card says that it was not found, and nothing is created
+
+#### Scenario: Dependency that Backstage does not have
+- **WHEN** a Resource depends on a Capacity that left the catalog, or that the provider has not read yet
+- **THEN** the card shows its id as text, marked as not found
+
+#### Scenario: Page left open
+- **WHEN** the card was shown and the page stays open
+- **THEN** it shows what the entity had when it was loaded, with the age counted at that moment: it does not read again by itself
 
 #### Scenario: Server stopped
 - **WHEN** a2p has not answered for more than three minutes
@@ -58,11 +66,15 @@ The provider SHALL call a2p with `GET` on the catalog only, with a reader's toke
 - **THEN** a2p answers 401, no Capacity is added, and former entities stay, as for a reading that fails
 
 ### Requirement: Agents work without Backstage
-Nothing of a2p SHALL call Backstage or need it. TypeScript SHALL exist in `backstage/` only, and its checks SHALL run inside the existing mise tasks.
+Nothing of a2p SHALL call Backstage or need it. TypeScript SHALL exist in `backstage/` only, and its checks SHALL run inside the existing mise tasks `lint`, `test` and `build`, each of which first installs the dependencies exactly as the lock file has them.
 
 #### Scenario: Backstage absent
 - **WHEN** no Backstage runs
 - **THEN** every scenario of the services succeeds
+
+#### Scenario: One task alone
+- **WHEN** a contributor runs `mise run test` alone on a fresh clone
+- **THEN** the dependencies are installed from the lock file and the tests of `backstage/` run
 
 #### Scenario: One command
 - **WHEN** a contributor runs `mise run check`

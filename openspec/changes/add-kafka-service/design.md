@@ -13,11 +13,17 @@ Service `kafka` on port 9092. `connection` is `{"host": "kafka.a2p-kafka-<name>.
 | `small` | 768 MiB | 2048 MiB |
 | `medium` | 2048 MiB | 8192 MiB |
 
-The memory is the limit of the pod. One heavy service runs at a time on the machine of this repository, so the proof uses `small`.
+The memory is the limit of the pod, the storage the size of the volume. Nothing else bounds the data: a full volume stops the service,
+which is then no longer `ready`, and an attachment to it that is released stays `releasing`, as ADR-0014 says of a service that does
+not answer, until an operator enlarges or empties the volume. The proof uses `small`: two services of that plan run together from its
+step 4, and no other heavy service at that time.
 
 ## What the spike saw
 
 With a heap of 192 MB the broker ran out of memory at its start; with 384 MB it used 322 MiB at rest and started in five seconds. A SCRAM user made from a file worked, a wrong password got `Authentication failed`, a client without a credential was disconnected, and a user without a rule got `TopicAuthorizationException`. On a wrong file, `kafka-configs.sh` printed the password in its error.
+
+Segments are 64 MiB instead of Kafka's 1 GiB, so that the retention of seven days can remove something on a volume of 2 GiB; no
+size bounds a topic, since the number of topics is the agent's.
 
 ## Attachment
 

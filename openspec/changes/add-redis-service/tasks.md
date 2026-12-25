@@ -6,27 +6,27 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [ ] 1.1 `docs/ucp/2026-12-25/`: schemas and OpenAPI with `values`, `immutable`, `attachable`, `connection` and `in_use`; `2026-12-24` unchanged, by a test that compares its files with their digests
 - [ ] 1.2 The profile declares both versions; negotiation takes the latest common one; the envelope names it
-- [ ] 1.3 A kind has its version; lists and operations hide later kinds from an agent whose profile has a former version, a replay included
-- [ ] 1.4 Samples and schema tests once per version; a test with an agent whose profile declares `2026-12-24` only while it has Capacities of later kinds
+- [ ] 1.3 A kind has its version; lists and operations hide later kinds from an agent whose profile has a former version, a replay included, and a refusal without a code in that version is 403: the code, with tests of `internal/capacity` and `internal/ucp` whose test files add a kind of their own to the table
+- [ ] 1.4 Samples and schema tests once per version
 - Proof: `mise run test`
 
 ## 2. Listed values, immutable parameters and plans
 
 - [ ] 2.1 `values`, `immutable` and `attachable` in the model of a kind; the table of plans; the description made from it
-- [ ] 2.2 Allowed values in a policy, refused when they cannot be set; in `GET /kinds`; `limit_exceeded`; a change of an immutable parameter is `invalid_parameters`, after the policy
+- [ ] 2.2 Allowed values in a policy, refused when they cannot be set; in `GET /kinds`; `limit_exceeded`; a change of an immutable parameter is `invalid_parameters`, after the policy: the code, with tests of the model and of the policy on the tests' own kind
 - Proof: `mise run test`
 
 ## 3. The kind redis
 
-- [ ] 3.1 Render and read `platform/a2p-redis/<name>.json`; its `connection`; its observation; the text of its release
-- [ ] 3.2 The chart `platform/redis`, the Application `a2p-redis`, the admission policy for `a2p-redis-*`; `a2p-redis` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
+- [ ] 3.1 Render and read `platform/a2p-redis/<name>.json`; its `connection`; its observation; the text of its release; through the server, with `redis`: `values` in `GET /kinds`, a plan that the policy does not allow, a change of `plan`, and an agent whose profile declares `2026-12-24` only while it has a `redis`: lists, operations and a replay hide it
+- [ ] 3.2 The chart `platform/redis`, the Application `a2p-redis`, the cache's admission policy extended to `a2p-redis-*`; probes that open the port; `a2p-redis` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
 - [ ] 3.3 Tests of the chart in `scripts/platform_test.sh`: pinned image, no privilege; of the start script: the lines of `default` and `a2p_admin` are replaced wherever they are, those of the attachments stay, digests only
 - Proof: `mise run check`
 
 ## 4. The kind attachment
 
-- [ ] 4.1 Render and read `platform/a2p-attachments/<name>.json`; `connection`; the text of its release
-- [ ] 4.2 The image `a2p/attach`, the chart `platform/attachment` with the commands for redis and the rights by name, the Application `a2p-attachments`, the two admission policies: of owners, and of an attachment that is being deleted; the `PostDelete` job with a fixed name and its two finalizers in the file; both jobs without retries of their own and with a deadline of 120 seconds; a user that does not exist counts as dropped; `a2p-attachments` among the requested parents of the three scripts, and `down` removes it and waits for its children before a parent of a service
+- [ ] 4.1 Render and read `platform/a2p-attachments/<name>.json`; `connection`; the text of its release; a rotation that does not go up; a policy with values for `rotation`
+- [ ] 4.2 The image `a2p/attach`, the chart `platform/attachment` with the commands for redis and the rights by name, the Application `a2p-attachments`, the two admission policies: of owners, and of an attachment that is being deleted; the `PostDelete` job with a fixed name and its two finalizers in the file; both jobs without retries of their own and with a deadline of 120 seconds; a user that does not exist counts as dropped; `a2p-attachments` among the requested parents of the three scripts, and `down` removes it before a parent of a service and waits three minutes for its children, then takes the finalizers off those that are left, as it does for the root Application, and names them
 - [ ] 4.3 Its observation: the six rules of the design in their order, one test per rule and one per row of the table of failures
 - Proof: `mise run check`
 

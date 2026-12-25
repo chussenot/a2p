@@ -32,5 +32,6 @@ one language and one process.
 
 ## Consequences
 
-- Two toolchains to pin and to check. The second one is confined to one directory, and deleting that directory removes it.
+- Two toolchains to pin and to check. The second one is confined to one directory: Node is already pinned for OpenSpec, and deleting
+  the directory and the pin of Yarn removes the rest.
 - The schema of `docs/catalog/` is the contract between the two. The plugin validates what it reads against it in its tests.

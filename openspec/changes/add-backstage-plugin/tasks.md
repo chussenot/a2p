@@ -4,20 +4,20 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. The workspace
 
-- [ ] 1.1 Node and Yarn in `mise.toml` and `mise.lock`; `backstage/` with the minimal application and `@playwright/test` pinned in its lockfile; its checks inside `mise run lint`, `test`, `build`
+- [ ] 1.1 Yarn in `mise.toml` and `mise.lock`, beside the Node that is there; `backstage/` with the minimal application and `@playwright/test` pinned in its lockfile; its checks inside `mise run lint`, `test`, `build`, each after `yarn install --immutable`
 - [ ] 1.2 `mise run trim` and the documentation of resources know the dependencies
 - Proof: `mise run check`
 
 ## 2. The entity provider
 
 - [ ] 2.1 The module: configuration, token from a file, paging, the mapping of the design, full replacement
-- [ ] 2.2 Tests: the mapping of each kind with the names of the annotations, a failed reading and a 401 keep the entities, an invalid answer is refused, no token in a log; samples validated against `docs/catalog/v1/catalog.json`
+- [ ] 2.2 Tests: the mapping of each kind with the names of the annotations, a failed reading, a 401 and a 503 keep the entities, the Group's display name, an invalid answer is refused, no token in a log; samples validated against `docs/catalog/v1/catalog.json`
 - Proof: `mise run test`
 
 ## 3. The card
 
 - [ ] 3.1 The card on a Resource and on a Component with the annotation; stale and not found
-- [ ] 3.2 Tests of both forms, of a stale phase and of a name that no Capacity has; no element that changes something
+- [ ] 3.2 Tests of both forms, of a stale phase, of a dependency that is not there and of a name that no Capacity has; no element that changes something
 - Proof: `mise run test`
 
 ## 4. Proof against a running server

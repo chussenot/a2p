@@ -10,7 +10,8 @@ agents': a reader has no policy, no profile and no Capacity, and no query for ag
 
 `a2p reader create --name <name> [--description <text>]`, `list`, `inspect <reader>`, `rotate-token <reader> [--overlap <duration>]`
 and `revoke <reader>` need an administrator's connection. A creation, a rotation and a revocation are recorded as events of the category `administration`, like those of
-`a2p agent`: `reader.created`, `reader.credential_created`, `reader.revoked`, with the reader's id in the data and no agent, found with
+`a2p agent`: `reader.created`, `reader.credential_created`, which names the credentials that end and when, and `reader.revoked`, which names those
+it ended, with the reader's id in the data and no agent, found with
 `a2p audit --type`; `list` and `inspect` only read. The server's database role can read the readers and their digests, and change neither. A
 revocation takes effect at the next call.
 
@@ -20,7 +21,7 @@ Under `/catalog/v1/`, on the listener of the server:
 
 | Operation | Answer |
 |---|---|
-| `GET /catalog/v1/capacities?limit=<n>&after=<cursor>` | `{"capacities": [...], "next": "<cursor>"}`, ordered by a key that never changes; `limit` from 1 to 500, 100 without one, `invalid_request` outside; `next` is absent on the last page |
+| `GET /catalog/v1/capacities?limit=<n>&after=<cursor>` | `{"capacities": [...], "next": "<cursor>"}`, ordered by kind, then name; `limit` from 1 to 500, 100 without one, `invalid_request` outside; `next` is absent on the last page |
 | `GET /catalog/v1/kinds` | `{"kinds": [...]}`: name, description, provisioner, whether it is attachable |
 
 A Capacity of the catalog has: `id`, `kind`, `name`, `owner` with the `id` and the `name` of the agent, `provisioner`, `parameters`,
@@ -31,7 +32,9 @@ rule of agents: a phase older than three minutes is `unknown`.
 
 The list has the living Capacities of the registry: from the acceptance of a creation until the end was observed. One whose request
 has not reached GitLab yet is there, not on `main`, without `merge_request`. A page is one selection, so a
-Capacity that changes between two pages can be seen in its former or its new state, never twice.
+Capacity that changes between two pages can be seen in its former or its new state, never twice: the order is that of the id, so a name that ends and is requested again during a traversal is given once. The token is
+checked before the parameters. Until the first observation an entry has the phase `unknown`, the reason `not_observed` and no
+`observed_at`; its parameters are those an inspection gives its owner, and what an inspection answers `not_found` is not listed.
 
 Every other method is 405 with `Allow: GET`, decided before the token is looked at. Another path under `/catalog/v1/` is 404,
 whatever the token. The catalog is not an operation of the capability: it has no `UCP-Agent` header and no envelope. Errors are JSON with `code` and `content`: 400

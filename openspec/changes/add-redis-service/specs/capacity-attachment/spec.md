@@ -36,7 +36,7 @@ The user of an attachment in its service SHALL be `att_<name>`, a form that no u
 - **THEN** their users are `att_default` and `att_postgres`, and the users `default` and `postgres` of the services are as they were
 
 ### Requirement: An attachment joins Capacities of one agent
-An attachment SHALL be accepted only when the service and the namespace it names are Capacities of the calling agent whose files are on `main`, with the agent's id as their owner, and that have no release that is queued, submitted or merged. Otherwise the outcome SHALL be `invalid_parameters` at the parameter, with one message whatever the cause: the files first, then the registry, and `service` before `namespace` in each. The check SHALL hold against a release that arrives at the same time.
+An attachment SHALL be accepted only when the service and the namespace it names are Capacities of the calling agent whose files are on `main`, with the agent's id as their owner, and that have no release that is queued, submitted or merged. Otherwise the outcome SHALL be `invalid_parameters` at the parameter, with one message whatever the cause. The files come first, then the registry, `service` before `namespace` in each, and only the first refusal is reported.
 
 #### Scenario: Service of another agent
 - **WHEN** an agent names a `redis` that another agent owns
@@ -53,6 +53,14 @@ An attachment SHALL be accepted only when the service and the namespace it names
 #### Scenario: Service not merged yet
 - **WHEN** the creation of the service is still an open merge request
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.service`
+
+#### Scenario: Release at the same time
+- **WHEN** the release of a service and an attachment that names it arrive at the same time
+- **THEN** one of the two is refused: the check holds against the other request
+
+#### Scenario: Both references of another agent
+- **WHEN** an agent names a service and a namespace that are both another agent's
+- **THEN** the outcome has one message, at `$.parameters.service`
 
 #### Scenario: Kind of the service no longer in the policy
 - **WHEN** the policy of the agent names `attachment` and no longer names `redis`, and the agent attaches to a `redis` it owns
@@ -82,7 +90,7 @@ The desired state SHALL be `platform/a2p-attachments/<name>.json`, one Argo CD A
 - **THEN** no Application but `a2p-attachments` and its own changes, and the Application of the service does not change
 
 ### Requirement: The credential is made in the cluster
-After each complete synchronization of an attachment, a job in the namespace of the service SHALL do nothing when the Secret has the rotation of the file, and otherwise SHALL make a random password, 32 random bytes as 64 hexadecimal digits, create or alter the user `att_<name>` of the attachment inside the service's pod, verify a login through the address of the Service, and then write the Secret `a2p-att-<alias>` in the namespace `a2p-ns-<namespace>`.
+After each complete synchronization of an attachment, a job in the namespace of the service SHALL do nothing when the key `rotation` of the Secret's data has the rotation of the file, and otherwise SHALL make a random password, 32 random bytes as 64 hexadecimal digits, create or alter the user `att_<name>` of the attachment inside the service's pod, verify a login through the address of the Service, and then write the Secret `a2p-att-<alias>` in the namespace `a2p-ns-<namespace>`.
 
 #### Scenario: Delivered
 - **WHEN** an attachment to a `redis` is `ready`
@@ -126,7 +134,7 @@ The cluster SHALL refuse to create or change a Secret, a ServiceAccount, a Role,
 - **THEN** Kubernetes refuses its ServiceAccount, Role and Job in the service's namespace, and no user is made
 
 ### Requirement: References are checked at the acceptance only
-The references of an attachment SHALL be checked when its request is accepted, and not again. A merge request that was rejected and that the owner of the platform reopens and merges is the owner's act, like a change of `main` by hand: the documentation SHALL say that it can leave an attachment without its service, or release a service that an attachment names, and that the operator's procedure ends such an attachment.
+The references of an attachment SHALL be checked when its request is accepted, and not again. A merge request that was rejected and that the owner of the platform reopens and merges is the owner's act, like a change of `main` by hand: the documentation SHALL say that it can leave an attachment without its service, release a service that an attachment names, or make a second attachment with an alias that another took meanwhile, and that the operator's procedure ends such an attachment.
 
 #### Scenario: Attachment reopened after its service ended
 - **WHEN** a rejected attachment is reopened and merged after its service was released, and nobody has that name
@@ -171,7 +179,7 @@ An operation that synchronized some resources only, as Argo CD makes to repair o
 
 #### Scenario: Secret deleted by hand
 - **WHEN** someone deletes the Secret of a `ready` attachment
-- **THEN** Argo CD makes it again without data, the phase is `degraded` with the fixed message, and it is `ready` again after another rotation
+- **THEN** Argo CD makes it again without data; where it did so by an operation of some resources only, the phase is `degraded` with the fixed message until another rotation; where it synchronized everything, the job delivered a new password and the phase is `ready`
 
 #### Scenario: Repair after a failure
 - **WHEN** the job failed for this source and Argo CD then repaired a resource with success
@@ -199,6 +207,13 @@ A change request with another `rotation` SHALL make a new password for the same 
 - **WHEN** the owner sends a change with the rotation the attachment has
 - **THEN** the outcome is `no_change`
 
+### Requirement: A rotation only goes up
+A change of an attachment SHALL have a `rotation` greater than the one on `main`; a lower one SHALL have the outcome `invalid_parameters` with the path `$.parameters.rotation`. So the rotation that a Secret has is never the one of a later request, and the job of that request always makes a password.
+
+#### Scenario: Back to an earlier number
+- **WHEN** an attachment has the rotation 2 on `main`, whose job failed after it altered the user, and the agent requests the rotation 1
+- **THEN** the outcome is `invalid_parameters` with the path `$.parameters.rotation`, and the rotation 3 delivers a new password
+
 ### Requirement: A release ends the credential
 An attachment SHALL be `released` only when its Application is gone and the removal was executed. Argo CD SHALL remove the Secret and the Roles, then run a job with a fixed name, which no other attachment can have, that drops the user in the service and closes its connections, again until it succeeds, and SHALL remove the Application only then. A user that does not exist SHALL count as dropped. The data of the service SHALL stay.
 
@@ -220,11 +235,11 @@ An attachment SHALL be `released` only when its Application is gone and the remo
 
 #### Scenario: Service down at the release
 - **WHEN** the Secret is gone and the job that drops the user fails because the service does not answer
-- **THEN** the phase is `releasing` with Argo CD's message, and the attachment is `released` by itself once the service answers
+- **THEN** the phase is `releasing` with the message of a cache that is being removed, Argo CD's own message stays in Argo CD, and the attachment is `released` by itself once the service answers
 
 #### Scenario: Synchronization still failing
 - **WHEN** an attachment whose job fails is released
-- **THEN** the phase is `releasing` while Argo CD ends its retries, fifteen minutes at most, and until the job that drops the user succeeded
+- **THEN** the phase is `releasing` while Argo CD ends its retries, sixteen minutes at most, and until the job that drops the user succeeded
 
 ### Requirement: An attachment that Argo CD cannot end
 When the job that ends an attachment can never succeed, because its service does not work again, is gone or belongs to another agent, the attachment SHALL stay `releasing` and what it names SHALL stay in use, until an operator ends it. The documented procedure SHALL remove what is left of the Secret and the Roles, drop the user where the service answers, and only then remove the finalizers of the Application: `released` then proves what the operator did.
@@ -246,7 +261,7 @@ When the job that ends an attachment can never succeed, because its service does
 - **THEN** that one is executed as usual: an attachment that cannot be ended SHALL NOT delay another
 
 ### Requirement: What an attachment names cannot be released
-A release of a Capacity SHALL be refused with the outcome `in_use` while the registry has a living attachment of the same agent that names it as its service or as its namespace: from the acceptance of the attachment's creation until its end was observed. The message SHALL have the ids of those attachments. An administrator's release SHALL be refused in the same way, as an error of the command.
+In `2026-12-25`, a release of a Capacity SHALL be refused with the outcome `in_use` while the registry has a living attachment of the same agent whose creation named it as its service or as its namespace: from the acceptance of the attachment's creation until its end was observed. The message SHALL have the ids of those attachments. An administrator's release SHALL be refused in the same way, as an error of the command.
 
 #### Scenario: Service in use
 - **WHEN** the owner releases a `redis` that one of its attachments names

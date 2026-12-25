@@ -44,7 +44,7 @@ A `connection` SHALL be made from the kind, the name and the parameters alone, w
 - **THEN** no entry and no receipt has a `connection`
 
 ### Requirement: What a kind says in 2026-12-25
-In `2026-12-25`, `GET /kinds` SHALL also give: for a parameter with listed values, `values`, those this agent may use; for a parameter that a change cannot change, `immutable` with the value `true`; and for a kind that an attachment can name as its `service`, `attachable` with the value `true`.
+In `2026-12-25`, `GET /kinds` SHALL also give: for a parameter with listed values, `values`, those this agent may use; for a parameter that a change cannot change, `immutable` with the value `true`; and for a kind that an attachment can name as its `service`, `attachable` with the value `true`. `immutable` and `attachable` SHALL be absent otherwise; `minimum` and `maximum` SHALL be given as in the former version.
 
 #### Scenario: Plans of the agent
 - **WHEN** an agent whose policy allows the plan `small` of `redis`, and whose profile declares `2026-12-25`, lists the kinds
@@ -53,6 +53,13 @@ In `2026-12-25`, `GET /kinds` SHALL also give: for a parameter with listed value
 #### Scenario: Former version
 - **WHEN** the profile of the same agent declares `2026-12-24` only
 - **THEN** `redis` and `attachment` are not in the list, and no kind or parameter has `values`, `immutable` or `attachable`
+
+### Requirement: A refusal that the negotiated version cannot name
+A refusal whose code the negotiated version does not have SHALL be answered 403 `forbidden`, with a content that says why and names no Capacity of a kind of a later version. The log SHALL have the code.
+
+#### Scenario: In use, for a former client
+- **WHEN** an agent whose profile declares `2026-12-24` only releases a namespace that one of its attachments names
+- **THEN** the answer is 403 `forbidden`, its content says that attachments name the namespace and gives no id of them, and the log has `in_use`
 
 ## MODIFIED Requirements
 
@@ -117,7 +124,7 @@ Under the endpoint its profile declares, the server SHALL offer: `GET /kinds`, `
 - **THEN** the outcome is `limit_exceeded`
 
 ### Requirement: Business outcomes
-When the request was understood and cannot be satisfied, the answer SHALL be 200 with a UCP envelope whose status is `error` and messages with a type, a code, a content and a severity. The codes are `not_found`, `invalid_parameters`, `limit_exceeded`, `name_unavailable`, `change_in_progress`, `no_change`, `already_released`, `too_many_changes` and `capabilities_incompatible`, and in `2026-12-25` also `in_use`.
+When the request was understood and cannot be satisfied, and the negotiated version has a code for it, the answer SHALL be 200 with a UCP envelope whose status is `error` and messages with a type, a code, a content and a severity. The codes are `not_found`, `invalid_parameters`, `limit_exceeded`, `name_unavailable`, `change_in_progress`, `no_change`, `already_released`, `too_many_changes` and `capabilities_incompatible`, and in `2026-12-25` also `in_use`.
 
 #### Scenario: Capacity that does not exist
 - **WHEN** an agent inspects an id that no file and no merge request names

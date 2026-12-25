@@ -3,21 +3,21 @@
 ## ADDED Requirements
 
 ### Requirement: Parameters of a postgresql
-The kind `postgresql` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`. `small` SHALL be 256 MiB of memory and 1024 MiB of storage, `medium` 1024 MiB and 4096 MiB. The description of the parameter SHALL state the numbers, and that no plan has backups or a second pod.
+The kind `postgresql` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`. `small` SHALL be 256 MiB of memory, 1024 MiB of storage and 30 connections; `medium` 1024 MiB, 4096 MiB and 100. The description of the parameter SHALL state the numbers, and that no plan has backups or a second pod.
 
 #### Scenario: Unknown plan
 - **WHEN** an agent requests a `postgresql` with the plan `large`
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.plan`
 
 ### Requirement: Settings of a plan of a postgresql
-A quarter of the memory SHALL be the shared buffers, and the connections SHALL be limited to 30 for `small` and 100 for `medium`.
+A quarter of the memory SHALL be the shared buffers, and the connections SHALL be limited to those of the plan.
 
 #### Scenario: Settings of the plan
 - **WHEN** a `postgresql` of the plan `small` is `ready`
 - **THEN** `SHOW shared_buffers` answers 64MB and `SHOW max_connections` answers 30
 
 ### Requirement: File of a postgresql
-The desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Application named `a2p-pg-<name>` that installs the chart `platform/postgresql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+The desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Application named `a2p-pg-<name>` that installs the chart `platform/postgresql` of the repository, with the name, the owner, the plan and the three numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `postgresql` is requested and released
@@ -48,6 +48,17 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **WHEN** an agent allowed to request a `postgresql` lists the kinds
 - **THEN** the description says these four things
 
+### Requirement: Memory and storage of a postgresql
+The memory of the plan SHALL be the limit of the pod, and its storage the size of the volume. Nothing else bounds the data: the description of the kind and the documentation SHALL say that a full volume stops the service until an operator enlarges or empties it, and that its attachments cannot be ended meanwhile.
+
+#### Scenario: Limit of the pod
+- **WHEN** a `postgresql` of the plan `small` is `ready`
+- **THEN** its pod has a memory limit of 256 MiB
+
+#### Scenario: Agent reads the kinds
+- **WHEN** an agent allowed to request a `postgresql` lists the kinds
+- **THEN** the description says what a full volume does
+
 ### Requirement: Attachment to a postgresql
 An attachment that names a `postgresql` SHALL deliver the role `att_<name>` of the attachment, a member of `app_owner` whose sessions act as `app_owner`, so that what it creates belongs to the service and stays when the attachment goes. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 
@@ -75,15 +86,19 @@ For the statement that has the password, the job SHALL turn off the logging of s
 - **THEN** the log of PostgreSQL has no password
 
 ### Requirement: End of an attachment to a postgresql
-The release of an attachment to a `postgresql` SHALL run a job that forbids the role to log in, ends its sessions, gives what it owns to `app_owner`, and drops it. What it created stays.
+The release of an attachment to a `postgresql` SHALL run a job that forbids the role to log in, ends its sessions, gives what it owns to `app_owner`, revokes what was granted to it, and drops it. What it created stays.
 
 #### Scenario: Released
 - **WHEN** the attachment is `released`
 - **THEN** a login with its last password is refused, the service has no connection of that user after a minute, and the data is there
 
 #### Scenario: Role that left its group
-- **WHEN** a session of the user ran `RESET ROLE`, created a table that the role itself owns, and the attachment is released
+- **WHEN** a session of the user ran `SET ROLE NONE`, created a table that the role itself owns, and the attachment is released
 - **THEN** the table belongs to `app_owner` and the role is dropped
+
+#### Scenario: Role with grants
+- **WHEN** a session of the service granted a right on a table to the role of the attachment, and the attachment is released
+- **THEN** the grant is gone, the role is dropped and the table stays
 
 ### Requirement: Evidence for a ready postgresql
 A `postgresql` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, and its health is `Healthy`: the observation is that of a cache. The rules of execution of a cache SHALL apply, with `a2p-postgresql` as the Application that delivers.

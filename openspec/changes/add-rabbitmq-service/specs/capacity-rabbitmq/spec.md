@@ -48,6 +48,17 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **WHEN** an agent allowed to request a `rabbitmq` lists the kinds
 - **THEN** the description says these four things
 
+### Requirement: Memory and storage of a rabbitmq
+The memory of the plan SHALL be the limit of the pod, and its storage the size of the volume. Nothing else bounds the data: the description of the kind and the documentation SHALL say that a full volume stops the service until an operator enlarges or empties it, and that its attachments cannot be ended meanwhile.
+
+#### Scenario: Limit of the pod
+- **WHEN** a `rabbitmq` of the plan `small` is `ready`
+- **THEN** its pod has a memory limit of 384 MiB
+
+#### Scenario: Agent reads the kinds
+- **WHEN** an agent allowed to request a `rabbitmq` lists the kinds
+- **THEN** the description says what a full volume does
+
 ### Requirement: Attachment to a rabbitmq
 An attachment that names a `rabbitmq` SHALL deliver the user `att_<name>` of the attachment, without tags, that may configure, write and read everything in the virtual host `/`. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `vhost`, `url` and `rotation`.
 
@@ -75,7 +86,7 @@ The password SHALL reach `rabbitmqctl` on standard input, never as an argument.
 - **THEN** the log of RabbitMQ and the log of the job have no password
 
 ### Requirement: End of an attachment to a rabbitmq
-The release of an attachment to a `rabbitmq` SHALL run a job that closes the connections of the user and deletes it. The queues and their messages stay.
+The release of an attachment to a `rabbitmq` SHALL run a job that deletes the user and then closes its connections, so that none is opened in between. The queues and their messages stay.
 
 #### Scenario: Released
 - **WHEN** the attachment is `released`

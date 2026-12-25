@@ -3,21 +3,21 @@
 ## ADDED Requirements
 
 ### Requirement: Parameters of a mysql
-The kind `mysql` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`. `small` SHALL be 512 MiB of memory and 2048 MiB of storage, `medium` 1536 MiB and 8192 MiB. The description of the parameter SHALL state the numbers, and that no plan has backups or a second pod.
+The kind `mysql` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`. `small` SHALL be 512 MiB of memory, 2048 MiB of storage and 30 connections; `medium` 1536 MiB, 8192 MiB and 100. The description of the parameter SHALL state the numbers, and that no plan has backups or a second pod.
 
 #### Scenario: Unknown plan
 - **WHEN** an agent requests a `mysql` with the plan `large`
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.plan`
 
 ### Requirement: Settings of a plan of a mysql
-A quarter of the memory SHALL be the InnoDB buffer pool, and the connections SHALL be limited to 30 for `small` and 100 for `medium`.
+A quarter of the memory SHALL be the InnoDB buffer pool, the connections SHALL be limited to those of the plan, and the performance schema SHALL be off.
 
 #### Scenario: Settings of the plan
 - **WHEN** a `mysql` of the plan `small` is `ready`
 - **THEN** `innodb_buffer_pool_size` is 134217728 and `max_connections` is 30
 
 ### Requirement: File of a mysql
-The desired state SHALL be `platform/a2p-mysql/<name>.json`, one Argo CD Application named `a2p-mysql-<name>` that installs the chart `platform/mysql` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+The desired state SHALL be `platform/a2p-mysql/<name>.json`, one Argo CD Application named `a2p-mysql-<name>` that installs the chart `platform/mysql` of the repository, with the name, the owner, the plan and the three numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `mysql` is requested and released
@@ -48,6 +48,17 @@ The description of the kind and the documentation SHALL say that every pod of th
 - **WHEN** an agent allowed to request a `mysql` lists the kinds
 - **THEN** the description says these four things
 
+### Requirement: Memory and storage of a mysql
+The memory of the plan SHALL be the limit of the pod, and its storage the size of the volume. Nothing else bounds the data: the description of the kind and the documentation SHALL say that a full volume stops the service until an operator enlarges or empties it, and that its attachments cannot be ended meanwhile.
+
+#### Scenario: Limit of the pod
+- **WHEN** a `mysql` of the plan `small` is `ready`
+- **THEN** its pod has a memory limit of 512 MiB
+
+#### Scenario: Agent reads the kinds
+- **WHEN** an agent allowed to request a `mysql` lists the kinds
+- **THEN** the description says what a full volume does
+
 ### Requirement: Attachment to a mysql
 An attachment that names a `mysql` SHALL deliver the account `att_<name>` of the attachment, for every host, with all privileges on `app` and none elsewhere. A `mysql` limits the name of its attachments to 28 characters, as MySQL limits an account to 32: a longer one SHALL have the outcome `invalid_parameters` with the path `$.name`, checked with the parameters. Its Secret SHALL have the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 
@@ -55,7 +66,7 @@ An attachment that names a `mysql` SHALL deliver the account `att_<name>` of the
 - **WHEN** an attachment to a `mysql` is `ready`, and a pod of the agent's namespace takes the Secret as its environment
 - **THEN** it creates a table in `app`, inserts a row and reads it
 
-#### Scenario: Name of 33 characters
+#### Scenario: Name of 29 characters
 - **WHEN** an agent requests an attachment of 29 characters to a `mysql`
 - **THEN** the outcome is `invalid_parameters` with the path `$.name`, and its message states 28
 
@@ -79,7 +90,7 @@ The statement that has the password SHALL reach the `mysql` client on standard i
 - **THEN** the log of MySQL and the log of the job have no password
 
 ### Requirement: End of an attachment to a mysql
-The release of an attachment to a `mysql` SHALL run a job that drops the account and ends its sessions. The tables stay.
+The release of an attachment to a `mysql` SHALL run a job that drops the account and ends its sessions. The tables stay. A view, routine, trigger or event made through an attachment keeps that account as its definer and fails once it is dropped, until it is made again: the description of the kind and the documentation SHALL say so.
 
 #### Scenario: Released
 - **WHEN** the attachment is `released`

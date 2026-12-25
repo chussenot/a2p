@@ -13,7 +13,10 @@ Service `rabbitmq` on port 5672. `connection` is `{"host": "rabbitmq.a2p-rmq-<na
 | `small` | 384 MiB | 1024 MiB |
 | `medium` | 1024 MiB | 4096 MiB |
 
-The memory is the limit of the pod. One heavy service runs at a time on the machine of this repository, so the proof uses `small`.
+The memory is the limit of the pod, the storage the size of the volume. Nothing else bounds the data: a full volume stops the service,
+which is then no longer `ready`, and an attachment to it that is released stays `releasing`, as ADR-0014 says of a service that does
+not answer, until an operator enlarges or empties the volume. The proof uses `small`: two services of that plan run together from its
+step 4, and no other heavy service at that time.
 
 ## What the spike saw
 
@@ -21,7 +24,8 @@ The memory is the limit of the pod. One heavy service runs at a time on the mach
 
 ## Attachment
 
-The chart `attachment` gets one file of commands for `rabbitmq`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. Each can be run
+The chart `attachment` gets one file of commands for `rabbitmq`: make or alter the user, verify a login through the address of the Service, delete the user and then close its connections. The login
+is over AMQP, with the script of the proof and the password on its standard input: `authenticate_user` does not go through the Service. Each can be run
 again, and the last counts a user that does not exist as dropped. The password SHALL reach `rabbitmqctl` on standard input, never as an argument.
 
 The Secret has the keys `host`, `port`, `username`, `password`, `vhost`, `url` and `rotation`.

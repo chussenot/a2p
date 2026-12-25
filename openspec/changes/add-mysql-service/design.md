@@ -5,15 +5,18 @@ The model is that of ADR-0014 and of `add-redis-service`: this kind follows `red
 ## The kind
 
 Prefix `mysql`. File `platform/a2p-mysql/<name>.json`: an Application `a2p-mysql-<name>` of the chart `platform/mysql`, with the values
-`name`, `owner`, `plan`, `memoryMiB` and `storageMiB`. Its parent is the Application `a2p-mysql`. The namespace is `a2p-mysql-<name>`, the
+`name`, `owner`, `plan`, `memoryMiB`, `storageMiB` and `maxConnections`. Its parent is the Application `a2p-mysql`. The namespace is `a2p-mysql-<name>`, the
 Service `mysql` on port 3306. `connection` is `{"host": "mysql.a2p-mysql-<name>.svc", "port": 3306}`.
 
-| Plan | Memory | Storage |
-|---|---|---|
-| `small` | 512 MiB | 2048 MiB |
-| `medium` | 1536 MiB | 8192 MiB |
+| Plan | Memory | Storage | Connections |
+|---|---|---|---|
+| `small` | 512 MiB | 2048 MiB | 30 |
+| `medium` | 1536 MiB | 8192 MiB | 100 |
 
-The memory is the limit of the pod. One heavy service runs at a time on the machine of this repository, so the proof uses `small`.
+The memory is the limit of the pod, the storage the size of the volume. Nothing else bounds the data: a full volume stops the service,
+which is then no longer `ready`, and an attachment to it that is released stays `releasing`, as ADR-0014 says of a service that does
+not answer, until an operator enlarges or empties the volume. The proof uses `small`: two services of that plan run together from its
+step 4, and no other heavy service at that time.
 
 ## What the spike saw
 
@@ -25,6 +28,14 @@ The chart `attachment` gets one file of commands for `mysql`: make or alter the 
 again, and the last counts a user that does not exist as dropped. The statement that has the password SHALL reach the `mysql` client on standard input, never as an argument.
 
 The Secret has the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
+
+A view, routine, trigger or event keeps the account that made it as its definer: after the release of that attachment it fails until
+it is made again, and a trigger then fails the writes to its table. That is a stated limit. When every connection of the plan is in use
+at a rotation, the login that verifies the new password is refused: the attachment is `reconciling`, then `degraded`, and logins with
+the former password fail; the remedy is a freed connection and another rotation.
+
+MySQL makes a certificate of its own at its first start, and the spike's client used it without verifying it: a2p gives no way to
+verify it, so the password stays the only protection. A client that refuses TLS has to ask for the server's public key.
 
 ## Evidence and release
 

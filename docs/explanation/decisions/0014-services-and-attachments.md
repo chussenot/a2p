@@ -32,7 +32,8 @@ only, and its repository is public. NetworkPolicy has no effect on the cluster, 
   rabbitmq, a listener on `localhost` for kafka, and for redis a password that is made at each start and stays in the pod's memory.
 - **The server holds references only.** It never reads a Secret and has no right to. Git, the database, the events, the API, the logs and
   Backstage have the name of the Secret and of its keys, and nothing else.
-- **A rotation is a change request.** The parameter `rotation` is a whole number. It is an annotation of the Secret, so a new one is a
+- **A rotation is a change request.** The parameter `rotation` is a whole number that only goes up: the job skips the rotation that the
+  Secret already has, so going back to one could show `ready` for a password that the service refuses. It is an annotation of the Secret, so a new one is a
   difference, Argo CD synchronizes, and the job makes a new password. A service has one password for a user: the former one is refused from the
   alteration, some seconds before the Secret has the new one.
 - **A release revokes.** Deleting the Application removes the Secret and the Roles, then a `PostDelete` job with a fixed name drops the
@@ -62,6 +63,7 @@ On the cluster of this repository (Argo CD 3.6.7), with a redis and an attachmen
 | What if the Secret is deleted by hand? | Argo CD puts back an empty one and runs no job: a repair is an operation that names the resources it synchronizes. The next rotation fills it. |
 | Does the release revoke? | Yes, in 9 seconds: user, Secret and Roles were gone. |
 | Does the release run under a parent Application? | Only when the file lists the two finalizers of the hook: the parent removed those that Argo CD had added, and the child was deleted without its job. |
+| Does the policy against a repair during a deletion let the release job through? | Only with an exception for what has Argo CD's hook annotation: without it the job's ServiceAccount was refused and the Application stayed with `DeletionError`; with it the job ran, and a Secret of the same attachment without that annotation was still refused. |
 | Does a release that cannot end hold up the others? | No: the parent's operation succeeded, and it applied the next commit, which added another child, within 30 seconds. |
 | What if the job of the release fails? | With a fixed name, Argo CD made it again every half minute, reported `DeletionError`, and ended the Application 16 seconds after the cause was gone. With a generated name it made a new job at each look: 265 in three minutes. |
 | What if the service is deleted first, by hand? | The attachment cannot be deleted: its job has no namespace. Argo CD reports `DeletionError`. |

@@ -10,7 +10,7 @@ The kind `kafka` SHALL belong to the version `2026-12-25` of the capability, be 
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.plan`
 
 ### Requirement: Settings of a plan of a kafka
-Half of the memory SHALL be the heap of the broker.
+Half of the memory SHALL be the heap of the broker. A segment of a log SHALL be 64 MiB, and messages SHALL be kept seven days, Kafka's default, whatever their size: the description of the kind SHALL say so.
 
 #### Scenario: Settings of the plan
 - **WHEN** a `kafka` of the plan `small` is `ready`
@@ -47,6 +47,17 @@ The description of the kind and the documentation SHALL say that every pod of th
 #### Scenario: Agent reads the kinds
 - **WHEN** an agent allowed to request a `kafka` lists the kinds
 - **THEN** the description says these four things
+
+### Requirement: Memory and storage of a kafka
+The memory of the plan SHALL be the limit of the pod, and its storage the size of the volume. Nothing else bounds the data: the description of the kind and the documentation SHALL say that a full volume stops the service until an operator enlarges or empties it, and that its attachments cannot be ended meanwhile.
+
+#### Scenario: Limit of the pod
+- **WHEN** a `kafka` of the plan `small` is `ready`
+- **THEN** its pod has a memory limit of 768 MiB
+
+#### Scenario: Agent reads the kinds
+- **WHEN** an agent allowed to request a `kafka` lists the kinds
+- **THEN** the description says what a full volume does
 
 ### Requirement: Attachment to a kafka
 An attachment that names a `kafka` SHALL deliver the SCRAM user `att_<name>` of the attachment, allowed every operation on every topic, group and transactional id of that broker, and none on the cluster itself. Its Secret SHALL have the keys `host`, `port`, `bootstrap`, `username`, `password`, `mechanism`, `protocol` and `rotation`.

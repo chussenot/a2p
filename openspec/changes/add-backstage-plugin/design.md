@@ -26,15 +26,15 @@ a2p:
   schedule: { frequency: { minutes: 1 }, timeout: { seconds: 30 } }
 ```
 
-A failed reading, or an answer that the schema of the catalog refuses, keeps the former entities and logs the error without the token.
+A failed reading, any answer but 200, or an answer that the schema of the catalog refuses, keeps the former entities and logs the error without the token.
 An empty catalog that was read well removes them.
 
 | a2p | Backstage |
 |---|---|
 | a Capacity `<kind>.<name>` | `Resource` named `<kind>.<name>` in the namespace `default`, `spec.type` the kind |
-| its owner, an agent | `Group` named like the agent's id in the namespace `a2p`, `spec.type` `agent`, and `spec.owner` of the Resource |
+| its owner, an agent | `Group` named like the agent's id in the namespace `a2p`, `spec.type` `agent`, `spec.profile.displayName` the agent's name, and `spec.owner` of the Resource |
 | what it depends on | `spec.dependsOn`, as references to the other Resources |
-| phase, reason, time of observation, plan, provisioner, merge request, on `main` | annotations `a2p.chussenot.github.io/phase`, `reason`, `observed-at`, `plan`, `provisioner`, `merge-request`, `on-main`; the merge request also as a link |
+| phase, reason, time of observation, plan, provisioner, merge request, on `main` | annotations `a2p.chussenot.github.io/phase`, `reason`, `observed-at`, `plan`, `provisioner`, `merge-request`, `on-main` (`true` or `false`); the merge request also as a link |
 | `connection` | annotations `host` and `port`, or `secret-namespace`, `secret-name` and `secret-keys`, the keys in one value with commas |
 
 Each entity has the two location annotations of Backstage, with the address of the catalog, so that it is clear where it comes from.
@@ -51,13 +51,15 @@ One card, "Capacity", in two forms:
   that depend on it with their services. This is for display only: the annotation gives no right and creates nothing, and a name that no
   Capacity has is shown as "not found".
 
-The card reads the catalog of Backstage only. It has no button that changes something, and the plugin has no backend and no call to
+A dependency that Backstage does not have is shown by its id, as text, marked "not found". The card shows what the entity had when the
+page was loaded and counts the age then; it does not read again by itself. The card reads the catalog of Backstage only. It has no button that changes something, and the plugin has no backend and no call to
 a2p.
 
 ## Checks
 
 `yarn tsc`, `yarn lint`, `yarn test` and `yarn build` of the workspace run inside `mise run lint`, `test` and `build`, so `mise run check`
-and the CI run them without a change of `.github/`. Node and Yarn come from `mise.toml`. A test validates the samples of the provider
+and the CI run them without a change of `.github/`. Each of the three tasks first runs `yarn install --immutable` in `backstage/`, which
+does nothing when the lock file is satisfied. Node is already pinned in `mise.toml`, for OpenSpec; Yarn is added. A test validates the samples of the provider
 against `docs/catalog/v1/catalog.json`, so that a change of the catalog breaks the plugin's build and not its users.
 
 The dependencies are a few hundred megabytes on disk. `mise run trim` removes them, and the documentation of resources says what they cost.
@@ -72,7 +74,8 @@ repository:
 2. A Component with the annotation of the namespace is registered; the card of the test application, opened by `@playwright/test`, pinned in the lockfile of `backstage/`, in the
    Chromium that the machine has, shows the namespace, the attachment and the redis with their phases. A screenshot is kept with the report.
 3. The redis is released after its attachment: within two refreshes, its Resource is gone.
-4. The server is stopped: the entities stay, and the card shows them as stale after three minutes.
+4. The server is stopped: the entities stay, and the card shows them as stale after three minutes. It is started again before the end
+   of the scenario, which releases what is left.
 5. The reader's token is in no file of the repository, no log of Backstage and no entity.
 
 Agents do not need any of it: the scenarios of the services run without Backstage.

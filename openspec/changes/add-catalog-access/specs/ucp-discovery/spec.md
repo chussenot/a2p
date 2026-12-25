@@ -30,3 +30,7 @@ The service and each version of the capability SHALL declare their `schema` and 
 #### Scenario: Pages not enabled yet
 - **WHEN** the documentation site is not published
 - **THEN** the server works and is tested against the files of the repository, and the documentation says that the addresses do not answer yet
+
+#### Scenario: Former version untouched
+- **WHEN** the files of `docs/ucp/2026-12-24/` are compared with those of the commit that released that version
+- **THEN** they are the same, byte for byte

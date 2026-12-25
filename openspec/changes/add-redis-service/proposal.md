@@ -31,7 +31,7 @@ and a script each, and nothing to the model.
 - `capacity-requests`: a replay under another version; which refusals rest on the registry.
 - `capacity-lifecycle`: what the live evidence of an attachment is.
 - `capacity-history`: an administrator cannot release what an attachment names.
-- `capacity-api`: kinds belong to a version; `values`, `immutable` and `attachable` of a kind; `connection`; `in_use`.
+- `capacity-api`: kinds belong to a version; `values`, `immutable` and `attachable` of a kind; `connection`; `in_use`; a refusal that the negotiated version cannot name is 403 `forbidden`, which the first sentence of "Business outcomes" now leaves room for.
 - `agent-access`: a policy lists the values an agent may ask for; no credential of a service reaches the server.
 
 ## Scope
@@ -50,6 +50,6 @@ None. Decisions: [ADR-0014](../../../docs/explanation/decisions/0014-services-an
 
 - Code: `internal/capacity`, `internal/ucp`, `internal/server`, `internal/store`.
 - `docs/ucp/2026-12-25/`: new. `docs/ucp/2026-12-24/`: byte for byte as it is.
-- `platform/`: charts `redis` and `attachment`, their two parent Applications, the image of the jobs, two admission policies.
+- `platform/`: charts `redis` and `attachment`, their two parent Applications, the image of the jobs, two new admission policies, and the cache's extended to `a2p-redis-*`.
 - `scripts/e2e.py`: the scenario `redis`. No check of the existing scenarios is removed.
 - The server's rights in GitLab, in Kubernetes and in PostgreSQL do not grow, and `TestOnlyWrites` does not change.

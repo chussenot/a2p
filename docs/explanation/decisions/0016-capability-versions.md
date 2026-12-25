@@ -22,9 +22,10 @@ values, a reference to a connection and one outcome more.
 - **An answer is valid against the negotiated version**, whatever exists on the server.
 - **A kind belongs to the version that introduced it.** To a client of a former version, a later kind does not exist: it is not listed,
   its Capacities are not listed, and a request that names it is answered like one that names an unknown kind.
-- **A refusal that a former version has no code for** is a protocol error that it has: 403 `forbidden`, with a content that says why.
-- **The version is that of the agent's profile**, as the server last read it, not of one call. A replay gets the receipt it got, in the
-  envelope of the version negotiated now.
+- **A refusal that a former version has no code for** is a protocol error that it has: 403 `forbidden`, with a content that says why and names no Capacity
+  of a later kind.
+- **The version is that of the agent's profile**, as the server last read it, not of one call. A replay of a kind that the client still sees gets the receipt it got,
+  in the envelope of the version negotiated now.
 - **`2026-12-25`** adds: the members `values` and `immutable` of a parameter, the member `attachable` of a kind, the member `connection`
   of an inspected Capacity, and the outcome `in_use`.
 

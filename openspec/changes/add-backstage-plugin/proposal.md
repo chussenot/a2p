@@ -11,7 +11,7 @@ and without making agents depend on it.
 - `backstage/`: a workspace with three parts. A catalog module whose entity provider reads the catalog of a2p and gives Backstage one
   Resource per Capacity, with `dependsOn` for attachments. A frontend plugin with a card for those Resources and for a Component that
   names a namespace. A minimal application that runs both, for tests.
-- Node and Yarn pinned in `mise.toml`; the checks of TypeScript inside the existing mise tasks.
+- Yarn pinned in `mise.toml`, beside the Node that is there; the checks of TypeScript inside the existing mise tasks.
 
 ## Capabilities
 
@@ -37,5 +37,5 @@ authentication of the people who use Backstage, which is Backstage's own.
 ## Impact
 
 - `backstage/`: new, and the only place with TypeScript.
-- `mise.toml`, `mise.lock`: Node and Yarn. The tasks `lint`, `test`, `build` and `check` also run those of `backstage/`.
+- `mise.toml`, `mise.lock`: Yarn. The tasks `lint`, `test`, `build` and `check` also run those of `backstage/`.
 - No change of the Go code, of the API or of `.github/`.

@@ -56,7 +56,8 @@ Prefix `redis`. File `platform/a2p-redis/<name>.json`: an Application `a2p-redis
 `a2p-redis`, like `a2p-caches`.
 
 The chart installs the namespace `a2p-redis-<name>`, a StatefulSet of one pod with a volume claim, and the Service `redis` on port 6379.
-The memory limit of the pod is that of a cache: the plan's memory, half of it more, and 32 MiB, so 128 MiB for `small`.
+The memory limit of the pod is that of a cache: the plan's memory, half of it more, and 32 MiB, so 128 MiB for `small`. Its readiness
+and liveness probes open the port and say nothing: `default` is off, and a probe that spoke Redis would need a password.
 
 The pod starts with a script that makes the administrator's password, writes it to a file in memory, and replaces the lines of `default` and of `a2p_admin`, wherever Redis wrote them, in
 the users' file on the volume: `default` is off, `a2p_admin` has the SHA-256 digest of the new password, the form in which Redis keeps
@@ -81,7 +82,7 @@ File `platform/a2p-attachments/<name>.json`: an Application `a2p-att-<name>` of 
 chart makes the service's namespace from the two. Its parent is the Application `a2p-attachments`. Its retry limit
 is 5: a deletion waits for the retries of a failing synchronization. Both jobs have `backoffLimit: 0` and a deadline of 120 seconds:
 Argo CD makes the attempts, six with the waits of `a2p-caches` between them, 190 seconds in all. So a failing synchronization ends
-after about four minutes when the job fails at once, and after fifteen at most; the spike measured seventeen with 20 retries.
+after about four minutes when the job fails at once, and after sixteen at most; the spike measured seventeen with 20 retries.
 The job of a synchronization has the generated name `a2p-att-<name>-`. The synchronization policy is that of a cache's Application:
 automated, with pruning and repair; the backoff of the retries is that of `a2p-caches`. The file lists three finalizers: the one that
 removes the resources, and the two of the `PostDelete` hook. Argo CD adds those two by itself, and `a2p-attachments` then removes them
@@ -97,7 +98,9 @@ What the chart installs, each with the owner's annotation:
 | of the service | a `PostSync` job with a generated name, deleted before it is made again and when it succeeded | makes and delivers the credential |
 | of the service | a `PostDelete` job `a2p-att-0end-<name>` with its own ServiceAccount, Role and RoleBinding of that name, which no object of another attachment can have, as no name begins with a digit, which have the same two rights and none in the agent's namespace; all four are deleted when the job succeeded | drops the user and closes its connections |
 
-The job does nothing when the Secret already has this rotation. Otherwise it makes 32 random bytes into a password of 64 hexadecimal digits, which needs no escaping in an address, sends the commands of
+The job does nothing when the key `rotation` of the Secret's data has this rotation. A change must have a rotation greater than
+the one on `main`, else `invalid_parameters` at `$.parameters.rotation`: without that rule, a rotation that failed after the alteration of
+the user, followed by a request for the number the Secret still has, would be `ready` with a password that the service refuses. Otherwise it makes 32 random bytes into a password of 64 hexadecimal digits, which needs no escaping in an address, sends the commands of
 the service's kind to the pod on standard input, logs in with the new password through the address of the Service, not through a
 socket that trusts everyone, and patches the Secret with `host`, `port`, `username`, `password`, `url` and `rotation`; the `url` is
 `redis://<username>:<password>@<host>:6379`. A service has one
@@ -119,7 +122,9 @@ names no agent: "this namespace does not belong to the owner of the attachment".
 A second policy, made like `a2p-cache-removed`, refuses to create a Secret, a ServiceAccount, a Role or a RoleBinding of an attachment
 while its Application is being deleted: Argo CD can begin a repair during a deletion, and would leave them behind. The spike saw the
 refusal, and another attachment's object created at the same time. The objects of the `PostDelete` job are made during the deletion:
-the policy leaves out what has Argo CD's hook annotation, which the spike did not try. Like the cache's, it lets through when it cannot
+the policy leaves out what has Argo CD's hook annotation. The spike saw both sides: without that exception the job's ServiceAccount was
+refused and the Application stayed with `DeletionError`; with it the job ran, a Secret of the same attachment without the hook
+annotation was still refused, and the Application ended. Like the cache's, it lets through when it cannot
 be evaluated.
 
 The `PostDelete` job has a fixed name. With a generated one, Argo CD made a new job at each look while the first failed: 265 in three
@@ -184,12 +189,12 @@ has no `in_use`.
 |---|---|---|
 | The namespace or the service is not there yet | `degraded` with the refusal of Kubernetes | they exist before the five retries end; after that, the remedy is a new rotation |
 | The job fails, the service being down | `reconciling` with the failure while Argo CD retries, then `degraded`; the former credential is as it was | a new rotation |
-| The job stops after it altered the user | `reconciling`; logins fail | Argo CD's next attempt runs the job again, which makes another password |
+| The job stops after it altered the user | `reconciling`, `degraded` after the last attempt; logins fail | Argo CD's next attempt runs the job again, which makes another password |
 | The Secret is deleted by hand | `degraded`: Argo CD made an empty one | a new rotation |
 | The data of the Secret is changed by hand | `ready`: nobody reads the Secret | a new rotation. The documentation says so |
 | The service or the namespace came to another agent, or the service is gone, as after a rejected request that the owner reopened | `degraded`, with the refusal; nothing is delivered, and a rotation does not help | the release of the attachment; when the service is concerned, the operator's procedure |
-| The attachment is released while its synchronization fails, or before it was delivered | `releasing` for the retries, fifteen minutes at most, then as below; a user that does not exist counts as dropped | nothing to do. A repair that Argo CD begins meanwhile is refused by the second admission policy |
-| The `PostDelete` job fails | `releasing`, with Argo CD's message | Argo CD makes the job again until it succeeds: it ends by itself when the service answers |
+| The attachment is released while its synchronization fails, or before it was delivered | `releasing` for the retries, sixteen minutes at most, then as below; a user that does not exist counts as dropped | nothing to do. A repair that Argo CD begins meanwhile is refused by the second admission policy |
+| The `PostDelete` job fails | `releasing`, with the message of a cache that is being removed; Argo CD has the `DeletionError` | Argo CD makes the job again until it succeeds: it ends by itself when the service answers |
 | The job can never succeed: the service never works again, is gone, or is another agent's | the attachment stays `releasing`, and what it names `in_use` | the operator's procedure: remove what is left of the Secret and the Roles, drop the user where the service answers, then remove the finalizers of the Application. `released` then proves what the operator did |
 
 ## Migration
