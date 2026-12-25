@@ -13,7 +13,7 @@ audience: contributors
 ## Set it up
 
 The platform must be [running](run-platform.md#start), with the Application `a2p` synced, and
-the repository [pushed to its GitLab](run-platform.md#push-this-repository-to-gitlab). Then:
+the repository [sent to its GitLab](run-platform.md#send-this-repository-to-gitlab). Then:
 
 ```bash
 scripts/a2p.sh setup
@@ -99,45 +99,15 @@ If the cluster was recreated, `setup` says which addresses in `config.json` are 
 right: correct them. If the project `root/a2p` is not the one in the file, it stops without
 replacing a token.
 
-## Bring accepted requests to GitHub
+## Accept a request
 
-A request is a merge request in the cluster's GitLab. Once you have merged it, GitLab's `main`
-has a commit GitHub lacks, and `scripts/gitlab.sh push` refuses until GitHub has it too.
+A request is a merge request in the cluster's GitLab. Read it and its plan, and merge it in
+[GitLab](run-platform.md#use-gitlab); closing it refuses it. Nothing else is needed: the
+[pipeline](provide-resources-with-terraform.md#add-capacity) of `main` applies a `namespace`, and Argo CD, which reads GitLab's `main`, a
+`gitlab-group` or a `cache` within a minute or two.
 
-1. Read the merge request and its plan, and merge it in
-   [GitLab](run-platform.md#use-gitlab). The [pipeline](provide-resources-with-terraform.md#add-capacity)
-   of `main` applies a `namespace`. A `gitlab-group` and a `cache` wait
-   for the next step.
-
-2. Merge GitLab's `main` into a branch, which this also pushes to GitLab:
-
-   ```bash
-   git fetch origin
-   git switch -c requests origin/main      # or stay on the branch you work on
-   scripts/gitlab.sh pull
-   ```
-
-   Argo CD reads this checkout and applies the groups and the caches within a minute.
-
-   Several requests can come back at once. If git reports a conflict, resolve it, commit, and
-   run `pull` again.
-
-3. Push the branch to GitHub and open a pull request. Merge it with a merge commit: squashing
-   or rebasing makes other commits, and GitLab's `main` would still be ahead.
-
-   ```bash
-   git push -u origin requests
-   ```
-
-4. Once it is merged, send GitHub's `main` to GitLab:
-
-   ```bash
-   git fetch origin
-   scripts/gitlab.sh push
-   ```
-
-Do this before you recreate the cluster: its GitLab starts empty, and what did not come back is
-lost.
+Accepted requests stay in GitLab. They do not go to GitHub, and `scripts/gitlab.sh push` keeps them when it brings GitHub's `main`.
+[Save them](run-platform.md#save-and-restore-gitlabs-main) before you delete the cluster: `scripts/platform.sh down` does.
 
 ## Repair a Capacity that failed
 
@@ -147,7 +117,7 @@ shows what Terraform said. For the others, a message that is not about that Capa
 server's log.
 
 - **The request is wrong**: correct its file on GitLab's `main`, or have the agent ask for a
-  change. For a `gitlab-group` or a `cache`, then run `scripts/gitlab.sh pull`.
+  change.
 - **Something else was wrong** in a `namespace`: run the job `apply` of `main` again in GitLab.
 - **Something else was wrong** in a `gitlab-group` or a `cache`, for example a name that GitLab
   already has or a pod that cannot start: once it is right, Crossplane and Kubernetes go on by

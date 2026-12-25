@@ -82,7 +82,7 @@ load_terraform_image() {
 # Serve every Crossplane package the manifests name from a registry on this machine, at
 # the address platform/gitlab-provider/imageconfig.yaml rewrites xpkg.crossplane.io to.
 serve_packages() {
-  local address ip package path host
+  local address ip packages package path host
   address="$(awk '/rewriteImage:/ {r = 1} r && $1 == "prefix:" {sub(/\/$/, "", $2); print $2}' "$platform/gitlab-provider/imageconfig.yaml")"
   [ -n "$address" ] || { echo "no registry address in platform/gitlab-provider/imageconfig.yaml" >&2; return 1; }
   # On the cluster's network for the pods, on localhost for `docker push`.
@@ -93,7 +93,8 @@ serve_packages() {
   fi
   ip="$(docker inspect "$name-registry" --format '{{.NetworkSettings.Networks.kind.IPAddress}}')"
   host="localhost:$(docker port "$name-registry" 5000/tcp | awk -F: 'NR == 1 {print $NF}')"
-  while read -r package; do
+  packages="$(find "$platform" -name '*.yaml' -exec awk '$1 == "package:" && $2 ~ /^xpkg\.crossplane\.io\// {print $2}' {} + | sort -u)"
+  for package in $packages; do
     path="${package#xpkg.crossplane.io/}"
     docker image inspect "$package" >/dev/null 2>&1 || docker pull --quiet "$package" >/dev/null
     # Crossplane reads the package from the registry.
@@ -105,7 +106,7 @@ serve_packages() {
       docker tag "$package" "$address/$path"
       "$here/kind.sh" load "$address/$path"
     fi
-  done < <(find "$platform" -name '*.yaml' -exec awk '$1 == "package:" && $2 ~ /^xpkg\.crossplane\.io\// {print $2}' {} + | sort -u)
+  done
   k apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Service
@@ -129,8 +130,9 @@ YAML
 # Load everything the manifests of $root need: a node cannot download it.
 load() {
   # Only the images the node lacks: these tags never change, and a load takes seconds.
-  local image missing=()
-  for image in $(images | sort -u); do
+  local image needed missing=()
+  needed="$(images | sort -u)" # not in the loop: it would hide a failure
+  for image in $needed; do
     docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1 || missing+=("$image")
   done
   if [ ${#missing[@]} -gt 0 ]; then "$here/kind.sh" load "${missing[@]}"; fi
@@ -140,8 +142,21 @@ load() {
   serve_packages
 }
 
-# The Deployment of GitLab, or nothing. Not inside a test: a call that failed is not "none".
-gitlab_deployment() { k -n gitlab get deployment gitlab --ignore-not-found -o name; }
+# gitlab_has KIND: its name, or nothing. Not inside a test: a call that failed is not "none".
+gitlab_has() { k -n gitlab get "$1" gitlab --ignore-not-found -o name; }
+
+# Until GitLab answers. After a restart of the machine Kubernetes still calls it ready for a while.
+wait_gitlab() {
+  k -n gitlab rollout status deployment/gitlab --timeout=30m
+  local url
+  url="$("$here/gitlab.sh" url)"
+  for _ in $(seq 300); do
+    if curl --noproxy '*' -fsS --max-time 10 -o /dev/null "$url/users/sign_in" 2>/dev/null; then return; fi
+    sleep 2
+  done
+  echo "GitLab does not answer at $url" >&2
+  return 1
+}
 
 # What the database needs and Argo CD must not own, as it could remove it: the namespace its volume
 # is in, and the superuser's password.
@@ -163,12 +178,18 @@ repairing() {
 }
 
 source="$(awk '$1 == "repoURL:" {print $2}' "$platform/root.yaml")"
-# wait_app NAME: until Argo CD reports the Application synced from GitLab and healthy.
+# wait_app NAME: until Argo CD reports the Application healthy and synced with the commit that
+# GitLab's main is at, not with the one before.
 wait_app() {
+  local state main
   for _ in $(seq 900); do
-    if [ "$(k -n argocd get application "$1" -o jsonpath='{.status.sync.status}/{.status.health.status} {.status.sync.comparedTo.source.repoURL}' 2>/dev/null)" = "Synced/Healthy $source" ]; then
-      echo "application $1: synced and healthy"
-      return
+    state="$(k -n argocd get application "$1" -o jsonpath='{.status.sync.status}/{.status.health.status} {.status.sync.comparedTo.source.repoURL} {.status.sync.revision}' 2>/dev/null)" || state=""
+    if [[ "$state" == "Synced/Healthy $source "* ]]; then
+      main="$("$here/gitlab.sh" main 2>/dev/null)" || main=""
+      if [ -n "$main" ] && [ "${state##* }" = "$main" ]; then
+        echo "application $1: synced and healthy"
+        return
+      fi
     fi
     sleep 2
   done
@@ -201,11 +222,11 @@ case "${1:-}" in
     fi
     # The source of the rest. Only when there is none: Argo CD owns it from then on, and
     # another version than the one it wants would change the volume and be put back.
-    deployed="$(gitlab_deployment)"
+    deployed="$(gitlab_has deployment)"
     if [ -z "$deployed" ]; then
       k apply -f "$platform/gitlab"
     fi
-    k -n gitlab rollout status deployment/gitlab --timeout=30m
+    wait_gitlab
     prepare_database
     "$here/gitlab.sh" push
     "$here/gitlab.sh" argocd --if-needed
@@ -219,6 +240,8 @@ case "${1:-}" in
     k -n argocd delete service,endpointslice checkout --ignore-not-found
     pkill -f "git.daemon .*--base-path=${TMPDIR:-/tmp}/a2p-checkout-$(id -u) " || true
     rm -rf "${TMPDIR:-/tmp}/a2p-checkout-$(id -u)"
+    # The failure of an earlier one in the background is over.
+    [ "${2:-}" = --background ] || rm -f "$log"
     ;;
   load) load ;;
   repair-gitlab)
@@ -227,7 +250,7 @@ case "${1:-}" in
     k -n argocd wait --for=delete pod --selector app.kubernetes.io/name=argocd-application-controller --timeout=120s
     load
     k apply -f "$platform/gitlab"
-    k -n gitlab rollout status deployment/gitlab --timeout=30m
+    wait_gitlab
     "$here/gitlab.sh" main >/dev/null
     if ! git -C "$root" diff --quiet refs/remotes/gitlab/main -- platform/gitlab; then
       echo "GitLab answers. Its main still has other files in platform/gitlab than this checkout, so Argo CD stays stopped:" >&2
@@ -261,11 +284,11 @@ case "${1:-}" in
     # An `up --no-wait` still at work would put back what this removes.
     pkill -f 'platform\.sh up --background' || true
     # GitLab's volume is the only place that has what agents requested.
-    deployed="$(gitlab_deployment)"
-    if [ "${2:-}" != --no-backup ] && [ -n "$deployed" ]; then
+    volume="$(gitlab_has pvc)"
+    if [ "${2:-}" != --no-backup ] && [ -n "$volume" ]; then
       mkdir -p "$state"
       "$here/gitlab.sh" backup "$state/gitlab-main-$(date -u +%Y%m%dT%H%M%SZ).bundle" ||
-        { echo "nothing was removed: GitLab's main could not be saved (--no-backup removes it all the same)" >&2; exit 1; }
+        { echo "nothing was removed: GitLab's main could not be saved. If GitLab does not run, scripts/platform.sh up starts it; --no-backup removes it all the same" >&2; exit 1; }
     fi
     # The volume, not the pod: without the pod the records are still there, and cannot be saved.
     volume="$(k -n a2p-database get persistentvolumeclaims -o name)"

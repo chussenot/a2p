@@ -21,7 +21,7 @@ case "$*" in
     expires="$(grep -oE 'expires_at=[0-9-]+' <<<"$*" | cut -d= -f2)"
     jq -cn --argjson id "$id" --arg e "${expires}T00:00:00.000Z" '{id: $id, name: "argocd", username: "gitlab+deploy-token-\($id)", expires_at: $e}' >"$T/tokens/$id"
     jq -c --arg t "gldt-secret-$id" '. + {token: $t}' "$T/tokens/$id" ;;
-  *deploy_tokens*) cat "$T"/tokens/* | jq -cs . ;;
+  *deploy_tokens*) [ ! -e "$T/list-down" ] || exit 22; cat "$T"/tokens/* | jq -cs . ;;
 esac
 SH
 # The cluster: what lives in it, the Secret, and a repository server that reads or does not.
@@ -31,7 +31,7 @@ echo "kubectl $*" >>"$T/calls"
 [ ! -e "$T/cluster-down" ] || exit 1
 case "$*" in
   *"get namespaces"*) cat "$T/live/namespaces" ;;
-  *"get crd"*) echo crd ;;
+  *"get crd"*) [ ! -e "$T/crd-down" ] || exit 1; printf 'customresourcedefinition.apiextensions.k8s.io/%s\n' applications.argoproj.io groups.groups.gitlab.m.crossplane.io ;;
   *"get applications"*) cat "$T/live/applications" ;;
   *"get groups"*) cat "$T/live/groups" ;;
   *"get secret a2p-repository"*) cat "$T/secret" ;;
@@ -63,6 +63,11 @@ touch "$tmp/work/.gitlab-ci.yml" "$tmp/work/terraform/main.tf"
 cat >"$tmp/work/scripts/platform.sh" <<'SH'
 #!/bin/bash
 echo "$1 $(ls "$2/platform" | tr '\n' ' ')main=$(git --git-dir="$T/gitlab.git" rev-parse -q --verify main)" >>"$T/loads"
+# Somebody merges in GitLab while the images are loaded.
+if [ -e "$T/race" ]; then
+  main="$(git --git-dir="$T/gitlab.git" rev-parse main)"
+  git --git-dir="$T/gitlab.git" update-ref refs/heads/main "$(git --git-dir="$T/gitlab.git" commit-tree -p "$main" -m race "$main^{tree}")"
+fi
 SH
 chmod +x "$tmp/work/scripts/platform.sh"
 touch "$tmp/loads"
@@ -97,6 +102,11 @@ if ours; then fail "a refused push filled GitLab"; fi
 touch "$tmp/cluster-down"
 if run push; then fail "an empty GitLab was filled although the cluster could not be read"; fi
 rm "$tmp/cluster-down"
+touch "$tmp/crd-down"
+: >"$tmp/live/namespaces"
+if run push; then fail "an empty GitLab was filled although what Argo CD has could not be read"; fi
+rm "$tmp/crd-down"
+echo namespace/a2p-ns-team >"$tmp/live/namespaces"
 run push --accept-removal || fail "push --accept-removal: $(cat "$tmp/out")"
 [ "$(ours)" = "$(git rev-parse origin/main)" ] || fail "GitLab was not filled"
 grep -q 'squash_option=never' "$tmp/calls" || fail "push does not forbid squashing"
@@ -124,6 +134,29 @@ run push || fail "merge: $(cat "$tmp/out")"
 [ "$(git status --porcelain; git rev-parse HEAD)" = "$status" ] || fail "push touched the work tree"
 grep -q "new.yaml.* main=$before\$" "$tmp/loads" || fail "the images of the merge were not loaded before main moved: $(cat "$tmp/loads")"
 
+# A merge in GitLab during a push: it stays, and the push says that it did not happen.
+merged_in github platform/newer.yaml
+touch "$tmp/race"
+if run push; then fail "a push that did not move main ended with 0"; fi
+rm "$tmp/race"
+[ "$(git -C "$tmp/gitlab.git" log -1 --format=%s main)" = race ] || fail "a merge made during a push was lost"
+run push || fail "push after a merge meanwhile: $(cat "$tmp/out")"
+
+# The branch at work goes with it. One that was rewritten is refused, and main is sent all the same.
+git switch -q -c topic
+git commit -q --allow-empty -m one
+run push && [ "$(git -C "$tmp/gitlab.git" rev-parse topic)" = "$(git rev-parse topic)" ] || fail "the branch was not sent: $(cat "$tmp/out")"
+git commit -q --amend --allow-empty -m two
+merged_in github rewritten
+run push || fail "a rewritten branch made push fail: $(cat "$tmp/out")"
+grep -q '^warning: main was sent' "$tmp/out" && git -C "$tmp/gitlab.git" merge-base --is-ancestor "$(git rev-parse origin/main)" main ||
+  fail "a rewritten branch: main was not sent, or nothing says that the branch was not"
+git switch -q main
+
+# A name that is no commit is not a conflict.
+if GITLAB_MAIN=mistyped run push; then fail "a commit that does not exist was sent"; fi
+if grep -q 'both changed' "$tmp/out"; then fail "a mistyped GITLAB_MAIN is called a conflict"; fi
+
 # Another commit than GitHub's.
 git commit -q --allow-empty -m trial
 GITLAB_MAIN=HEAD run push || fail "GITLAB_MAIN=HEAD: $(cat "$tmp/out")"
@@ -139,13 +172,18 @@ if GITLAB_MAIN=HEAD run push; then fail "a commit whose root does not read GitLa
 git switch -q main
 
 # Backup, then a new GitLab filled from it.
-run backup "$tmp/main.bundle" || fail "backup: $(cat "$tmp/out")"
-rm -rf "$tmp/gitlab.git"
+# A relative name is relative to the caller.
+before="$(ours)"
+(cd "$tmp" && work/scripts/gitlab.sh backup main.bundle >"$tmp/out" 2>&1) || fail "backup: $(cat "$tmp/out")"
+[ "$(git bundle list-heads "$tmp/main.bundle")" = "$before refs/remotes/gitlab/main" ] || fail "the backup is not GitLab's main"
+mv "$tmp/gitlab.git" "$tmp/away.git"
+if run backup "$tmp/none.bundle"; then fail "a backup of a GitLab that git cannot read ended with 0"; fi
+rm -rf "$tmp/away.git"
 git init -q --bare "$tmp/gitlab.git"
 echo namespace/other >"$tmp/live/namespaces"
 : >"$tmp/live/groups"
 if run push; then fail "a new GitLab was filled from GitHub although a cache lives"; fi
-GITLAB_MAIN="$tmp/main.bundle" run push || fail "push from the backup: $(cat "$tmp/out")"
+(cd "$tmp" && GITLAB_MAIN=main.bundle work/scripts/gitlab.sh push >"$tmp/out" 2>&1) || fail "push from the backup: $(cat "$tmp/out")"
 [ "$(ours)" = "$before" ] || fail "GitLab's main is not the saved one"
 
 # A conflict: nothing is sent, and the file is named.
@@ -166,17 +204,21 @@ run argocd --if-needed || fail "argocd --if-needed: $(cat "$tmp/out")"
 [ "$(cat "$tmp/last")" = 1 ] || fail "a token that works was replaced"
 run argocd || fail "rotation: $(cat "$tmp/out")"
 [ "$(value password)/$(ls "$tmp/tokens")" = gldt-secret-2/2 ] || fail "after a rotation, the Secret or the tokens are wrong"
+touch "$tmp/list-down"
+if run argocd; then fail "a rotation that could not find the former token ended with 0"; fi
+rm "$tmp/list-down"
+run argocd && [ "$(value password)/$(ls "$tmp/tokens")" = gldt-secret-4/4 ] || fail "after a rotation that failed half way, the next one left a token"
 touch "$tmp/unreadable"
 if run argocd; then fail "a token that cannot read was accepted"; fi
-[ "$(value password)/$(ls "$tmp/tokens")" = gldt-secret-2/2 ] || fail "a token that cannot read replaced the former, or was left"
+[ "$(value password)/$(ls "$tmp/tokens")" = gldt-secret-4/4 ] || fail "a token that cannot read replaced the former, or was left"
 rm "$tmp/unreadable"
 # Within 30 days of its end, or revoked: replaced.
-jq -c --arg e "$(date -u -d '+20 days' +%F)T00:00:00.000Z" '.expires_at = $e' "$tmp/tokens/2" >"$tmp/soon"
-mv "$tmp/soon" "$tmp/tokens/2"
-run argocd --if-needed && [ "$(value password)" = gldt-secret-4 ] || fail "a token that ends soon was kept: $(cat "$tmp/out")"
-rm "$tmp/tokens/4"
+jq -c --arg e "$(date -u -d '+20 days' +%F)T00:00:00.000Z" '.expires_at = $e' "$tmp/tokens/4" >"$tmp/soon"
+mv "$tmp/soon" "$tmp/tokens/4"
+run argocd --if-needed && [ "$(value password)" = gldt-secret-6 ] || fail "a token that ends soon was kept: $(cat "$tmp/out")"
+rm "$tmp/tokens/6"
 echo '{"id": 99, "name": "other", "expires_at": null}' >"$tmp/tokens/99"
-run argocd --if-needed && [ "$(value password)" = gldt-secret-5 ] || fail "a revoked token was kept: $(cat "$tmp/out")"
+run argocd --if-needed && [ "$(value password)" = gldt-secret-7 ] || fail "a revoked token was kept: $(cat "$tmp/out")"
 [ -e "$tmp/tokens/99" ] || fail "a token of someone else was deleted"
 
 if grep -qE 'gldt-|glpat-' "$tmp/calls" "$tmp/out"; then fail "a token is on a command line or in the output"; fi

@@ -219,10 +219,7 @@ class Stage:
     """The project of the run, the server, its agents, and the way back."""
 
     def __init__(self):
-        run("scripts/gitlab.sh", "token")
-        url = run("scripts/gitlab.sh", "url")
-        store = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "a2p"
-        self.api = GitLab(url, (store / "gitlab-token").read_text().strip())
+        self.api = administrator()
         self.dir = Path(tempfile.mkdtemp(prefix="a2p-e2e-"))
         self.log = self.dir / "server.log"
         self.server = self.profiles = None
@@ -910,11 +907,135 @@ def gitops(stage):
         check(f"{identity} is released: its Application and its namespace are gone", get("application", name, "argocd") is None and get("namespace", name) is None)
 
 
+def administrator():
+    """GitLab with the administrator's token, made again when GitLab is new."""
+    run("scripts/gitlab.sh", "token")
+    store = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "a2p"
+    return GitLab(run("scripts/gitlab.sh", "url"), (store / "gitlab-token").read_text().strip())
+
+
+def rebuild():
+    """The cluster is deleted and made again from the commit; then the ways to lose GitLab's volume."""
+    paths = {"cache.e2e-x": "platform/a2p-caches/e2e-x.json", "namespace.e2e-x": "terraform/platform/capacity/e2e-x.json"}
+    state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "a2p"
+    file = f"projects/root%2F{PROJECT}/repository/files/{{}}"
+    main_branch = f"projects/root%2F{PROJECT}/repository/branches/main"
+
+    def files(api, method, text, contents):
+        for path, content in contents.items():
+            api(method, file.format(urllib.parse.quote(path, safe="")), {"branch": "main", "commit_message": text} | ({"content": content} if content else {}))
+
+    def requested():
+        """What was requested: the same objects as before, or not. None while one is not there or not at work."""
+        quota, cache_ = get("resourcequota", "capacity", "a2p-ns-e2e-x"), get("deployment", "cache", "a2p-cache-e2e-x")
+        if not quota or not cache_ or cache_["status"].get("readyReplicas") != 1:
+            return None
+        return [quota["metadata"]["uid"], get("namespace", "a2p-ns-e2e-x")["metadata"]["uid"], *living("e2e-x")]
+
+    def saved():
+        return max(state.glob("gitlab-main-*.bundle"), key=lambda f: f.stat().st_mtime)
+
+    api = administrator()
+    if found := existing(api):
+        raise SystemExit("e2e: a Capacity exists, and this run would destroy it:\n  " + "\n  ".join(found))
+
+    say("--- from an empty cluster")
+    main = api("GET", main_branch)["commit"]["id"]
+    code, said = platform_script("down")
+    check("scripts/platform.sh down saves GitLab's main and removes everything", code == 0, said[-1500:])
+    check(f"the backup is whole: {saved().name}", run("git", "bundle", "verify", str(saved())) and run("git", "bundle", "list-heads", str(saved())).startswith(main))
+    run("scripts/kind.sh", "down")
+    check("there is no cluster", CONTEXT.removeprefix("kind-") not in run("kind", "get", "clusters").split())
+    start = time.monotonic()
+    code, said = platform_script("up", "--no-wait")
+    check(f"up --no-wait returns after {time.monotonic() - start:.0f} s", code == 0, said[-1500:])
+    until("the rest is installed in the background", lambda at_work: not at_work, lambda: subprocess.run(
+        ["pgrep", "-f", r"platform\.sh up --background"], capture_output=True).returncode == 0, 2400, 5)
+    log = (state / "platform.log").read_text()
+    check(f"the platform runs after {time.monotonic() - start:.0f} s", "platform: up failed" not in log, log[-1500:])
+    applications = {a["metadata"]["name"]: (a["spec"]["source"]["repoURL"], a["status"]["sync"]["status"]) for a in json.loads(
+        kubectl("get", "applications.argoproj.io", "-n", "argocd", "-o", "json"))["items"]}
+    check(f"{len(applications)} Applications are synced from GitLab", set(applications.values()) == {(SOURCE, "Synced")}, applications)
+    revision = get("deployment", "gitlab", "gitlab")["metadata"]["annotations"]["deployment.kubernetes.io/revision"]
+    pods = json.loads(kubectl("get", "pods", "-n", "gitlab", "-l", "app=gitlab", "-o", "json"))["items"]
+    check("Argo CD adopted GitLab without a restart", revision == "1" and [p["status"]["containerStatuses"][0]["restartCount"] for p in pods] == [0], revision)
+
+    with Stage() as stage:
+        say("--- requests in the new cluster")
+        contents = {}
+        for identity, body in (("cache.e2e-x", cache("e2e-x")), ("namespace.e2e-x", {
+                "kind": "namespace", "name": "e2e-x", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}})):
+            stage.owner.merge(stage.submit("alice", "POST", "/capacities", body))
+            stage.reaches(identity, "ready")
+            path = paths[identity]
+            contents[path] = stage.api.status("GET", f"projects/{stage.project['id']}/repository/files/{urllib.parse.quote(path, safe='')}/raw?ref=main")[1]
+        for identity in paths:
+            stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{identity}/release"))
+            stage.reaches(identity, "released")
+
+    say("--- the machine restarts, and only the cluster comes back")
+    api = administrator()
+    backups = Path(tempfile.mkdtemp(prefix="a2p-e2e-"))
+    run("scripts/gitlab.sh", "backup", str(backups / "older.bundle"))
+    files(api, "POST", "chore(capacity): create e2e-x", contents)
+    until("what was requested is there", bool, requested, 600)
+    restarted = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    run("docker", "restart", f"{CONTEXT.removeprefix('kind-')}-control-plane")
+
+    def compared():
+        try:
+            return all(a["status"]["reconciledAt"] > restarted and a["status"]["sync"]["status"] == "Synced" and not a["status"].get("conditions")
+                       for a in json.loads(kubectl("get", "applications.argoproj.io", "-n", "argocd", "-o", "json"))["items"])
+        except (RuntimeError, KeyError):
+            return False
+    until("every Application compares with GitLab again", bool, compared, 900, 5)
+    say("ok  every Application compares with GitLab again, with nothing run on the machine")
+
+    say("--- GitLab loses its volume while what was requested lives")
+    until("GitLab answers", bool, lambda: api.status("GET", "version")[0] == 200, 600, 5)
+    before = until("what was requested is there", bool, requested, 300)[-1]
+    run("scripts/gitlab.sh", "backup", str(backups / "main.bundle"))
+    kubectl("delete", "deployment/gitlab", "pvc/gitlab", "-n", "gitlab", "--timeout=180s")
+    code, said = platform_script("up")
+    check("up does not fill the new GitLab with less than the cluster has, and names it", code == 1 and all(path in said for path in contents), said[-1500:])
+    done = subprocess.run(["scripts/gitlab.sh", "push"], text=True, capture_output=True, env=os.environ | {"GITLAB_MAIN": str(backups / "older.bundle")})
+    check("nor does push with a backup that is older", done.returncode == 1 and all(path in done.stderr for path in contents), done.stderr)
+    api = administrator()
+    check("no pipeline was started", api("GET", f"projects/root%2F{PROJECT}/pipelines") == [])
+    check("nothing requested was removed or restarted", requested() == before)
+    run("scripts/gitlab.sh", "push", env=os.environ | {"GITLAB_MAIN": str(backups / "main.bundle")})
+    code, said = platform_script("up")
+    check("with the backup, up ends with 0", code == 0, said[-1500:])
+    project = api("GET", f"projects/root%2F{PROJECT}")["id"]
+    check("main is applied", Owner(api, project).wait_for_main(pushed=True) == "success")
+    check("nothing requested was removed or restarted", requested() == before)
+
+    say("--- down with what was requested, then up from the backup it made")
+    code, said = platform_script("down")
+    check("down ends with 0", code == 0, said[-1500:])
+    check("what was requested is gone", all(get("namespace", name) is None for name in ("a2p-ns-e2e-x", "a2p-cache-e2e-x")))
+    done = subprocess.run(["scripts/platform.sh", "up"], text=True, capture_output=True, env=os.environ | {"GITLAB_MAIN": str(saved())})
+    check("up from the backup ends with 0", done.returncode == 0, (done.stdout + done.stderr)[-1500:])
+    until("what was requested is there again", bool, requested, 600)
+    say("ok  what was requested is there again")
+    api = administrator()
+    files(api, "DELETE", "chore(capacity): release e2e-x", dict.fromkeys(contents))
+    until("the last ones are removed once their files are", lambda left: not left, lambda: [
+        n for n in kubectl("get", "namespaces,applications.argoproj.io", "-A", "-o", "name").splitlines() if re.search(r"/a2p-(ns|cache)-", n)], 600)
+    say("ok  the last ones are removed once their files are")
+
+
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops}
 
 
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that the first project is put back
+    if sys.argv[1:] == ["rebuild"]:
+        rebuild()
+        if found := existing(administrator()):
+            raise SystemExit(f"e2e: something is left: {found}")
+        say("e2e: ok, nothing is left")
+        return
     with Stage() as stage:
         say("--- discovery")
         discovery(stage)

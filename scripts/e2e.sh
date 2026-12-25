@@ -8,6 +8,8 @@
 #   scripts/e2e.sh gitops       Argo CD and GitLab: a merge reaches the cluster by itself, and
 #                               neither the loss of GitLab nor of the token removes anything.
 #                               It stops, deletes and breaks GitLab: about 25 minutes
+#   scripts/e2e.sh rebuild      deletes the cluster with GitLab and all it has, and makes it
+#                               again; then takes GitLab's volume away. Alone
 #
 # Several can be named, one after the other in one run.
 #
@@ -21,9 +23,9 @@
 # Capacity exists. Needs scripts/platform.sh up; tests what is committed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -gt 0 ] || usage
-for scenario in "$@"; do
+[ "$*" = rebuild ] || for scenario in "$@"; do
   case "$scenario" in terraform | crossplane | argocd | gitops) ;; *) usage ;; esac
 done
 

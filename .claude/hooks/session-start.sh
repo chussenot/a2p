@@ -174,7 +174,7 @@ if [ "${A2P_KIND:-}" = up ] || [ "${A2P_KIND:-}" = platform ]; then
   # shellcheck disable=SC2086 # two words on purpose
   if out="$(timeout 600 $start 2>&1)"; then
     kind=" kind: the cluster a2p is ready (kubectl context kind-a2p); a pod's image must be loaded first (scripts/kind.sh load IMAGE)."
-    if [ "$A2P_KIND" = platform ]; then kind="$kind Argo CD runs in it and is starting Crossplane and GitLab, from platform/ as committed (scripts/platform.sh status; GitLab needs several minutes)."; fi
+    if [ "$A2P_KIND" = platform ]; then kind="$kind Argo CD runs in it and is starting Crossplane and GitLab, from the main of the cluster's GitLab (scripts/platform.sh status; GitLab needs several minutes)."; fi
   else
     kind=" kind: $start failed: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
   fi

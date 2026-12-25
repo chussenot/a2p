@@ -135,7 +135,7 @@ the administrator's is not used by Argo CD, and pushes to `main` stay with Maint
 
 `scripts/gitlab_test.sh`: the three cases of `push`, the conflict and the refusal to fill, on local bare repositories.
 `scripts/platform_test.sh`: every Application reads the GitLab address and `main`; the Secret of the test
-template has no `last-applied`; no file names the daemon. End to end: `scripts/e2e.sh gitops` below.
+template has no `last-applied`; `up` and `down` run against stand-ins, with each failure of theirs. End to end: `scripts/e2e.sh gitops` below.
 
 ## Documentation
 

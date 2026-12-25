@@ -60,9 +60,9 @@ write it: keep no secret in it. It is reachable inside the cluster only, keeps n
 and evicts the least recently used keys when it is full. A change of its memory empties it and
 interrupts it for some seconds.
 
-Argo CD applies a `gitlab-group` or a `cache` from the main checkout, not from GitLab. Once the
-merge request is merged, the phase is `provisioning`, or `releasing` for a release, with the reason
-`awaiting_execution` until the owner runs `scripts/gitlab.sh pull`.
+Argo CD applies a `gitlab-group` or a `cache` from GitLab's `main`, which it reads every 30 seconds. Until it
+has read a merge, the phase is `provisioning`, or `releasing` for a release, with the reason
+`awaiting_execution`.
 
 After `released`, GitLab keeps a group, renamed, until the date of its own removal; the name can be
 requested again at once.

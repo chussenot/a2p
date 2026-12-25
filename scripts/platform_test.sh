@@ -145,51 +145,101 @@ grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/p
 if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
-
-# `up` and `down`, with stand-ins for the cluster and the other scripts, which note each call.
+# up and down, with stand-ins for the cluster and the other scripts.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/scripts" "$tmp/bin"
-cp -R platform .gitlab-ci.yml "$tmp/"
+mkdir "$tmp/bin" "$tmp/scripts"
 cp scripts/platform.sh "$tmp/scripts/"
-cat >"$tmp/bin/stand-in" <<'SH'
+ln -s "$PWD/platform" "$PWD/.gitlab-ci.yml" "$tmp/"
+cat >"$tmp/bin/kubectl" <<'SH'
 #!/bin/bash
-echo "$(basename "$0") $*" >>"$T/calls"
-case "$(basename "$0") $*" in
-  *"get application "*) echo "Synced/Healthy http://gitlab.gitlab.svc/root/a2p.git" ;;
-  *"get namespace a2p-database "* | *"get secret superuser "*) cat "$T/exists" ;;
+if [ "$1" = kustomize ]; then exec "$KUBECTL" "$@"; fi
+shift 2 # --context NAME
+echo "kubectl $*" >>"$T/calls"
+[[ "$*" != *"-f -"* ]] || cat >/dev/null
+case "$*" in
+  *"get namespace a2p-database "* | *"get secret superuser "*) cat "$T/database" ;;
   *"create secret generic superuser "*) cat >"$T/password" ;;
-  *"get persistentvolumeclaims "*) echo persistentvolumeclaim/data-a2p-database-0 ;;
-  "database.sh backup "*) [ ! -e "$T/broken" ] ;;
+  *"get persistentvolumeclaims "*) cat "$T/records" ;;
+  *"get deployment gitlab"*) cat "$T/deployment" ;;
+  *"get pvc gitlab"*) [ ! -e "$T/down" ] && cat "$T/volume" ;;
+  *"get statefulset"*) cat "$T/annotations" ;;
+  *"get application "*sync.revision*) echo "Synced/Healthy http://gitlab.gitlab.svc/root/a2p.git $(head -1 "$T/revisions")"; sed -i '1{$!d}' "$T/revisions" ;;
 esac
 SH
-chmod +x "$tmp/bin/stand-in"
-for command in kubectl docker pkill sleep; do ln -s stand-in "$tmp/bin/$command"; done
-for script in kind gitlab database; do ln -s ../bin/stand-in "$tmp/scripts/$script.sh"; done
-touch "$tmp/exists"
+printf '#!/bin/sh\necho "docker $*" >>"$T/calls"; case "$*" in *State.Running*) echo true ;; *IPAddress*) echo 192.0.2.2 ;; port*) echo 127.0.0.1:5000 ;; esac\n' >"$tmp/bin/docker"
+printf '#!/bin/sh\n' | tee "$tmp/bin/curl" "$tmp/bin/sleep" "$tmp/bin/pkill" >"$tmp/scripts/kind.sh"
+printf '#!/bin/sh\necho "gitlab.sh $*" >>"$T/calls"; [ "$1" != main ] || echo new; [ ! -e "$T/fail-$1" ]\n' >"$tmp/scripts/gitlab.sh"
+printf '#!/bin/sh\necho "database.sh $*" >>"$T/calls"; [ ! -e "$T/fail-database" ]\n' >"$tmp/scripts/database.sh"
+chmod +x "$tmp/bin/"* "$tmp/scripts/"*
+KUBECTL="$(command -v kubectl)"
+export KUBECTL T="$tmp"
+# platform COMMAND...: with the answers of the cluster in the files above.
 platform() {
   : >"$tmp/calls"
-  T="$tmp" TMPDIR="$tmp" XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" "$tmp/scripts/platform.sh" "$@" >"$tmp/out" 2>&1
+  PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" "$tmp/scripts/platform.sh" "$@" >"$tmp/out" 2>&1
 }
-# line TEXT: the first call with this text.
+called() { grep -qF -- "$1" "$tmp/calls"; }
+# line TEXT: where the first call with this text is.
 line() { grep -nF -m1 -- "$1" "$tmp/calls" | cut -d: -f1; }
+reset() {
+  rm -f "$tmp/down" "$tmp"/fail-*
+  echo deployment.apps/gitlab >"$tmp/deployment"
+  echo persistentvolumeclaim/gitlab >"$tmp/volume"
+  echo '{}' >"$tmp/annotations"
+  echo found >"$tmp/database"
+  echo persistentvolumeclaim/data-a2p-database-0 >"$tmp/records"
+  echo new >"$tmp/revisions"
+}
 
-platform up || fail "up: $(cat "$tmp/out")"
+reset
+mkdir -p "$tmp/state/a2p"
+echo 'platform: up failed' >"$tmp/state/a2p/platform.log"
+printf 'old\nold\nnew\n' >"$tmp/revisions"
+platform up || fail "up: $(tail -3 "$tmp/out")"
+if called "apply -f $tmp/scripts/../platform/gitlab"; then fail "up applied GitLab's manifests over a GitLab that exists"; fi
+[ "$(grep -c 'get application platform ' "$tmp/calls")" = 3 ] || fail "up took the comparison with a former commit for that of GitLab's main"
+[ ! -e "$tmp/state/a2p/platform.log" ] || fail "after an up that worked, status still tells the failure of an earlier one"
+if grep -E 'create (namespace a2p-database|secret generic superuser)' "$tmp/calls"; then fail "up replaces the database's namespace or Secret"; fi
+: >"$tmp/deployment"
+: >"$tmp/database"
+platform up || fail "up without GitLab: $(tail -3 "$tmp/out")"
 [ "$(line "create namespace a2p-database")" -lt "$(line "create secret generic superuser")" ] &&
   [ "$(line "create secret generic superuser")" -lt "$(line "gitlab.sh push")" ] ||
   fail "up does not make the database's namespace and Secret before Argo CD can install it"
 grep -qE '^[0-9a-f]{64}$' "$tmp/password" || fail "up makes no password for the database's superuser"
 if grep -qFf "$tmp/password" "$tmp/calls" "$tmp/out"; then fail "up shows the superuser's password"; fi
-echo found >"$tmp/exists"
-platform up || fail "up, again: $(cat "$tmp/out")"
-if grep -E 'create (namespace a2p-database|secret generic superuser)' "$tmp/calls"; then fail "up replaces the database's namespace or Secret"; fi
+called "apply -f $tmp/scripts/../platform/gitlab" || fail "up did not install the first GitLab"
+for step in push argocd; do
+  reset
+  touch "$tmp/fail-$step"
+  if platform up; then fail "up ended with 0 although gitlab.sh $step failed"; fi
+  if called root.yaml; then fail "up went on to the Applications although gitlab.sh $step failed"; fi
+done
+reset
+echo '{"a2p.chussenot.github.io/stopped-by": "repair-gitlab"}' >"$tmp/annotations"
+if platform up || called apply; then fail "up ran during a repair"; fi
 
-platform down || fail "down: $(cat "$tmp/out")"
-[ "$(line "database.sh backup $tmp/state/a2p/a2p-database-")" -lt "$(line " delete ")" ] || fail "down removes something before the database is saved"
+reset
+platform down || fail "down: $(tail -3 "$tmp/out")"
+for saved in "gitlab.sh backup $tmp/state/a2p/gitlab-main-" "database.sh backup $tmp/state/a2p/a2p-database-"; do
+  [ "$(line "$saved")" -lt "$(line ' delete ')" ] || fail "down removed something before: $saved"
+done
 [[ "$(grep ' delete ' "$tmp/calls" | tail -1)" == *"delete namespace a2p-database "* ]] || fail "down does not remove the database's namespace last"
-touch "$tmp/broken"
-if platform down; then fail "down goes on without a backup of the database"; fi
-if grep ' delete ' "$tmp/calls"; then fail "down removes something although the database could not be saved"; fi
-platform down --no-backup || fail "down --no-backup: $(cat "$tmp/out")"
-if grep -F 'database.sh' "$tmp/calls"; then fail "down --no-backup saves the database"; fi
+for case in "the database could not be saved" "the backup failed" "GitLab's Deployment is missing" "the cluster did not answer"; do
+  reset
+  case "$case" in *database*) touch "$tmp/fail-database" ;; *) touch "$tmp/fail-backup" ;; esac
+  case "$case" in *Deployment*) : >"$tmp/deployment" ;; *cluster*) touch "$tmp/down" ;; esac
+  if platform down || called delete; then fail "down removed something although $case"; fi
+done
+reset
+touch "$tmp/fail-backup" "$tmp/fail-database"
+platform down --no-backup || fail "down --no-backup: $(tail -3 "$tmp/out")"
+# Nothing to save: a cluster without GitLab or the database.
+reset
+touch "$tmp/fail-backup" "$tmp/fail-database"
+: >"$tmp/volume"
+: >"$tmp/records"
+platform down || fail "down without a volume: $(tail -3 "$tmp/out")"
+
 echo "platform_test: ok"
