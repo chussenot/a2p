@@ -584,8 +584,7 @@ func (r *Request) move(ctx context.Context, tx pgx.Tx, status string, e act) err
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE capacity SET next_observation_at = now() WHERE uid = $1 AND (ended_at IS NULL OR $2 AND phase = 'released' AND reason <> $3)",
-		r.CapacityUID, status == Merged, placeTaken); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE capacity SET next_observation_at = now() WHERE uid = $1 AND (ended_at IS NULL OR phase = 'released' AND reason <> $2)", r.CapacityUID, placeTaken); err != nil {
 		return err
 	}
 	e.from, e.to = r.Status, status
