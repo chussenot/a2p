@@ -122,29 +122,22 @@ func TestReads(t *testing.T) {
 		switch r.URL.EscapedPath() {
 		case "/api/v4/projects/7/repository/files/dir%2Fa.json/raw":
 			fmt.Fprintf(w, "{%s}", strings.TrimPrefix(q.Get("ref"), "main"))
-		case "/api/v4/projects/7/repository/tree":
-			if q.Get("path") != "dir" {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			if q.Get("page") == "1" {
-				w.Header().Set("X-Next-Page", "2")
-				fmt.Fprint(w, `[{"name":"a.json","type":"blob"},{"name":"sub","type":"tree"}]`)
-				return
-			}
-			fmt.Fprint(w, `[{"name":"b.json","type":"blob"}]`)
 		case "/api/v4/projects/7/repository/commits":
-			if q.Get("path") == "dir/a.json" {
-				fmt.Fprint(w, `[{"id":"abc"}]`)
-				return
+			switch {
+			case q.Get("ref_name") != "main" || q.Get("path") != "dir/a.json":
+				fmt.Fprint(w, `[]`)
+			case q.Get("page") == "2":
+				fmt.Fprint(w, `[{"id":"old","message":"wanted"},{"id":"older","message":"wanted"}]`)
+			default:
+				w.Header().Set("X-Next-Page", "2")
+				fmt.Fprint(w, `[{"id":"abc","message":"other"}]`)
 			}
-			fmt.Fprint(w, `[]`)
 		case "/api/v4/projects/7/repository/compare":
 			if q.Get("from") != "main" || q.Get("to") != "a2p/namespace/x/1" {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			fmt.Fprint(w, `{"commits":[{"message":"hello"}],"diffs":[{"old_path":"a","new_path":"b","new_file":false,"deleted_file":true}]}`)
+			fmt.Fprint(w, `{"commits":[{"id":"c1","message":"hello"}],"diffs":[{"old_path":"a","new_path":"b","new_file":false,"deleted_file":true}]}`)
 		case "/api/v4/projects/7/repository/merge_base":
 			switch q["refs[]"][0] {
 			case "new":
@@ -161,12 +154,15 @@ func TestReads(t *testing.T) {
 		case "/api/v4/projects/7/pipelines/2/jobs":
 			fmt.Fprint(w, `[{"name":"other","status":"failed"},{"name":"apply","status":"success"}]`)
 		case "/api/v4/projects/7/merge_requests":
-			if q.Get("author_username") != "a2p-server" || q.Get("search") != "word" || q.Get("in") != "description" {
+			if q.Get("author_username") != "a2p-server" || q.Get("source_branch") != "b" || q.Get("target_branch") != "main" ||
+				q.Get("state") != "all" || q.Get("scope") != "all" || q.Has("search") {
 				t.Errorf("query %v", q)
 			}
-			fmt.Fprint(w, `[{"iid":3,"target_branch":"main","author":{"username":"a2p-server"},"merged_at":null},
-				{"iid":2,"target_branch":"main","author":{"username":"mallory"}},
-				{"iid":1,"target_branch":"other","author":{"username":"a2p-server"}}]`)
+			fmt.Fprint(w, `[{"iid":4,"source_branch":"b","target_branch":"main","author":{"username":"a2p-server"},"merged_at":null,
+					"updated_at":"2026-12-24T10:00:00Z","merge_user":{"username":"owner"},"closed_by":null},
+				{"iid":3,"source_branch":"c","target_branch":"main","author":{"username":"a2p-server"}},
+				{"iid":2,"source_branch":"b","target_branch":"main","author":{"username":"mallory"}},
+				{"iid":1,"source_branch":"b","target_branch":"other","author":{"username":"a2p-server"}}]`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -178,11 +174,10 @@ func TestReads(t *testing.T) {
 	if _, ok, err := p.File(ctx, "dir/none.json"); err != nil || ok {
 		t.Errorf("File that does not exist: %v, %v", ok, err)
 	}
-	if names, err := p.Files(ctx, "dir"); err != nil || !slices.Equal(names, []string{"a.json", "b.json"}) {
-		t.Errorf("Files: %v, %v", names, err)
-	}
-	if names, err := p.Files(ctx, "none"); err != nil || len(names) != 0 {
-		t.Errorf("Files of no directory: %v, %v", names, err)
+	for message, want := range map[string]string{"wanted": "old", "other": "abc", "none": ""} {
+		if sha, err := p.FindCommit(ctx, "dir/a.json", func(m string) bool { return m == message }); err != nil || sha != want {
+			t.Errorf("FindCommit of %s: %q, %v", message, sha, err)
+		}
 	}
 	if sha, err := p.LastCommit(ctx, "dir/a.json"); err != nil || sha != "abc" {
 		t.Errorf("LastCommit: %q, %v", sha, err)
@@ -201,7 +196,7 @@ func TestReads(t *testing.T) {
 	if b, ok, err := p.FileOf(ctx, "x", "dir/a.json"); err != nil || !ok || string(b) != "{x}" {
 		t.Errorf("FileOf: %s, %v, %v", b, ok, err)
 	}
-	if d, ok, err := p.Difference(ctx, "a2p/namespace/x/1"); err != nil || !ok || len(d.Commits) != 1 || d.Commits[0].Message != "hello" ||
+	if d, ok, err := p.Difference(ctx, "a2p/namespace/x/1"); err != nil || !ok || len(d.Commits) != 1 || d.Commits[0].ID != "c1" || d.Commits[0].Message != "hello" ||
 		len(d.Files) != 1 || d.Files[0].OldPath != "a" || d.Files[0].NewPath != "b" || d.Files[0].New || !d.Files[0].Deleted {
 		t.Errorf("Difference: %v, %v, %v", d, ok, err)
 	}
@@ -214,8 +209,8 @@ func TestReads(t *testing.T) {
 	if s, err := p.JobStatus(ctx, 2, "apply"); err != nil || s != "success" {
 		t.Errorf("JobStatus: %q, %v", s, err)
 	}
-	if ms, err := p.MergeRequests(ctx, "all", "word"); err != nil || len(ms) != 1 || ms[0].Number != 3 {
-		t.Errorf("MergeRequests: %v, %v", ms, err)
+	if ms, err := p.MergeRequestsOf(ctx, "b"); err != nil || len(ms) != 1 || ms[0].Number != 4 || ms[0].UpdatedAt.IsZero() || ms[0].MergeUser.Username != "owner" {
+		t.Errorf("MergeRequestsOf: %v, %v", ms, err)
 	}
 }
 
@@ -229,11 +224,15 @@ func TestWrites(t *testing.T) {
 		}
 		bodies = append(bodies, body)
 		w.WriteHeader(http.StatusCreated)
+		if strings.HasSuffix(r.URL.Path, "/commits") {
+			fmt.Fprint(w, `{"id":"c1"}`)
+			return
+		}
 		fmt.Fprint(w, `{"iid":4,"web_url":"http://gitlab/x"}`)
 	})
 	ctx := context.Background()
-	if err := p.CreateCommit(ctx, Commit{Branch: "b", Message: "m", AuthorName: "a", AuthorEmail: "e", Action: "delete", Path: "f"}); err != nil {
-		t.Fatal(err)
+	if sha, err := p.CreateCommit(ctx, Commit{Branch: "b", Message: "m", AuthorName: "a", AuthorEmail: "e", Action: "delete", Path: "f"}); err != nil || sha != "c1" {
+		t.Fatalf("%q, %v", sha, err)
 	}
 	m, err := p.CreateMergeRequest(ctx, "b", "t", "d")
 	if err != nil || m.Number != 4 {
@@ -257,7 +256,7 @@ func TestFailures(t *testing.T) {
 			w.WriteHeader(status)
 			fmt.Fprint(w, "the body has secret things")
 		})
-		_, err := p.MergeRequests(context.Background(), "all", "hidden")
+		_, err := p.MergeRequestsOf(context.Background(), "hidden")
 		if !errors.Is(err, want) {
 			t.Errorf("%d: %v, want %v", status, err, want)
 		}
@@ -276,7 +275,7 @@ func TestFailures(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := p.CreateCommit(ctx, Commit{}); !errors.Is(err, upstream.ErrUnavailable) {
+	if _, err := p.CreateCommit(ctx, Commit{}); !errors.Is(err, upstream.ErrUnavailable) {
 		t.Errorf("a cut off write: %v", err)
 	}
 }

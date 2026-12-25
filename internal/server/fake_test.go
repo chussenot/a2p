@@ -77,6 +77,9 @@ type fakeRequest struct {
 	created, merged            time.Time
 	sha, squash                string
 	plan, mergeStatus          string
+
+	shown   string // the state GitLab told last
+	touched int    // how often that changed
 }
 
 type fakeCommit struct {
@@ -85,6 +88,8 @@ type fakeCommit struct {
 	email                  string
 	moreCommits, moreFiles []any
 }
+
+type fakeListed struct{ path, id, message string }
 
 type fakePipeline struct {
 	id, commit int
@@ -99,11 +104,14 @@ type fakeGitLab struct {
 	head      int
 	files     map[string]string
 	last      map[string]int // the last commit of a path that git lists
+	history   []fakeListed   // of main, the oldest first
 	branches  map[string]fakeCommit
+	made      []string // the branches in their order
 	requests  []*fakeRequest
 	pipelines []fakePipeline
 	apply     string // the status of the apply job of the next pipelines
 	calls     int
+	searches  int
 	writes    []string
 	// before and after answer a call in place of GitLab, without and with its effect.
 	before, after func(*http.Request) int
@@ -192,10 +200,17 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 	case r.Method != http.MethodGet:
 		return 403, nil
 	case path == "/repository/commits":
-		if n := g.last[q.Get("path")]; n > 0 {
-			return 200, []any{map[string]any{"id": sha(n)}}
+		list := []any{}
+		if q.Get("per_page") != "1" {
+			for _, c := range slices.Backward(g.history) {
+				if c.path == q.Get("path") {
+					list = append(list, map[string]any{"id": c.id, "message": c.message})
+				}
+			}
+		} else if n := g.last[q.Get("path")]; n > 0 {
+			list = append(list, map[string]any{"id": sha(n)})
 		}
-		return 200, []any{}
+		return 200, list
 	case path == "/repository/commits/main":
 		return 200, map[string]any{"id": sha(g.head)}
 	case path == "/repository/compare":
@@ -204,7 +219,7 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 			return 404, nil
 		}
 		file := map[string]any{"old_path": c.path, "new_path": c.path, "new_file": c.action == "create", "deleted_file": c.action == "delete"}
-		commit := map[string]any{"message": c.message}
+		commit := map[string]any{"id": "commit of " + q.Get("to"), "message": c.message}
 		return 200, map[string]any{"commits": append([]any{commit}, c.moreCommits...), "diffs": append([]any{file}, c.moreFiles...)}
 	case strings.HasPrefix(path, "/repository/files/"):
 		name := strings.TrimSuffix(strings.TrimPrefix(path, "/repository/files/"), "/raw")
@@ -216,14 +231,6 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 			return 404, nil
 		}
 		return 200, content
-	case path == "/repository/tree":
-		entries := []any{map[string]any{"name": "README.md", "type": "blob"}}
-		for p := range g.files {
-			if dir, name := filepath.Split(p); strings.TrimSuffix(dir, "/") == q.Get("path") {
-				entries = append(entries, map[string]any{"name": name, "type": "blob"})
-			}
-		}
-		return 200, entries
 	case path == "/repository/merge_base":
 		a, _ := strconv.Atoi(q["refs[]"][0])
 		b, _ := strconv.Atoi(q["refs[]"][1])
@@ -233,15 +240,22 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 		return 200, map[string]any{"id": sha(min(a, b))}
 	case path == "/merge_requests":
 		list := []any{}
+		if q.Has("search") { // which GitLab limits to 30 a minute
+			g.searches++
+		}
 		for _, m := range slices.Backward(g.requests) {
-			if (q.Get("state") == "all" || q.Get("state") == m.state) && strings.Contains(m.description, q.Get("search")) && m.author == q.Get("author_username") {
+			if m.branch == q.Get("source_branch") && m.author == q.Get("author_username") {
 				list = append(list, g.describe(m))
 			}
 		}
 		return 200, list
 	case strings.HasPrefix(path, "/merge_requests/"):
-		n, _ := strconv.Atoi(strings.TrimPrefix(path, "/merge_requests/"))
-		return 200, g.describe(g.requests[n-1])
+		for _, m := range g.requests {
+			if path == fmt.Sprintf("/merge_requests/%d", m.number) {
+				return 200, g.describe(m)
+			}
+		}
+		return 404, nil
 	case path == "/pipelines":
 		list := []any{}
 		for _, p := range slices.Backward(g.pipelines) {
@@ -260,9 +274,14 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 }
 
 func (g *fakeGitLab) describe(m *fakeRequest) map[string]any {
+	if m.state != m.shown {
+		m.shown = m.state
+		m.touched++
+	}
 	d := map[string]any{
 		"iid": m.number, "state": m.state, "source_branch": m.branch, "target_branch": "main", "description": m.description,
-		"author": map[string]any{"username": m.author}, "created_at": m.created, "merged_at": nil, "sha": m.sha,
+		"author": map[string]any{"username": m.author}, "created_at": m.created, "merged_at": nil,
+		"updated_at": m.created.Add(time.Duration(m.touched) * time.Minute), "sha": m.sha,
 		"squash_commit_sha": nil, "detailed_merge_status": m.mergeStatus, "head_pipeline": nil,
 		"web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/merge_requests/%d", m.number),
 	}
@@ -273,7 +292,10 @@ func (g *fakeGitLab) describe(m *fakeRequest) map[string]any {
 		d["head_pipeline"] = map[string]any{"status": m.plan}
 	}
 	if !m.merged.IsZero() {
-		d["merged_at"] = m.merged
+		d["merged_at"], d["merge_user"] = m.merged, map[string]any{"username": "owner"}
+	}
+	if m.state == "closed" {
+		d["closed_at"], d["closed_by"] = m.created.Add(time.Minute), map[string]any{"username": "owner"}
 	}
 	return d
 }
@@ -302,7 +324,8 @@ func (g *fakeGitLab) commit(body []byte) (int, any) {
 	g.branches[c.Branch] = fakeCommit{
 		branch: c.Branch, message: c.CommitMessage, author: c.AuthorName, email: c.AuthorEmail, action: a.Action, path: a.FilePath, content: a.Content,
 	}
-	return 201, map[string]any{"id": "x"}
+	g.made = append(g.made, c.Branch)
+	return 201, map[string]any{"id": "commit of " + c.Branch}
 }
 
 func (g *fakeGitLab) open(body []byte) (int, any) {
@@ -327,7 +350,15 @@ func (g *fakeGitLab) merge(n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	m := g.requests[n-1]
-	c := g.branches[m.branch]
+	g.push(m.branch)
+	m.state, m.merged, m.sha = "merged", m.created.Add(time.Minute), sha(g.head)
+	delete(g.branches, m.branch)
+	g.pipelines = append(g.pipelines, fakePipeline{len(g.pipelines) + 1, g.head, g.apply})
+}
+
+// push brings the commit of a branch to main.
+func (g *fakeGitLab) push(branch string) {
+	c := g.branches[branch]
 	g.head++
 	if c.action == "delete" {
 		delete(g.files, c.path)
@@ -335,9 +366,7 @@ func (g *fakeGitLab) merge(n int) {
 		g.files[c.path] = c.content
 	}
 	g.last[c.path] = g.head
-	m.state, m.merged, m.sha = "merged", m.created.Add(time.Minute), sha(g.head)
-	delete(g.branches, m.branch)
-	g.pipelines = append(g.pipelines, fakePipeline{len(g.pipelines) + 1, g.head, g.apply})
+	g.history = append(g.history, fakeListed{c.path, sha(g.head), c.message})
 }
 
 func (g *fakeGitLab) edit(f func()) {
@@ -525,6 +554,69 @@ func (w *world) status(agent, status string) {
 	}
 }
 
+// id is the one of an agent, which the files and the resources have as their owner.
+func (w *world) id(agent string) string {
+	w.t.Helper()
+	r, err := store.InspectAgent(w.t.Context(), w.admin, agent)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return r.ID
+}
+
+// follow records what the owner decided, as the follower of a2p-atw.3 will.
+func (w *world) follow() {
+	w.t.Helper()
+	for _, r := range w.gitlab.requests {
+		m, err := w.server.mergeRequestOf(w.t.Context(), r.branch)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		if _, err := store.RecordDecisions(w.t.Context(), w.server.database, 7, time.Time{}, w.server.decision(m)); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+}
+
+// deliver makes the attempts of the background, n of them, without the pauses between them.
+func (w *world) deliver(n int) {
+	w.t.Helper()
+	w.exec("UPDATE request SET next_attempt_at = NULL")
+	for range n {
+		if !w.server.deliverNext(w.t.Context()) {
+			w.t.Fatal("no request is due")
+		}
+	}
+	if w.server.deliverNext(w.t.Context()) {
+		w.t.Fatal("one more request was due")
+	}
+}
+
+// once fails unless GitLab has one branch and one merge request.
+func (w *world) once() {
+	w.t.Helper()
+	if len(w.gitlab.made) != 1 || len(w.gitlab.requests) != 1 {
+		w.t.Fatalf("%d branches and %d merge requests", len(w.gitlab.made), len(w.gitlab.requests))
+	}
+}
+
+func (w *world) exec(sql string, args ...any) {
+	w.t.Helper()
+	if _, err := w.admin.Exec(w.t.Context(), sql, args...); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// query returns one value of the registry as text.
+func (w *world) query(sql string, args ...any) string {
+	w.t.Helper()
+	var value string
+	if err := w.admin.QueryRow(w.t.Context(), sql, args...).Scan(&value); err != nil {
+		w.t.Fatal(err)
+	}
+	return value
+}
+
 func (w *world) path(name string) string { return filepath.Join(w.dir, name) }
 
 // start returns a new server on the same systems: a restart, or a second one.
@@ -644,7 +736,7 @@ func (w *world) ready() {
 	w.t.Helper()
 	w.want(w.create("alice", 1), 202, "")
 	w.gitlab.merge(1)
-	w.kube.provision("alice", "500m", "512Mi", "5")
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
 	w.wantPhase("ready observed")
 }
 

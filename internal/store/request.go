@@ -1,0 +1,670 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/chussenot/a2p/internal/capacity"
+)
+
+// The states of a request. It is open while it is queued or submitted.
+const (
+	Queued       = "queued"
+	Submitted    = "submitted"
+	Rejected     = "rejected"
+	NotSubmitted = "not_submitted"
+	Merged       = "merged"
+	Succeeded    = "succeeded"
+	Failed       = "failed"
+	Superseded   = "superseded"
+)
+
+const (
+	capacityPrefix = "cap-"
+	requestPrefix  = "req-"
+)
+
+var (
+	// ErrKeyReused is the answer to a key that was used for another request.
+	ErrKeyReused = errors.New("the key was used for another request")
+	// ErrAgentChanged means that the agent is not active any more, or has another policy: what was
+	// checked before does not count.
+	ErrAgentChanged = errors.New("the agent or its policy changed meanwhile")
+	// ErrReadAgain means that what was read of the Capacity can be older than its latest request.
+	ErrReadAgain = errors.New("the Capacity changed meanwhile")
+	// ErrOutcomeUnknown means that the connection failed during the commit: the request may be
+	// recorded, and the same key finds out.
+	ErrOutcomeUnknown = errors.New("the request may be recorded")
+	// ErrLeaseLost means that another attempt took the request, or that it is not queued any more.
+	ErrLeaseLost = errors.New("the request is not leased to this attempt any more")
+)
+
+// Refused says why a request was not recorded. It rests on the state of the requests in Open,
+// which GitLab may have decided since; they can be another agent's.
+type Refused struct {
+	Reason string
+	Open   []Request
+}
+
+// The reasons of a refusal, as the API names them.
+const (
+	NotFound         = "not_found"
+	NameUnavailable  = "name_unavailable"
+	ChangeInProgress = "change_in_progress"
+	TooManyChanges   = "too_many_changes"
+)
+
+func (r *Refused) Error() string { return "refused: " + r.Reason }
+
+// Request is what an agent asked for a Capacity, and what became of it.
+type Request struct {
+	ID                 string
+	CapacityUID        string
+	Kind, Name         string // of the Capacity
+	EndedAt            *time.Time
+	AgentID            string // the owner of the Capacity
+	AgentName          string // as it is now, like the next one
+	AgentStatus        string
+	ActorType, ActorID string
+	Action             string
+	Parameters         capacity.Parameters
+	PreviousParameters capacity.Parameters
+	PolicyVersion      int
+	CorrelationID      string
+	KeyDigest          []byte
+	Fingerprint        []byte
+	Status, Reason     string
+	ProjectID          int64
+	Branch, CommitSHA  string
+	MergeRequest       int // the first one that was seen, as in the receipt; 0: none
+	MergeRequestURL    string
+	SubmittedAt        *time.Time
+	GitLabUpdatedAt    *time.Time
+	DecidedAt          *time.Time
+	DecidedBy          string
+	MergedSHA          string
+	Attempts           int // of delivery, and the proof of the lease
+	Refusals           int // of the merge request
+	RefusedSince       *time.Time
+	LastError          string
+	CreatedAt          time.Time
+}
+
+const (
+	requestColumns = `r.id, r.capacity_uid, c.kind, c.name, c.ended_at, r.agent_id, a.name AS agent_name, a.status AS agent_status,
+		r.actor_type, r.actor_id, r.action, r.parameters, r.previous_parameters, coalesce(r.policy_version, 0) AS policy_version,
+		coalesce(r.correlation_id, '') AS correlation_id, r.key_digest, r.fingerprint, r.status, coalesce(r.reason, '') AS reason, coalesce(r.project_id, 0) AS project_id,
+		r.branch, coalesce(r.commit_sha, '') AS commit_sha, coalesce(r.merge_request, 0) AS merge_request,
+		coalesce(r.merge_request_url, '') AS merge_request_url, r.submitted_at, r.gitlab_updated_at, r.decided_at,
+		coalesce(r.decided_by, '') AS decided_by, coalesce(r.merged_sha, '') AS merged_sha, r.attempts, r.refusals, r.refused_since,
+		coalesce(r.last_error, '') AS last_error, r.created_at`
+	requestTables = `request r JOIN capacity c ON c.uid = r.capacity_uid JOIN agent a ON a.id = r.agent_id`
+	requestIsOpen = `r.status IN ('queued', 'submitted')`
+	// The open one first: it can be an old one that was opened again.
+	latestFirst = requestIsOpen + ` DESC, coalesce(r.decided_at, r.created_at) DESC, r.created_at DESC`
+)
+
+func requests(ctx context.Context, db querier, conditions string, args ...any) ([]Request, error) {
+	return collect[Request](ctx, db, "SELECT "+requestColumns+" FROM "+requestTables+" "+conditions, args...)
+}
+
+// firstRequest returns nil when there is none.
+func firstRequest(ctx context.Context, db querier, conditions string, args ...any) (*Request, error) {
+	found, err := requests(ctx, db, conditions+" LIMIT 1", args...)
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	return &found[0], nil
+}
+
+// Replay returns the request that this agent made with a key, or nil. The key can have several
+// digests: before the registry it was made with the agent's name.
+func Replay(ctx context.Context, pool *pgxpool.Pool, agentID string, keys [][]byte, fingerprint []byte) (*Request, error) {
+	return replay(ctx, pool, agentID, keys, fingerprint)
+}
+
+func replay(ctx context.Context, db querier, agentID string, keys [][]byte, fingerprint []byte) (*Request, error) {
+	found, err := firstRequest(ctx, db, `
+		WHERE r.agent_id = $1 AND r.key_digest = ANY($2) AND r.status <> 'not_submitted'
+		ORDER BY r.created_at`, agentID, keys)
+	if err != nil || found == nil {
+		return nil, err
+	}
+	if !bytes.Equal(found.Fingerprint, fingerprint) {
+		return nil, ErrKeyReused
+	}
+	return found, nil
+}
+
+// LatestRequest returns the open request, else the latest one, of the living Capacity of this
+// name, or nil. The Capacity can be another agent's.
+func LatestRequest(ctx context.Context, pool *pgxpool.Pool, kind, name string) (*Request, error) {
+	return latest(ctx, pool, kind, name)
+}
+
+func latest(ctx context.Context, db querier, kind, name string) (*Request, error) {
+	return firstRequest(ctx, db, "WHERE c.kind = $1 AND c.name = $2 AND c.ended_at IS NULL ORDER BY "+latestFirst, kind, name)
+}
+
+// OwnRequest returns the same of this agent's own Capacity, living or else the last that ended,
+// or nil. What was never submitted counts as never asked for.
+func OwnRequest(ctx context.Context, pool *pgxpool.Pool, agentID, kind, name string) (*Request, error) {
+	return firstRequest(ctx, pool, `
+		WHERE r.agent_id = $1 AND c.kind = $2 AND c.name = $3 AND r.status <> 'not_submitted'
+		ORDER BY coalesce(c.ended_at, 'infinity') DESC, `+latestFirst, agentID, kind, name)
+}
+
+// LivingRequests returns, for each living Capacity of this agent, its open request, else the latest.
+func LivingRequests(ctx context.Context, pool *pgxpool.Pool, agentID string) ([]Request, error) {
+	return requests(ctx, pool, `
+		WHERE r.id IN (SELECT DISTINCT ON (r.capacity_uid) r.id FROM request r JOIN capacity c ON c.uid = r.capacity_uid
+		                WHERE c.agent_id = $1 AND c.ended_at IS NULL ORDER BY r.capacity_uid, `+latestFirst+`)`, agentID)
+}
+
+// Acceptance is a request that passed every check outside the database.
+type Acceptance struct {
+	Agent                *Agent // as it was when its policy was checked
+	Kind, Name, Action   string
+	Parameters, Previous capacity.Parameters
+	Keys                 [][]byte // the digests to look for; the first is recorded
+	Fingerprint          []byte
+	CorrelationID        string
+	ProjectID            int64
+	Seen                 *Request // what LatestRequest said before GitLab and the provider were read
+	NameIsFree           bool     // what these said then, for a creation
+}
+
+// Accept records a request as queued, leased to the caller, before GitLab is asked for anything.
+// When the key is found it returns the request it was used for, and false. Otherwise the error is
+// a *Refused, ErrKeyReused, ErrAgentChanged, ErrReadAgain or ErrOutcomeUnknown, or the database's
+// own: then nothing was recorded.
+func Accept(ctx context.Context, pool *pgxpool.Pool, a Acceptance) (r *Request, accepted bool, err error) {
+	for range 3 {
+		r, accepted, err = accept(ctx, pool, &a)
+		// Another server was first. What it recorded is visible now, and says why this is refused.
+		if !violates(err, "capacity_living") {
+			return r, accepted, err
+		}
+	}
+	return nil, false, ErrReadAgain
+}
+
+func accept(ctx context.Context, pool *pgxpool.Pool, a *Acceptance) (r *Request, accepted bool, err error) {
+	committing := false
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := lock(ctx, tx, a.Agent.ID); err != nil {
+			return err
+		}
+		if r, err = replay(ctx, tx, a.Agent.ID, a.Keys, a.Fingerprint); err != nil || r != nil {
+			return err
+		}
+		now, err := collect[Agent](ctx, tx, "SELECT "+agentColumns+" FROM "+agentTables+" WHERE a.id = $1", a.Agent.ID)
+		if err != nil {
+			return err
+		}
+		if len(now) == 0 || now[0].Status != Active || now[0].PolicyVersion != a.Agent.PolicyVersion {
+			return ErrAgentChanged
+		}
+		uid, err := a.capacity(ctx, tx)
+		if err != nil {
+			return err
+		}
+		// An administrator's release does not count.
+		open, err := requests(ctx, tx, "WHERE r.agent_id = $1 AND r.actor_type <> 'administrator' AND "+requestIsOpen+" ORDER BY r.created_at", a.Agent.ID)
+		if err != nil {
+			return err
+		}
+		if len(open) >= now[0].Policy.MaxOpenChanges {
+			return &Refused{TooManyChanges, open}
+		}
+		if r, err = a.insert(ctx, tx, uid); err != nil {
+			return err
+		}
+		accepted, committing = true, true
+		return nil
+	})
+	if err == nil {
+		return r, accepted, nil
+	}
+	if committing {
+		err = fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
+	}
+	return nil, false, err
+}
+
+// capacity returns the Capacity that the request is for, and makes it for a creation.
+func (a *Acceptance) capacity(ctx context.Context, tx pgx.Tx) (string, error) {
+	// Whoever changes the state of a request locks its Capacity first.
+	if _, err := tx.Exec(ctx, "SELECT FROM capacity WHERE kind = $1 AND name = $2 AND ended_at IS NULL FOR NO KEY UPDATE", a.Kind, a.Name); err != nil {
+		return "", err
+	}
+	last, err := latest(ctx, tx, a.Kind, a.Name)
+	if err != nil {
+		return "", err
+	}
+	mine := last != nil && last.AgentID == a.Agent.ID
+	if a.Action != capacity.Create && !mine {
+		if a.Seen != nil && a.Seen.AgentID == a.Agent.ID {
+			return "", ErrReadAgain
+		}
+		return "", &Refused{Reason: NotFound}
+	}
+	if last != nil && last.isOpen() {
+		if a.Action == capacity.Create && (!mine || last.Action != capacity.Create) {
+			return "", &Refused{NameUnavailable, []Request{*last}}
+		}
+		return "", &Refused{ChangeInProgress, []Request{*last}}
+	}
+	if (last == nil) != (a.Seen == nil) || last != nil && (last.ID != a.Seen.ID || last.Status != a.Seen.Status) {
+		return "", ErrReadAgain
+	}
+	if a.Action != capacity.Create {
+		return last.CapacityUID, nil
+	}
+	if !a.NameIsFree {
+		return "", &Refused{Reason: NameUnavailable}
+	}
+	if last != nil {
+		if err := last.end(ctx, tx, "name_free"); err != nil {
+			return "", err
+		}
+	}
+	uid := newID(capacityPrefix)
+	_, err = tx.Exec(ctx, "INSERT INTO capacity (uid, kind, name, agent_id) VALUES ($1, $2, $3, $4)", uid, a.Kind, a.Name, a.Agent.ID)
+	return uid, err
+}
+
+func (a *Acceptance) insert(ctx context.Context, tx pgx.Tx, uid string) (*Request, error) {
+	id := newID(requestPrefix)
+	// The clock and not the start of the transaction, which may have waited since. The rest of the
+	// row, as who asks and when, is PostgreSQL's: the server's role may not write it.
+	_, err := tx.Exec(ctx, `
+		INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, parameters, previous_parameters, policy_version,
+		                     correlation_id, key_digest, fingerprint, status, project_id, branch, attempts, lease_until)
+		VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, 'queued', $11, $12, 1, clock_timestamp() + $13::interval)`,
+		id, uid, a.Agent.ID, a.Action, a.Parameters, a.Previous, a.Agent.PolicyVersion, a.CorrelationID, a.Keys[0], a.Fingerprint,
+		a.ProjectID, "a2p/"+a.Kind+"/"+a.Name+"/"+id, lease)
+	if err != nil {
+		return nil, err
+	}
+	r, err := firstRequest(ctx, tx, "WHERE r.id = $1", id)
+	if err != nil {
+		return nil, err
+	}
+	return r, r.recorded(ctx, tx, act{eventType: RequestAccepted, category: intent, to: Queued, data: struct {
+		Kind          string              `json:"kind"`
+		Name          string              `json:"name"`
+		Action        string              `json:"action"`
+		Parameters    capacity.Parameters `json:"parameters"`
+		Previous      capacity.Parameters `json:"previous_parameters"`
+		PolicyVersion int                 `json:"policy_version"`
+	}{r.Kind, r.Name, r.Action, r.Parameters, r.PreviousParameters, r.PolicyVersion}})
+}
+
+// lease is how long an attempt has the request for itself. Its work must end well before.
+const lease = 60 * time.Second
+
+// Lease takes a queued request for one attempt to deliver it, or returns nil when there is none to
+// take: with an id that one, as soon as nobody has it, otherwise the one that is due first. Only
+// those of this project are taken, and those without one, which get it.
+func Lease(ctx context.Context, pool *pgxpool.Pool, projectID int64, id string) (*Request, error) {
+	taken, err := collect[Request](ctx, pool, `
+		UPDATE request r SET lease_until = now() + $3::interval, attempts = r.attempts + 1, project_id = $1, updated_at = now()
+		  FROM capacity c, agent a
+		 WHERE c.uid = r.capacity_uid AND a.id = r.agent_id AND r.id = (
+		       SELECT q.id FROM request q
+		        WHERE q.status = 'queued' AND (q.project_id = $1 OR q.project_id IS NULL)
+		          AND (q.lease_until IS NULL OR q.lease_until <= now())
+		          AND (q.id = $2 OR $2 = '' AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now()))
+		        ORDER BY coalesce(q.next_attempt_at, q.created_at) LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING `+requestColumns, projectID, id, lease)
+	if err != nil || len(taken) == 0 {
+		return nil, err
+	}
+	return &taken[0], nil
+}
+
+// RecordCommit records that the branch of a leased request has its commit.
+func RecordCommit(ctx context.Context, pool *pgxpool.Pool, leased *Request, sha string) error {
+	return withLease(ctx, pool, leased, func(tx pgx.Tx, r *Request) error {
+		if r.CommitSHA == sha {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, "UPDATE request SET commit_sha = $2, updated_at = now() WHERE id = $1", r.ID, sha); err != nil {
+			return err
+		}
+		return r.recorded(ctx, tx, act{eventType: RequestBranchCreated, category: gitlabWrite, data: details{Branch: r.Branch, Commit: sha}})
+	})
+}
+
+// RetryLater ends the lease of an attempt that failed, and sets the next one after 5, 10, 20, 40,
+// then 60 seconds. refused says that GitLab refused the merge request, which is counted.
+func RetryLater(ctx context.Context, pool *pgxpool.Pool, leased *Request, errorClass string, refused bool) error {
+	return withLease(ctx, pool, leased, func(tx pgx.Tx, r *Request) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE request SET lease_until = NULL, last_error = $2, updated_at = now(),
+			       next_attempt_at = now() + least(60, 5 * 2 ^ least(attempts - 1, 4)) * interval '1 second',
+			       refusals = refusals + $3::boolean::integer, refused_since = CASE WHEN $3 THEN coalesce(refused_since, now()) ELSE refused_since END
+			 WHERE id = $1`, r.ID, errorClass, refused)
+		if err != nil || r.LastError == errorClass {
+			return err
+		}
+		return r.recorded(ctx, tx, act{eventType: RequestDeliveryFailed, category: gitlabWrite, errorClass: errorClass, data: details{Branch: r.Branch, Commit: r.CommitSHA}})
+	})
+}
+
+// GiveUp ends a leased request that GitLab refused for good, which frees its key and its Capacity.
+func GiveUp(ctx context.Context, pool *pgxpool.Pool, leased *Request, reason string) error {
+	return withLease(ctx, pool, leased, func(tx pgx.Tx, r *Request) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE request SET status = 'not_submitted', reason = $2, lease_until = NULL, next_attempt_at = NULL, updated_at = now()
+			 WHERE id = $1`, r.ID, reason)
+		if err != nil {
+			return err
+		}
+		if err := r.recorded(ctx, tx, act{eventType: RequestNotSubmitted, category: lifecycle, from: r.Status, to: NotSubmitted, data: details{Branch: r.Branch, Commit: r.CommitSHA, Reason: reason}}); err != nil {
+			return err
+		}
+		if r.Action != capacity.Create {
+			return nil
+		}
+		return r.end(ctx, tx, NotSubmitted)
+	})
+}
+
+// RecordDelivery records the merge request of a leased request, and its state when it was decided
+// already. It returns the request as it is then. It is no error when the follower was first.
+func RecordDelivery(ctx context.Context, pool *pgxpool.Pool, leased *Request, m MergeRequest) (*Request, error) {
+	var r *Request
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
+		if r, err = lockRequest(ctx, tx, leased.ID); err != nil {
+			return err
+		}
+		if r.Attempts != leased.Attempts {
+			return ErrLeaseLost
+		}
+		if _, err = r.decide(ctx, tx, &m); err != nil {
+			return err
+		}
+		r, err = firstRequest(ctx, tx, "WHERE r.id = $1", leased.ID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func withLease(ctx context.Context, pool *pgxpool.Pool, leased *Request, f func(pgx.Tx, *Request) error) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		r, err := lockRequest(ctx, tx, leased.ID)
+		if err != nil {
+			return err
+		}
+		if r.Attempts != leased.Attempts || r.Status != Queued {
+			return ErrLeaseLost
+		}
+		return f(tx, r)
+	})
+}
+
+// MergeRequest is what GitLab says of the merge request of a branch: of the one that counts, when
+// it has several.
+type MergeRequest struct {
+	Branch      string
+	Number      int // 0 when only its commit is known, from main, or when it is gone
+	URL         string
+	SubmittedAt time.Time
+	State       capacity.ChangeState
+	UpdatedAt   time.Time // zero when GitLab has no merge request to say it
+	DecidedAt   time.Time // zero when unknown, and so are the next two when empty
+	DecidedBy   string
+	MergedSHA   string // the commit on main
+	Reason      string // why it counts as closed, when nobody closed it
+}
+
+// Unsettled is a merge request that could not be recorded as it is, for the log.
+type Unsettled struct {
+	MergeRequest
+	Known bool // false: no request has this branch; true: another request or agent took its place
+}
+
+// FollowFrom returns the time from which the merge requests of a project are still to be read.
+func FollowFrom(ctx context.Context, pool *pgxpool.Pool, projectID int64) (time.Time, error) {
+	var since time.Time
+	err := pool.QueryRow(ctx, `
+		SELECT coalesce((SELECT since FROM follower WHERE project_id = $1),
+		       coalesce((SELECT min(r.created_at) FROM request r WHERE r.project_id = $1 AND `+requestIsOpen+`), now()) - interval '1 minute')`,
+		projectID).Scan(&since)
+	return since, err
+}
+
+// RecordDecisions records what GitLab says of merge requests, in this order, all or none. An older
+// answer than the one recorded changes nothing. next is where to follow from after them; the place
+// never goes back, and zero leaves it.
+func RecordDecisions(ctx context.Context, pool *pgxpool.Pool, projectID int64, next time.Time, seen ...MergeRequest) ([]Unsettled, error) {
+	var unsettled []Unsettled
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		// One at a time: two pages in another order would wait for each other.
+		if err := lock(ctx, tx, fmt.Sprint("project ", projectID)); err != nil {
+			return err
+		}
+		for _, m := range seen {
+			found, err := firstRequest(ctx, tx, "WHERE r.project_id = $1 AND r.branch = $2 ORDER BY r.created_at DESC", projectID, m.Branch)
+			if err != nil {
+				return err
+			}
+			if found == nil {
+				unsettled = append(unsettled, Unsettled{m, false})
+				continue
+			}
+			r, err := lockRequest(ctx, tx, found.ID)
+			if err != nil {
+				return err
+			}
+			conflict, err := r.decide(ctx, tx, &m)
+			if err != nil {
+				return err
+			}
+			if conflict {
+				unsettled = append(unsettled, Unsettled{m, true})
+			}
+		}
+		if next.IsZero() {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO follower (project_id, since) VALUES ($1, $2)
+			ON CONFLICT (project_id) DO UPDATE SET since = greatest(follower.since, excluded.since)`, projectID, next)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return unsettled, nil
+}
+
+// details are those of an event about GitLab.
+type details struct {
+	Branch       string `json:"branch,omitempty"`
+	Commit       string `json:"commit,omitempty"`
+	MergeRequest int    `json:"merge_request,omitempty"`
+	URL          string `json:"url,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+// decide brings a locked request to what GitLab says of its merge request, and says whether
+// something else has its place.
+func (r *Request) decide(ctx context.Context, tx pgx.Tx, m *MergeRequest) (conflict bool, err error) {
+	known := r.GitLabUpdatedAt != nil && !m.UpdatedAt.IsZero()
+	if known && m.UpdatedAt.Before(*r.GitLabUpdatedAt) {
+		return false, nil
+	}
+	again := known && m.UpdatedAt.Equal(*r.GitLabUpdatedAt)
+	// The time also when the state is the same: an answer from between two changes can still come.
+	_, err = tx.Exec(ctx, `
+		UPDATE request SET gitlab_updated_at = coalesce($2, gitlab_updated_at), merge_request = coalesce(merge_request, NULLIF($3, 0)),
+		       merge_request_url = coalesce(merge_request_url, NULLIF($4, '')), submitted_at = coalesce(submitted_at, $5)
+		 WHERE id = $1`, r.ID, orNull(m.UpdatedAt), m.Number, m.URL, orNull(m.SubmittedAt))
+	if err != nil {
+		return false, err
+	}
+	about := details{Branch: r.Branch, MergeRequest: m.Number, URL: m.URL, Reason: m.Reason}
+
+	if r.Status == Queued && m.Number != 0 {
+		if err := r.move(ctx, tx, Submitted, act{eventType: RequestSubmitted, category: gitlabWrite, data: about}); err != nil {
+			return false, err
+		}
+	}
+	switch {
+	case r.Status == Rejected && m.State != capacity.Closed:
+		if conflict, err = r.reopen(ctx, tx, about); err != nil {
+			return false, err
+		}
+	case r.Status == NotSubmitted && m.State != capacity.Closed:
+		conflict = true
+	}
+	if conflict {
+		if again {
+			conflict = false // said before
+		} else if err := r.recorded(ctx, tx, act{eventType: RequestConflict, category: gitlabObservation, data: about}); err != nil {
+			return false, err
+		}
+	}
+
+	switch {
+	case m.State == capacity.Merged && (r.Status == Queued || r.Status == Submitted || r.Status == Rejected):
+		about.Commit = m.MergedSHA
+		if err := r.decided(ctx, tx, Merged, m, act{eventType: RequestMerged, category: gitlabObservation, data: about}); err != nil {
+			return false, err
+		}
+		return conflict, r.supersede(ctx, tx)
+	case m.State == capacity.Closed && r.Status == Submitted:
+		if err := r.decided(ctx, tx, Rejected, m, act{eventType: RequestRejected, category: gitlabObservation, data: about}); err != nil {
+			return false, err
+		}
+		if r.Action == capacity.Create {
+			return false, r.end(ctx, tx, Rejected)
+		}
+	}
+	return conflict, nil
+}
+
+func (r *Request) decided(ctx context.Context, tx pgx.Tx, status string, m *MergeRequest, e act) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE request SET decided_at = coalesce($2, now()), decided_by = NULLIF($3, ''), merged_sha = NULLIF($4, ''), reason = NULLIF($5, '')
+		 WHERE id = $1`, r.ID, orNull(m.DecidedAt), m.DecidedBy, m.MergedSHA, m.Reason)
+	if err != nil {
+		return err
+	}
+	e.user = m.DecidedBy
+	return r.move(ctx, tx, status, e)
+}
+
+// move changes the state, which ends a lease.
+func (r *Request) move(ctx context.Context, tx pgx.Tx, status string, e act) error {
+	_, err := tx.Exec(ctx, "UPDATE request SET status = $2, lease_until = NULL, next_attempt_at = NULL, last_error = NULL, updated_at = now() WHERE id = $1", r.ID, status)
+	if err != nil {
+		return err
+	}
+	e.from, e.to = r.Status, status
+	r.Status = status
+	return r.recorded(ctx, tx, e)
+}
+
+// reopen makes a rejected request the open one again, and its Capacity a living one. When another
+// request or another Capacity has the place, which the indexes tell, nothing changes.
+func (r *Request) reopen(ctx context.Context, tx pgx.Tx, about details) (conflict bool, err error) {
+	before := *r
+	err = pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "UPDATE request SET decided_at = NULL, decided_by = NULL, reason = NULL WHERE id = $1", r.ID); err != nil {
+			return err
+		}
+		// GitLab does not say who.
+		if err := r.move(ctx, tx, Submitted, act{eventType: RequestReopened, category: gitlabObservation, user: "unknown", data: about}); err != nil {
+			return err
+		}
+		ended, err := tx.Exec(ctx, "UPDATE capacity SET ended_at = NULL WHERE uid = $1 AND ended_at IS NOT NULL", r.CapacityUID)
+		if err != nil || ended.RowsAffected() == 0 {
+			return err
+		}
+		return r.recorded(ctx, tx, act{eventType: CapacityRevived, category: lifecycle, from: "ended", to: "living"})
+	})
+	if violates(err, "capacity_living", "request_open") {
+		*r = before
+		return true, nil
+	}
+	return false, err
+}
+
+// supersede marks the requests of the Capacity after which another one was merged.
+func (r *Request) supersede(ctx context.Context, tx pgx.Tx) error {
+	earlier, err := requests(ctx, tx, `
+		WHERE r.capacity_uid = $1 AND r.status IN ('merged', 'failed') AND EXISTS (
+		      SELECT FROM request later
+		       WHERE later.capacity_uid = $1 AND later.status IN ('merged', 'succeeded', 'failed', 'superseded')
+		         AND (later.decided_at, later.created_at) > (r.decided_at, r.created_at))`, r.CapacityUID)
+	if err != nil {
+		return err
+	}
+	for i := range earlier {
+		if err := earlier[i].move(ctx, tx, Superseded, act{eventType: RequestSuperseded, category: lifecycle}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// end ends the Capacity of a request, which frees its name.
+func (r *Request) end(ctx context.Context, tx pgx.Tx, reason string) error {
+	if _, err := tx.Exec(ctx, "UPDATE capacity SET ended_at = now() WHERE uid = $1", r.CapacityUID); err != nil {
+		return err
+	}
+	return r.recorded(ctx, tx, act{eventType: CapacityEnded, category: lifecycle, from: "living", to: "ended", data: details{Reason: reason}})
+}
+
+func (r *Request) isOpen() bool { return r.Status == Queued || r.Status == Submitted }
+
+// lockRequest reads a request that nobody else can change until the end of the transaction. The
+// Capacity comes first, everywhere, so that two transactions cannot wait for each other.
+func lockRequest(ctx context.Context, tx pgx.Tx, id string) (*Request, error) {
+	if _, err := tx.Exec(ctx, "SELECT FROM capacity WHERE uid = (SELECT capacity_uid FROM request WHERE id = $1) FOR NO KEY UPDATE", id); err != nil {
+		return nil, err
+	}
+	found, err := requests(ctx, tx, "WHERE r.id = $1 FOR NO KEY UPDATE OF r", id)
+	if err != nil {
+		return nil, err
+	}
+	if len(found) == 0 {
+		return nil, fmt.Errorf("there is no request %q", id)
+	}
+	return &found[0], nil
+}
+
+// lock makes the servers' transactions that name the same thing wait for each other. It must never
+// be in the way of an administrator: any login can take it, and keep it.
+func lock(ctx context.Context, tx pgx.Tx, name string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", name)
+	return err
+}
+
+func violates(err error, constraints ...string) bool {
+	refused, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && slices.Contains(constraints, refused.ConstraintName)
+}
+
+// orNull returns nil for a time that is not known.
+func orNull(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}

@@ -53,10 +53,10 @@ func (w *world) argo(a argo) { w.kube.edit(func() { w.kube.objects[groupsApplica
 // crossplane makes the object as Crossplane leaves it.
 func (w *world) crossplane(description string, generation, observed int, synced, ready string) {
 	w.kube.edit(func() {
-		w.kube.objects[groupPath] = fmt.Sprintf(`{"metadata":{"generation":%d,"annotations":{"a2p.chussenot.github.io/owner":"alice"}},
+		w.kube.objects[groupPath] = fmt.Sprintf(`{"metadata":{"generation":%d,"annotations":{"a2p.chussenot.github.io/owner":%q}},
 			"spec":{"forProvider":{"name":"a2p-group-data","path":"a2p-group-data","description":%q,"visibility":"private","projectCreationLevel":"maintainer"}},
 			"status":{"conditions":[{"type":"Synced","status":%q,"observedGeneration":%d,"message":"cannot create: 400"},{"type":"Ready","status":%q}]}}`,
-			generation, description, synced, observed, ready)
+			generation, w.id("alice"), description, synced, observed, ready)
 	})
 }
 
@@ -155,7 +155,7 @@ func TestGroupLifecycle(t *testing.T) {
 	w.group("requested awaiting_merge")
 	w.gitlab.merge(1)
 	content := w.gitlab.files["platform/a2p-groups/data.json"]
-	if owner, p, err := capacity.Lookup("gitlab-group").Parse("data", []byte(content)); err != nil || owner != "alice" || p["description"] != "Data team" {
+	if owner, p, err := capacity.Lookup("gitlab-group").Parse("data", []byte(content)); err != nil || owner != w.id("alice") || p["description"] != "Data team" {
 		t.Errorf("%v: %s", err, content)
 	}
 	w.argo(argo{compared: 1})
@@ -192,7 +192,7 @@ func TestGroupLifecycle(t *testing.T) {
 	for _, change := range [][2]string{
 		{`"generation"`, `"deletionTimestamp":"2026-12-24T00:00:00Z","generation"`},
 		{`"private"`, `"public"`},
-		{`"alice"`, `"bob"`},
+		{`io/owner":"`, `io/owner":"another`},
 		{`"path":"a2p-group-data"`, `"path":"elsewhere"`},
 	} {
 		w.crossplane("Data team", 3, 3, "True", "True")

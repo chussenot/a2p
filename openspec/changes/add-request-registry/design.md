@@ -99,9 +99,10 @@ Capacity, not of a request; *partially applied* is the reason of `failed`. The t
 
 1. Authentication, negotiation, body, key, as today.
 2. Look up the agent and the key's digest, SHA-256 of the agent's id and the key. Found, with another fingerprint: 409. With a merge request: its receipt.
-   `queued`: go to step 6 with that row.
+   `queued`: go to step 6 with that row, once no other attempt has its lease.
 3. Policy and parameters.
 4. Read from the database the latest request of the living Capacity of that name, whoever owns it. Then read from GitLab the Capacity's file on `main` and, for a creation, from the provider what is left under the name.
+   When that request is open, nothing is read: step 5 refuses, whatever GitLab says of the file.
    GitLab or Kubernetes not answering: 503 `upstream_unavailable`, nothing recorded, the key is not used up.
 5. One transaction, with an advisory lock on the agent: step 2 is made again, for a second call with the same key that came meanwhile; the agent is still active and its policy version the same; the
    open requests are counted; the living Capacity is found or made; the request is inserted as `queued`, leased to
@@ -114,7 +115,7 @@ Capacity, not of a request; *partially applied* is the reason of `failed`. The t
 Nothing after step 5 depends on the agent: the request is delivered even if it never comes back.
 
 A refusal that rests on a stored state (`change_in_progress`, `too_many_changes`, `name_unavailable` for an open creation) is
-checked first: the open merge requests it counted are read once from GitLab, their decisions are recorded, and steps 4 and 5 run
+checked first: the open merge requests it counted are read once from GitLab, by their branch and only when it has none by their number, their decisions are recorded, and steps 4 and 5 run
 again. So an agent never waits for the follower to see a merge it already knows of.
 
 When a connection fails during the commit of step 5, the row may or may not exist: 503 `outcome_unknown`, and the
@@ -134,7 +135,7 @@ sequenceDiagram
     participant G as GitLab
     W->>D: lease a queued request
     W->>G: create commit on a2p/<kind>/<name>/<request id>
-    Note over W,G: from the second attempt on, first look for the merge request<br/>by its branch, in any state. Found: record it and its state, done.
+    Note over W,G: from the second attempt on, first look for the merge request<br/>by its branch, in any state, then for the commit on main. Found: record it and its state, done.
     alt created
         W->>D: branch, commit
     else 400: exists, or cannot be made
@@ -182,7 +183,8 @@ the lower number. Whoever meets a merge request with another number than the rec
 ## `main` is the last word
 
 A request may be on `main` although its merge request cannot be found: GitLab was built again from a bundle, or somebody merged the branch another way.
-So before a request gets one of the outcomes `main_changed`, `agent_inactive`, `branch_altered`, `gitlab_refused` or `merge_request_gone`, the commits of `main` that touch the Capacity's file are
+GitLab can accept a commit that changes nothing, and a second attempt would then open an empty merge request for a change that is on `main` already.
+So before a second attempt writes, and before a request gets one of the outcomes `main_changed`, `agent_inactive`, `branch_altered`, `gitlab_refused` or `merge_request_gone`, the commits of `main` that touch the Capacity's file are
 read. One with the trailer `A2P-Request-Id` of the request: it is `merged`, with that commit, without a number if none is known, and its Capacity lives.
 
 ## Following the decisions
