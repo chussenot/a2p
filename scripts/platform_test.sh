@@ -821,9 +821,9 @@ delivered() {
   jq -e --arg password "$password" '. == {stringData: {host: "redis.a2p-redis-orders.svc", port: "6379", username: "att_demo", password: $password,
     url: "redis://att_demo:\($password)@redis.a2p-redis-orders.svc:6379", rotation: "3"}}' "$A/patch" >/dev/null ||
     fail "$1: the Secret does not get host, port, username, password, url and rotation, with the password that the service has"
-  # Deleted, which closes its connections, made and kept by the service, then tried through the Service, then written.
-  [ "$(grep -c . "$A/asked")" = 5 ] && [ "$(tail -4 "$A/asked")" = "$(printf '%s\n' "ACL DELUSER att_demo" "ACL SETUSER att_demo reset on ~* &* +@all -@admin >$password" "ACL SAVE" "AUTH att_demo $password")" ] ||
-    fail "$1: the job does not close the connections of the user, alter it, keep it with ACL SAVE, then log in with the new password"
+  # Made and kept by the service, the former connections closed, then tried through the Service, then written.
+  [ "$(grep -c . "$A/asked")" = 5 ] && [ "$(tail -4 "$A/asked")" = "$(printf '%s\n' "ACL SETUSER att_demo reset on ~* &* +@all -@admin >$password" "ACL SAVE" "CLIENT KILL USER att_demo" "AUTH att_demo $password")" ] ||
+    fail "$1: the job does not alter the user, keep it with ACL SAVE, close its connections, then log in with the new password"
   grep -qx 'redis-cli -h redis.a2p-redis-orders.svc -p 6379' "$A/calls" || fail "$1: the login is not tried through the Service"
   grep -qx 'kubectl -n a2p-ns-team patch secret a2p-att-cache --type merge --patch-file /dev/stdin' "$A/calls" || fail "$1: the Secret is not written from standard input"
   nowhere "$password"
@@ -837,7 +837,7 @@ old="$(digest 5)"
 
 # A Secret without data: the first delivery, and after someone emptied it.
 secret
-answers OK OK 0 OK OK
+answers OK OK OK OK 0
 job deliver || fail "the first delivery failed: $(cat "$A/out")"
 first="$(delivered "a first delivery")"
 grep -q '^kubectl -n a2p-redis-orders exec -i redis-0 -c redis -- sh -c SCRIPT redis.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod redis-0 of the service"
@@ -846,7 +846,7 @@ again="$(delivered "a second delivery")" # not in the test: a delivery that fail
 [ "$again" != "$first" ] || fail "two deliveries make the same password"
 # Another rotation than the file's: a new password, without a question to the service.
 secret 2 "$old"
-answers OK OK 1 OK OK
+answers OK OK OK OK 12
 job deliver || fail "a rotation failed: $(cat "$A/out")"
 delivered "a rotation" >/dev/null
 # The rotation of the file, and a password that works: nothing, as after a change of the chart.
@@ -856,7 +856,7 @@ untouched "the Secret has the rotation and a password that works"
 [ "$(cat "$A/asked")" = "AUTH att_demo $old" ] || fail "the job does not try the password of the Secret"
 nowhere "$old"
 # The same, and the service refuses the password: made again without its users, or the user dropped by hand.
-answers "WRONGPASS invalid username-password pair or user is disabled." OK 0 OK OK
+answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK 0
 # The second login, with the new password, is accepted.
 echo OK >"$A/login.next"
 job deliver || fail "a delivery after the service refused the password failed: $(cat "$A/out")"
@@ -866,7 +866,7 @@ again="$(delivered "a password that the service refuses")" # not in the test: a 
 nowhere "$old"
 # The same, and the service does not say: no answer, or no connection left. A password that works is not replaced.
 for answer in "" "ERR max number of clients reached"; do
-  answers "$answer" OK 1 OK OK
+  answers "$answer" OK OK OK 1
   if job deliver; then fail "the job succeeded although the service did not say whether the password works"; fi
   untouched "the service answered '$answer' to the login"
   grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
@@ -874,22 +874,28 @@ done
 # A Secret that cannot be read is not one without data.
 secret 3 "$old"
 touch "$A/unreadable"
-answers OK OK 1 OK OK
+answers OK OK OK OK 12
 if job deliver; then fail "the job succeeded although the Secret could not be read"; fi
 untouched "the Secret could not be read"
 # The service refuses the command that sets the password, with an error that repeats it: the log names the step, and has no password.
 secret
-answers OK OK 1 "ERR Error in ACL SETUSER modifier '>PASSWORD': Syntax error" NOAUTH
+answers OK OK "ERR Error in ACL SETUSER modifier '>PASSWORD': Syntax error" NOAUTH NOAUTH
 if job deliver; then fail "the job succeeded although the service refused the new password"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote a password that the service refused into the Secret"
 grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+# Its credential still works: nothing may have ended before the alteration.
+[ "$(sed -n 2p "$A/asked" | cut -d' ' -f1-2)" = "ACL SETUSER" ] || fail "the job does something to the user before the alteration, which the service can refuse"
 nowhere "$(altered)"
 # The removal that the service did not keep would be undone by its next start.
-answers OK OK 1 OK "ERR There was an error trying to save the ACLs"
+answers OK OK OK "ERR There was an error trying to save the ACLs" 1
 if job deliver; then fail "the job succeeded although the service did not keep the user"; fi
 [ ! -e "$A/patch" ] && grep -q "ACL SAVE failed" "$A/out" || fail "the job delivered a user that the service did not keep"
+# Connections of the former password that stay open: nothing is written, and Argo CD tries again.
+answers OK OK OK OK "ERR No such user"
+if job deliver; then fail "the job succeeded although the connections of the user were not closed"; fi
+[ ! -e "$A/patch" ] && grep -q "the end of the connections of the user att_demo failed" "$A/out" || fail "the job delivered a password while the former one had connections"
 # The new password is refused through the Service: nothing is written.
-answers "WRONGPASS invalid username-password pair or user is disabled." OK 1 OK OK
+answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK 1
 if job deliver; then fail "the job succeeded although the new password is refused"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
 nowhere "$(altered)"
