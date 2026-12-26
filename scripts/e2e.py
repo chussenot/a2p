@@ -547,9 +547,18 @@ class Stage:
         run("scripts/gitlab.sh", "argocd")
         self.followed()
         # What the run left there goes with its files.
-        until("Argo CD has removed what the run requested", lambda left: not left, lambda: [
-            n for n in kubectl("get", f"applications.argoproj.io,{GROUPS}", "-A", "-o", "name").splitlines()
-            if re.search(r"/a2p-(cache|group|redis|pg|mysql|rmq|kafka|att)-", n)], 180)
+        def left():
+            names = [n for n in kubectl("get", f"applications.argoproj.io,{GROUPS}", "-A", "-o", "name").splitlines()
+                     if re.search(r"/a2p-(cache|group|redis|pg|mysql|rmq|kafka|att)-", n)]
+            # After a failure a service and its attachments go at once, and the job that drops a user has no service any
+            # more: Argo CD waits for it without end. The Secret and the Roles are gone by then.
+            for name in names:
+                if "/a2p-att-" in name and "DeletionError" in kubectl("get", name, "-n", "argocd", "--ignore-not-found", "-o", "jsonpath={.status.conditions[*].type}"):
+                    kubectl("patch", name, "-n", "argocd", "--type=merge", "-p", '{"metadata":{"finalizers":null}}')
+            return names
+
+        # Longer than the retries of an attachment that failed.
+        until("Argo CD has removed what the run requested", lambda names: not names, left, 420)
         self.api("POST", f"projects/{first['id']}/pipeline", {"ref": "main"})
         status = Owner(self.api, first["id"]).wait_for_main()
         self.renamed = False
