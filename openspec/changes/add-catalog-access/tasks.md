@@ -4,8 +4,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. Readers in the registry (a2p-4sx.1)
 
-- [ ] 1.1 The migration: readers and their credentials, apart from agents, which the server's role cannot change; the three types of events of their administration, with the reader's id and no token
-- [ ] 1.2 `a2p reader create | list | inspect | rotate-token | revoke`, with tests that run the built command; a rotation of a revoked reader is refused; the events name the credentials that end
+- [x] 1.1 The migration: readers and their credentials, apart from agents, which the server's role cannot change; the three types of events of their administration, with the reader's id and no token
+- [x] 1.2 `a2p reader create | list | inspect | rotate-token | revoke`, with tests that run the built command; a rotation of a revoked reader is refused; the events name the credentials that end
 - Proof: `mise run test`
 
 ## 2. The catalog (a2p-4sx.2)
