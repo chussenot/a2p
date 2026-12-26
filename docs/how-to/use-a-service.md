@@ -142,6 +142,50 @@ kubectl -n a2p-ns-team-a exec client -- sh -c \
 
 It prints `word`, then `hello`. A program that refuses TLS needs [one more option](../reference/capacity-api.md#mysql).
 
+### `rabbitmq`
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: a2p-ns-team-a}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: client
+      image: IMAGE
+      imagePullPolicy: IfNotPresent
+      command: [sleep, infinity]
+      envFrom:
+        - secretRef: {name: a2p-att-orders}
+      resources:
+        requests: {cpu: 10m, memory: 128Mi}
+        limits: {memory: 128Mi}
+```
+
+RabbitMQ's image has no command that speaks AMQP, but it has the AMQP client of Erlang. This declares a durable queue, publishes a message and
+gets it back:
+
+```bash
+kubectl -n a2p-ns-team-a exec -i client -- sh <<'EOF'
+erl -noshell -pa "$RABBITMQ_HOME"/plugins/*/ebin -eval "$(cat <<'ERLANG'
+  {ok, Address} = amqp_uri:parse(os:getenv("url")),
+  {ok, Connection} = amqp_connection:start(Address),
+  {ok, Channel} = amqp_connection:open_channel(Connection),
+  Queue = <<"greetings">>,
+  amqp_channel:call(Channel, {'queue.declare', 0, Queue, false, true, false, false, false, []}),
+  Properties = erlang:make_tuple(15, undefined, [{1, 'P_basic'}, {5, 2}]),
+  amqp_channel:call(Channel, {'basic.publish', 0, <<>>, Queue, false, false}, {amqp_msg, Properties, <<"hello">>}),
+  timer:sleep(500),
+  {_, {amqp_msg, _, Message}} = amqp_channel:call(Channel, {'basic.get', 0, Queue, true}),
+  io:format("~s~n", [Message]),
+  halt().
+ERLANG
+)"
+EOF
+```
+
+It prints `hello`.
+
 ## Replace the password
 
 Do it when somebody may have read the Secret, or when the attachment is `degraded`. Send every parameter, with a greater `rotation`:

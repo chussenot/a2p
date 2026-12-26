@@ -152,6 +152,17 @@ inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "p
 | Turned off | The binary log, the performance schema and the X protocol |
 | Memory | That of the plan is the limit of the pod. A quarter of it is the InnoDB buffer pool |
 
+### `rabbitmq`
+
+| Property | Value |
+|---|---|
+| Protocol | AMQP 0-9-1. The management interface and every other plugin are off |
+| Virtual host | `/`. The user of an attachment may configure, write and read everything in it. It has no tag, so it administers nothing |
+| Administrator | `rabbitmqctl` inside the pod. The user `guest` does not exist |
+| Memory | That of the plan is the limit of the pod. **RabbitMQ stops accepting messages when it uses 40 percent of it**, 153 or 409 MiB, until enough of them were consumed |
+| When the pod is replaced | Durable queues stay, with their persistent messages. Other messages are lost |
+| After the release of an attachment | The queues and their messages stay |
+
 ### `attachment`
 
 An `attachment` gives the pods of one `namespace` of an agent a user and a password of one of its [services](#services)
