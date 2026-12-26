@@ -4,8 +4,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. The kind kafka (a2p-83h.1)
 
-- [ ] 1.1 The kind, its plans, its file, its `connection`, its observation and the text of its release
-- [ ] 1.2 Tests of rendering, reading and of each scenario that needs no cluster
+- [x] 1.1 The kind, its plans, its file, its `connection`, its observation and the text of its release
+- [x] 1.2 Tests of rendering, reading and of each scenario that needs no cluster
 - Proof: `mise run test`
 
 ## 2. The chart (a2p-83h.2)
@@ -17,7 +17,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 3. Attachment to a kafka (a2p-83h.3)
 
 - [x] 3.1 The commands for `kafka` in the chart `attachment`: make or alter, verify, drop and close; no password in an argument or an output
-- [ ] 3.2 The kind is attachable; the keys of its Secret in `connection`
+- [x] 3.2 The kind is attachable; the keys of its Secret in `connection`
 - Proof: `mise run check`
 
 ## 4. Proof on the cluster (a2p-83h.4)

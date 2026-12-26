@@ -70,7 +70,7 @@ const attachmentFile = `{
 // can name it, and a file of main is read as one.
 func TestAttachmentIsInTheTable(t *testing.T) {
 	k := Attachment
-	if Lookup("attachment") != k || len(Kinds()) != 6 {
+	if Lookup("attachment") != k || len(Kinds()) != 9 {
 		t.Fatalf("the table lacks the kind attachment: %d kinds", len(Kinds()))
 	}
 	if k.Since != "2026-12-25" || k.In("2026-12-24") || k.Attachable ||
