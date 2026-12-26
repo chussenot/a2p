@@ -1,0 +1,113 @@
+{{- $namespace := printf "a2p-rmq-%s" (required "name is required" .Values.name) }}
+{{- $memory := int (required "memoryMiB is required" .Values.memoryMiB) }}
+{{- /* Erlang's distribution, which rabbitmqctl uses, on the pod's own address only. */}}
+{{- $local := "-kernel inet_dist_use_interface {127,0,0,1}" }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $namespace }}
+  annotations:
+    a2p.chussenot.github.io/owner: {{ required "owner is required" .Values.owner | quote }}
+---
+# No NetworkPolicy, on purpose: it has no effect on this cluster. Every pod can reach the port, and
+# the password is the only protection.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  # Its pod is rabbitmq-0, whatever replaces it: the rights of the attachments' jobs name it.
+  name: rabbitmq
+  namespace: {{ $namespace }}
+spec:
+  serviceName: rabbitmq
+  # Stated, although it is the default: Argo CD puts back only what the chart says.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rabbitmq
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # rabbitmq in this image: its home directory is the volume, where the cookie is, and a job of
+        # an attachment runs rabbitmqctl as it.
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rabbitmq
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            # In the pod's own description, so that a change of the script starts the pod again.
+            - |
+              {{- .Files.Get "files/start.sh" | nindent 14 }}
+            - start.sh
+            - /etc/rabbitmq
+            - {{ $memory | quote }}
+            - rabbitmq-server
+          # No password is here. For the broker and for rabbitmqctl in a command of a job alike.
+          env:
+            # Not the name of the pod, which Erlang would look for at the pod's address in the cluster.
+            # The data is under this name on the volume: a successor of the pod finds it.
+            - {name: RABBITMQ_NODENAME, value: rabbit@localhost}
+            # The three ports of Erlang: epmd, the broker's distribution and rabbitmqctl's.
+            - {name: ERL_EPMD_ADDRESS, value: 127.0.0.1}
+            - {name: RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS, value: {{ $local | quote }}}
+            - {name: RABBITMQ_CTL_ERL_ARGS, value: {{ $local | quote }}}
+          ports:
+            - containerPort: 5672
+          # It opens the port and says nothing: the broker listens once it has started, logs nothing of
+          # it, and a probe that spoke AMQP would need a password. No liveness probe: it would kill a
+          # long recovery of the queues, and the broker ends when it breaks.
+          readinessProbe:
+            tcpSocket:
+              port: 5672
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: {{ $memory }}Mi
+            limits:
+              memory: {{ $memory }}Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/rabbitmq}
+            - {name: configuration, mountPath: /etc/rabbitmq}
+      volumes:
+        - name: configuration
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ int (required "storageMiB is required" .Values.storageMiB) }}Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: {{ $namespace }}
+spec:
+  selector:
+    app.kubernetes.io/name: rabbitmq
+  ports:
+    - port: 5672
