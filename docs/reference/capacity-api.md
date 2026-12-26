@@ -9,7 +9,7 @@ audience: users
 How an agent requests, inspects, changes and releases Capacity through `a2p serve`. The server
 writes nothing but a branch and a merge request in GitLab
 ([ADR-0007](../explanation/decisions/0007-git-only-writes.md)): a person decides, and the
-kind's own tool provisions: Terraform a `namespace`, Crossplane a `gitlab-group`, Argo CD a `cache`.
+kind's own tool provisions: Terraform a `namespace`, Crossplane a `gitlab-group`, Argo CD the other kinds.
 
 The payloads are defined, for each [version](#versions) of the capability, by the two files of its
 directory, which have examples: [`capacity.json`](../ucp/2026-12-24/capacity.json) and
@@ -92,16 +92,6 @@ It has nothing of another agent that had the same name, and does not say who dec
 | `postgresql` | Argo CD | `plan`, which a change cannot change: `small` (256 MiB of memory, 1024 MiB of storage, 30 connections) or `medium` (1024 MiB, 4096 MiB, 100) | The PostgreSQL `postgresql.a2p-pg-<name>.svc:5432`, its database `app`, its volume and its roles: nothing of them can be restored |
 | `attachment` | Argo CD | `service`, the id of one of the agent's Capacities of a kind that is `attachable`, as `redis.orders`; `namespace`, the name of one of its `namespace` Capacities; `alias`, 1 to 20 lower-case letters, digits and hyphens; `rotation` 1 to 1000000, which only goes up. A change cannot change the three first | The user `att_<name>` of the service and its password, in the Secret `a2p-att-<alias>` of the namespace `a2p-ns-<namespace>`. The data of the service stays |
 
-An `attachment` joins two Capacities of one agent. Its `service` and its `namespace` must be
-merged, have the agent's id as the owner of their file on `main`, and have no release that is
-requested or merged: otherwise the outcome is `invalid_parameters` at that parameter, with one
-message whatever the cause, `service` first. A file from before the registry names its agent
-and not its id: any merged change of that Capacity writes the id. One alias in one namespace is
-one Secret, so a second attachment of the agent with both is `invalid_parameters` at
-`$.parameters.alias`. A rotation checks none of this again. While an attachment lives, from the
-acceptance of its creation until its end was observed, a release of its service or of its
-namespace is `in_use`.
-
 **A `cache` has no password and no network restriction.** Every pod of the cluster can read and
 write it: keep no secret in it. It is reachable inside the cluster only, keeps nothing on disk,
 and evicts the least recently used keys when it is full. A change of its memory empties it and
@@ -113,6 +103,74 @@ has read a merge, the phase is `provisioning`, or `releasing` for a release, wit
 
 After `released`, GitLab keeps a group, renamed, until the date of its own removal; the name can be
 requested again at once.
+
+### `redis`
+
+The `connection` of an inspected `redis` is its address: `{"host": "redis.a2p-redis-orders.svc", "port": 6379}`. Only the
+users of its [attachments](#attachment) can log in; Redis's own user `default` is off.
+
+| Property | Value |
+|---|---|
+| Commands | All but those that administer, such as `ACL`, `CONFIG`, `SHUTDOWN` and `MONITOR`, which get `NOPERM`. `DEBUG` is refused too |
+| Memory | That of the plan is for the data. When it is full, writes are refused and nothing is evicted |
+| Storage | One volume, which keeps the keys and the users when the pod is replaced. The size of the plan is what is asked of the cluster's storage class. **The one of the kind cluster does not enforce it**: there, a service can fill the node's disk, which stops every service |
+| Availability | One pod. No plan has a second one, or a backup |
+| Network | **Every pod of the cluster can reach the port**: a NetworkPolicy has no effect on this cluster. a2p does not encrypt the connection. The password is the only protection |
+| A pod that does not start | The phase stays `reconciling`, not `degraded`, until the pod starts or the `redis` is released |
+
+### `attachment`
+
+An `attachment` gives the pods of one `namespace` of an agent a user and a password of one of its services
+([why it is a Capacity](../explanation/decisions/0014-services-and-attachments.md)). Several can name one service, each with its own user.
+
+Its `connection` is a reference to the Secret that has the credential, never the credential, which a2p cannot read:
+
+```json
+{"secret": {"namespace": "a2p-ns-team-a", "name": "a2p-att-cache", "keys": ["host", "port", "username", "password", "url", "rotation"]}}
+```
+
+| Key of the Secret | Has |
+|---|---|
+| `host`, `port` | The address of the service inside the cluster |
+| `username` | `att_<name>`, with the name of the attachment |
+| `password` | 64 hexadecimal digits, made in the cluster |
+| `url` | The address with the user and the password, for a `redis` as `redis://<username>:<password>@<host>:6379` |
+| `rotation` | The rotation that this password was made for |
+| `database` | For a `postgresql` only |
+
+**What it names.** Its `service` and its `namespace` must be
+merged, have the agent's id as the owner of their file on `main`, and have no release that is
+requested or merged: otherwise the outcome is `invalid_parameters` at that parameter, with one
+message whatever the cause, `service` first. A file from before the registry names its agent
+and not its id: any merged change of that Capacity writes the id. One alias in one namespace is
+one Secret, so a second attachment of the agent with both is `invalid_parameters` at
+`$.parameters.alias`. A rotation checks none of this again. While an attachment lives, from the
+acceptance of its creation until its end was observed, a release of its service or of its
+namespace is `in_use`.
+
+**Rotation.** A change with a greater `rotation` makes another password for the same user. The service refuses the former one at once,
+and the Secret has the new one some seconds later. The data of the service stays. A lower `rotation` is `invalid_parameters` at
+`$.parameters.rotation`, the same one is `no_change`.
+
+**Phases.** Once its Application is as `main` says, the phase and the message of the condition `Available` are the first of these that applies:
+
+| Phase | Message | Means |
+|---|---|---|
+| `reconciling` | `Argo CD has not looked at the attachment since its last change.` | Merged a moment ago |
+| `degraded` | `Argo CD: …` | Kubernetes refused an object, or Argo CD could not make them. The service or the namespace is not there, or is another agent's |
+| `reconciling` | `Argo CD is installing the attachment: …` | Its Secret and its rights are being made |
+| `reconciling` | `Argo CD: …` | The credential is being made, attempts after a failure included. They end after about 4 minutes when each fails at once, 16 at most |
+| `degraded` | `Argo CD repaired this attachment without delivering its credential: request another rotation` | Something of it was deleted or changed by hand. The Secret can be empty |
+| `degraded` | `Argo CD: …` | Every attempt failed, for example because the service did not answer. The former credential still works, unless an attempt stopped after the service had the new password |
+| `ready` | `Every resource matches and works.` | The credential of this rotation was delivered, and a login with it worked |
+| `reconciling` | `Argo CD has not delivered the credential of this rotation yet.` | |
+
+`ready` does not say that the Secret still has that credential: the server does not notice a Secret whose data was changed
+by hand, or a user that was dropped in the service. A greater `rotation` delivers another password.
+
+**Release.** The phase is `releasing` until the user was dropped in the service and its connections were closed. The Secret goes first.
+While the service does not answer, Argo CD tries again without end, and what the attachment names stays `in_use`. When the
+service is gone for good, [an operator ends it](../how-to/run-the-server.md#end-an-attachment-that-cannot-be-removed).
 
 ## Phases
 

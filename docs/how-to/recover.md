@@ -35,12 +35,13 @@ Take both together, in this order, regularly, and keep them elsewhere: what was 
 | The database, without a backup | `scripts/database.sh setup`, then the same import. Owners come back, policies, tokens and the history do not |
 | GitLab, and its volume is there | [Start it, or repair it](run-platform.md#when-something-is-wrong) |
 | GitLab's volume | [Fill the new one from the backup](run-platform.md#save-and-restore-gitlabs-main), then [tell a2p](run-the-database.md#after-gitlab-was-made-again) |
+| The service of an attachment, for good | [End the attachment by hand](run-the-server.md#end-an-attachment-that-cannot-be-removed) once its release is merged |
 | The cluster | All of it, [below](#the-whole-cluster) |
 | A credential, to a thief | [What it could do, and how to end it](run-the-server.md#if-a-token-of-the-server-is-stolen) |
 
 ## The whole cluster
 
-1. Start the platform with the saved `main`. Argo CD and the pipeline make every resource again, empty: what was *in* a cache or a namespace is gone.
+1. Start the platform with the saved `main`. Argo CD and the pipeline make every resource again, empty: what was *in* a cache, a service or a namespace is gone.
 
    ```bash
    GITLAB_MAIN=main.bundle scripts/platform.sh up
@@ -63,8 +64,12 @@ Take both together, in this order, regularly, and keep them elsewhere: what was 
    dist/a2p capacity list        # all `ready`, observed seconds ago
    ```
 
+   Every attachment has another password. One whose namespace or service was made after its last attempt is `degraded`:
+   [make Argo CD deliver it](run-the-server.md#repair-a-degraded-attachment).
+
 ## What nobody can bring back
 
+- What was in a cache or a service of an agent: a2p backs up none.
 - Requests that were neither merged nor in a backup of the database. The agents ask again.
 - Merge requests and their comments, once GitLab's volume is lost. Their numbers, times and authors are in the database.
 - The history since the last backup of the database, except each Capacity's last request, which is on `main`.

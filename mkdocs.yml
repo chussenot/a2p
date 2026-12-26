@@ -80,6 +80,7 @@ nav:
       - Run the server: how-to/run-the-server.md
       - Manage agents: how-to/manage-agents.md
       - Request a Capacity: how-to/request-capacity.md
+      - Use a service from a pod: how-to/use-a-service.md
       - Read the history of a Capacity: how-to/read-the-history.md
       - Recover from a loss: how-to/recover.md
       - Configure the GitHub repository: how-to/configure-github.md

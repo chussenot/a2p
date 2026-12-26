@@ -65,7 +65,8 @@ dist/a2p capacity release namespace.team-a
 ```
 
 This records a request in your name. A running server makes the merge request, and nothing happens before that is merged. It is refused while
-another request for the Capacity is open: close that one in GitLab first.
+another request for the Capacity is open: close that one in GitLab first. It is also refused while attachments name the
+Capacity: the command names them, release those first.
 
 ## Keep a record of who read it
 

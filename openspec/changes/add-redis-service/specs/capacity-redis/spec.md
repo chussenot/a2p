@@ -47,8 +47,8 @@ A `redis` SHALL refuse every command of a connection that did not authenticate a
 - **THEN** every password in it is a digest
 
 #### Scenario: User of an attachment
-- **WHEN** the user of an attachment, which has every command but those of the category `@admin`, sends `ACL LIST`, `CONFIG SET`, `SHUTDOWN`, `DEBUG` or `MONITOR`
-- **THEN** the answer is `NOPERM`, and `KEYS` and `FLUSHALL` are served: the data is the agent's
+- **WHEN** the user of an attachment, which has every command but those of the category `@admin`, sends `ACL LIST`, `CONFIG SET`, `SHUTDOWN` or `MONITOR`
+- **THEN** the answer is `NOPERM`, `DEBUG` is refused as Redis refuses it to everyone, and `KEYS` and `FLUSHALL` are served: the data is the agent's
 
 ### Requirement: Stated limits of a redis
 The description of the kind and the documentation SHALL say that every pod of the cluster can reach the port, that a2p does not encrypt the connection, that the password is the only protection, that the service is one pod with one volume and no backup, and that a pod which does not start shows `reconciling` until it starts or the service is released. The documentation SHALL also say that this cluster's storage class does not enforce the size of a volume.
