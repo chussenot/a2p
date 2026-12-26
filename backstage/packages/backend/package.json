@@ -17,6 +17,7 @@
     "@backstage/plugin-auth-backend": "^0.32.0",
     "@backstage/plugin-auth-backend-module-guest-provider": "^0.2.26",
     "@backstage/plugin-catalog-backend": "^4.1.0",
+    "@chussenot/backstage-plugin-catalog-backend-module-a2p": "workspace:^",
     "app": "link:../app",
     "better-sqlite3": "^13.2.0"
   }

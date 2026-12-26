@@ -22,3 +22,7 @@ auth:
 catalog:
   rules:
     - allow: [Component]
+
+a2p:
+  baseUrl: ${A2P_URL}
+  tokenFile: ${A2P_READER_TOKEN_FILE}
