@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-rabbitmq
+description: A RabbitMQ for one agent, with a volume and the virtual host /, in one pod.
+version: 0.1.0

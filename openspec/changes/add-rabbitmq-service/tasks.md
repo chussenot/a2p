@@ -10,13 +10,13 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. The chart (a2p-agh.2)
 
-- [ ] 2.1 The image on the node, pinned; the chart `platform/rabbitmq`; the Application `a2p-rabbitmq`; the admission policy for `a2p-rmq-*`; `a2p-rabbitmq` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
-- [ ] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
+- [x] 2.1 The image on the node, pinned; the chart `platform/rabbitmq`; the Application `a2p-rabbitmq`; the admission policy for `a2p-rmq-*`; `a2p-rabbitmq` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
+- [x] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
 - Proof: `mise run check`
 
 ## 3. Attachment to a rabbitmq (a2p-agh.3)
 
-- [ ] 3.1 The commands for `rabbitmq` in the chart `attachment`: make or alter, verify, drop and close; no password in an argument or an output
+- [x] 3.1 The commands for `rabbitmq` in the chart `attachment`: make or alter, verify, drop and close; no password in an argument or an output
 - [ ] 3.2 The kind is attachable; the keys of its Secret in `connection`
 - Proof: `mise run check`
 
