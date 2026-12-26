@@ -12,8 +12,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. Listed values, immutable parameters and plans (a2p-3gl.2)
 
-- [ ] 2.1 `values`, `immutable` and `attachable` in the model of a kind; the table of plans; the description made from it
-- [ ] 2.2 Allowed values in a policy, refused when they cannot be set; in `GET /kinds`; `limit_exceeded`; a change of an immutable parameter is `invalid_parameters`, after the policy: the code, with tests of the model and of the policy on the tests' own kind
+- [x] 2.1 `values`, `immutable` and `attachable` in the model of a kind; the table of plans; the description made from it
+- [x] 2.2 Allowed values in a policy, refused when they cannot be set; in `GET /kinds`; `limit_exceeded`; a change of an immutable parameter is `invalid_parameters`, after the policy: the code, with tests of the model and of the policy on the tests' own kind
 - Proof: `mise run test`
 
 ## 3. The kind redis (a2p-3gl.3)

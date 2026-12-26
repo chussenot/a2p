@@ -363,6 +363,11 @@ func (w *write) checkFile(t *target) error {
 		return errNotFound
 	case w.action == capacity.Change && maps.Equal(w.parameters, t.parameters):
 		return refuse("no_change", "The parameters are already those of the Capacity.")
+	case w.action == capacity.Change:
+		// After the policy, which allowed the new values: here the change is compared with main.
+		if problems := w.kind.ChangesImmutable(t.parameters, w.parameters); len(problems) > 0 {
+			return invalid(problems...)
+		}
 	}
 	return nil
 }
@@ -392,7 +397,7 @@ func (w *write) checkPolicy() error {
 		return invalid(problems...)
 	}
 	w.parameters = parameters
-	if problems := w.kind.OverLimit(parameters, policy.Max); len(problems) > 0 {
+	if problems := append(w.kind.OverLimit(parameters, policy.Max), w.kind.NotAllowed(parameters, policy.Values)...); len(problems) > 0 {
 		return refuseAll("limit_exceeded", problems)
 	}
 	return nil

@@ -16,17 +16,23 @@ import (
 
 const (
 	laterX      = capacities + "/later.x"
-	createLater = `{"kind":"later","name":"x","parameters":` + small + `}`
+	createLater = `{"kind":"later","name":"x","parameters":{"plan":"tiny","size":1}}`
+	changeLater = `{"parameters":{"plan":"tiny","size":2}}`
 	bothKinds   = `{"kinds":{"namespace":{},"later":{}}}`
 )
 
 // addLater puts a kind of the tests' own in the table until the test ends: one that came with
-// 2026-12-25, as a2p has none yet. It is requested, written and observed like a namespace,
-// whose directory it shares. Not for a test that runs beside others.
+// 2026-12-25, as a2p has none yet. It can be attached, and has a plan with listed values, which
+// cannot be changed, and a size. It is requested, written and observed like a namespace, whose
+// directory it shares. Not for a test that runs beside others.
 func addLater(t *testing.T) *capacity.Kind {
 	t.Helper()
 	k := *capacity.Lookup("namespace")
-	k.Name, k.Prefix, k.Since = "later", "later", ucp.Version20261225
+	k.Name, k.Prefix, k.Since, k.Attachable = "later", "later", ucp.Version20261225, true
+	k.Parameters = []capacity.Parameter{
+		{Name: "plan", Type: "string", Required: true, Minimum: 4, Maximum: 5, Values: []string{"tiny", "large"}, Immutable: true, Description: "Its plan."},
+		{Name: "size", Type: "integer", Required: true, Minimum: 1, Maximum: 9, Description: "Its size."},
+	}
 	remove := capacity.Add(&k)
 	observers[k.Name] = observers["namespace"]
 	t.Cleanup(func() {
@@ -155,7 +161,7 @@ func TestLaterKindHidden(t *testing.T) {
 		{"replay of the accepted request", http.MethodPost, capacities, createLater, 1, 403, "forbidden"},
 		{"inspect", http.MethodGet, laterX, "", 0, 200, "not_found"},
 		{"history", http.MethodGet, laterX + "/history", "", 0, 200, "not_found"},
-		{"change", http.MethodPut, laterX, bigger, 4, 403, "forbidden"},
+		{"change", http.MethodPut, laterX, changeLater, 4, 403, "forbidden"},
 		{"release", http.MethodPost, laterX + "/release", "", 5, 403, "forbidden"},
 	} {
 		ask := func(kind string) reply {

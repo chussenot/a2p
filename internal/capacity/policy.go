@@ -16,9 +16,12 @@ type Policy struct {
 	Kinds          map[string]Limits `json:"kinds"`
 }
 
-// Limits are those of a kind. A parameter that is not named has the range of the kind.
+// Limits are those of a kind. A parameter that is not named has the range of the kind, and
+// every value that the kind lists.
 type Limits struct {
 	Max map[string]int `json:"max,omitempty"`
+	// Values are those the agent may use, for a parameter with listed values.
+	Values map[string][]string `json:"values,omitempty"`
 }
 
 // ParsePolicy reads a policy and refuses anything it does not understand: a typing error in a
@@ -31,7 +34,8 @@ func ParsePolicy(content []byte) (*Policy, error) {
 	return &p, p.Check()
 }
 
-// Check refuses a policy that names an unknown kind or parameter.
+// Check refuses a policy that names an unknown kind or parameter, or that lists values which
+// cannot be: none, one that the kind does not list, or some for a parameter without listed values.
 func (p *Policy) Check() error {
 	if p.MaxOpenChanges < 1 {
 		return errors.New("max_open_changes must be at least 1")
@@ -51,6 +55,20 @@ func (p *Policy) Check() error {
 			}
 			if limit < k.Parameters[i].Minimum {
 				return fmt.Errorf("%s: the limit of %s is below its minimum, %d", name, parameter, k.Parameters[i].Minimum)
+			}
+		}
+		for parameter, values := range limits.Values {
+			i := slices.IndexFunc(k.Parameters, func(p Parameter) bool { return p.Name == parameter && len(p.Values) > 0 })
+			if i < 0 {
+				return fmt.Errorf("%s has no listed values for %q", name, parameter)
+			}
+			if len(values) == 0 {
+				return fmt.Errorf("%s: the values of %s are an empty list, which allows nothing", name, parameter)
+			}
+			for _, value := range values {
+				if !slices.Contains(k.Parameters[i].Values, value) {
+					return fmt.Errorf("%s: %s has no value %q", name, parameter, value)
+				}
 			}
 		}
 	}

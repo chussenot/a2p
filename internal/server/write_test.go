@@ -806,7 +806,7 @@ func samples(t *testing.T, dir string, versions []string) {
 		"inspect": w.get("alice", laterX),
 		"history": w.get("alice", laterX+"/history"),
 		"replay":  w.send("alice", http.MethodPost, capacities, createLater, 1),
-		"change":  w.send("alice", http.MethodPut, laterX, bigger, 3),
+		"change":  w.send("alice", http.MethodPut, laterX, changeLater, 3),
 		"release": w.send("alice", http.MethodPost, laterX+"/release", "", 4),
 	} {
 		schema := map[string]string{"inspect": "capacity_answer", "history": "history_answer"}[name]

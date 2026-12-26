@@ -33,13 +33,18 @@ func ValidName(name string) bool { return namePattern.MatchString(name) }
 func ValidAgent(name string) bool { return agentPattern.MatchString(name) }
 
 // Parameter describes one parameter of a kind. For an integer, Minimum and Maximum bound
-// the value; for a string, the number of characters.
+// the value; for a string, the number of characters. Values and Immutable came with version
+// 2026-12-25 of the capability, and are absent from what a kind says when it has none.
 type Parameter struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Required    bool   `json:"required"`
-	Minimum     int    `json:"minimum"`
-	Maximum     int    `json:"maximum"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Required bool   `json:"required"`
+	Minimum  int    `json:"minimum"`
+	Maximum  int    `json:"maximum"`
+	// Values are the only ones a string can have, when it has listed values.
+	Values []string `json:"values,omitempty"`
+	// Immutable says that a change cannot change the parameter.
+	Immutable   bool   `json:"immutable,omitempty"`
 	Description string `json:"description"`
 }
 
@@ -95,7 +100,9 @@ type Kind struct {
 	// conditions Applied and Available.
 	Executes, Provides string
 	Description        string
-	Parameters         []Parameter
+	// Attachable says that an attachment can name a Capacity of this kind as its service.
+	Attachable bool
+	Parameters []Parameter
 	// Loss says what a release destroys, for whoever merges it.
 	Loss string
 	// Remains says what a finished release leaves behind, if anything.
@@ -233,11 +240,15 @@ func (k *Kind) check(raw map[string]json.RawMessage, ranges bool) (Parameters, [
 				fail(d.Name, "%s must be from %d to %d", d.Name, d.Minimum, d.Maximum)
 			}
 		case string:
-			if n := utf8.RuneCountInString(v); err != nil || d.Type != "string" {
+			switch n := utf8.RuneCountInString(v); {
+			case err != nil || d.Type != "string":
 				fail(d.Name, "%s must be a whole number", d.Name)
-			} else if ranges && (n < d.Minimum || n > d.Maximum) {
+			case len(d.Values) > 0 && !slices.Contains(d.Values, v):
+				// Also for a file of main: a2p knows nothing of a value that is not listed.
+				fail(d.Name, "%s must be one of: %s", d.Name, strings.Join(d.Values, ", "))
+			case ranges && (n < d.Minimum || n > d.Maximum):
 				fail(d.Name, "%s must have %d to %d characters", d.Name, d.Minimum, d.Maximum)
-			} else if !textPattern.MatchString(v) {
+			case !textPattern.MatchString(v):
 				fail(d.Name, "%s must start with a letter or a digit and have only letters, digits, spaces and ,.()'_-", d.Name)
 			}
 		default:
@@ -283,6 +294,30 @@ func (k *Kind) OverLimit(p Parameters, limits map[string]int) []Problem {
 	return problems
 }
 
+// NotAllowed returns the parameters whose value the kind lists and a policy does not. A
+// parameter without a list in the policy may have every value of the kind.
+func (k *Kind) NotAllowed(p Parameters, values map[string][]string) []Problem {
+	var problems []Problem
+	for _, d := range k.Parameters {
+		allowed, listed := values[d.Name]
+		if v, ok := p[d.Name].(string); ok && listed && !slices.Contains(allowed, v) {
+			problems = append(problems, Problem{"$.parameters." + d.Name, fmt.Sprintf("%s is limited to %s for this agent", d.Name, strings.Join(allowed, ", "))})
+		}
+	}
+	return problems
+}
+
+// ChangesImmutable returns the immutable parameters that a change of main would change.
+func (k *Kind) ChangesImmutable(main, asked Parameters) []Problem {
+	var problems []Problem
+	for _, d := range k.Parameters {
+		if d.Immutable && main[d.Name] != asked[d.Name] {
+			problems = append(problems, Problem{"$.parameters." + d.Name, d.Name + " cannot be changed: release the Capacity and request another"})
+		}
+	}
+	return problems
+}
+
 // decodeStrict refuses unknown fields and anything after the value.
 func decodeStrict(content []byte, into any) error {
 	d := json.NewDecoder(bytes.NewReader(content))
@@ -310,9 +345,9 @@ var namespace = &Kind{
 	Provides:    "kubernetes",
 	Description: "A Kubernetes namespace with a limit on what its pods may use, and default requests for containers that state none.",
 	Parameters: []Parameter{
-		{"cpu_millicores", "integer", true, 100, 4000, "Most CPU that the pods may request together, in thousandths of a core."},
-		{"memory_mib", "integer", true, 128, 8192, "Most memory that the pods may request, and be limited to, together, in MiB."},
-		{"pods", "integer", true, 1, 50, "Most pods."},
+		{Name: "cpu_millicores", Type: "integer", Required: true, Minimum: 100, Maximum: 4000, Description: "Most CPU that the pods may request together, in thousandths of a core."},
+		{Name: "memory_mib", Type: "integer", Required: true, Minimum: 128, Maximum: 8192, Description: "Most memory that the pods may request, and be limited to, together, in MiB."},
+		{Name: "pods", Type: "integer", Required: true, Minimum: 1, Maximum: 50, Description: "Most pods."},
 	},
 	Loss:      "the namespace and everything in it",
 	directory: "terraform/platform/capacity",
@@ -367,7 +402,7 @@ var gitlabGroup = &Kind{
 	Provides:    "crossplane",
 	Description: "A private group in the platform's GitLab.",
 	Parameters: []Parameter{
-		{"description", "string", true, 1, 200, "What the group is for. Letters, digits, spaces and ,.()'_- only."},
+		{Name: "description", Type: "string", Required: true, Minimum: 1, Maximum: 200, Description: "What the group is for. Letters, digits, spaces and ,.()'_- only."},
 	},
 	Loss:      "the group and its projects, once GitLab's own delay has passed",
 	Remains:   "GitLab keeps the group, renamed, until the date of its own removal, which a2p does not see.",
@@ -442,7 +477,7 @@ var cache = &Kind{
 	Description: "An in-memory Redis at cache.a2p-cache-NAME.svc:6379, inside the cluster. " +
 		"It has no password and no network restriction, so every pod of the cluster can read and write it: not for secrets.",
 	Parameters: []Parameter{
-		{"memory_mib", "integer", true, 16, 256, "The most it keeps, in MiB, before it evicts the least recently used keys."},
+		{Name: "memory_mib", Type: "integer", Required: true, Minimum: 16, Maximum: 256, Description: "The most it keeps, in MiB, before it evicts the least recently used keys."},
 	},
 	Loss:      "the cache and everything it holds",
 	directory: "platform/a2p-caches",
