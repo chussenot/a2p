@@ -74,5 +74,6 @@ image (1.3 GB) stays for the next `up`; `docker system prune --all` removes it, 
 every other image no container uses.
 
 When the Docker daemon restarts, the cluster comes back by itself with its loaded
-images, and every pod restarts once. After a restart of the machine, run
+images, and every pod restarts once. Run `scripts/kind.sh up` then too: it makes an address that no pod has unreachable again.
+Without it the gateway of a cloud session answers there, with 403. After a restart of the machine, run
 `scripts/kind.sh up` (or `scripts/platform.sh up`), which waits until it answers.
