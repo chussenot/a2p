@@ -140,6 +140,18 @@ inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "p
 | Connections | Those of the plan, for all the attachments together: 30 or 100. `SHOW max_connections` answers 3 more, which PostgreSQL keeps for its superuser |
 | Memory | That of the plan is the limit of the pod. A quarter of it is the shared buffers |
 
+### `mysql`
+
+| Property | Value |
+|---|---|
+| Database | `app`. The user of an attachment has every right in it and none elsewhere: it cannot make an account |
+| Administrator | `root`, which can connect from inside the pod only |
+| Connections | Those of the plan, for all the attachments together: 30 or 100 |
+| After the release of an attachment | Its tables stay and work. A view, a routine, a trigger or an event that it made fails until it is made again through another attachment, and such a trigger fails the writes to its table: MySQL runs them as the user that made them |
+| TLS | MySQL offers it with a certificate that it made itself. a2p gives no way to verify it, so it does not prove whom the client talks to. A client that refuses TLS must ask for the server's public key: `mysql --ssl-mode=DISABLED --get-server-public-key` |
+| Turned off | The binary log, the performance schema and the X protocol |
+| Memory | That of the plan is the limit of the pod. A quarter of it is the InnoDB buffer pool |
+
 ### `attachment`
 
 An `attachment` gives the pods of one `namespace` of an agent a user and a password of one of its [services](#services)

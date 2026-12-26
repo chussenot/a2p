@@ -114,6 +114,34 @@ kubectl -n a2p-ns-team-a exec client -- sh -c \
 It prints the row `hello`. A pool of connections must fit the [number of the plan](../reference/capacity-api.md#postgresql), which all the
 attachments of the service share.
 
+### `mysql`
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: a2p-ns-team-a}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: client
+      image: IMAGE
+      imagePullPolicy: IfNotPresent
+      command: [sleep, infinity]
+      envFrom:
+        - secretRef: {name: a2p-att-orders}
+      resources:
+        requests: {cpu: 10m, memory: 64Mi}
+        limits: {memory: 64Mi}
+```
+
+```bash
+kubectl -n a2p-ns-team-a exec client -- sh -c \
+  'MYSQL_PWD="$password" mysql --host="$host" --port="$port" --user="$username" --database="$database" \
+    --execute="CREATE TABLE greeting (word text); INSERT INTO greeting VALUES (\"hello\"); TABLE greeting"'
+```
+
+It prints `word`, then `hello`. A program that refuses TLS needs [one more option](../reference/capacity-api.md#mysql).
+
 ## Replace the password
 
 Do it when somebody may have read the Secret, or when the attachment is `degraded`. Send every parameter, with a greater `rotation`:
@@ -147,6 +175,8 @@ In this order, each time waiting for `released`:
    call --request POST "$a2p/v1/capacities/attachment.orders-team-a/release" --header "Idempotency-Key: $(openssl rand -hex 16)"
    ```
 
+   In a `mysql`, first make again, through another attachment, the views, routines, triggers and events that this one made, if you keep the
+   service: they [stop working](../reference/capacity-api.md#mysql) with its user.
 3. Release the service. **Its data is destroyed, and there is no backup**:
 
    ```bash

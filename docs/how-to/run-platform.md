@@ -302,6 +302,8 @@ resources with `scripts/gitlab.sh push --accept-removal`. Users, merge requests 
 - **PostgreSQL.** See [Bump PostgreSQL](run-the-database.md#bump-postgresql). The postgresql of agents have a
   tag of their own, `image:` in `platform/postgresql/values.yaml`: a minor version replaces their pods, and a
   major one does not start on their data.
+- **The mysql of agents.** Change the tag of `image:` in `platform/mysql/values.yaml`. It replaces their pods, and the new version must be able
+  to start on the data of the former.
 - **Terraform and its provider.** See
   [Provide resources with Terraform](provide-resources-with-terraform.md#bump-terraform).
 - **The registry.** Change `registry_image` in `scripts/platform.sh`, and remove the
