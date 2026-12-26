@@ -2009,26 +2009,167 @@ def kept(stage, pods):
     return len(places), where
 
 
+def shell(namespace, pod, line, *arguments, typed="", limit=("timeout", "10")):
+    """What a line of shell says in a pod. No password is in a command line: the line has it from the pod, or reads it on its standard input."""
+    done = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-i", "-n", namespace, pod, "--", *limit, "sh", "-c", f"exec 2>&1; {line}", "sh", *arguments],
+                          input=typed + "\n", text=True, capture_output=True)
+    return done.stdout.strip()
+
+
+class Service:
+    """What `attached` must know of a kind of service: this class says what each member is, and a kind gives it."""
+    kind = prefix = ""  # the name of the kind, and what its namespaces have after a2p-
+    port = 0
+    own = ""  # a user that the service has itself: the attachment of that name must not become it
+    administrator = ""  # the user of ADMINISTER
+    plan = ""  # what the description of the parameter `plan` says of small
+    values = {}  # what the plan small puts into the file of the service, beside its name and its owner
+    memory = 0  # the limit of its pod, in MiB
+    limits = ()  # what the description of the kind must state
+    more = {}  # what its Secret has besides that of every kind, as the action `more` of the chart's commands
+    url = ""  # the form of the address in the Secret
+    # Lines of shell, of which "$@" is one of the commands below: as the administrator, in the pod of the service; in the pod of the agent,
+    # whose environment is the Secret, as the delivered user; there, with a password typed on standard input, at the host $1 as the user $2;
+    # and there, without a password.
+    ADMINISTER = USE = LOGIN = ANONYMOUS = ""
+    # Commands: write `v`, which answers OK; read it; and one that keeps its connection until it is closed.
+    WRITE = READ = HOLD = ()
+    unnamed = ""  # how the answer to ANONYMOUS begins, as a pattern
+    wrong = ""  # what the answer to a password that the service refuses has, as a pattern
+
+    def namespace(self, name):
+        return f"a2p-{self.prefix}-{name}"
+
+    def admin(self, name, *command):
+        return shell(self.namespace(name), f"{self.kind}-0", self.ADMINISTER, *command)
+
+    def password(self, name):
+        """The administrator's, where the pod keeps one."""
+
+    def works(self, name):
+        """Checks the settings of the plan."""
+
+    def users(self, name):
+        """The names of its users."""
+        raise NotImplementedError
+
+    def connected(self, name):
+        """The names of the users that have a connection."""
+        raise NotImplementedError
+
+    def made(self, name, user):
+        """Checks the user of an attachment, and that the service's own are as they were."""
+
+    def on_volume(self, name, user, current, every):
+        """Checks how the volume has the passwords that work now, and that it has none of all of them in clear."""
+
+    def may(self, name, user, use):
+        """Checks what the delivered user may do. `use` runs a command as it does, in the pod of the agent. `v` is still there afterwards."""
+
+    def drop(self, name, user):
+        """Drops a user by hand. Returns whether it did."""
+        raise NotImplementedError
+
+    def silence(self, name, seconds):
+        """Makes the service answer nobody for that long, the administrator included. Returns whether it did."""
+        raise NotImplementedError
+
+    def forbid(self, name):
+        """Makes the service refuse the administrator the command that gives a user its password, and nothing to the agent. Returns whether it did."""
+        raise NotImplementedError
+
+    def allow(self, name):
+        """The end of `forbid`, where another start of the pod, which follows, is not enough."""
+
+
+class Redis(Service):
+    kind = prefix = "redis"
+    port = 6379
+    own = "default"
+    administrator = "a2p_admin"
+    plan = "small has 64 MiB of memory and 512 MiB of storage"
+    values = {"plan": "small", "memoryMiB": 64, "storageMiB": 512}
+    memory = 128
+    limits = ("Every pod of the cluster can reach its port", "does not encrypt the connection", "the password is the only protection",
+              "one pod with one volume and no backup", "reconciling until it starts or the redis is released")
+    url = "redis://{user}:{password}@{host}:6379"
+    ADMINISTER = 'REDISCLI_AUTH="$(cat /run/a2p/admin-password)" exec redis-cli --user a2p_admin "$@"'
+    USE = 'REDISCLI_AUTH="$password" exec redis-cli -h "$host" -p "$port" --user "$username" "$@"'
+    LOGIN = 'read -r REDISCLI_AUTH; export REDISCLI_AUTH; host="$1" user="$2"; shift 2; exec redis-cli -h "$host" --user "$user" "$@"'
+    ANONYMOUS = 'exec redis-cli -h "$host" PING'
+    WRITE, READ, HOLD = ("SET", "k", "v"), ("GET", "k"), ("BLPOP", "e2e-none", "0")
+    unnamed, wrong = "NOAUTH", "WRONGPASS"
+
+    def password(self, name):
+        return kubectl("exec", "-n", self.namespace(name), "redis-0", "--", "cat", "/run/a2p/admin-password")
+
+    def works(self, name):
+        memory = self.admin(name, "CONFIG", "GET", "maxmemory").split() + self.admin(name, "CONFIG", "GET", "maxmemory-policy").split()
+        check("CONFIG GET maxmemory answers 67108864, and nothing is evicted", memory == ["maxmemory", "67108864", "maxmemory-policy", "noeviction"], memory)
+
+    def users(self, name):
+        return re.findall(r"^user (\S+) ", self.admin(name, "ACL", "LIST"), re.M)
+
+    def connected(self, name):
+        return re.findall(r" user=(\S+)", self.admin(name, "CLIENT", "LIST"))
+
+    def made(self, name, user):
+        users = self.admin(name, "ACL", "LIST")
+        check("the redis has the user of the attachment, without the commands that administer, and its own user default is off",
+              re.search(rf"^user {user} on .*\+@all -@admin", users, re.M) and re.search(r"^user default off ", users, re.M))
+
+    def on_volume(self, name, user, current, every):
+        users = kubectl("exec", "-n", self.namespace(name), "redis-0", "--", "cat", "/data/users.acl")
+        digests = ["#" + hashlib.sha256(password.encode()).hexdigest() for password in current]
+        check("the users' file on its volume has the digests of the two passwords, and no password", len(digests) == 2 and all(digest in users for digest in digests)
+              and not [password for password in every if password in users] and " >" not in users)
+
+    def may(self, name, user, use):
+        found = {command: use(*command.split()) for command in ("ACL LIST", "CONFIG SET maxmemory 1", "SHUTDOWN", "MONITOR")}
+        check("the delivered user gets NOPERM for ACL LIST, CONFIG SET, SHUTDOWN and MONITOR", all(said.startswith("NOPERM") for said in found.values()), found)
+        found = use("DEBUG", "SLEEP", "0"), self.admin(name, "DEBUG", "SLEEP", "0")
+        check(f"DEBUG is refused to it as Redis refuses it to everyone, the administrator too: {found[0][:29]}", found[0].startswith("ERR DEBUG command not allowed") and found[1] == found[0], found)
+        found = use("KEYS", "*"), use("FLUSHALL"), use("KEYS", "*"), use("SET", "k", "v")
+        check("KEYS and FLUSHALL are served: the data is the agent's", found == ("k", "OK", "", "OK"), found)
+
+    def drop(self, name, user):
+        return self.admin(name, "ACL", "DELUSER", user) == "1"
+
+    def silence(self, name, seconds):
+        return self.admin(name, "CLIENT", "PAUSE", str(seconds * 1000), "ALL") == "OK"
+
+    def forbid(self, name):
+        return self.admin(name, "ACL", "SETUSER", "a2p_admin", "-acl|setuser") == "OK"
+
+
 def redis(stage):
-    pods = Pods(stage.dir / "pods", "a2p-redis-")
+    attachments(stage, Redis())
+
+
+def attachments(stage, of):
+    """Follows the pods of the services of a kind while `attached` runs."""
+    pods = Pods(stage.dir / f"pods-{of.kind}", f"a2p-{of.prefix}-")
     try:
-        attachments(stage, pods)
+        attached(stage, pods, of)
     finally:
         pods.close()
 
 
-def attachments(stage, pods):
-    """A redis, and what attaches a namespace to it: the credential is made, delivered, rotated and ended in the cluster, and the server
-    never has it. Two agents."""
+def attached(stage, pods, of):
+    """A service of a kind, and what attaches a namespace to it: the credential is made, delivered, rotated and ended in the cluster, and the
+    server never has it. Two agents."""
+    kind, own = of.kind, of.own
+    alone = kind == "redis"  # an attachment that Argo CD cannot end proves the attachment, not the service: seven minutes, once
+    count = {5: "five", 6: "six", 7: "seven"}
     a, b = "namespace.e2e-a", "namespace.e2e-b"
-    orders, lost, other = "redis.e2e-orders", "redis.e2e-lost", "redis.e2e-other"
+    orders, lost, other = f"{kind}.e2e-orders", f"{kind}.e2e-lost", f"{kind}.e2e-other"
     # The user of the first one is att_default: not the user `default` that a redis has itself.
-    x, y, z = "attachment.default", "attachment.e2e-lost", "attachment.e2e-other"
-    space, service, user = "a2p-ns-e2e-a", "a2p-redis-e2e-orders", "att_default"
-    host, keys = f"redis.{service}.svc", ["host", "port", "username", "password", "url", "rotation"]
+    x, y, z = f"attachment.{own}", "attachment.e2e-lost", "attachment.e2e-other"
+    space, service, user = "a2p-ns-e2e-a", of.namespace("e2e-orders"), f"att_{own}"
+    host, keys = f"{kind}.{service}.svc", ["host", "port", "username", "password", *of.more, "url", "rotation"]
     project = f"projects/{stage.project['id']}"
-    image = re.search(r"^image: (\S+)", Path("platform/redis/values.yaml").read_text(), re.M)[1]
-    kinds = {"namespace": {}, "redis": {}, "attachment": {}}
+    image = re.search(r"^image: (\S+)", Path(f"platform/{kind}/values.yaml").read_text(), re.M)[1]
+    kinds = {"namespace": {}, kind: {}, "attachment": {}}
     ids = {agent: json.loads(stage.a2p("inspect", agent, "--json"))["id"] for agent in ("alice", "bob")}
     delivered, administrators = [], []  # every password that the test read, to look for them
     started = len(stage.answers)
@@ -2036,11 +2177,11 @@ def attachments(stage, pods):
     def namespace(name):
         return {"kind": "namespace", "name": name, "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}}
 
-    def a_redis(name, plan="small"):
-        return {"kind": "redis", "name": name, "parameters": {"plan": plan}}
+    def a_service(name, plan="small"):
+        return {"kind": kind, "name": name, "parameters": {"plan": plan}}
 
-    def attachment(name, of, into, alias="cache", rotation=1):
-        return {"kind": "attachment", "name": name, "parameters": {"service": of, "namespace": into, "alias": alias, "rotation": rotation}}
+    def attachment(name, to, into, alias="cache", rotation=1):
+        return {"kind": "attachment", "name": name, "parameters": {"service": to, "namespace": into, "alias": alias, "rotation": rotation}}
 
     def refused(agent, method, path, body=None):
         """The code and the path of a refusal."""
@@ -2049,15 +2190,15 @@ def attachments(stage, pods):
         return message.get("code"), message.get("path")
 
     def as_unknown(agent):
-        """What the agent gets for a redis, and for a kind that does not exist, of each operation that names one."""
-        def asked(kind):
+        """What the agent gets for the kind, and for a kind that does not exist, of each operation that names one."""
+        def asked(kind_):
             return [(status, (answer.get("messages") or [answer])[0].get("code")) for status, answer, _ in (
-                stage.call(agent, "POST", "/capacities", a_redis("e2e-orders") | {"kind": kind}),
-                stage.call(agent, "GET", f"/capacities/{kind}.e2e-orders"),
-                stage.call(agent, "GET", f"/capacities/{kind}.e2e-orders/history"),
-                stage.call(agent, "PUT", f"/capacities/{kind}.e2e-orders", {"parameters": {"plan": "small"}}),
-                stage.call(agent, "POST", f"/capacities/{kind}.e2e-orders/release"))]
-        return asked("redis"), asked("none")
+                stage.call(agent, "POST", "/capacities", a_service("e2e-orders") | {"kind": kind_}),
+                stage.call(agent, "GET", f"/capacities/{kind_}.e2e-orders"),
+                stage.call(agent, "GET", f"/capacities/{kind_}.e2e-orders/history"),
+                stage.call(agent, "PUT", f"/capacities/{kind_}.e2e-orders", {"parameters": {"plan": "small"}}),
+                stage.call(agent, "POST", f"/capacities/{kind_}.e2e-orders/release"))]
+        return asked(kind), asked("none")
 
     def requests():
         """How many merge requests GitLab has: a refusal makes none."""
@@ -2071,28 +2212,21 @@ def attachments(stage, pods):
         return changed["new_path"], json.loads(stage.api.status("GET", f"{project}/repository/files/{path}/raw?ref={branch}")[1])
 
     def others():
-        """Every Application but those of a redis and of an attachment, with what defines it."""
+        """Every Application but those of the kind and of an attachment, with what defines it."""
         listed = json.loads(kubectl("get", "applications.argoproj.io", "-n", "argocd", "-o", "json"))["items"]
-        return {a["metadata"]["name"]: (a["metadata"]["uid"], a["spec"]) for a in listed if not re.match(r"a2p-(redis|att)-", a["metadata"]["name"])}
-
-    def cli(namespace, pod, password, arguments, command, typed=""):
-        """What redis-cli says in a pod. `password` is shell that the pod runs to have the password: none is in a command line."""
-        done = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-i", "-n", namespace, pod, "--", "sh", "-c",
-                               f'{password}; export REDISCLI_AUTH; exec timeout 10 redis-cli {arguments} "$@" 2>&1', "sh", *command],
-                              input=typed + "\n", text=True, capture_output=True)
-        return done.stdout.strip()
-
-    def admin(name, *command):
-        """As a2p_admin, in the pod of a redis, with the password that the pod keeps in its memory."""
-        return cli(f"a2p-redis-{name}", "redis-0", 'REDISCLI_AUTH="$(cat /run/a2p/admin-password)"', "--user a2p_admin", command)
+        return {a["metadata"]["name"]: (a["metadata"]["uid"], a["spec"]) for a in listed if not re.match(rf"a2p-({of.prefix}|att)-", a["metadata"]["name"])}
 
     def pod(*command):
         """As the pod of the agent's namespace, whose environment is the Secret."""
-        return cli(space, "e2e-client", 'REDISCLI_AUTH="$password"', '-h "$host" -p "$port" --user "$username"', command)
+        return shell(space, "e2e-client", of.USE, *command)
 
-    def login(password, *command, to=host, name=user):
+    def refuses(said):
+        """Whether the service refused a password."""
+        return re.search(of.wrong, said)
+
+    def login(password, to=host, name=user):
         """From the agent's namespace, with a password that the test types on standard input."""
-        return cli(space, "e2e-client", "read -r REDISCLI_AUTH", f"-h {to} --user {name}", command, password)
+        return shell(space, "e2e-client", of.LOGIN, to, name, *of.READ, typed=password)
 
     def client():
         """A pod of the agent's namespace with the Secret as its environment, made again: a pod reads a Secret at its start."""
@@ -2113,30 +2247,33 @@ def attachments(stage, pods):
         return data
 
     def administrator_of(name):
-        """The password of a2p_admin in the pod of a redis joins those to look for."""
-        password = kubectl("exec", "-n", f"a2p-redis-{name}", "redis-0", "--", "cat", "/run/a2p/admin-password")
-        if password not in administrators:
+        """The administrator's password, where the pod of a service keeps one, joins those to look for."""
+        password = of.password(name)
+        if password and password not in administrators:
             administrators.append(password)
 
+    def working(name):
+        """The pod of a service, once it is ready."""
+        found = get("pod", f"{kind}-0", of.namespace(name)) or {"status": {}}
+        return any(c["type"] == "Ready" and c["status"] == "True" for c in found["status"].get("conditions", [])) and found["metadata"]["uid"]
+
     def replaced(name):
-        """The pod of a redis is deleted, and its successor works."""
-        namespace = f"a2p-redis-{name}"
-        former = get("pod", "redis-0", namespace)["metadata"]["uid"]
-        kubectl("delete", "pod", "redis-0", "-n", namespace, "--wait=true", "--timeout=120s")
-        until(f"the redis {name} has another pod, which is ready", bool, lambda: bool((p := get("pod", "redis-0", namespace)) and p["metadata"]["uid"] != former
-              and any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"].get("conditions", []))), 180)
+        """The pod of a service is deleted, and its successor works."""
+        former = get("pod", f"{kind}-0", of.namespace(name))["metadata"]["uid"]
+        kubectl("delete", "pod", f"{kind}-0", "-n", of.namespace(name), "--wait=true", "--timeout=120s")
+        until(f"the {kind} {name} has another pod, which is ready", lambda uid: uid and uid != former, lambda: working(name), 180)
         administrator_of(name)
 
-    def job_said(line, times=1, job="a2p-att-default-", limit=120):
+    def job_said(line, times=1, job=f"a2p-att-{own}-", limit=120):
         """Until the log of the jobs of the first attachment, followed while they ran, has this line."""
         until(f"a job says: {line}", bool, lambda: pods.said(job).count(line) >= times, limit)
         say(f"ok  a job said, while it ran: {line}")
 
     def rotated(rotation):
         """A greater rotation, merged, until the attachment is ready with it. Returns the Secret."""
-        stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": attachment("default", orders, "e2e-a", rotation=rotation)["parameters"]}))
+        stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": attachment(own, orders, "e2e-a", rotation=rotation)["parameters"]}))
         stage.reaches(x, "ready")
-        job_said(f"attachment default: the rotation {rotation} is delivered to the Secret {space}/a2p-att-cache")
+        job_said(f"attachment {own}: the rotation {rotation} is delivered to the Secret {space}/a2p-att-cache")
         return credential()
 
     def token(account):
@@ -2176,124 +2313,122 @@ def attachments(stage, pods):
     stage.a2p("update", "bob", "--policy", stage.policy(kinds=kinds))  # the same kinds: what hides them from bob is its profile
     _, answer, text = stage.call("alice", "GET", "/kinds")
     latest, described = answer, {k["kind"]: k for k in answer["kinds"]}
-    plan = described["redis"]["parameters"][0]
-    check("alice, whose profile declares 2026-12-25, finds redis with its plans, which can be attached, and attachment",
-          negotiated(answer) == VERSIONS[1] and described["redis"].get("attachable") is True and "attachment" in described
+    plan = described[kind]["parameters"][0]
+    check(f"alice, whose profile declares 2026-12-25, finds {kind} with its plans, which can be attached, and attachment",
+          negotiated(answer) == VERSIONS[1] and described[kind].get("attachable") is True and "attachment" in described
           and (plan["name"], plan["values"], plan["immutable"]) == ("plan", ["small", "medium"], True)
-          and "small has 64 MiB of memory and 512 MiB of storage" in plan["description"], text)
-    limits = ["Every pod of the cluster can reach its port", "does not encrypt the connection", "the password is the only protection",
-              "one pod with one volume and no backup", "reconciling until it starts or the redis is released"]
-    check("the kind states its five limits", all(limit in described["redis"]["description"] for limit in limits), described["redis"]["description"])
+          and of.plan in plan["description"], text)
+    check(f"the kind states its {count[len(of.limits)]} limits", all(limit in described[kind]["description"] for limit in of.limits), described[kind]["description"])
     former = len(stage.answers)
     _, answer, text = stage.call("bob", "GET", "/kinds")
     check("bob, whose profile declares 2026-12-24 only, finds neither", negotiated(answer) == VERSIONS[0] and [k["kind"] for k in answer["kinds"]] == ["namespace"], text)
     hidden, unknown = as_unknown("bob")
-    check(f"to bob a redis is a kind that does not exist: {hidden}", hidden == unknown and {code for _, code in hidden} <= {"forbidden", "not_found"}, (hidden, unknown))
+    check(f"to bob a {kind} is a kind that does not exist: {hidden}", hidden == unknown and {code for _, code in hidden} <= {"forbidden", "not_found"}, (hidden, unknown))
     check("and it has no Capacity", stage.call("bob", "GET", "/capacities")[1]["capacities"] == [])
     theirs = [json.loads(text) for text in stage.answers[former:]]
     wrong = invalid(VERSIONS[0], theirs)
     check(f"bob's {len(theirs)} answers are valid against the schemas of 2026-12-24", not wrong, wrong)
     check("which refuse what alice is told of the kinds, as the schemas of 2026-12-25 do not", invalid(VERSIONS[0], [latest]) and not invalid(VERSIONS[1], [latest]))
 
-    say("--- a namespace, a redis and an attachment")
-    numbers = {i: stage.submit("alice", "POST", "/capacities", body) for i, body in ((a, namespace("e2e-a")), (orders, a_redis("e2e-orders")), (lost, a_redis("e2e-lost")))}
+    say(f"--- a namespace, a {kind} and an attachment")
+    numbers = {i: stage.submit("alice", "POST", "/capacities", body) for i, body in (
+        (a, namespace("e2e-a")), (orders, a_service("e2e-orders")), (lost, a_service("e2e-lost")))[:3 if alone else 2]}
     path, file = written(numbers[orders])
-    check("the merge request of a redis of the plan small has one file, with the numbers of the plan and the owner",
-          path == "platform/a2p-redis/e2e-orders.json" and file["spec"]["source"]["helm"]["valuesObject"] == {
-              "name": "e2e-orders", "owner": ids["alice"], "plan": "small", "memoryMiB": 64, "storageMiB": 512}, file)
+    check(f"the merge request of a {kind} of the plan small has one file, with the numbers of the plan and the owner",
+          path == f"platform/a2p-{kind}/e2e-orders.json" and file["spec"]["source"]["helm"]["valuesObject"] == {
+              "name": "e2e-orders", "owner": ids["alice"]} | of.values, file)
     made = requests()
-    check("an unknown plan is refused", refused("alice", "POST", "/capacities", a_redis("e2e-x", "large")) == ("invalid_parameters", "$.parameters.plan"))
-    check("a redis that is not merged cannot be attached", refused("alice", "POST", "/capacities", attachment("default", orders, "e2e-a")) == ("invalid_parameters", "$.parameters.service"))
-    found = {of: refused("alice", "POST", "/capacities", attachment("default", of, "e2e-a")) for of in ("cache.e2e-orders", "namespace.e2e-a", "e2e-orders")}
+    check("an unknown plan is refused", refused("alice", "POST", "/capacities", a_service("e2e-x", "large")) == ("invalid_parameters", "$.parameters.plan"))
+    check(f"a {kind} that is not merged cannot be attached", refused("alice", "POST", "/capacities", attachment(own, orders, "e2e-a")) == ("invalid_parameters", "$.parameters.service"))
+    found = {to: refused("alice", "POST", "/capacities", attachment(own, to, "e2e-a")) for to in ("cache.e2e-orders", "namespace.e2e-a", "e2e-orders")}
     check("nor what is no id of a kind that can be attached", set(found.values()) == {("invalid_parameters", "$.parameters.service")}, found)
-    found = {alias: refused("alice", "POST", "/capacities", attachment("default", orders, "e2e-a", alias)) for alias in ("Cache", "", "a" * 21)}
+    found = {alias: refused("alice", "POST", "/capacities", attachment(own, orders, "e2e-a", alias)) for alias in ("Cache", "", "a" * 21)}
     check("an alias that is not allowed is refused", set(found.values()) == {("invalid_parameters", "$.parameters.alias")}, found)
     check("nothing was written", requests() == made)
-    for identity in (a, orders, lost):
+    for identity in numbers:
         stage.owner.merge(numbers[identity])
-    number = stage.submit("alice", "POST", "/capacities", attachment("default", orders, "e2e-a"))
+    number = stage.submit("alice", "POST", "/capacities", attachment(own, orders, "e2e-a"))
     path, file = written(number)
     check("the file of the attachment has the eight values, of which none is a credential, and the three finalizers",
-          path == "platform/a2p-attachments/default.json" and file["spec"]["source"]["helm"]["valuesObject"] == {
-              "name": "default", "owner": ids["alice"], "serviceKind": "redis", "service": "e2e-orders", "serviceNamespace": service,
+          path == f"platform/a2p-attachments/{own}.json" and file["spec"]["source"]["helm"]["valuesObject"] == {
+              "name": own, "owner": ids["alice"], "serviceKind": kind, "service": "e2e-orders", "serviceNamespace": service,
               "namespace": "e2e-a", "alias": "cache", "rotation": 1} and len(file["metadata"]["finalizers"]) == 3
           and file["spec"]["syncPolicy"]["retry"]["limit"] == 5, file)
     found = [refused("alice", "POST", f"/capacities/{identity}/release")[0] for identity in (orders, a)]
-    check("while the attachment is requested, its redis and its namespace are in use", found == ["in_use", "in_use"], found)
+    check(f"while the attachment is requested, its {kind} and its namespace are in use", found == ["in_use", "in_use"], found)
     stage.reaches(a, "ready")
     stage.reaches(orders, "ready")
     administrator_of("e2e-orders")
-    memory = admin("e2e-orders", "CONFIG", "GET", "maxmemory").split() + admin("e2e-orders", "CONFIG", "GET", "maxmemory-policy").split()
-    check("CONFIG GET maxmemory answers 67108864, and nothing is evicted", memory == ["maxmemory", "67108864", "maxmemory-policy", "noeviction"], memory)
-    resources = (get("pod", "redis-0", service)["spec"]["containers"][0]["resources"]["limits"]["memory"],
-                 get("pvc", "data-redis-0", service)["spec"]["resources"]["requests"]["storage"], get("namespace", service)["metadata"]["annotations"][OWNER])
-    check("its pod may use 128 MiB, its volume claim asks 512 MiB, and its namespace names its owner", resources == ("128Mi", "512Mi", ids["alice"]), resources)
+    of.works("e2e-orders")
+    resources = (get("pod", f"{kind}-0", service)["spec"]["containers"][0]["resources"]["limits"]["memory"],
+                 get("pvc", f"data-{kind}-0", service)["spec"]["resources"]["requests"]["storage"], get("namespace", service)["metadata"]["annotations"][OWNER])
+    storage = of.values["storageMiB"]
+    # Kubernetes writes 1024Mi as 1Gi.
+    check(f"its pod may use {of.memory} MiB, its volume claim asks {storage} MiB, and its namespace names its owner",
+          resources == (f"{of.memory}Mi", f"{storage}Mi" if storage % 1024 else f"{storage // 1024}Gi", ids["alice"]), resources)
 
-    def the_redis():
-        """The Application of the redis and its pod: the same as before, or not."""
+    def the_service():
+        """The Application of the service and its pod: the same as before, or not."""
         application = get("application", service, "argocd")
-        return application["metadata"]["uid"], application["spec"], get("pod", "redis-0", service)["metadata"]["uid"]
-    unchanged = the_redis()
+        return application["metadata"]["uid"], application["spec"], get("pod", f"{kind}-0", service)["metadata"]["uid"]
+    unchanged = the_service()
     stage.owner.merge(number)
     passed = stage.reaches(x, "ready")
     check("it was not ready before its credential was delivered", passed and not any(p.startswith("ready") for p in passed), passed)
-    job_said(f"attachment default: the rotation 1 is delivered to the Secret {space}/a2p-att-cache")
+    job_said(f"attachment {own}: the rotation 1 is delivered to the Secret {space}/a2p-att-cache")
     first = credential()
-    check("the Secret has the six keys: the user att_default, a password of 64 hexadecimal digits and the address with both",
-          sorted(first) == sorted(keys) and (first["host"], first["port"], first["username"], first["rotation"]) == (host, "6379", user, "1")
-          and re.fullmatch("[0-9a-f]{64}", first["password"]) and first["url"] == f"redis://{user}:{first['password']}@{host}:6379")
+    check(f"the Secret has the {count[len(keys)]} keys: the user {user}, a password of 64 hexadecimal digits and the address with both",
+          sorted(first) == sorted(keys) and (first["host"], first["port"], first["username"], first["rotation"]) == (host, str(of.port), user, "1") and first.items() >= of.more.items()
+          and re.fullmatch("[0-9a-f]{64}", first["password"]) and first["url"] == of.url.format(user=user, password=first["password"], host=host))
     connections = stage.capacity(orders)["connection"], stage.capacity(x)["connection"]
     check("an inspection says where they are, and no more", connections == (
-        {"host": host, "port": 6379}, {"secret": {"namespace": space, "name": "a2p-att-cache", "keys": keys}}), connections)
-    users = admin("e2e-orders", "ACL", "LIST")
-    check("the redis has the user of the attachment, without the commands that administer, and its own user default is off",
-          re.search(rf"^user {user} on .*\+@all -@admin", users, re.M) and re.search(r"^user default off ", users, re.M))
-    whole = [f"{kind} {namespace}/{name}" for namespace, name, of in ((space, "a2p-att-cache", ("Role", "RoleBinding", "Secret")),
-             (service, "a2p-att-default", ("Role", "RoleBinding", "ServiceAccount"))) for kind in of]
-    until("the cluster has its Secret, its Roles and its ServiceAccount, and its job is gone", lambda found: found == sorted(whole), lambda: left("default"), 60)
+        {"host": host, "port": of.port}, {"secret": {"namespace": space, "name": "a2p-att-cache", "keys": keys}}), connections)
+    of.made("e2e-orders", user)
+    whole = [f"{object_} {namespace}/{name}" for namespace, name, objects in ((space, "a2p-att-cache", ("Role", "RoleBinding", "Secret")),
+             (service, f"a2p-att-{own}", ("Role", "RoleBinding", "ServiceAccount"))) for object_ in objects]
+    until("the cluster has its Secret, its Roles and its ServiceAccount, and its job is gone", lambda found: found == sorted(whole), lambda: left(own), 60)
     say("ok  the cluster has its Secret, its Roles and its ServiceAccount, and its job is gone")
 
     say("--- a pod of the namespace")
     client()
-    check("with the Secret as its environment, it writes a key and reads it", (pod("SET", "k", "v"), pod("GET", "k")) == ("OK", "v"))
-    check("without a password it is refused", cli(space, "e2e-client", ":", f"-h {host}", ("PING",)).startswith("NOAUTH"))
-    check("with the password of nothing too", "WRONGPASS" in login(secrets.token_hex(32), "GET", "k"))
-    check("and its password is not that of the user default", "WRONGPASS" in login(first["password"], "PING", name="default"))
+    check("with the Secret as its environment, it writes a key and reads it", (pod(*of.WRITE), pod(*of.READ)) == ("OK", "v"))
+    found = shell(space, "e2e-client", of.ANONYMOUS)
+    check("without a password it is refused", re.match(of.unnamed, found), found)
+    check("with the password of nothing too", refuses(login(secrets.token_hex(32))))
+    check(f"and its password is not that of the user {own}", refuses(login(first["password"], name=own)))
 
     say("--- another agent")
     stage.declares("bob", VERSIONS[1], kinds=kinds)
     found = {k["kind"] for k in stage.call("bob", "GET", "/kinds")[1]["kinds"]}
-    check("bob, whose profile now declares 2026-12-25, finds redis and attachment", {"redis", "attachment"} <= found, found)
-    for number in [stage.submit("bob", "POST", "/capacities", body) for body in (namespace("e2e-b"), a_redis("e2e-other"))]:
+    check(f"bob, whose profile now declares 2026-12-25, finds {kind} and attachment", {kind, "attachment"} <= found, found)
+    for number in [stage.submit("bob", "POST", "/capacities", body) for body in (namespace("e2e-b"), a_service("e2e-other"))]:
         stage.owner.merge(number)
     made = requests()
-    theirs, absent = (stage.call("bob", "POST", "/capacities", attachment("e2e-other", of, "e2e-b"))[2] for of in (orders, "redis.e2e-none"))
+    theirs, absent = (stage.call("bob", "POST", "/capacities", attachment("e2e-other", to, "e2e-b"))[2] for to in (orders, f"{kind}.e2e-none"))
     message = json.loads(theirs)["messages"][0]
-    check("bob cannot attach to alice's redis, and is told what it is told of a redis that does not exist, to the byte",
+    check(f"bob cannot attach to alice's {kind}, and is told what it is told of a {kind} that does not exist, to the byte",
           theirs == absent and (message["code"], message["path"]) == ("invalid_parameters", "$.parameters.service"), (theirs, absent))
     check("nor its own redis into alice's namespace", refused("bob", "POST", "/capacities", attachment("e2e-other", other, "e2e-a")) == ("invalid_parameters", "$.parameters.namespace"))
     check("nothing was written", requests() == made)
 
     say("--- rotation")
-    check("the same rotation is no change", refused("alice", "PUT", f"/capacities/{x}", {"parameters": attachment("default", orders, "e2e-a")["parameters"]})[0] == "no_change")
+    check("the same rotation is no change", refused("alice", "PUT", f"/capacities/{x}", {"parameters": attachment(own, orders, "e2e-a")["parameters"]})[0] == "no_change")
     second = rotated(2)
     check("the Secret has the rotation 2 and another password for the same user", (second["rotation"], second["username"]) == ("2", user) and second["password"] != first["password"])
-    check("the former password is refused: the pod read the Secret at its start", "WRONGPASS" in pod("GET", "k"))
+    check("the former password is refused: the pod read the Secret at its start", refuses(pod(*of.READ)))
     client()
-    check("started again, the pod reads the key", pod("GET", "k") == "v")
-    check("a lower rotation is refused", refused("alice", "PUT", f"/capacities/{x}", {"parameters": attachment("default", orders, "e2e-a")["parameters"]}) == ("invalid_parameters", "$.parameters.rotation"))
-    check("so is another plan for the redis", refused("alice", "PUT", f"/capacities/{orders}", {"parameters": {"plan": "medium"}}) == ("invalid_parameters", "$.parameters.plan"))
-    check("the attachment and its rotation have changed neither the Application of the redis nor its pod", the_redis() == unchanged)
+    check("started again, the pod reads the key", pod(*of.READ) == "v")
+    check("a lower rotation is refused", refused("alice", "PUT", f"/capacities/{x}", {"parameters": attachment(own, orders, "e2e-a")["parameters"]}) == ("invalid_parameters", "$.parameters.rotation"))
+    check(f"so is another plan for the {kind}", refused("alice", "PUT", f"/capacities/{orders}", {"parameters": {"plan": "medium"}}) == ("invalid_parameters", "$.parameters.plan"))
+    check(f"the attachment and its rotation have changed neither the Application of the {kind} nor its pod", the_service() == unchanged)
     replaced("e2e-orders")
-    check("the pod of the redis is deleted: its successor serves the delivered credential and has the key", pod("GET", "k") == "v")
-    users = kubectl("exec", "-n", service, "redis-0", "--", "cat", "/data/users.acl")
-    digests = ["#" + hashlib.sha256(password.encode()).hexdigest() for password in (second["password"], administrators[-1])]
-    check("the users' file on its volume has the digests of the two passwords, and no password", all(digest in users for digest in digests)
-          and not [password for password in delivered + administrators if password in users] and " >" not in users)
+    check(f"the pod of the {kind} is deleted: its successor serves the delivered credential and has the key", pod(*of.READ) == "v")
+    of.on_volume("e2e-orders", user, [second["password"], *administrators[-1:]], delivered + administrators)
     stage.reaches(b, "ready", agent="bob")
     stage.reaches(other, "ready", agent="bob")
     administrator_of("e2e-other")
-    check("the redis of another agent refuses the delivered credential", "WRONGPASS" in login(second["password"], "PING", to="redis.a2p-redis-e2e-other.svc"))
+    found = login(second["password"], to=f"{kind}.{of.namespace('e2e-other')}.svc")
+    check(f"the {kind} of another agent refuses the delivered credential", refuses(found), found)
 
     say("--- in use")
     made = requests()
@@ -2303,7 +2438,7 @@ def attachments(stage, pods):
         check(f"the release of {identity} is in_use, can be corrected, and names the attachment",
               (message.get("code"), message.get("severity")) == ("in_use", "recoverable") and x in message["content"], text)
     found = stage.a2p("release", orders, command="capacity", code=1)
-    check("the administrator's release of the redis is refused as well, and names the attachment", "is in use" in found and x in found, found)
+    check(f"the administrator's release of the {kind} is refused as well, and names the attachment", "is in use" in found and x in found, found)
     check("a second attachment with the alias of the first, in its namespace, is refused",
           refused("alice", "POST", "/capacities", attachment("e2e-second", orders, "e2e-a")) == ("invalid_parameters", "$.parameters.alias"))
     stage.declares("alice", VERSIONS[0], kinds=kinds)
@@ -2312,52 +2447,54 @@ def attachments(stage, pods):
           (status, answer.get("code")) == (403, "forbidden") and "Attachments name this Capacity" in answer["content"] and x not in text, text)
     listed = [c["id"] for c in stage.call("alice", "GET", "/capacities")[1]["capacities"]]
     hidden, unknown = as_unknown("alice")
-    check("and its redis and its attachment are hidden from it, as a kind that does not exist", listed == [a] and hidden == unknown, (listed, hidden, unknown))
+    check(f"and its {kind} and its attachment are hidden from it, as a kind that does not exist", listed == [a] and hidden == unknown, (listed, hidden, unknown))
     stage.declares("alice", VERSIONS[1], kinds=kinds)
     check("nothing was written", requests() == made)
 
     say("--- a credential that the service refuses")
-    check("the user is dropped by hand", admin("e2e-orders", "ACL", "DELUSER", user) == "1" and "WRONGPASS" in pod("GET", "k"))
-    ended = synchronized("a2p-att-default")
+    check("the user is dropped by hand", of.drop("e2e-orders", user) and refuses(pod(*of.READ)))
+    ended = synchronized(f"a2p-att-{own}")
     check("a synchronization of everything at the same rotation succeeds", ended == "Succeeded", ended)
-    job_said("attachment default: the service refuses the delivered password")
-    job_said(f"attachment default: the rotation 2 is delivered to the Secret {space}/a2p-att-cache", 2)
+    job_said(f"attachment {own}: the service refuses the delivered password")
+    job_said(f"attachment {own}: the rotation 2 is delivered to the Secret {space}/a2p-att-cache", 2)
     third = credential()
     check("its job delivered another password at the same rotation", third["rotation"] == "2" and third["password"] not in (first["password"], second["password"]))
     client()
-    check("which works, and the key is there", pod("GET", "k") == "v")
+    check("which works, and the key is there", pod(*of.READ) == "v")
     stage.reaches(x, "ready")
 
     say("--- a service that does not answer")
     # Longer than a job takes to start and to give up, which it does after 20 seconds.
-    check("the administrator pauses the redis for a minute", admin("e2e-orders", "CLIENT", "PAUSE", "60000", "ALL") == "OK")
     paused = time.monotonic()
-    ended = synchronized("a2p-att-default")
+    check(f"the administrator pauses the {kind} for a minute", of.silence("e2e-orders", 60))
+    ended = synchronized(f"a2p-att-{own}")
     check("a synchronization of everything at the same rotation fails", ended in ("Failed", "Error"), ended)
-    job_said("attachment default: the service did not say whether the delivered password works: nothing was altered")
+    job_said(f"attachment {own}: the service did not say whether the delivered password works: nothing was altered")
     stage.reaches(x, "degraded")
     time.sleep(max(0, 62 - (time.monotonic() - paused)))
-    check("the user was not altered: the Secret is as it was, and its password works", credential() == third and pod("GET", "k") == "v")
-    ended = synchronized("a2p-att-default")
+    until(f"the pod of the {kind} is ready", bool, lambda: working("e2e-orders"), 60)
+    check("the user was not altered: the Secret is as it was, and its password works", credential() == third and pod(*of.READ) == "v")
+    ended = synchronized(f"a2p-att-{own}")
     check("the next synchronization succeeds", ended == "Succeeded", ended)
-    job_said("attachment default: the Secret has the rotation 2 and a password that works: nothing to do")
+    job_said(f"attachment {own}: the Secret has the rotation 2 and a password that works: nothing to do")
     stage.reaches(x, "ready")
     check("and has changed nothing", credential() == third)
 
     say("--- a command that the service refuses")
-    check("the administrator loses the right to alter a user", admin("e2e-orders", "ACL", "SETUSER", "a2p_admin", "-acl|setuser") == "OK")
-    stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": attachment("default", orders, "e2e-a", rotation=3)["parameters"]}))
-    job_said(f"redis: the alteration of the user {user} failed")
-    job_said(f"attachment default: the user {user} did not get a new password")
+    check("the administrator loses the right to alter a user", of.forbid("e2e-orders"))
+    stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": attachment(own, orders, "e2e-a", rotation=3)["parameters"]}))
+    job_said(f"{kind}: the alteration of the user {user} failed")
+    job_said(f"attachment {own}: the user {user} did not get a new password")
     said = pods.said("a2p-att-")
     check(f"the {len(said)} lines of the jobs so far name the step that failed, and have no password", not [
         line for line in said if re.search("[0-9a-f]{64}", line) or any(password in line for password in delivered + administrators)])
-    check("the Secret is as it was, and its password works", credential() == third and pod("GET", "k") == "v")
-    replaced("e2e-orders")  # its start gives the administrator every right again
+    check("the Secret is as it was, and its password works", credential() == third and pod(*of.READ) == "v")
+    of.allow("e2e-orders")
+    replaced("e2e-orders")
     stage.reaches(x, "ready")
-    job_said(f"attachment default: the rotation 3 is delivered to the Secret {space}/a2p-att-cache")
+    job_said(f"attachment {own}: the rotation 3 is delivered to the Secret {space}/a2p-att-cache")
     rotation, fourth = 3, credential()
-    check("once the redis accepts the command, Argo CD's next attempt delivers the rotation 3", fourth["rotation"] == "3" and fourth["password"] != third["password"])
+    check(f"once the {kind} accepts the command, Argo CD's next attempt delivers the rotation 3", fourth["rotation"] == "3" and fourth["password"] != third["password"])
     client()
 
     say("--- the Secret is deleted by hand")
@@ -2382,133 +2519,133 @@ def attachments(stage, pods):
         say("ok  Argo CD synchronized everything: its job delivered")
     last = credential()
     client()
-    check("it ends with another password, which works", last["rotation"] == str(rotation) and last["password"] != fourth["password"] and pod("GET", "k") == "v")
+    check("it ends with another password, which works", last["rotation"] == str(rotation) and last["password"] != fourth["password"] and pod(*of.READ) == "v")
     refusal = "this namespace does not belong to the owner of the attachment"
-    found = [admitted(space, {ATTACHMENT: "default", OWNER: ids["bob"]}), admitted(space, {ATTACHMENT: "default"}),
-             admitted("a2p-ns-e2e-b", {ATTACHMENT: "default", OWNER: ids["alice"]}), admitted("default", {ATTACHMENT: "default", OWNER: ids["alice"]})]
+    found = [admitted(space, {ATTACHMENT: own, OWNER: ids["bob"]}), admitted(space, {ATTACHMENT: own}),
+             admitted("a2p-ns-e2e-b", {ATTACHMENT: own, OWNER: ids["alice"]}), admitted("default", {ATTACHMENT: own, OWNER: ids["alice"]})]
     check("a Secret of an attachment is refused where the namespace has another owner than it, or none, by a text that names no agent",
           all(refusal in said and not any(i in said for i in ids.values()) for said in found), found)
-    found = admitted(space, {ATTACHMENT: "default", OWNER: ids["alice"]})
+    found = admitted(space, {ATTACHMENT: own, OWNER: ids["alice"]})
     check("and admitted in the namespace of its owner", found == "admitted", found)
 
     say("--- what the server, a job and the delivered user may do")
     server = (stage.dir / "kubernetes-token").read_text().strip()
     found = [kube(stage, server, "GET", f"/api/v1/namespaces/{space}/secrets{end}") for end in ("/a2p-att-cache", "")]
     check("Kubernetes refuses the server the Secret, and the list of those of the namespace", found == [403, 403], found)
-    job = token("a2p-att-default")
+    job = token(f"a2p-att-{own}")
     wanted = {"read its Secret": ("GET", f"/api/v1/namespaces/{space}/secrets/a2p-att-cache", 200),
-              "read the pod of its service": ("GET", f"/api/v1/namespaces/{service}/pods/redis-0", 200),
-              "run a command in it": ("POST", f"/api/v1/namespaces/{service}/pods/redis-0/exec?command=true", 400),  # allowed: not as a call without a stream
+              "read the pod of its service": ("GET", f"/api/v1/namespaces/{service}/pods/{kind}-0", 200),
+              "run a command in it": ("POST", f"/api/v1/namespaces/{service}/pods/{kind}-0/exec?command=true", 400),  # allowed: not as a call without a stream
               "read another Secret": ("GET", f"/api/v1/namespaces/{space}/secrets/e2e-none", 403),
               "list the Secrets of the agent": ("GET", f"/api/v1/namespaces/{space}/secrets", 403),
               "list the Secrets of the service": ("GET", f"/api/v1/namespaces/{service}/secrets", 403),
               "list the pods of the service": ("GET", f"/api/v1/namespaces/{service}/pods", 403),
-              "run a command in another pod of the service": ("POST", f"/api/v1/namespaces/{service}/pods/redis-1/exec?command=true", 403),
+              "run a command in another pod of the service": ("POST", f"/api/v1/namespaces/{service}/pods/{kind}-1/exec?command=true", 403),
               "run a command in the pod of the agent": ("POST", f"/api/v1/namespaces/{space}/pods/e2e-client/exec?command=true", 403),
-              "run a command in the redis of another agent": ("POST", "/api/v1/namespaces/a2p-redis-e2e-other/pods/redis-0/exec?command=true", 403)}
+              f"run a command in the {kind} of another agent": ("POST", f"/api/v1/namespaces/{of.namespace('e2e-other')}/pods/{kind}-0/exec?command=true", 403)}
     found = {what: kube(stage, job, method, path) for what, (method, path, _) in wanted.items()}
     check(f"the token of the job may do three things, and Kubernetes refuses it the {len(wanted) - 3} others", found == {what: status for what, (_, _, status) in wanted.items()}, found)
-    found = {command: pod(*command.split()) for command in ("ACL LIST", "CONFIG SET maxmemory 1", "SHUTDOWN", "MONITOR")}
-    check("the delivered user gets NOPERM for ACL LIST, CONFIG SET, SHUTDOWN and MONITOR", all(said.startswith("NOPERM") for said in found.values()), found)
-    found = pod("DEBUG", "SLEEP", "0"), admin("e2e-orders", "DEBUG", "SLEEP", "0")
-    check(f"DEBUG is refused to it as Redis refuses it to everyone, the administrator too: {found[0][:29]}", found[0].startswith("ERR DEBUG command not allowed") and found[1] == found[0], found)
-    found = pod("KEYS", "*"), pod("FLUSHALL"), pod("KEYS", "*"), pod("SET", "k", "v")
-    check("KEYS and FLUSHALL are served: the data is the agent's", found == ("k", "OK", "", "OK"), found)
+    of.may("e2e-orders", user, pod)
 
     say("--- the passwords")
     places, where = kept(stage, pods)
     found = where(delivered + administrators)
     current = [(delivered.index(last["password"]), f"the Secret {space}/a2p-att-cache, the key {key}") for key in ("password", "url")]
-    check(f"of the {len(delivered)} passwords delivered and the {len(administrators)} of the administrators, the last one delivered is in the keys password "
+    theirs = f" and the {len(administrators)} of the administrators" if administrators else ""
+    check(f"of the {len(delivered)} passwords delivered{theirs}, the last one delivered is in the keys password "
           f"and url of the Secret, and none is anywhere else: {places} places", sorted(found) == sorted(current), found)
 
-    say("--- release, while the redis does not answer")
-    held = subprocess.Popen(["kubectl", "--context", CONTEXT, "exec", "-n", space, "e2e-client", "--", "sh", "-c",
-                             'REDISCLI_AUTH="$password" exec redis-cli -h "$host" --user "$username" BLPOP e2e-none 0'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    until("the pod of the agent holds a connection", bool, lambda: f"user={user} " in admin("e2e-orders", "CLIENT", "LIST"), 30)
+    say(f"--- release, while the {kind} does not answer")
+    held = threading.Thread(target=shell, args=(space, "e2e-client", of.USE, *of.HOLD), kwargs={"limit": ()}, daemon=True)
+    held.start()
+    until("the pod of the agent holds a connection", lambda users: user in users, lambda: of.connected("e2e-orders"), 30)
     number = stage.submit("alice", "POST", f"/capacities/{x}/release")
     description = stage.api("GET", f"{project}/merge_requests/{number}")["description"]
     check("the merge request says that the credential stops working, and that pods will fail", "the credential stops working, and the pods that use it will fail" in description, description)
     stage.owner.merge(number)
     # Longer than the 120 seconds that the job may take.
-    check("the administrator pauses the redis for 150 seconds", admin("e2e-orders", "CLIENT", "PAUSE", "150000", "ALL") == "OK")
     paused = time.monotonic()
-    until("Argo CD deletes the Application of the attachment", bool, lambda: bool((get("application", "a2p-att-default", "argocd") or {"metadata": {}})["metadata"].get("deletionTimestamp")), 180)
-    found = admitted(space, {ATTACHMENT: "default", OWNER: ids["alice"]})
+    check(f"the administrator pauses the {kind} for 150 seconds", of.silence("e2e-orders", 150))
+    until("Argo CD deletes the Application of the attachment", bool, lambda: bool((get("application", f"a2p-att-{own}", "argocd") or {"metadata": {}})["metadata"].get("deletionTimestamp")), 180)
+    found = admitted(space, {ATTACHMENT: own, OWNER: ids["alice"]})
     check("meanwhile a Secret of the attachment is refused, as a repair would be", "its Application is being deleted" in found, found)
-    found = [admitted(space, {ATTACHMENT: "e2e-none", OWNER: ids["alice"]}), admitted(space, {ATTACHMENT: "default", OWNER: ids["alice"], "argocd.argoproj.io/hook": "PostDelete"})]
+    found = [admitted(space, {ATTACHMENT: "e2e-none", OWNER: ids["alice"]}), admitted(space, {ATTACHMENT: own, OWNER: ids["alice"], "argocd.argoproj.io/hook": "PostDelete"})]
     check("one of another attachment is admitted, and so is what the job that ends it needs", found == ["admitted", "admitted"], found)
-    job_said(f"attachment default: the user {user} could not be dropped", job="a2p-att-0end-default", limit=240)
-    until("Argo CD has the error", bool, lambda: bool(deletion("a2p-att-default")), 120)
+    job_said(f"attachment {own}: the user {user} could not be dropped", job=f"a2p-att-0end-{own}", limit=240)
+    until("Argo CD has the error", bool, lambda: bool(deletion(f"a2p-att-{own}")), 120)
     answer = stage.capacity(x)
     check("the attachment is releasing, and Argo CD's own error stays in Argo CD", answer["phase"] == "releasing" and "PostDelete" not in json.dumps(answer), answer)
-    end = token("a2p-att-0end-default")
-    found = [kube(stage, end, "GET", f"/api/v1/namespaces/{service}/pods/redis-0"), kube(stage, end, "GET", f"/api/v1/namespaces/{space}/secrets/a2p-att-cache"),
-             kube(stage, end, "POST", f"/api/v1/namespaces/{service}/pods/redis-1/exec?command=true")]
+    end = token(f"a2p-att-0end-{own}")
+    found = [kube(stage, end, "GET", f"/api/v1/namespaces/{service}/pods/{kind}-0"), kube(stage, end, "GET", f"/api/v1/namespaces/{space}/secrets/a2p-att-cache"),
+             kube(stage, end, "POST", f"/api/v1/namespaces/{service}/pods/{kind}-1/exec?command=true")]
     check("the token of the job that ends it reads the pod of the service, and no Secret, and runs nothing in another pod", found == [200, 403, 403], found)
     stage.reaches(x, "released", 900)
     took = time.monotonic() - paused
     check(f"it ended by itself, {took:.0f} s after the pause began", took > 150, took)
-    job_said(f"attachment default: the user {user} is dropped", job="a2p-att-0end-default")
-    check("its Secret, its Roles, its ServiceAccounts and its jobs are gone", left("default") == [] and get("application", "a2p-att-default", "argocd") is None, left("default"))
-    check("the last password is refused: in the pod that had it, and typed", "WRONGPASS" in pod("PING") and "WRONGPASS" in login(last["password"], "PING"))
-    until("the connection that the pod held is closed", lambda code: code is not None, held.poll, 60)
+    job_said(f"attachment {own}: the user {user} is dropped", job=f"a2p-att-0end-{own}")
+    check("its Secret, its Roles, its ServiceAccounts and its jobs are gone", left(own) == [] and get("application", f"a2p-att-{own}", "argocd") is None, left(own))
+    check("the last password is refused: in the pod that had it, and typed", refuses(pod(*of.READ)) and refuses(login(last["password"])))
+    until("the connection that the pod held is closed", lambda alive: not alive, held.is_alive, 60)
     say("ok  the connection that the pod held is closed")
-    found = admin("e2e-orders", "CLIENT", "LIST")
-    check("the redis has no connection of that user, no such user, and its key", f"user={user} " not in found and "user=a2p_admin " in found
-          and not re.search(rf"^user {user} ", admin("e2e-orders", "ACL", "LIST"), re.M) and admin("e2e-orders", "GET", "k") == "v")
+    connected, users = of.connected("e2e-orders"), of.users("e2e-orders")
+    check(f"the {kind} has no connection of that user, no such user, and its key", user not in connected and of.administrator in connected
+          and user not in users and of.administrator in users and of.admin("e2e-orders", *of.READ) == "v", (connected, users))
     replaced("e2e-orders")
-    check("the pod of the redis is deleted: the last password is still refused, and the key still there",
-          "WRONGPASS" in login(last["password"], "PING") and not re.search(rf"^user {user} ", admin("e2e-orders", "ACL", "LIST"), re.M) and admin("e2e-orders", "GET", "k") == "v")
+    users = of.users("e2e-orders")
+    check(f"the pod of the {kind} is deleted: the last password is still refused, and the key still there",
+          refuses(login(last["password"])) and user not in users and of.administrator in users and of.admin("e2e-orders", *of.READ) == "v", users)
     released(("alice", orders))
-    check("the redis is released: its Application and its namespace are gone", get("application", service, "argocd") is None and get("namespace", service) is None)
+    check(f"the {kind} is released: its Application and its namespace are gone", get("application", service, "argocd") is None and get("namespace", service) is None)
     until("the cluster has no volume that was its own, within a minute", lambda volumes: not volumes, lambda: [
         v["metadata"]["name"] for v in json.loads(kubectl("get", "pv", "-o", "json"))["items"] if v["spec"].get("claimRef", {}).get("namespace") == service], 60)
     say("ok  the cluster has no volume that was its own")
 
-    say("--- an attachment that Argo CD cannot end")
-    stage.reaches(lost, "ready")
-    # The policy is asked for the kind of the request: an agent that may not request a redis any more attaches to the one it has.
-    stage.a2p("update", "alice", "--policy", stage.policy(kinds={"namespace": {}, "attachment": {}}))
-    number = stage.submit("alice", "POST", "/capacities", attachment("e2e-lost", lost, "e2e-a", "lost"))
-    stage.a2p("update", "alice", "--policy", stage.policy(kinds=kinds))
-    stage.owner.merge(number)
-    stage.reaches(y, "ready")
-    file = urllib.parse.quote("platform/a2p-redis/e2e-lost.json", safe="")
-    stage.api("DELETE", f"{project}/repository/files/{file}", {"branch": "main", "commit_message": "chore: by hand"})
-    say("    the owner took the file of its redis off main")
-    until("Argo CD has removed that redis", bool, lambda: get("application", "a2p-redis-e2e-lost", "argocd") is None and get("namespace", "a2p-redis-e2e-lost") is None, RELEASED)
-    found = refused("alice", "POST", f"/capacities/{lost}/release")[0]
-    check("for its agent, that redis is already released", found == "already_released", found)
-    stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{y}/release"))
-    until(f"{y} is releasing", lambda phase: phase == "releasing", lambda: stage.capacity(y)["phase"], 180)
-    since = time.monotonic()
-    stage.owner.merge(stage.submit("bob", "POST", "/capacities", attachment("e2e-other", other, "e2e-b")))
-    stage.reaches(z, "ready", agent="bob")
-    theirs = secret("a2p-ns-e2e-b", "a2p-att-cache") or {}
-    check("meanwhile an attachment of bob is requested and becomes ready, with its credential", sorted(theirs) == sorted(keys) and theirs["username"] == "att_e2e-other")
-    application = get("application", "a2p-att-e2e-lost", "argocd") or {"metadata": {}}
-    found = stage.capacity(y)["phase"], bool(application["metadata"].get("deletionTimestamp")), refused("alice", "POST", f"/capacities/{a}/release")[0]
-    check(f"after {time.monotonic() - since:.0f} s, alice's is still releasing, its Application is still there, and its namespace is in use", found == ("releasing", True, "in_use"), found)
-    # Argo CD first ends the retries of the repair that it began when the redis went: sixteen minutes at most.
-    error = until("Argo CD has tried to end it", bool, lambda: deletion("a2p-att-e2e-lost"), 1080, 10)[-1][0]
-    found = stage.capacity(y)["phase"], refused("alice", "POST", f"/capacities/{a}/release")[0]
-    check(f"after {time.monotonic() - since:.0f} s Argo CD cannot make the job that ends it, and it stays releasing: {error[:160]}", found == ("releasing", "in_use"), found)
-    say(f"    the operator finds this left of it: {left('e2e-lost')}")
-    kubectl("delete", "secret,role,rolebinding", "a2p-att-lost", "-n", space, "--ignore-not-found")
-    kubectl("patch", "application", "a2p-att-e2e-lost", "-n", "argocd", "--type=merge", "--patch", '{"metadata":{"finalizers":null}}')
-    say("    the operator removed it, and then the finalizers of the Application")
-    stage.reaches(y, "released")
-    check("nothing of it is left", left("e2e-lost") == [] and get("application", "a2p-att-e2e-lost", "argocd") is None, left("e2e-lost"))
+    if alone:
+        say("--- an attachment that Argo CD cannot end")
+        stage.reaches(lost, "ready")
+        # The policy is asked for the kind of the request: an agent that may not request a service any more attaches to the one it has.
+        stage.a2p("update", "alice", "--policy", stage.policy(kinds={"namespace": {}, "attachment": {}}))
+        number = stage.submit("alice", "POST", "/capacities", attachment("e2e-lost", lost, "e2e-a", "lost"))
+        stage.a2p("update", "alice", "--policy", stage.policy(kinds=kinds))
+        stage.owner.merge(number)
+        stage.reaches(y, "ready")
+        file = urllib.parse.quote(f"platform/a2p-{kind}/e2e-lost.json", safe="")
+        stage.api("DELETE", f"{project}/repository/files/{file}", {"branch": "main", "commit_message": "chore: by hand"})
+        say("    the owner took the file of its redis off main")
+        until("Argo CD has removed that redis", bool, lambda: get("application", of.namespace("e2e-lost"), "argocd") is None and get("namespace", of.namespace("e2e-lost")) is None, RELEASED)
+        found = refused("alice", "POST", f"/capacities/{lost}/release")[0]
+        check("for its agent, that redis is already released", found == "already_released", found)
+        stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{y}/release"))
+        until(f"{y} is releasing", lambda phase: phase == "releasing", lambda: stage.capacity(y)["phase"], 180)
+        since = time.monotonic()
+        stage.owner.merge(stage.submit("bob", "POST", "/capacities", attachment("e2e-other", other, "e2e-b")))
+        stage.reaches(z, "ready", agent="bob")
+        theirs = secret("a2p-ns-e2e-b", "a2p-att-cache") or {}
+        check("meanwhile an attachment of bob is requested and becomes ready, with its credential", sorted(theirs) == sorted(keys) and theirs["username"] == "att_e2e-other")
+        application = get("application", "a2p-att-e2e-lost", "argocd") or {"metadata": {}}
+        found = stage.capacity(y)["phase"], bool(application["metadata"].get("deletionTimestamp")), refused("alice", "POST", f"/capacities/{a}/release")[0]
+        check(f"after {time.monotonic() - since:.0f} s, alice's is still releasing, its Application is still there, and its namespace is in use", found == ("releasing", True, "in_use"), found)
+        # Argo CD first ends the retries of the repair that it began when the redis went: sixteen minutes at most.
+        error = until("Argo CD has tried to end it", bool, lambda: deletion("a2p-att-e2e-lost"), 1080, 10)[-1][0]
+        found = stage.capacity(y)["phase"], refused("alice", "POST", f"/capacities/{a}/release")[0]
+        check(f"after {time.monotonic() - since:.0f} s Argo CD cannot make the job that ends it, and it stays releasing: {error[:160]}", found == ("releasing", "in_use"), found)
+        say(f"    the operator finds this left of it: {left('e2e-lost')}")
+        kubectl("delete", "secret,role,rolebinding", "a2p-att-lost", "-n", space, "--ignore-not-found")
+        kubectl("patch", "application", "a2p-att-e2e-lost", "-n", "argocd", "--type=merge", "--patch", '{"metadata":{"finalizers":null}}')
+        say("    the operator removed it, and then the finalizers of the Application")
+        stage.reaches(y, "released")
+        check("nothing of it is left", left("e2e-lost") == [] and get("application", "a2p-att-e2e-lost", "argocd") is None, left("e2e-lost"))
 
     say("--- release")
-    released(("bob", z))
-    check("the redis of bob has no user of its attachment any more", not re.search(r"^user att_", admin("e2e-other", "ACL", "LIST"), re.M))
+    if alone:
+        released(("bob", z))
+        users = of.users("e2e-other")
+        check(f"the {kind} of bob has no user of its attachment any more", of.administrator in users and not [u for u in users if u.startswith("att_")], users)
     released(("alice", a), ("bob", other), ("bob", b))
-    for name in (space, "a2p-ns-e2e-b", "a2p-redis-e2e-other"):
+    for name in (space, "a2p-ns-e2e-b", of.namespace("e2e-other")):
         check(f"{name} is gone", get("namespace", name) is None)
-    parents = {name: get("application", name, "argocd")["status"] for name in ("a2p-redis", "a2p-attachments")}
-    check("the last ones are gone, and a2p-redis and a2p-attachments have no error", all(
+    parents = {name: get("application", name, "argocd")["status"] for name in (f"a2p-{kind}", "a2p-attachments")}
+    check(f"the last ones are gone, and a2p-{kind} and a2p-attachments have no error", all(
         status["health"]["status"] == "Healthy" and not status.get("conditions") for status in parents.values()), {name: status.get("conditions") for name, status in parents.items()})
     check("no other Application has changed", others() == before)
     places, where = kept(stage, pods)
