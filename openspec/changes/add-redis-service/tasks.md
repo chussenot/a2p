@@ -33,7 +33,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 5. References and use (a2p-3gl.5)
 
 - [x] 5.1 The two files read on `main` before the request is recorded; the checks in the transaction: the two references, and one alias in a namespace; the kind `attachment` enters the table of kinds with them, and a kind that is not attachable is refused as a `service`
-- [ ] 5.2 `in_use` for an agent's release and for an administrator's, which takes the agent's lock and exits with 1, in its place among the refusals; 403 for an agent whose profile declares `2026-12-24` only
+- [x] 5.2 `in_use` for an agent's release and for an administrator's, which takes the agent's lock and exits with 1, in its place among the refusals; 403 for an agent whose profile declares `2026-12-24` only
 - [x] 5.3 Tests with two agents, and with a release and an attachment that compete; a rejected attachment that is reopened after its service ended, and a rejected release of a service that is reopened: both as the specification states
 - [ ] 5.4 `a2p registry import` with attachments on `main`: they are recorded, and their service is in use
 - Proof: `mise run test`
