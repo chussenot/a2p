@@ -408,3 +408,47 @@ func TestNoParameters(t *testing.T) {
 		t.Errorf("%v, %v, %v", read.None, read.Empty, err)
 	}
 }
+
+// later is a kind of the tests' own, which a later version of the capability introduced: a2p
+// has none yet. Its file is that of a namespace.
+func addLater(t *testing.T) *Kind {
+	t.Helper()
+	k := &Kind{
+		Name: "later", Prefix: "later", Since: "2026-12-25", Provisioner: "argocd", Description: "A kind of the tests.",
+		Parameters: []Parameter{{Name: "size", Type: "integer", Required: true, Minimum: 1, Maximum: 9, Description: "Its size."}},
+		directory:  "platform/a2p-later", render: namespace.render, parse: namespace.parse,
+	}
+	t.Cleanup(Add(k))
+	return k
+}
+
+// A kind belongs to the version that introduced it: it exists from that version on.
+func TestKindBelongsToAVersion(t *testing.T) {
+	for _, k := range Kinds() {
+		if k.Since != "2026-12-24" {
+			t.Errorf("%s came with %q: a kind that a2p had before the versions is of the first one", k.Name, k.Since)
+		}
+		if !k.In("2026-12-24") || !k.In("2026-12-25") {
+			t.Errorf("%s is missing from a version", k.Name)
+		}
+	}
+	before := len(Kinds())
+	k := addLater(t)
+	if k.In("2026-12-24") || !k.In("2026-12-25") || !k.In("2027-01-01") {
+		t.Errorf("a kind of 2026-12-25 is in 2026-12-24, or missing afterwards")
+	}
+	if Lookup("later") != k || len(Kinds()) != before+1 {
+		t.Error("the kind is not in the table")
+	}
+	if found, name := ParseID("later.x"); found != k || name != "x" {
+		t.Error("no Capacity can have its id")
+	}
+}
+
+func TestAddedKindIsRemoved(t *testing.T) {
+	remove := Add(&Kind{Name: "passing"})
+	remove()
+	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 3 {
+		t.Errorf("the table keeps a kind of a test: %d kinds", len(Kinds()))
+	}
+}

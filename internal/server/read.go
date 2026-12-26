@@ -186,7 +186,7 @@ func (s *Server) listKinds(_ context.Context, r request) (answer, error) {
 	kinds := []any{}
 	for _, k := range capacity.Kinds() {
 		policy, ok := r.agent.Policy.Kinds[k.Name]
-		if !ok {
+		if !ok || !k.In(r.call.version) {
 			continue
 		}
 		parameters := slices.Clone(k.Parameters)
@@ -221,6 +221,9 @@ func (s *Server) list(ctx context.Context, r request) (answer, error) {
 	capacities := []any{}
 	for i := range living {
 		o := &living[i]
+		if r.kind(o.Kind) == nil {
+			continue
+		}
 		onMain, parameters := lastSeen(o)
 		// A creation that was merged waits to be executed, before the file was seen.
 		if onMain && parameters != nil || !onMain && (o.Phase == capacity.Requested || o.Phase == capacity.Provisioning || o.Seen == nil && targetOf(nil, "", o.Latest()).state == capacity.Open) {
@@ -234,7 +237,7 @@ var errNotFound = refuse("not_found", "You have no such Capacity.")
 
 // inspect answers with what was last seen, and says when that was.
 func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
-	k, name := capacity.ParseID(r.PathValue("id"))
+	k, name := r.parseID(r.PathValue("id"))
 	if k == nil {
 		return answer{}, errNotFound
 	}

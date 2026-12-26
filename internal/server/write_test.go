@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/ucp"
 )
 
 func with(name, parameters string) string {
@@ -647,12 +648,27 @@ func TestAudit(t *testing.T) {
 }
 
 // TestSamples writes one real answer of each kind for scripts/ucp_test.sh, which checks them
-// against the published schemas.
+// against the published schemas: once per version of the capability, with profiles that
+// declare the versions up to that one, into the directory of that version.
 func TestSamples(t *testing.T) {
-	dir := os.Getenv("A2P_SAMPLES")
-	if dir == "" {
+	root := os.Getenv("A2P_SAMPLES")
+	if root == "" {
 		t.Skip("A2P_SAMPLES is not set: run scripts/ucp_test.sh")
 	}
+	for i, version := range ucp.Versions {
+		t.Run(version, func(t *testing.T) {
+			dir := filepath.Join(root, version)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			samples(t, dir, ucp.Versions[:i+1])
+		})
+	}
+}
+
+// samples writes the answers that agents get whose profiles declare these versions.
+func samples(t *testing.T, dir string, versions []string) {
+	declare(t, versions...)
 	keep := func(schema, name, content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, schema+"__"+name+".json"), []byte(content), 0o600); err != nil {
@@ -773,4 +789,42 @@ func TestSamples(t *testing.T) {
 	keep("capacity_answer", "cache-drifted", w.cache("drifted differs_from_main").raw)
 	w.installed(installed{memory: 32, sync: "Synced", health: "Healthy"})
 	keep("capacity_answer", "cache-ready", w.cache("ready observed").raw)
+
+	// Beside a Capacity of a kind that came with the latest version, which alice requested with
+	// a profile that declared it: every operation, whether these versions have the kind or not.
+	addLater(t)
+	declare(t, ucp.Versions...)
+	w = newWorld(t)
+	w.policy("alice", bothKinds)
+	w.want(w.send("alice", http.MethodPost, capacities, createLater, 1), 202, "")
+	w.want(w.create("alice", 2), 202, "")
+	declare(t, versions...)
+	w.server = w.start()
+	keep("kinds_answer", "beside-a-later-kind", w.get("alice", "/v1/kinds").raw)
+	keep("capacities_answer", "beside-a-later-kind", w.get("alice", capacities).raw)
+	for name, a := range map[string]reply{
+		"inspect": w.get("alice", laterX),
+		"history": w.get("alice", laterX+"/history"),
+		"replay":  w.send("alice", http.MethodPost, capacities, createLater, 1),
+		"change":  w.send("alice", http.MethodPut, laterX, bigger, 3),
+		"release": w.send("alice", http.MethodPost, laterX+"/release", "", 4),
+	} {
+		schema := map[string]string{"inspect": "capacity_answer", "history": "history_answer"}[name]
+		switch {
+		case a.status >= 400:
+			schema = "error"
+		case a.code() != "":
+			schema = "outcome"
+		case schema == "":
+			schema = "receipt_answer"
+		}
+		keep(schema, "later-kind-"+name, a.raw)
+	}
+	a := refusedInUse(versions[len(versions)-1], &logBuffer{}, namedByAttachments)
+	if a.status == 200 {
+		outcome(a, "in_use")
+	} else {
+		w.want(a, 403, "forbidden")
+		keep("error", "403-in_use", a.raw)
+	}
 }

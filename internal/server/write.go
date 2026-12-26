@@ -147,7 +147,7 @@ func (s *Server) create(ctx context.Context, r request) (answer, error) {
 		if err := w.readParameters(object); err != nil {
 			return nil, false, err
 		}
-		if w.kind = capacity.Lookup(kind); w.kind == nil {
+		if w.kind = r.kind(kind); w.kind == nil {
 			return nil, false, errForbidden
 		}
 		if !capacity.ValidName(w.name) {
@@ -183,7 +183,7 @@ func (s *Server) existing(ctx context.Context, r request, action string) (answer
 			return nil, false, err
 		}
 		kind, _, _ := strings.Cut(id, ".")
-		if capacity.Lookup(kind) == nil {
+		if r.kind(kind) == nil {
 			return nil, false, errForbidden
 		}
 		if w.kind, w.name = capacity.ParseID(id); w.kind == nil {
@@ -289,6 +289,9 @@ func (s *Server) accept(ctx context.Context, w *write) (*store.Request, bool, er
 		case errors.Is(err, store.ErrAgentChanged):
 			if w.agent, err = s.admit(w.Request, w.call); err != nil {
 				return nil, false, err
+			}
+			if !w.kind.In(w.call.version) { // the profile was read again, and has a former version now
+				return nil, false, errForbidden
 			}
 		case errors.Is(err, store.ErrReadAgain):
 		case errors.Is(err, store.ErrKeyReused):

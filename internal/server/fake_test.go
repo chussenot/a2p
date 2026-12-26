@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,25 @@ import (
 
 const profileBody = `{"ucp":{"version":"2026-08-25","payment_handlers":{},"services":{},"capabilities":{
 	"io.github.chussenot.platform.capacity":[{"version":"2026-12-24","spec":"https://chussenot.github.io/a2p/","schema":"https://chussenot.github.io/a2p/x.json"}]}}}`
+
+// declared is the profile of every agent but old, when a test made them declare other versions
+// of the capability than 2026-12-24.
+var declared atomic.Pointer[string]
+
+// declare makes the profile of every agent but old declare these versions of the capability,
+// until the test ends. A server reads a profile again when it starts: w.start(). Not for a test
+// that runs beside others.
+func declare(t *testing.T, versions ...string) {
+	t.Helper()
+	entry := `{"version":"2026-12-24","spec":"https://chussenot.github.io/a2p/","schema":"https://chussenot.github.io/a2p/x.json"}`
+	var entries []string
+	for _, version := range versions {
+		entries = append(entries, strings.ReplaceAll(entry, "2026-12-24", version))
+	}
+	body := strings.Replace(profileBody, entry, strings.Join(entries, ","), 1)
+	former := declared.Swap(&body)
+	t.Cleanup(func() { declared.Store(former) })
+}
 
 // profiles serves the profile of each agent. It is started once: the system's certificates
 // are read only once per process.
@@ -46,6 +66,10 @@ func TestMain(m *testing.M) {
 			w.Header().Set("Content-Type", "application/json")
 			if r.URL.Path == "/old" {
 				fmt.Fprint(w, strings.ReplaceAll(profileBody, "2026-12-24", "2025-01-01"))
+				return
+			}
+			if body := declared.Load(); body != nil {
+				fmt.Fprint(w, *body)
 				return
 			}
 			fmt.Fprint(w, profileBody)

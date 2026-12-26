@@ -85,8 +85,11 @@ type Problem struct{ Path, Content string }
 
 // Kind is a kind of Capacity that can be requested.
 type Kind struct {
-	Name        string
-	Prefix      string // of the names of its resources: a2p-<Prefix>-<name>
+	Name   string
+	Prefix string // of the names of its resources: a2p-<Prefix>-<name>
+	// Since is the version of the capability that introduced the kind. To an agent that
+	// negotiated a former one, the kind does not exist (ADR-0016).
+	Since       string
 	Provisioner string
 	// Executes applies main, and Provides says what became of the resources: the sources of the
 	// conditions Applied and Available.
@@ -107,6 +110,17 @@ var kinds = []*Kind{namespace, gitlabGroup, cache}
 
 // Kinds returns every kind, in a fixed order.
 func Kinds() []*Kind { return kinds }
+
+// Add puts a kind in the table, and returns what takes it out again. It is for a test that
+// needs a kind of its own, and that does not run beside other tests: a2p's kinds are in the
+// table from the start.
+func Add(k *Kind) (remove func()) {
+	kinds = append(kinds, k)
+	return func() { kinds = slices.DeleteFunc(kinds, func(other *Kind) bool { return other == k }) }
+}
+
+// In says whether the kind exists in this version of the capability. Versions are dates.
+func (k *Kind) In(version string) bool { return k.Since <= version }
 
 // Lookup returns the kind with this name, or nil.
 func Lookup(name string) *Kind {
@@ -290,6 +304,7 @@ type namespaceFile struct {
 var namespace = &Kind{
 	Name:        "namespace",
 	Prefix:      "ns",
+	Since:       "2026-12-24",
 	Provisioner: "terraform",
 	Executes:    "gitlab",
 	Provides:    "kubernetes",
@@ -346,6 +361,7 @@ type Metadata struct {
 var gitlabGroup = &Kind{
 	Name:        "gitlab-group",
 	Prefix:      "group",
+	Since:       "2026-12-24",
 	Provisioner: "crossplane",
 	Executes:    "argocd",
 	Provides:    "crossplane",
@@ -419,6 +435,7 @@ func CacheSource(name, owner string, p Parameters) ApplicationSource {
 var cache = &Kind{
 	Name:        "cache",
 	Prefix:      "cache",
+	Since:       "2026-12-24",
 	Provisioner: "argocd",
 	Executes:    "argocd",
 	Provides:    "argocd",

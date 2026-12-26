@@ -11,8 +11,11 @@ writes nothing but a branch and a merge request in GitLab
 ([ADR-0007](../explanation/decisions/0007-git-only-writes.md)): a person decides, and the
 kind's own tool provisions: Terraform a `namespace`, Crossplane a `gitlab-group`, Argo CD a `cache`.
 
-The payloads are defined by [`capacity.json`](../ucp/2026-12-24/capacity.json) and
-[`rest.openapi.json`](../ucp/2026-12-24/rest.openapi.json), which have examples.
+The payloads are defined, for each [version](#versions) of the capability, by the two files of its
+directory, which have examples: [`capacity.json`](../ucp/2026-12-24/capacity.json) and
+[`rest.openapi.json`](../ucp/2026-12-24/rest.openapi.json) of `2026-12-24`,
+[`capacity.json`](../ucp/2026-12-25/capacity.json) and
+[`rest.openapi.json`](../ucp/2026-12-25/rest.openapi.json) of `2026-12-25`.
 
 ## Every request
 
@@ -21,9 +24,27 @@ The endpoint is the one that `GET /.well-known/ucp` announces: `<public_url>/v1`
 | Header | Value |
 |---|---|
 | `Authorization` | `Bearer <token>` |
-| `UCP-Agent` | `profile="https://..."`, the profile registered for this agent. It must declare UCP `2026-08-25` and `io.github.chussenot.platform.capacity` `2026-12-24` |
+| `UCP-Agent` | `profile="https://..."`, the profile registered for this agent. It must declare UCP `2026-08-25` and `io.github.chussenot.platform.capacity` in `2026-12-24`, in `2026-12-25` or in both |
 | `Idempotency-Key` | On a write: 22 to 255 printable ASCII characters, new for each request |
 | `Request-Id` | Optional: 1 to 128 letters, digits, `-`, `_` and `.`, returned and logged |
+
+## Versions
+
+The server has two versions of the capability
+([ADR-0016](../explanation/decisions/0016-capability-versions.md)). It negotiates the latest one
+that the agent's profile declares, as it last read that profile: it reads it again after the time
+the profile may be cached, an hour at most. The envelope of every answer names the negotiated
+version, and the answer is valid against the files of that version, which never change.
+
+| Version | Came with it |
+|---|---|
+| `2026-12-24` | The operations, the outcomes and the kinds `namespace`, `gitlab-group` and `cache` |
+| `2026-12-25` | `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
+
+A kind belongs to the version that came with it. To an agent whose profile declares a former
+version only, a later kind does not exist: it is not in the kinds, its Capacities are not in the
+list, and a request that names it is answered like one that names an unknown kind, a repeated
+request included. A refusal that the negotiated version has no code for is answered 403 `forbidden`.
 
 ## Operations
 
@@ -131,7 +152,7 @@ A request that was understood and cannot be satisfied is answered with **200**, 
 | `name_unavailable` | In use, or its resources or its removal are not finished |
 | `already_released` | Nothing to change or release any more |
 | `not_found` | No such Capacity for this agent |
-| `capabilities_incompatible` | The profile does not declare the capability in this version |
+| `capabilities_incompatible` | The profile does not declare the capability in a version the server has |
 
 The first five can be corrected (`recoverable`); the others cannot (`unrecoverable`).
 
@@ -143,7 +164,7 @@ An object with `code` and `content`.
 |---|---|
 | 400 | `invalid_request`, `invalid_profile_url` |
 | 401 | `unauthorized` |
-| 403 | `forbidden`: the kind is not in the policy, or the profile is another agent's |
+| 403 | `forbidden`: the kind is not in the policy or not in the negotiated version, the profile is another agent's, or the refusal has no code in the negotiated version |
 | 404, 405 | `not_found`, `method_not_allowed` |
 | 409 | `idempotency_key_reused` |
 | 413, 415 | `body_too_large` (64 KiB), `unsupported_media_type` |
@@ -162,7 +183,9 @@ Passing these tests is not a certification.
 
 | Rule | Verified by |
 |---|---|
-| The profile and every kind of answer are valid against the official JSON schemas of the tag `v2026-08-25` and the published ones | `scripts/ucp_test.sh`, with the answers of the tests `TestSamples` |
+| The profile and every kind of answer are valid against the official JSON schemas of the tag `v2026-08-25` and the published ones of the negotiated version | `scripts/ucp_test.sh`, with the answers of the tests `TestSamples`, once per version |
+| The files of `2026-12-24` are those that were released | `TestFormerVersionUntouched` in `internal/ucp` |
+| The latest common version is negotiated, and a former one hides what came later | `TestNegotiate` in `internal/ucp`; `TestNegotiatedVersion`, `TestLaterKindHidden`, `TestRefusalTheVersionCannotName` in `internal/server` |
 | The authority of the schema addresses, by UCP's algorithm | `scripts/ucp_test.sh` |
 | Discovery as UCP's own suite checks it, by the 3 tests of its suite `core`, with the addresses below excepted | `scripts/e2e.sh`, on the running server |
 | The profile, its caching, the envelopes | `TestProfile`, `TestProfileCaching`, `TestEnvelopes` in `internal/ucp` |

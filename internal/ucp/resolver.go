@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,6 +93,7 @@ type Resolver struct {
 // the fetch, so that concurrent requests wait for one fetch.
 type cached struct {
 	mu      sync.Mutex
+	version string
 	err     error
 	expires time.Time
 }
@@ -148,9 +150,10 @@ func public(ip netip.Addr) bool {
 	return ip.Is4() || publicIPv6.Contains(ip)
 }
 
-// Negotiate returns nil when the agent whose profile is at profileURL supports the
-// capability, and otherwise an *Error or ErrIncompatible.
-func (r *Resolver) Negotiate(ctx context.Context, profileURL string) error {
+// Negotiate returns the latest version of the capability that the server has and that the
+// profile at profileURL declares, as the resolver last read it, or else an *Error or
+// ErrIncompatible.
+func (r *Resolver) Negotiate(ctx context.Context, profileURL string) (string, error) {
 	r.mu.Lock()
 	c := r.profiles[profileURL]
 	if c == nil {
@@ -162,15 +165,16 @@ func (r *Resolver) Negotiate(ctx context.Context, profileURL string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r.now().Before(c.expires) {
-		return c.err
+		return c.version, c.err
 	}
 	// Others wait for this fetch: it goes on when the request that started it is gone.
 	body, age, err := r.fetch(context.WithoutCancel(ctx), profileURL)
+	version := ""
 	if err == nil {
-		err = negotiate(body)
+		version, err = negotiate(body)
 	}
-	c.err, c.expires = err, r.now().Add(age)
-	return err
+	c.version, c.err, c.expires = version, err, r.now().Add(age)
+	return version, err
 }
 
 // fetch returns the document at profileURL and for how long to keep it.
@@ -236,10 +240,10 @@ func freshness(header http.Header) time.Duration {
 }
 
 // negotiate checks a platform profile as the design lists it, since the standard library
-// has no JSON Schema, then looks for the capability.
-func negotiate(body []byte) error {
-	malformed := func(content string) error {
-		return &Error{http.StatusUnprocessableEntity, "profile_malformed", "The profile is not valid: " + content + "."}
+// has no JSON Schema, then looks for the latest version of the capability that the server has.
+func negotiate(body []byte) (string, error) {
+	malformed := func(content string) (string, error) {
+		return "", &Error{http.StatusUnprocessableEntity, "profile_malformed", "The profile is not valid: " + content + "."}
 	}
 	var document map[string]any
 	if json.Unmarshal(body, &document) != nil || document == nil {
@@ -252,7 +256,7 @@ func negotiate(body []byte) error {
 	}
 	// Before the rest, which is the shape of this version.
 	if version != Version {
-		return &Error{http.StatusUnprocessableEntity, "version_unsupported",
+		return "", &Error{http.StatusUnprocessableEntity, "version_unsupported",
 			fmt.Sprintf("Version %s of UCP is not supported. This server supports %s.", version, Version)}
 	}
 	if !isRegistry(ucp["services"], func(service map[string]any) bool {
@@ -267,7 +271,7 @@ func negotiate(body []byte) error {
 	}
 	capabilities, declared := ucp["capabilities"]
 	if !declared {
-		return ErrIncompatible
+		return "", ErrIncompatible
 	}
 	if !isRegistry(capabilities, func(capability map[string]any) bool {
 		return isText(capability["spec"]) && isText(capability["schema"])
@@ -275,12 +279,16 @@ func negotiate(body []byte) error {
 		return malformed("a capability lacks its version, spec or schema")
 	}
 	entries, _ := capabilities.(map[string]any)[CapabilityName].([]any)
+	latest := ""
 	for _, entry := range entries {
-		if entry.(map[string]any)["version"] == CapabilityVersion {
-			return nil
+		if version, _ := entry.(map[string]any)["version"].(string); slices.Contains(Versions, version) {
+			latest = max(latest, version)
 		}
 	}
-	return ErrIncompatible
+	if latest == "" {
+		return "", ErrIncompatible
+	}
+	return latest, nil
 }
 
 // isRegistry reports whether v is an object of arrays of objects that each have a version
