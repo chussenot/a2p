@@ -12,7 +12,7 @@ audience: users
 | `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them. A server's connection that is in its way for 0.4 seconds is ended |
 | `a2p database status --database <file>` | Prints the schema's version, the missing migrations and the number of records of each table. Exits with 1 when one is missing |
 | `a2p agent …` | [Manages the agents](#a2p-agent) |
-| `a2p reader create --name <name> [--description <text>]`, `a2p reader list [--json]`, `a2p reader inspect <reader> [--json]`, `a2p reader rotate-token <reader> [--overlap <duration>]`, `a2p reader revoke <reader>` | Manage the readers ([ADR-0017](../explanation/decisions/0017-read-only-catalog-access.md)), which are not agents, with an administrator's connection like `a2p agent`. `<reader>` is a name or an id, `rdr-…`. `create` and `rotate-token` print a token, `a2pr_…`, alone on stdout, once; a rotation ends the former ones at once or after the overlap, `168h` at most. `revoke` ends a reader and its tokens for ever. Each of the three is an event, `reader.created`, `reader.credential_created` or `reader.revoked`, that `a2p audit --type` finds |
+| `a2p reader …` | [Manages the readers](#a2p-reader) |
 | `a2p capacity …`, `a2p audit` | [Read and release every Capacity](#a2p-capacity-and-a2p-audit), as an administrator |
 | `a2p registry import --config <file> --database <file> [--agent <name>=<id>]... [--apply]` | Prints which requests and owners GitLab has and the database lacks, for the server of this configuration, and with `--apply` records them, all or none ([when](../how-to/run-the-database.md#after-a-restore)). What it cannot take goes to stderr, and is no failure. `--agent` says whose the former records are that have a name and no id, when two agents had that name |
 | `a2p version`, `--version`, `-v` | Prints `a2p <version>` |
@@ -47,6 +47,22 @@ A policy is a JSON object. An unknown field, kind or parameter is refused:
 |---|---|
 | `max_open_changes` | Most open merge requests at a time, 5 by default |
 | `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies. `{"redis": {"values": {"plan": ["small"]}}}` allows only these values of a parameter that lists its values; without `values`, all of them. A list that is empty or has an unknown value is refused |
+
+## `a2p reader`
+
+A reader reads the [catalog](catalog.md) and is not an agent. `<reader>` is a name or an id, `rdr-…`. Each command needs an administrator's
+connection, like `a2p agent`. [How to use them](../how-to/manage-readers.md).
+
+| Command | Does |
+|---|---|
+| `create --name <name> [--description <text>]` | Records a reader and prints its token, `a2pr_…`, alone on stdout, once |
+| `list [--json]` | Prints every reader, revoked ones too. With `--json`, one object per line |
+| `inspect <reader> [--json]` | Prints a reader, its credentials without their tokens, and its events |
+| `rotate-token <reader> [--overlap <duration>]` | Prints a new token, once, and ends the former ones, at once or after the overlap, `168h` at most. Refused for a revoked reader |
+| `revoke <reader>` | Ends the reader and all its tokens, for ever |
+
+A name has the form of an agent's, begins with neither `rdr-` nor `agt-`, and never changes. `create`, `rotate-token` and `revoke` are each an event,
+`reader.created`, `reader.credential_created` or `reader.revoked`, with the reader's id: `a2p audit --type` finds them.
 
 ## `a2p capacity` and `a2p audit`
 

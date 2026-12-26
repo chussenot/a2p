@@ -296,3 +296,6 @@ kubectl --context kind-a2p -n a2p-database delete pod a2p-database-0
 
 **An agent's token** can request, change and release what that agent may, but nothing is
 applied until you merge. [Replace it](manage-agents.md#replace-a-token), without an overlap.
+
+**A reader's token** shows the Capacities of every agent, with their owners, parameters and addresses, and no credential. It can write nothing.
+[Replace it](manage-readers.md#replace-the-token), without an overlap.

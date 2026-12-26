@@ -59,8 +59,9 @@ request included. A refusal that the negotiated version has no code for is answe
 | `POST /capacities/{id}/release` | Releases one. The body is empty or `{}` | 202 `receipt` |
 
 The id is `<kind>.<name>`. A name has 1 to 40 lower-case letters, digits and hyphens, starts with
-a letter and does not end with a hyphen. Only the agent that requested a Capacity sees it, and it still sees how its last one of that name ended when the
-name is another agent's by now.
+a letter and does not end with a hyphen. Of the agents, only the one that requested a Capacity sees it, and it still sees how its last one of that name ended
+when the name is another agent's by now. An administrator sees every one from the [command line](cli.md#a2p-capacity-and-a2p-audit), and a reader in the
+[catalog](catalog.md).
 
 A receipt means that a merge request exists, and nothing more: read the Capacity to follow it.
 
