@@ -88,17 +88,17 @@ jq -e '
     . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name)) and
   all(.[] | select(.kind | test("RoleBinding$")) | .subjects[]; [.kind, .namespace, .name] == ["ServiceAccount", "a2p", "server"])
 ' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
-# What is being removed is not made again: a cache, and a redis or a postgresql, whose namespace has the name of its Application.
+# What is being removed is not made again: a cache, and a redis, a postgresql or a mysql, whose namespace has the name of its Application.
 jq -e '
   map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-cache-removed"))[0].spec as $p |
   $p.matchConstraints.resourceRules == [{apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["namespaces"]}] and
   ($p.matchConditions | map(.expression)) ==
     ["object.metadata.name.startsWith(\u0027a2p-cache-\u0027) || object.metadata.name.startsWith(\u0027a2p-redis-\u0027) || " +
-      "object.metadata.name.startsWith(\u0027a2p-pg-\u0027)"] and
+      "object.metadata.name.startsWith(\u0027a2p-pg-\u0027) || object.metadata.name.startsWith(\u0027a2p-mysql-\u0027)"] and
   ($p.validations | map(.expression)) == ["params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)"] and
   (map(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "a2p-cache-removed"))[0].spec |
     .policyName == "a2p-cache-removed" and .validationActions == ["Deny"] and .paramRef.namespace == "argocd")
-' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis and of a postgresql that are being removed"
+' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis, of a postgresql and of a mysql that are being removed"
 # An object of an attachment is made only in a namespace of its owner: by a policy that is closed, so
 # its condition must hold for an object without annotations, and whose text names no agent.
 jq -e '
@@ -133,7 +133,8 @@ jq -e '
   fail "platform/a2p/attachments.yaml does not keep the objects of an attachment with its owner, or lets a removed attachment be made again"
 
 # What agents requested is of one kind per directory, and nothing else is beside it.
-for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-attachments/Application; do
+for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-mysql/Application \
+  a2p-attachments/Application; do
   while read -r file; do
     [ "$file" = "platform/${requests%/*}/README.md" ] || [ "$(jq -r .kind "$file" 2>/dev/null)" = "${requests#*/}" ] ||
       fail "$file is not a ${requests#*/} of an agent"
@@ -363,6 +364,102 @@ rm "$P/fail-psql"
 pg_start || fail "the start of a postgresql after one that stopped half-way failed: $(cat "$P/out")"
 [ -e "$P/volume/data/PG_VERSION" ] && [ ! -e "$P/volume/data/left" ] || fail "a postgresql takes what a first start left half-way for its data"
 
+# A mysql, with each plan: the memory is the limit of the pod, a quarter of it the InnoDB buffer pool, and the
+# connections are those of the plan, as MySQL lets its administrator in once more. Its image is pinned on its own.
+mysql_image="$(awk '$1 == "image:" {print $2}' platform/mysql/values.yaml)"
+grep -qxE 'public\.ecr\.aws/docker/library/mysql:[0-9]+\.[0-9]+\.[0-9]+' <<<"$mysql_image" ||
+  fail "the image of platform/mysql/values.yaml is not public.ecr.aws/docker/library/mysql:MAJOR.MINOR.PATCH"
+[ "$(grep -cxF "$mysql_image" <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list the image of a mysql once"
+for plan in "small 512 2048 30 128 16 64" "medium 1536 8192 100 384 48 192"; do
+  read -r plan memory storage connections pool log temporary <<<"$plan"
+  mysql="$(helm template a2p-mysql-demo platform/mysql --set "name=demo,owner=alice,plan=$plan,memoryMiB=$memory,storageMiB=$storage,maxConnections=$connections")" ||
+    fail "platform/mysql does not render"
+  [ "$(grep -c '^  name: a2p-mysql-demo$' <<<"$mysql")/$(grep -c '^  namespace: a2p-mysql-demo$' <<<"$mysql")" = 1/2 ] ||
+    fail "a mysql is not all in the namespace a2p-mysql-NAME"
+  grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$mysql" || fail "the namespace of a mysql does not name its owner"
+  # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
+  jq -e --arg image "$mysql_image" --arg limit "${memory}Mi" --arg storage "${storage}Mi" --arg pool "--innodb-buffer-pool-size=${pool}M" \
+    --arg log "--innodb-log-buffer-size=${log}M" --arg temporary "--temptable-max-ram=${temporary}M" \
+    --arg connections "--max-connections=$connections" --rawfile start platform/mysql/files/start.sh '
+    map(select(.kind == "StatefulSet"))[0] as $s | $s.spec.template.spec as $p | $p.containers[0] as $c |
+    (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
+    # The rights of the jobs of the attachments name the pod mysql-0 and its container.
+    $s.metadata.name == "mysql" and $s.spec.replicas == 1 and $s.spec.serviceName == "mysql" and
+    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.securityContext == {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999, seccompProfile: {type: "RuntimeDefault"}} and
+    $c.name == "mysql" and $c.image == $image and $c.imagePullPolicy == "IfNotPresent" and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
+    # No performance schema, no binary log, and no port 33060.
+    $c.command[3:] == ["start.sh", "/var/lib/mysql/data", "mysqld", "--datadir=/var/lib/mysql/data", "--tmpdir=/var/lib/mysql",
+      $pool, $log, $temporary, $connections, "--performance-schema=OFF", "--disable-log-bin", "--mysqlx=OFF"] and
+    # No password in the environment, and no other port than that of the Service.
+    ($c | has("args") | not) and (($c.env // []) | length) == 0 and (($c.envFrom // []) | length) == 0 and $c.ports == [{containerPort: 3306}] and
+    # It asks whether MySQL greets on its network port, as nobody: no probe has a password.
+    $c.readinessProbe == {exec: {command: ["mysqladmin", "--host=127.0.0.1", "--protocol=tcp", "--user=probe", "--connect-timeout=3", "ping"]},
+      timeoutSeconds: 5} and ($c | has("livenessProbe") | not) and
+    $c.resources == {requests: {cpu: "10m", memory: $limit}, limits: {memory: $limit}} and
+    $c.volumeMounts == [{name: "data", mountPath: "/var/lib/mysql"}, {name: "socket", mountPath: "/var/run/mysqld"}] and
+    $p.volumes == [{name: "socket", emptyDir: {medium: "Memory", sizeLimit: "1Mi"}}] and
+    ($s.spec.volumeClaimTemplates | map([.metadata.name, .spec.accessModes, .spec.resources])) ==
+      [["data", ["ReadWriteOnce"], {requests: {storage: $storage}}]] and
+    (map(select(.kind == "Service"))[0] | .metadata.name == "mysql" and
+      (.spec | .ports == [{port: 3306}] and (has("type") | not) and .selector == $s.spec.selector.matchLabels))
+  ' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$mysql" | jq -s .)" >/dev/null ||
+    fail "a mysql of the plan $plan does not run as platform/mysql promises: one pod mysql-0, no rights, a volume, the settings of the plan, port 3306"
+done
+mysql_values=name=demo,owner=alice,memoryMiB=512,storageMiB=2048,maxConnections=30
+for missing in name owner memoryMiB storageMiB maxConnections; do
+  if helm template a2p-mysql-demo platform/mysql --set "$(tr , '\n' <<<"$mysql_values" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then
+    fail "a mysql renders without $missing"
+  fi
+done
+
+# The start of a mysql, with a stand-in for mysqld: $M/sql is what it reads when it makes the data.
+M="$tmp/mysql"
+mkdir -p "$M/bin" "$M/volume"
+cat >"$M/bin/mysqld" <<'SH'
+#!/bin/sh
+echo "mysqld $*" >>"$M/calls"
+cat >"$M/sql"
+for argument in "$@"; do
+  case "$argument" in --datadir=*) mkdir -p "${argument#--datadir=}" && touch "${argument#--datadir=}/ibdata1" ;; esac
+done
+# As mysqld does, it says on its standard error what it made, or why it could not.
+[ ! -e "$M/fail-mysqld" ] || { echo "the data directory is unusable" >&2; exit 1; }
+for argument in "$@"; do
+  case "$argument" in --datadir=*) touch "${argument#--datadir=}/mysql.ibd" ;; esac
+done
+echo "root@localhost is created with an empty password" >&2
+SH
+chmod +x "$M/bin/mysqld"
+export M
+# mysql_start: runs it. What it calls is in $M/calls, what it prints in $M/out.
+mysql_start() {
+  : >"$M/calls"
+  PATH="$M/bin:$PATH" sh platform/mysql/files/start.sh "$M/volume/data" echo started >"$M/out" 2>&1
+}
+mysql_start || fail "the first start of a mysql failed: $(cat "$M/out")"
+[ "$(cat "$M/out")" = started ] || fail "the start of a mysql prints more than what it runs: a log has it"
+# Without the network, with the administrator that MySQL makes for its socket, and nothing in the file system of the container.
+[ "$(cat "$M/calls")" = "mysqld --initialize-insecure --datadir=$M/volume/data.new --tmpdir=$M/volume --init-file=/dev/stdin" ] ||
+  fail "the first start of a mysql does not make its data beside where it will be, without listening: $(cat "$M/calls")"
+[ "$(cat "$M/sql")" = "CREATE DATABASE app;" ] || fail "a mysql does not get the database app, or gets more: $(cat "$M/sql")"
+[ -e "$M/volume/data/mysql.ibd" ] && [ ! -e "$M/volume/data.new" ] || fail "the first start of a mysql does not leave its data where the next one looks"
+# Again, as after a pod was replaced: the data is kept.
+touch "$M/volume/data/kept"
+mysql_start && [ "$(cat "$M/out")" = started ] || fail "the second start of a mysql failed: $(cat "$M/out")"
+[ ! -s "$M/calls" ] && [ -e "$M/volume/data/kept" ] || fail "the second start of a mysql makes its data again"
+# A first start that stopped half-way served nobody: what it left is not taken for the data, and the log says why.
+rm -rf "$M/volume/data"
+mkdir "$M/volume/data.new"
+touch "$M/volume/data.new/left" "$M/fail-mysqld"
+if mysql_start || grep -q started "$M/out" || [ -e "$M/volume/data" ]; then fail "a mysql starts although its data could not be made"; fi
+[ "$(cat "$M/out")" = "the data directory is unusable" ] || fail "the log of a mysql whose data could not be made does not say why: $(cat "$M/out")"
+rm "$M/fail-mysqld"
+mysql_start || fail "the start of a mysql after one that stopped half-way failed: $(cat "$M/out")"
+[ -e "$M/volume/data/mysql.ibd" ] && [ ! -e "$M/volume/data/left" ] || fail "a mysql takes what a first start left half-way for its data"
+
 # An attachment, with the values that each file of platform/a2p-attachments/ gives.
 values=name=demo,owner=alice,serviceKind=redis,service=orders,serviceNamespace=a2p-redis-orders,namespace=team,alias=cache,rotation=3
 attachment="$(helm template a2p-att-demo platform/attachment --set "$values")" || fail "platform/attachment does not render"
@@ -473,8 +570,8 @@ done
 echo "kubectl$shown" >>"$A/calls"
 case "$shown" in
   *" get secret "*) [ ! -e "$A/unreadable" ] || exit 1; case "$shown" in *.rotation*) cat "$A/delivered" ;; *) cat "$A/password" ;; esac ;;
-  # Here, where redis-cli is the stand-in above, and psql the one below.
-  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
+  # Here, where redis-cli is the stand-in above, and psql and mysql those below.
+  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "* | *" exec -i mysql-0 -c mysql -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
   *" patch secret "*) cat >"$A/patch" ;;
 esac
 SH
@@ -538,7 +635,8 @@ job deliver || fail "the first delivery failed: $(cat "$A/out")"
 first="$(delivered "a first delivery")"
 grep -q '^kubectl -n a2p-redis-orders exec -i redis-0 -c redis -- sh -c SCRIPT redis.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod redis-0 of the service"
 job deliver || fail "a second delivery failed: $(cat "$A/out")"
-[ "$(delivered "a second delivery")" != "$first" ] || fail "two deliveries make the same password"
+again="$(delivered "a second delivery")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries make the same password"
 # Another rotation than the file's: a new password, without a question to the service.
 secret 2 "$old"
 job deliver || fail "a rotation failed: $(cat "$A/out")"
@@ -555,7 +653,8 @@ answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK
 echo OK >"$A/login.next"
 job deliver || fail "a delivery after the service refused the password failed: $(cat "$A/out")"
 [ "$(head -1 "$A/asked")" = "AUTH att_demo $old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
-[ "$(delivered "a password that the service refuses")" != "$old" ] || fail "the job delivered the password that the service refuses"
+again="$(delivered "a password that the service refuses")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$old" ] || fail "the job delivered the password that the service refuses"
 nowhere "$old"
 # The same, and the service does not say: no answer, or no connection left. A password that works is not replaced.
 for answer in "" "ERR max number of clients reached"; do
@@ -699,7 +798,8 @@ grep -q '^kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c S
 secret 2 "$old"
 answers OK ERR OK OK
 pg_job deliver || fail "a rotation of a postgresql failed: $(cat "$A/out")"
-[ "$(pg_delivered "a rotation of a postgresql" "$create" "$alter")" != "$first" ] || fail "two deliveries to a postgresql make the same password"
+again="$(pg_delivered "a rotation of a postgresql" "$create" "$alter")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries to a postgresql make the same password"
 # The rotation of the file, and a password that works: nothing.
 secret 3 "$old"
 answers OK
@@ -713,7 +813,8 @@ for answer in "$wrong" 'FATAL:  role "att_demo" is not permitted to log in'; do
   echo OK >"$A/login.next"
   pg_job deliver || fail "a delivery after a postgresql answered '$answer' failed: $(cat "$A/out")"
   [ "$(head -1 "$A/asked")" = "$old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
-  [ "$(pg_delivered "a password that a postgresql refuses" "$create")" != "$old" ] || fail "the job delivered the password that the postgresql refuses"
+  again="$(pg_delivered "a password that a postgresql refuses" "$create")" # not in the test: a delivery that fails must stop here
+  [ "$again" != "$old" ] || fail "the job delivered the password that the postgresql refuses"
   nowhere "$old"
 done
 # The same, and PostgreSQL does not say: no answer, or no connection left. A password that works is not replaced.
@@ -785,11 +886,11 @@ forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
 made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
 [ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -xE 'a2p-(caches|groups|redis|postgresql|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+if grep -xE 'a2p-(caches|groups|redis|postgresql|mysql|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
 grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
   fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
-if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-attachments; then
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-mysql platform/a2p-attachments; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
 # up and down, with stand-ins for the cluster and the other scripts.
@@ -883,8 +984,9 @@ done
 [[ "$(grep ' delete ' "$tmp/calls" | tail -1)" == *"delete namespace a2p-database "* ]] || fail "down does not remove the database's namespace last"
 # The job that ends an attachment drops a user in its service: the attachments go first, and get three minutes.
 [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-redis ")" ] &&
-  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-postgresql ")" ] ||
-  fail "down does not give the attachments three minutes to end before it removes a redis or a postgresql"
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-postgresql ")" ] &&
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-mysql ")" ] ||
+  fail "down does not give the attachments three minutes to end before it removes a redis, a postgresql or a mysql"
 if called "patch application.argoproj.io/"; then fail "down took the finalizers off an Application although the attachments ended"; fi
 # Those that are left go without their job, by name, and nothing else does.
 reset

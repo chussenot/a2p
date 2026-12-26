@@ -10,8 +10,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. The chart (a2p-t1q.2)
 
-- [ ] 2.1 The image on the node, pinned; the chart `platform/mysql`; the Application `a2p-mysql`; the admission policy for `a2p-mysql-*`; `a2p-mysql` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
-- [ ] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
+- [x] 2.1 The image on the node, pinned; the chart `platform/mysql`; the Application `a2p-mysql`; the admission policy for `a2p-mysql-*`; `a2p-mysql` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
+- [x] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
 - Proof: `mise run check`
 
 ## 3. Attachment to a mysql (a2p-t1q.3)
