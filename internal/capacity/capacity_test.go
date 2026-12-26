@@ -166,6 +166,16 @@ func TestWhatEachKindWrites(t *testing.T) {
 					"helm": {"valuesObject": {"name": "x", "owner": "alice", "plan": "medium", "memoryMiB": 1024, "storageMiB": 4096, "maxConnections": 100}}},
 				"destination": {"server": "https://kubernetes.default.svc"},
 				"syncPolicy": {"automated": {"prune": true, "selfHeal": true}}}}`},
+		"mysql": {Parameters{"plan": "medium"}, `{
+			"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+			"metadata": {"name": "a2p-mysql-x", "namespace": "argocd", "annotations": {"a2p.chussenot.github.io/owner": "alice"},
+				"finalizers": ["resources-finalizer.argocd.argoproj.io"]},
+			"spec": {
+				"project": "default",
+				"source": {"repoURL": "http://gitlab.gitlab.svc/root/a2p.git", "targetRevision": "main", "path": "platform/mysql",
+					"helm": {"valuesObject": {"name": "x", "owner": "alice", "plan": "medium", "memoryMiB": 1536, "storageMiB": 8192, "maxConnections": 100}}},
+				"destination": {"server": "https://kubernetes.default.svc"},
+				"syncPolicy": {"automated": {"prune": true, "selfHeal": true}}}}`},
 	} {
 		if got, err := Lookup(name).Render("x", "alice", tt.p); err != nil || !sameJSON(got, []byte(tt.want)) {
 			t.Errorf("%s: %v\n%s", name, err, got)
@@ -452,7 +462,7 @@ func addLater(t *testing.T) *Kind {
 
 // A kind belongs to the version that introduced it: it exists from that version on.
 func TestKindBelongsToAVersion(t *testing.T) {
-	since := map[string]string{"namespace": "2026-12-24", "gitlab-group": "2026-12-24", "cache": "2026-12-24", "redis": "2026-12-25", "postgresql": "2026-12-25", "attachment": "2026-12-25"}
+	since := map[string]string{"namespace": "2026-12-24", "gitlab-group": "2026-12-24", "cache": "2026-12-24", "redis": "2026-12-25", "postgresql": "2026-12-25", "mysql": "2026-12-25", "attachment": "2026-12-25"}
 	for _, k := range Kinds() {
 		if k.Since != since[k.Name] {
 			t.Errorf("%s came with %q, want %q: a kind that a2p had before the versions is of the first one", k.Name, k.Since, since[k.Name])
@@ -480,7 +490,7 @@ func TestKindBelongsToAVersion(t *testing.T) {
 func TestAddedKindIsRemoved(t *testing.T) {
 	remove := Add(&Kind{Name: "passing"})
 	remove()
-	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 6 {
+	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 7 {
 		t.Errorf("the table keeps a kind of a test: %d kinds", len(Kinds()))
 	}
 }
@@ -581,7 +591,7 @@ func TestParameterJSON(t *testing.T) {
 		t.Errorf("a parameter with listed values: %s", listed)
 	}
 	for _, k := range Kinds() {
-		if k.Attachable != slices.Contains([]string{"redis", "postgresql"}, k.Name) {
+		if k.Attachable != slices.Contains([]string{"redis", "postgresql", "mysql"}, k.Name) {
 			t.Errorf("%s is attachable: %v", k.Name, k.Attachable)
 		}
 	}

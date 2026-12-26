@@ -121,13 +121,16 @@ type Kind struct {
 	connection func(name string, p Parameters) any
 	// secretKeys are those of the Secret of an attachment to a Capacity of this kind.
 	secretKeys []string
+	// attachmentName is the most characters of the name of such an attachment, when the kind has
+	// a limit of its own.
+	attachmentName int
 }
 
 // The table is filled when the package starts, not where it is declared: the file of an
 // attachment is made with the table, for the kind of its service.
 var kinds []*Kind
 
-func init() { kinds = []*Kind{namespace, gitlabGroup, cache, redis, postgresql, Attachment} }
+func init() { kinds = []*Kind{namespace, gitlabGroup, cache, redis, postgresql, mysql, Attachment} }
 
 // Kinds returns every kind, in a fixed order.
 func Kinds() []*Kind { return kinds }
@@ -247,6 +250,17 @@ func sameJSON(a, b []byte) bool {
 // Check validates the parameters of a request: all of them, and nothing else.
 func (k *Kind) Check(raw map[string]json.RawMessage) (Parameters, []Problem) {
 	return k.check(raw, true)
+}
+
+// CheckName returns what is wrong with the name of a Capacity with these parameters, which
+// Check accepted, when it is a valid name: the service that an attachment names can limit it.
+func (k *Kind) CheckName(name string, p Parameters) []Problem {
+	for _, r := range k.References(p) {
+		if most := r.Kind.attachmentName; most > 0 && len(name) > most {
+			return []Problem{{"$.name", fmt.Sprintf("the name of an attachment to a %s must have at most %d characters", r.Kind.Name, most)}}
+		}
+	}
+	return nil
 }
 
 func (k *Kind) check(raw map[string]json.RawMessage, ranges bool) (Parameters, []Problem) {

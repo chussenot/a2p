@@ -444,6 +444,9 @@ func (w *write) checkPolicy() error {
 		return errForbidden
 	}
 	parameters, problems := w.kind.Check(w.raw)
+	if len(problems) == 0 && w.action == capacity.Create {
+		problems = w.kind.CheckName(w.name, parameters)
+	}
 	if len(problems) > 0 {
 		return invalid(problems...)
 	}
