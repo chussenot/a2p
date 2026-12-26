@@ -92,7 +92,9 @@ no table of prefixes. The three finalizers are the one for its resources and the
 is 5: a deletion waits for the retries of a failing synchronization. Both jobs have `backoffLimit: 0` and a deadline of 120 seconds:
 Argo CD makes the attempts, six with the waits of `a2p-caches` between them, 190 seconds in all. So a failing synchronization ends
 after about four minutes when the job fails at once, and after sixteen at most; the spike measured seventeen with 20 retries.
-The job of a synchronization has the generated name `a2p-att-<name>-`. The synchronization policy is that of a cache's Application:
+The job of a synchronization has the generated name `a2p-att-<name>-`; for a name of more than 27 characters it is
+`a2p-att-<its first 18 characters>-<8 digits of its SHA-256>-`, because Argo CD adds 27 characters and Kubernetes refuses a job whose
+name has more than 63: seen with a name of 40. Nothing but the chart reads that name. The synchronization policy is that of a cache's Application:
 automated, with pruning and repair; the backoff of the retries is that of `a2p-caches`. The file lists three finalizers: the one that
 removes the resources, and the two of the `PostDelete` hook. Argo CD adds those two by itself, and `a2p-attachments` then removes them
 as a difference from the file: in the spike a child without them in its file was deleted without its job, and one with them ran it.
@@ -104,22 +106,22 @@ What the chart installs, each with the owner's annotation:
 | of the agent, `a2p-ns-<namespace>` | Secret `a2p-att-<alias>`, without data, annotated with the rotation | what the pods of the agent read |
 | of the agent | Role and RoleBinding `a2p-att-<alias>`: `get` and `patch` on that Secret only | the job writes the credential |
 | of the service | ServiceAccount, Role and RoleBinding `a2p-att-<name>`: `get` on the service's pod and `create` on its `pods/exec`, by its name | the job reaches the service |
-| of the service | a `PostSync` job with a generated name, deleted before it is made again and when it succeeded | makes and delivers the credential |
+| of the service | a `PostSync` job with a generated name, deleted before it is made again and when it succeeded; a failed one stays with its pod until the next whole synchronization or the release | makes and delivers the credential |
 | of the service | a `PostDelete` job `a2p-att-0end-<name>` with its own ServiceAccount, Role and RoleBinding of that name, which no object of another attachment can have, as no name begins with a digit, which have the same two rights and none in the agent's namespace; all four are deleted when the job succeeded | drops the user and closes its connections |
 
-The job does nothing when the key `rotation` of the Secret's data has this rotation and a login with the Secret's username and
-password, sent on standard input, succeeds through the Service. When the service refuses that credential, the job makes a new password: so a service that was made again
+The job does nothing when the key `rotation` of the Secret's data has this rotation, its `username` is `att_<name>`, its password has the form of one that the job makes, and a login with them,
+sent on standard input, succeeds through the Service. When the service refuses that credential, the job makes a new password: so a service that was made again
 without its users is delivered again at the next whole synchronization. When the login fails for another cause, the service does not
 answer or has no connection left, the job fails and alters nothing: a password that the Secret holds and that works is never replaced without a request. A rotation lower than the one on `main` is `invalid_parameters` at
 `$.parameters.rotation`, reported with every immutable parameter that the change would change; an equal one alone is `no_change`. So each accepted rotation is a number that the
 Secret never had, and delivers a new password. Otherwise it makes 32 random bytes into a password of 64 hexadecimal digits, which needs no escaping in an address, sends the commands of
 the service's kind to the pod on standard input, logs in with the new password through the address of the Service, not through a
-socket that trusts everyone, and patches the Secret with `host`, `port`, `username`, `password`, `url` and `rotation`; the `url` is
+socket that trusts everyone, from the service's own pod, which has the client that the job's image lacks, and patches the Secret with `host`, `port`, `username`, `password`, `url` and `rotation`; the `url` is
 `redis://<username>:<password>@<host>:6379`. A service has one
 password for a user, so the former one is refused from the alteration, some seconds before the Secret has the new one. A job that
 stops in between is run again at Argo CD's next attempt and makes another password. The user is `att_<name>`: a Capacity name has no underscore, so it is no user of a service's own, as `default`, `postgres`, `guest`
 or `root`, and not the administrator `a2p_admin`. In a redis it has `on ~* &* +@all -@admin`: every command but those of the category `@admin`, as `ACL`,
-`CONFIG`, `SHUTDOWN`, `DEBUG` and `MONITOR`. The job
+`CONFIG`, `SHUTDOWN` and `MONITOR`; `DEBUG` is refused to everyone by Redis's own setting. The job
 prints no output of a command that had the password. The commands of a kind are one file of the chart; a kind without one makes the
 chart fail, so a mistake in the server cannot attach to something else.
 
