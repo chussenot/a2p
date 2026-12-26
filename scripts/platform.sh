@@ -86,20 +86,20 @@ load_terraform_image() {
 # (scripts/platform_test.sh), so an image that Docker or the node has is the right one. load()
 # copies it into the node with the others.
 build_attach_image() {
-  local image version context kubectl
+  local image version context
   # A commit from before the attachments has none.
   [ -e "$platform/attachment/values.yaml" ] || return 0
   image="$(awk '$1 == "image:" {print $2}' "$platform/attachment/values.yaml")"
   if docker image inspect "$image" >/dev/null 2>&1 || docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1; then return; fi
   version="${image##*:}"
-  # Not mise's shim, which is a script.
-  kubectl="$(mise which kubectl 2>/dev/null || command -v kubectl)"
-  if [ "$("$kubectl" version --client -o json | jq -r .clientVersion.gitVersion)" != "v${version##*-}" ]; then
-    echo "$image cannot be built: the kubectl of this machine, $kubectl, has another version" >&2
+  context="$(mktemp -d)"
+  # Not mise's shim, which is mise: the copy is tried where no mise.toml says what kubectl is.
+  install -m 755 "$(mise which kubectl 2>/dev/null || command -v kubectl)" "$context/kubectl"
+  if [ "$(cd "$context" && env -i ./kubectl version --client -o json | jq -r .clientVersion.gitVersion)" != "v${version##*-}" ]; then
+    rm -rf "$context"
+    echo "$image cannot be built: the kubectl of this machine is not the ${version##*-} of its tag" >&2
     return 1
   fi
-  context="$(mktemp -d)"
-  install -m 755 "$kubectl" "$context/kubectl"
   docker build --quiet --build-arg "ALPINE_VERSION=${version%%-*}" --tag "$image" \
     --file "$platform/attach-image/Dockerfile" "$context" >/dev/null
   rm -rf "$context"
