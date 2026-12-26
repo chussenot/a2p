@@ -39,7 +39,7 @@ version, and the answer is valid against the files of that version, which never 
 | Version | Came with it |
 |---|---|
 | `2026-12-24` | The operations, the outcomes and the kinds `namespace`, `gitlab-group` and `cache` |
-| `2026-12-25` | `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
+| `2026-12-25` | The kind `redis`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
 
 A kind belongs to the version that came with it. To an agent whose profile declares a former
 version only, a later kind does not exist: it is not in the kinds, its Capacities are not in the
@@ -88,13 +88,14 @@ It has nothing of another agent that had the same name, and does not say who dec
 | `namespace` | Terraform | `cpu_millicores` 100 to 4000, `memory_mib` 128 to 8192, `pods` 1 to 50 | The namespace `a2p-ns-<name>` and everything in it |
 | `gitlab-group` | Crossplane | `description`, 1 to 200 characters: letters, digits, spaces and `,.()'_-`, starting with a letter or a digit | The private group `a2p-group-<name>` and its projects, once GitLab's own delay has passed |
 | `cache` | Argo CD | `memory_mib` 16 to 256 | The Redis `cache.a2p-cache-<name>.svc:6379` and everything it holds |
+| `redis` | Argo CD | `plan`, which a change cannot change: `small` (64 MiB of memory, 512 MiB of storage) or `medium` (256 MiB, 2048 MiB) | The Redis `redis.a2p-redis-<name>.svc:6379`, its keys, its volume and its users: nothing of them can be restored |
 
 **A `cache` has no password and no network restriction.** Every pod of the cluster can read and
 write it: keep no secret in it. It is reachable inside the cluster only, keeps nothing on disk,
 and evicts the least recently used keys when it is full. A change of its memory empties it and
 interrupts it for some seconds.
 
-Argo CD applies a `gitlab-group` or a `cache` from GitLab's `main`, which it reads every 30 seconds. Until it
+Argo CD applies a `gitlab-group`, a `cache` or a `redis` from GitLab's `main`, which it reads every 30 seconds. Until it
 has read a merge, the phase is `provisioning`, or `releasing` for a release, with the reason
 `awaiting_execution`.
 

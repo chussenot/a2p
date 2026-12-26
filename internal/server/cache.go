@@ -4,20 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"path"
 	"reflect"
 	"strings"
 
 	"github.com/chussenot/a2p/internal/capacity"
 )
 
-// cacheExecution is about a2p-caches, which makes the Application of the cache. What that
-// one then installs is the reconciliation.
+// cacheExecution is about the Application that makes the Application of the cache: a2p-caches.
+// What that one then installs is the reconciliation. It is the execution of every kind whose
+// Capacity is an Application of its own: the parent applies the directory of the kind and has
+// its name, as a2p-redis for platform/a2p-redis (platform/apps/).
 func cacheExecution(ctx context.Context, s *Server, log *slog.Logger, t *target, accepted string) (capacity.Execution, string, error) {
-	return delivered(ctx, s, log, t, accepted, "a2p-caches", "Application", "argocd")
+	return delivered(ctx, s, log, t, accepted, path.Base(t.kind.Directory()), "Application", "argocd")
 }
 
-// cacheApplication is what the server looks at in the Application of a cache. A source is
-// compared whole, so that a field added by hand is a difference.
+// cacheApplication is what the server looks at in the Application of a cache, or of another
+// kind that is observed like one. A source is compared whole, so that a field added by hand
+// is a difference.
 type cacheApplication struct {
 	Metadata struct {
 		Annotations       map[string]string `json:"annotations"`
@@ -48,19 +52,26 @@ type cacheApplication struct {
 	} `json:"status"`
 }
 
+// cacheResources are the Application and the namespace it installs. The source that the
+// Application must have is that of the file a2p writes for the Capacity.
 func cacheResources(ctx context.Context, s *Server, log *slog.Logger, t *target) []capacity.Resource {
 	name := t.kind.ResourceName(t.name)
-	var desired any
-	if content, err := json.Marshal(capacity.CacheSource(t.name, t.owner, t.parameters)); err == nil {
-		_ = json.Unmarshal(content, &desired) // of what was just written
+	var file struct {
+		Spec struct {
+			Source any `json:"source"`
+		} `json:"spec"`
 	}
+	if content, err := t.kind.Render(t.name, t.owner, t.parameters); err == nil {
+		_ = json.Unmarshal(content, &file) // of what was just written
+	}
+	desired := file.Spec.Source
 	var app cacheApplication
 	application := s.observe(ctx, log, t, "Application", name, applicationPath(name), &app, func() bool {
 		return app.Metadata.DeletionTimestamp == "" && reflect.DeepEqual(app.Spec.Source, desired) &&
 			app.Metadata.Annotations[capacity.OwnerAnnotation] == t.owner
 	})
 	if application.State == capacity.Matching {
-		application.Health, application.Message = app.health(desired)
+		application.Health, application.Message = app.health(desired, t.kind.Name)
 	}
 	var ns object
 	namespace := s.observe(ctx, log, t, "Namespace", name, "/api/v1/namespaces/"+name, &ns, func() bool { return ns.Status.Phase == "Active" })
@@ -69,11 +80,11 @@ func cacheResources(ctx context.Context, s *Server, log *slog.Logger, t *target)
 }
 
 // health applies the table of the design of add-capacity-argocd to an Application that is as
-// desired, first match first.
-func (a cacheApplication) health(desired any) (capacity.Health, string) {
+// desired, first match first. The messages name the kind.
+func (a cacheApplication) health(desired any, kind string) (capacity.Health, string) {
 	status := a.Status
 	if !reflect.DeepEqual(status.Sync.ComparedTo.Source, desired) {
-		return capacity.Pending, "Argo CD has not looked at the cache since its last change."
+		return capacity.Pending, "Argo CD has not looked at the " + kind + " since its last change."
 	}
 	if status.Sync.Status == "Synced" && status.Health.Status == "Healthy" {
 		return capacity.Working, ""
@@ -97,7 +108,7 @@ func (a cacheApplication) health(desired any) (capacity.Health, string) {
 		}
 	}
 	if status.Health.Status == "Degraded" {
-		return capacity.Broken, "Argo CD reports the cache as Degraded: its pod did not start in time."
+		return capacity.Broken, "Argo CD reports the " + kind + " as Degraded: its pod did not start in time."
 	}
-	return capacity.Pending, "Argo CD is installing the cache: " + status.Sync.Status + ", " + status.Health.Status + "."
+	return capacity.Pending, "Argo CD is installing the " + kind + ": " + status.Sync.Status + ", " + status.Health.Status + "."
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/store/storetest"
+	"github.com/chussenot/a2p/internal/ucp"
 )
 
 // seen is the phase of the living Capacity, or else of the last that ended, as it is recorded.
@@ -397,7 +398,8 @@ func TestChangedByHand(t *testing.T) {
 
 // A file that a2p does not understand, or that is another agent's, makes nothing ready.
 func TestFileThatIsNoCapacity(t *testing.T) {
-	examples := map[string]string{"namespace": small, "gitlab-group": `{"description":"Data team"}`, "cache": `{"memory_mib":64}`}
+	examples := map[string]string{"namespace": small, "gitlab-group": `{"description":"Data team"}`, "cache": `{"memory_mib":64}`, "redis": `{"plan":"small"}`}
+	declare(t, ucp.Versions...)
 	for _, k := range capacity.Kinds() {
 		w := newWorld(t)
 		w.policy("alice", fmt.Sprintf(`{"kinds":{%q:{}}}`, k.Name))

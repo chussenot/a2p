@@ -111,9 +111,11 @@ type Kind struct {
 	directory string
 	render    func(name, owner string, p Parameters) any
 	parse     func(content []byte) (owner string, p Parameters, err error)
+	// connection is that of a kind which has one.
+	connection func(name string, p Parameters) any
 }
 
-var kinds = []*Kind{namespace, gitlabGroup, cache}
+var kinds = []*Kind{namespace, gitlabGroup, cache, redis}
 
 // Kinds returns every kind, in a fixed order.
 func Kinds() []*Kind { return kinds }
@@ -160,6 +162,22 @@ func (k *Kind) Directory() string { return k.directory }
 
 // Path is the file of a Capacity.
 func (k *Kind) Path(name string) string { return k.directory + "/" + name + ".json" }
+
+// Address is the connection of a service: where it listens inside the cluster.
+type Address struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+}
+
+// Connection is where a Capacity is used from once it is ready, or nil for a kind without
+// one. It holds references only, never a credential, and is made from the kind, the name and
+// the parameters: nothing is read for it.
+func (k *Kind) Connection(name string, p Parameters) any {
+	if k.connection == nil {
+		return nil
+	}
+	return k.connection(name, p)
+}
 
 // Render returns the content of the file of a Capacity.
 func (k *Kind) Render(name, owner string, p Parameters) ([]byte, error) {
@@ -423,7 +441,7 @@ var gitlabGroup = &Kind{
 	},
 }
 
-// Application is Argo CD's object for a cache.
+// Application is Argo CD's object for a Capacity that it installs from a chart of the repository.
 type Application struct {
 	APIVersion string   `json:"apiVersion"`
 	Kind       string   `json:"kind"`
@@ -443,28 +461,70 @@ type Application struct {
 	} `json:"spec"`
 }
 
-// ApplicationSource is what an Application installs: here the chart of a cache.
+// ApplicationSource is what an Application installs: a chart of the repository, with its values.
 type ApplicationSource struct {
 	RepoURL        string `json:"repoURL"`
 	TargetRevision string `json:"targetRevision"`
 	Path           string `json:"path"`
 	Helm           struct {
-		ValuesObject cacheValues `json:"valuesObject"`
+		ValuesObject chartValues `json:"valuesObject"`
 	} `json:"helm"`
 }
 
-type cacheValues struct {
-	Name      string `json:"name"`
-	Owner     string `json:"owner"`
-	MemoryMiB int    `json:"memoryMiB"`
+// chartValues are those a2p gives a chart. A kind with plans gives the name of the plan and
+// its settings; a cache has neither a plan nor storage.
+type chartValues struct {
+	Name       string `json:"name"`
+	Owner      string `json:"owner"`
+	Plan       string `json:"plan,omitempty"`
+	MemoryMiB  int    `json:"memoryMiB"`
+	StorageMiB int    `json:"storageMiB,omitempty"`
+}
+
+func chartSource(chart string, v chartValues) ApplicationSource {
+	s := ApplicationSource{RepoURL: "http://gitlab.gitlab.svc/root/a2p.git", TargetRevision: "main", Path: "platform/" + chart}
+	s.Helm.ValuesObject = v
+	return s
 }
 
 // CacheSource is what the Application of a cache must install.
 func CacheSource(name, owner string, p Parameters) ApplicationSource {
-	s := ApplicationSource{RepoURL: "http://gitlab.gitlab.svc/root/a2p.git", TargetRevision: "main", Path: "platform/cache"}
 	memory, _ := p["memory_mib"].(int)
-	s.Helm.ValuesObject = cacheValues{name, owner, memory}
-	return s
+	return chartSource("cache", chartValues{Name: name, Owner: owner, MemoryMiB: memory})
+}
+
+// planSource is what the Application of a Capacity with a plan must install: the chart, with
+// the name of the plan and its settings from the table, so that the chart needs no table.
+func planSource(chart string, plans []Plan, name, owner string, p Parameters) ApplicationSource {
+	v := chartValues{Name: name, Owner: owner}
+	v.Plan, _ = p["plan"].(string)
+	if i := slices.IndexFunc(plans, func(plan Plan) bool { return plan.Name == v.Plan }); i >= 0 {
+		v.MemoryMiB, v.StorageMiB = plans[i].MemoryMiB, plans[i].StorageMiB
+	}
+	return chartSource(chart, v)
+}
+
+// application is the file of a Capacity that Argo CD installs from a chart: an Application
+// with the name of the Capacity's resources, kept in step with main.
+func application(name, owner string, source ApplicationSource) Application {
+	a := Application{APIVersion: "argoproj.io/v1alpha1", Kind: "Application"}
+	a.Metadata = Metadata{
+		Name: name, Namespace: "argocd", Annotations: map[string]string{OwnerAnnotation: owner},
+		// Argo CD removes what the Application installed before the Application itself.
+		Finalizers: []string{"resources-finalizer.argocd.argoproj.io"},
+	}
+	a.Spec.Project, a.Spec.Source = "default", source
+	a.Spec.Destination.Server = "https://kubernetes.default.svc"
+	a.Spec.SyncPolicy.Automated.Prune, a.Spec.SyncPolicy.Automated.SelfHeal = true, true
+	return a
+}
+
+// parseApplication reads the owner and the values of such a file. Parse then compares the
+// whole file with the one a2p writes for them.
+func parseApplication(content []byte) (owner string, v chartValues, err error) {
+	var a Application
+	err = decodeStrict(content, &a)
+	return a.Metadata.Annotations[OwnerAnnotation], a.Spec.Source.Helm.ValuesObject, err
 }
 
 var cache = &Kind{
@@ -482,20 +542,40 @@ var cache = &Kind{
 	Loss:      "the cache and everything it holds",
 	directory: "platform/a2p-caches",
 	render: func(name, owner string, p Parameters) any {
-		a := Application{APIVersion: "argoproj.io/v1alpha1", Kind: "Application"}
-		a.Metadata = Metadata{
-			Name: "a2p-cache-" + name, Namespace: "argocd", Annotations: map[string]string{OwnerAnnotation: owner},
-			// Argo CD removes what the Application installed before the Application itself.
-			Finalizers: []string{"resources-finalizer.argocd.argoproj.io"},
-		}
-		a.Spec.Project, a.Spec.Source = "default", CacheSource(name, owner, p)
-		a.Spec.Destination.Server = "https://kubernetes.default.svc"
-		a.Spec.SyncPolicy.Automated.Prune, a.Spec.SyncPolicy.Automated.SelfHeal = true, true
-		return a
+		return application("a2p-cache-"+name, owner, CacheSource(name, owner, p))
 	},
 	parse: func(content []byte) (string, Parameters, error) {
-		var a Application
-		err := decodeStrict(content, &a)
-		return a.Metadata.Annotations[OwnerAnnotation], Parameters{"memory_mib": a.Spec.Source.Helm.ValuesObject.MemoryMiB}, err
+		owner, v, err := parseApplication(content)
+		return owner, Parameters{"memory_mib": v.MemoryMiB}, err
+	},
+}
+
+// redis is a service: a kind with plans that an attachment can name. Its file states the
+// settings of the plan, and reading it compares them with the table.
+var redis = &Kind{
+	Name:        "redis",
+	Prefix:      "redis",
+	Since:       "2026-12-25",
+	Provisioner: "argocd",
+	Executes:    "argocd",
+	Provides:    "argocd",
+	Description: "A Redis that keeps its data on a volume, at redis.a2p-redis-NAME.svc:6379, inside the cluster. " +
+		"It serves only the users of its attachments, each with a password: request an attachment to use it. " +
+		"Every pod of the cluster can reach its port and a2p does not encrypt the connection, so the password is the only protection. " +
+		"It is one pod with one volume and no backup, and refuses writes when the memory of its plan is full. " +
+		"A pod that does not start shows as reconciling until it starts or the redis is released.",
+	Attachable: true,
+	Parameters: []Parameter{planParameter(redisPlans)},
+	Loss:       "the redis, its keys, its volume and its users: nothing of them can be restored",
+	directory:  "platform/a2p-redis",
+	render: func(name, owner string, p Parameters) any {
+		return application("a2p-redis-"+name, owner, planSource("redis", redisPlans, name, owner, p))
+	},
+	parse: func(content []byte) (string, Parameters, error) {
+		owner, v, err := parseApplication(content)
+		return owner, Parameters{"plan": v.Plan}, err
+	},
+	connection: func(name string, _ Parameters) any {
+		return Address{Host: "redis.a2p-redis-" + name + ".svc", Port: 6379}
 	},
 }

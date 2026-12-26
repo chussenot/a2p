@@ -19,8 +19,9 @@ var redisPlans = []Plan{
 }
 
 // planParameter is the parameter plan of a kind with these plans: its listed values, and a
-// description that states the settings of each. A change cannot change it: the claim of a
-// volume does not shrink, and not every storage class can make one larger.
+// description that states the settings of each, and what no plan of a service has (ADR-0014).
+// A change cannot change it: the claim of a volume does not shrink, and not every storage
+// class can make one larger.
 func planParameter(plans []Plan) Parameter {
 	p := Parameter{Name: "plan", Type: "string", Required: true, Minimum: len(plans[0].Name), Immutable: true}
 	var sizes []string
@@ -29,6 +30,6 @@ func planParameter(plans []Plan) Parameter {
 		p.Minimum, p.Maximum = min(p.Minimum, len(plan.Name)), max(p.Maximum, len(plan.Name))
 		sizes = append(sizes, fmt.Sprintf("%s has %d MiB of memory and %d MiB of storage", plan.Name, plan.MemoryMiB, plan.StorageMiB))
 	}
-	p.Description = "The size, which cannot be changed afterwards: " + strings.Join(sizes, ", ") + "."
+	p.Description = "The size, which cannot be changed afterwards: " + strings.Join(sizes, ", ") + ". No plan has backups or a second pod."
 	return p
 }
