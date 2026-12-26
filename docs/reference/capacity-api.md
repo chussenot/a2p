@@ -169,6 +169,8 @@ and the Secret has the new one some seconds later. The data of the service stays
 by hand, or a user that was dropped in the service. A greater `rotation` delivers another password.
 
 **Release.** The phase is `releasing` until the user was dropped in the service and its connections were closed. The Secret goes first.
+Until `released`, someone who kept the password can still use it: usually for less than a minute, for about 5 minutes when Argo CD
+begins a repair at the same moment, and for 16 at most while the service answers.
 While the service does not answer, Argo CD tries again without end, and what the attachment names stays `in_use`. When the
 service is gone for good, [an operator ends it](../how-to/run-the-server.md#end-an-attachment-that-cannot-be-removed).
 
