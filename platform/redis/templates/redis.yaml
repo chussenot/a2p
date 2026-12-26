@@ -1,0 +1,117 @@
+{{- $namespace := printf "a2p-redis-%s" (required "name is required" .Values.name) }}
+{{- $memory := int (required "memoryMiB is required" .Values.memoryMiB) }}
+{{- /* Redis needs more than it stores. */}}
+{{- $limit := printf "%dMi" (add $memory (div $memory 2) 32) }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $namespace }}
+  annotations:
+    a2p.chussenot.github.io/owner: {{ required "owner is required" .Values.owner | quote }}
+---
+# No NetworkPolicy, on purpose: it has no effect on this cluster. Every pod can reach the port, and
+# the password is the only protection.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  # Its pod is redis-0, whatever replaces it: the rights of the attachments' jobs name it.
+  name: redis
+  namespace: {{ $namespace }}
+spec:
+  serviceName: redis
+  # Stated, although it is the default: Argo CD puts back only what the chart says.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        # The group of that user in the image: where a storage class heeds it, the volume is its to write.
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            # In the pod's own description, so that a change of the script starts the pod again.
+            - |
+              {{- .Files.Get "files/start.sh" | nindent 14 }}
+            - start.sh
+            - /data/users.acl
+            # Where a job of an attachment reads the administrator's password.
+            - /run/a2p/admin-password
+            - redis-server
+            - --dir
+            - /data
+            - --aclfile
+            - /data/users.acl
+            - --appendonly
+            - "yes"
+            - --save
+            - ""
+            - --maxmemory
+            - {{ $memory }}mb
+            - --maxmemory-policy
+            - noeviction
+          ports:
+            - containerPort: 6379
+          # They open the port and say nothing: `default` is off, and a probe that spoke Redis would need a password.
+          readinessProbe:
+            tcpSocket:
+              port: 6379
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 6379
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: {{ $limit }}
+            limits:
+              memory: {{ $limit }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: memory, mountPath: /run/a2p}
+      volumes:
+        - name: memory
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ int (required "storageMiB is required" .Values.storageMiB) }}Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: {{ $namespace }}
+spec:
+  selector:
+    app.kubernetes.io/name: redis
+  ports:
+    - port: 6379
