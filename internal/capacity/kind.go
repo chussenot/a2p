@@ -125,7 +125,7 @@ type Kind struct {
 // attachment is made with the table, for the kind of its service.
 var kinds []*Kind
 
-func init() { kinds = []*Kind{namespace, gitlabGroup, cache, redis} }
+func init() { kinds = []*Kind{namespace, gitlabGroup, cache, redis, Attachment} }
 
 // Kinds returns every kind, in a fixed order.
 func Kinds() []*Kind { return kinds }
