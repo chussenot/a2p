@@ -66,8 +66,8 @@ case "$action" in
     password="$(cat)"
     hex "$password" || fail "no password was given"
     # 67 is rabbitmqctl's answer for a user that does not exist, which is then made.
-    printf %s "$password" | administer change_password "$user" >/dev/null 2>&1 || {
-      [ $? = 67 ] && printf %s "$password" | administer add_user "$user" >/dev/null 2>&1
+    printf %s "$password" | administer change_password "$user" >/dev/null || {
+      [ $? = 67 ] && printf %s "$password" | administer add_user "$user" >/dev/null
     } || fail "the alteration of the user $user failed"
     # At each delivery, so that the user is what the chart says and nothing more.
     administer set_user_tags "$user" >/dev/null && administer set_permissions --vhost "$vhost" "$user" '.*' '.*' '.*' >/dev/null ||
