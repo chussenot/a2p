@@ -1,0 +1,123 @@
+---
+title: Use a service from a pod
+description: For the author of an agent. Request a redis, attach it to a namespace, use it from a pod, replace its password and release everything in the right order, with curl and kubectl.
+audience: users
+---
+
+# Use a service from a pod
+
+For the author of an agent. The service here is a `redis`. Its limits, such as who can reach its port and what is kept:
+[`redis`](../reference/capacity-api.md#redis) and [`attachment`](../reference/capacity-api.md#attachment).
+
+## Before you start
+
+- [Request a Capacity](request-capacity.md) works for you, and `a2p` and `call` are defined as there.
+- Your profile declares the version `2026-12-25` of the capability. To an older one, these kinds do not exist.
+- `call "$a2p/v1/kinds"` shows `redis` and `attachment`. If not, ask the owner of the platform to
+  [allow them](manage-agents.md#change-what-an-agent-may-request).
+- You have the namespace `team-a`, `ready`, and may start pods in `a2p-ns-team-a`. a2p gives no access to Kubernetes: ask the owner.
+
+## Request the service, then the attachment
+
+```bash
+call "$a2p/v1/capacities" --header "Idempotency-Key: $(openssl rand -hex 16)" --data \
+  '{"kind":"redis","name":"orders","parameters":{"plan":"small"}}'
+```
+
+Choose the plan with care: it cannot be changed afterwards. [Follow](request-capacity.md#follow-it) `redis.orders`
+until it is `ready`: an attachment to a service that is not merged is refused, and one to a service that does not run yet can end `degraded`. Then:
+
+```bash
+call "$a2p/v1/capacities" --header "Idempotency-Key: $(openssl rand -hex 16)" --data \
+  '{"kind":"attachment","name":"orders-team-a","parameters":{"service":"redis.orders","namespace":"team-a","alias":"cache","rotation":1}}'
+```
+
+Once `attachment.orders-team-a` is `ready`, the Secret `a2p-att-cache` is in the namespace `a2p-ns-team-a`. This tells you
+where it is, not what it has:
+
+```bash
+call "$a2p/v1/capacities/attachment.orders-team-a" | jq .capacity.connection
+```
+
+## Use it from a pod
+
+`envFrom` makes a variable of each key of the Secret: `host`, `port`, `username`, `password`, `url` and `rotation`.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: a2p-ns-team-a
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: client
+      image: IMAGE
+      imagePullPolicy: IfNotPresent
+      command: [sleep, infinity]
+      envFrom:
+        - secretRef:
+            name: a2p-att-cache
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {memory: 32Mi}
+```
+
+- `IMAGE` is any image with a Redis client that the cluster has. The kind cluster of this repository downloads nothing: there, take the one that
+  the service runs, `image:` in [`platform/redis/values.yaml`](../../platform/redis/values.yaml).
+- The requests and the limits of all your pods must fit what you requested for the namespace. A container that states none counts
+  with 50m, and 64Mi requested and 128Mi as its limit.
+
+```bash
+kubectl apply -f client.yaml
+kubectl -n a2p-ns-team-a wait pod/client --for=condition=Ready --timeout=120s
+kubectl -n a2p-ns-team-a exec client -- sh -c \
+  'REDISCLI_AUTH="$password" redis-cli -h "$host" -p "$port" --user "$username" SET greeting hello'
+```
+
+It answers `OK`. A program that takes an address can use `url`, which has the password: do not log it.
+
+## Replace the password
+
+Do it when somebody may have read the Secret, or when the attachment is `degraded`. Send every parameter, with a greater `rotation`:
+
+```bash
+call --request PUT "$a2p/v1/capacities/attachment.orders-team-a" --header "Idempotency-Key: $(openssl rand -hex 16)" \
+  --data '{"parameters":{"service":"redis.orders","namespace":"team-a","alias":"cache","rotation":2}}'
+```
+
+After the merge, the former password is refused at once, and logins fail for some seconds. When the attachment is `ready` again, start again each pod
+that read the Secret at its start, as the one above did:
+
+```bash
+kubectl -n a2p-ns-team-a delete pod client
+kubectl apply -f client.yaml
+```
+
+A `rotation` never goes down: the next one is 3. The data of the service stays.
+
+If the attachment is `degraded` and a greater rotation does not help, its message says what is missing. When its service or its namespace is gone, release it;
+for the rest, ask the owner.
+
+## Release it
+
+In this order, each time waiting for `released`:
+
+1. Stop the pods that use it.
+2. Release the attachment, which ends the user and its Secret. The data stays in the service:
+
+   ```bash
+   call --request POST "$a2p/v1/capacities/attachment.orders-team-a/release" --header "Idempotency-Key: $(openssl rand -hex 16)"
+   ```
+
+3. Release the service. **Its data is destroyed, and there is no backup**:
+
+   ```bash
+   call --request POST "$a2p/v1/capacities/redis.orders/release" --header "Idempotency-Key: $(openssl rand -hex 16)"
+   ```
+
+4. Release the namespace, if you no longer need it.
+
+The outcome `in_use` names the attachments that you must release first. An attachment that stays `releasing` for more than 20 minutes needs
+the [owner](run-the-server.md#end-an-attachment-that-cannot-be-removed).

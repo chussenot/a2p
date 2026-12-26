@@ -8,6 +8,7 @@ audience: users
 
 For the author of an agent. The same calls, against the real cluster, are in
 `scripts/e2e.py`. Every field, phase and code: [Capacity API](../reference/capacity-api.md).
+For a redis and its password: [Use a service from a pod](use-a-service.md).
 
 ## Before you start
 
@@ -30,9 +31,9 @@ The profile is a JSON file you publish. It must name the capability, or the serv
     "capabilities": {
       "io.github.chussenot.platform.capacity": [
         {
-          "version": "2026-12-24",
+          "version": "2026-12-25",
           "spec": "https://chussenot.github.io/a2p/reference/capacity-api/",
-          "schema": "https://chussenot.github.io/a2p/ucp/2026-12-24/capacity.json"
+          "schema": "https://chussenot.github.io/a2p/ucp/2026-12-25/capacity.json"
         }
       ]
     }
@@ -99,7 +100,7 @@ back tomorrow. Expect `requested`, `provisioning`, perhaps `reconciling`, then `
 | `unknown` | A system did not answer, or not for more than 3 minutes (`observation_stale`), or whether the change was applied is not known: read again later, conclude nothing, and ask the owner if it lasts |
 
 The reason `awaiting_execution` means that the tool has not seen the merge yet: up to two minutes for a
-`gitlab-group` or a `cache`. Ask the owner if it lasts.
+kind other than `namespace`. Ask the owner if it lasts.
 
 Do not treat a phase as final, except `released` and `rejected`: a `failed` Capacity becomes
 `ready` once the owner has run the job again.
@@ -124,3 +125,5 @@ call --request POST "$a2p/v1/capacities/namespace.team-a/release" --header "Idem
 
 Everything in it is destroyed when the owner merges. It is over at `released`, for a cache sometimes only after 5 minutes: nothing is
 left, and any agent can take the name. You still see `released` when another one has done so.
+
+`in_use` means that attachments name it: [release them first](use-a-service.md#release-it).
