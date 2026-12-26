@@ -2345,7 +2345,7 @@ class Mysql(Service):
     WRITE = (*SQL, "CREATE TABLE k (v text); INSERT INTO k VALUES ('v'); SELECT 'OK'")
     READ, HOLD = (*SQL, "SELECT v FROM k"), (*SQL, "SELECT SLEEP(3600)")
     unnamed = r"ERROR 1045 .*'att_root'.*using password: NO\)\nERROR 1045 .*'root'.*using password: NO\)$"
-    wrong = "^ERROR 1045 "
+    wrong = "^ERROR (1045|1130|3118) "  # as the action `login`: without an attachment, a mysql has no account for another host
     patience = 30
     client = 256  # for 30 clients at a time
     # It has no nc: the shell of its image connects by itself.
