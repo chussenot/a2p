@@ -7,7 +7,7 @@ import (
 )
 
 // CatalogPage returns the living Capacities of every agent that come after the one of this kind
-// and name, in the order of kind, then name, limit of them at most, each with its requests. It
+// and name, in the order of kind, then name, limit of them at most, each with its latest request alone. It
 // is for the transaction of a reader (AsReader), whose snapshot makes the page one selection.
 // A request that was never submitted counts as never made, as for its owner.
 func CatalogPage(ctx context.Context, tx pgx.Tx, afterKind, afterName string, limit int) ([]Observed, error) {
@@ -23,7 +23,9 @@ func CatalogPage(ctx context.Context, tx pgx.Tx, afterKind, afterName string, li
 	for i := range living {
 		of[living[i].UID], uids[i] = &living[i], living[i].UID
 	}
-	all, err := requests(ctx, tx, "WHERE r.capacity_uid = ANY($1) AND r.status <> 'not_submitted' ORDER BY "+latestFirst, uids)
+	// Not all of them, which are as many as were ever made.
+	all, err := requests(ctx, tx, `WHERE r.id IN (SELECT DISTINCT ON (r.capacity_uid) r.id FROM request r
+		WHERE r.capacity_uid = ANY($1) AND r.status <> 'not_submitted' ORDER BY r.capacity_uid, `+latestFirst+")", uids)
 	for _, r := range all {
 		of[r.CapacityUID].Requests = append(of[r.CapacityUID].Requests, r)
 	}

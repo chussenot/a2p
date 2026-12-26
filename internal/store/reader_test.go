@@ -321,6 +321,13 @@ func TestServerCannotManageReaders(t *testing.T) {
 		VALUES ('reader.revoked', 'lifecycle', 'server', 'x', 'x', 'a2p', '{"reader_id": "`+r.ID+`"}')`); err == nil {
 		t.Error("the server recorded a revocation under another category")
 	}
+	// Nor does an administrator record one that names no reader.
+	for _, data := range []string{"'{}'", "NULL", "DEFAULT"} {
+		if _, err := admin.Exec(t.Context(), `INSERT INTO event (type, category, actor_type, actor_id, recorded_by, source, data)
+			VALUES ('reader.revoked', 'administration', 'administrator', 'x', 'x', 'a2p', `+data+")"); err == nil {
+			t.Errorf("an event of no reader was recorded, with the data %s", data)
+		}
+	}
 	// The functions of the store meet the same refusal.
 	if _, _, err := store.CreateReader(t.Context(), server, store.Reader{Name: "other"}); err == nil {
 		t.Error("the server created a reader")

@@ -24,7 +24,7 @@ The desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Ap
 - **THEN** no Application but `a2p-postgresql` and its own changes
 
 ### Requirement: Resources of a postgresql
-The chart SHALL install the namespace `a2p-pg-<name>`, with the owner's annotation, and one PostgreSQL with a volume of the plan's storage, one database `app`, and a Service `postgresql` on port 5432. The database SHALL belong to a role `app_owner` that cannot log in, and the role `PUBLIC` SHALL have no right on `app`, on `postgres` or on `template1`. It SHALL run as a user without privileges, with an image the node already has.
+The chart SHALL install the namespace `a2p-pg-<name>`, with the owner's annotation, and one PostgreSQL with a volume of the plan's storage, one database `app`, and a Service `postgresql` on port 5432. It SHALL run as a user without privileges, with an image the node already has.
 
 #### Scenario: Pod started again
 - **WHEN** the pod of a `postgresql` is deleted and its successor is working
@@ -81,6 +81,31 @@ An attachment that names a `postgresql` SHALL deliver the role `att_<name>` of t
 #### Scenario: Form of the url
 - **WHEN** the Secret of an attachment to a `postgresql` is read
 - **THEN** its `url` is `postgresql://<username>:<password>@<host>:5432/app`
+
+### Requirement: Rights in a postgresql
+The database SHALL belong to the superuser. A role `app_owner` that cannot log in SHALL own its schema `public` and be able to connect to it, to create in it and to use temporary tables. The role `PUBLIC` SHALL have no right on `app`, on `postgres` or on `template1`.
+
+#### Scenario: Schema of an agent
+- **WHEN** the user of an attachment creates a schema, a temporary table and the extension `pgcrypto` in `app`
+- **THEN** it succeeds, and what it created belongs to `app_owner`
+
+### Requirement: What an agent leaves in a postgresql does not reach its superuser
+Nothing that the user of an attachment makes or sets SHALL run as the superuser, or stop a rotation or a release. The user SHALL NOT be able to give settings to the database, and the job SHALL look up names among those of PostgreSQL alone.
+
+#### Scenario: Setting of the database
+- **WHEN** the user of an attachment runs `ALTER DATABASE app SET search_path = public`
+- **THEN** it is refused
+
+#### Scenario: Function with the name of one that the job calls
+- **WHEN** the user of an attachment made in `public` a function `pg_terminate_backend(int, int)` that creates a superuser, and the attachment is rotated, then released
+- **THEN** both succeed, and the function was not called
+
+### Requirement: Attachments to a postgresql trust each other
+The documentation SHALL say that every attachment to a `postgresql` has the same rights, so that code which one left, as a trigger, runs with the rights of who uses the table and can change its password also after a rotation or a release; and that after a leak the functions and triggers must be looked at, or the service replaced.
+
+#### Scenario: Reader of the documentation after a leak
+- **WHEN** an agent reads how to replace a password that somebody may have read
+- **THEN** the page says what else to look at
 
 ### Requirement: The password of a postgresql is not shown
 For the statement that has the password, the job SHALL turn off the logging of statements and of failed statements in its own session.

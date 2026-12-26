@@ -38,6 +38,11 @@ again, and the last counts a user that does not exist as dropped. For the statem
 
 The Secret has the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 
+The review took the superuser in two ways, both seen in a container. The owner of a database can give it settings, which the sessions of
+the superuser have too: with `search_path = evil, pg_catalog` the job called a view of the agent. So `app` belongs to the superuser, and
+`app_owner` has its schema `public` and the rights to connect, create and use temporary tables. And a function in `public` with the very
+types of a call is preferred to PostgreSQL's own, as `pg_terminate_backend(int, int)`: so the job's sessions have `search_path = pg_catalog`.
+
 The end of an attachment is `REASSIGN OWNED` to `app_owner`, then `DROP OWNED`, which revokes what was granted to the role, then
 `DROP ROLE`. When every connection of the plan is in use at a rotation, the login that verifies the new password is refused: the
 attachment is `reconciling`, then `degraded`, and logins with the former password fail, as in the row of `add-redis-service` for a job

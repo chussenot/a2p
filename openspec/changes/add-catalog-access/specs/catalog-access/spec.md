@@ -43,7 +43,7 @@ A reader's token SHALL follow the rules of an agent's token: 256 random bits, pr
 - **THEN** both are in the list, each with the id and the name of its owner
 
 #### Scenario: Ended Capacity
-- **WHEN** a Capacity was observed `released`, or its creation was rejected
+- **WHEN** a Capacity was observed `released`, also while a change of it is open, or its creation was rejected
 - **THEN** it is not in the catalog
 
 ### Requirement: Pages of the catalog
@@ -52,6 +52,10 @@ The answer SHALL be `{"capacities": [...], "next": "<cursor>"}`. `limit` SHALL b
 #### Scenario: Limit too large
 - **WHEN** a reader sends `limit=501` or `limit=0`
 - **THEN** the answer is 400 `invalid_request`: a limit is not rounded
+
+#### Scenario: Query that is not well formed
+- **WHEN** a reader sends `limit=%zz`
+- **THEN** the answer is 400 `invalid_request`, and not the first page
 
 #### Scenario: Bad limit without a token
 - **WHEN** `limit=0` is sent without a token
@@ -64,6 +68,13 @@ The answer SHALL be `{"capacities": [...], "next": "<cursor>"}`. `limit` SHALL b
 #### Scenario: Ended and requested again meanwhile
 - **WHEN** a Capacity ends and another agent gets its name while a reader goes through the pages
 - **THEN** the traversal has that id once, in its former or its new state
+
+### Requirement: Readers leave the database to the agents
+Two calls of readers at most SHALL use the database at once. Another one SHALL wait for its turn, and be answered 503 `unavailable` when it has none within the time that the database has to answer. A page SHALL read the latest request of each of its Capacities, and not those before.
+
+#### Scenario: More readers than turns
+- **WHEN** two calls of readers wait for the database and a third one is made
+- **THEN** the third one is answered once one of them ended, or 503 `unavailable`, and an agent's inspection is answered meanwhile
 
 ### Requirement: Details of the catalog's answers
 A query parameter that the catalog does not know SHALL be ignored, and of one given twice the first value SHALL count. A kind SHALL have its name, description, provisioner and `attachable`, always `true` or `false`. An answer 503 SHALL have no `Retry-After`. A call without a token SHALL be answered 401 also while the database does not answer.
