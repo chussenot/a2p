@@ -119,7 +119,7 @@ inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "p
 | Availability | One pod with one volume. No plan has a second pod, or a backup |
 | Network | **Every pod of the cluster can reach the port**: a NetworkPolicy has no effect on this cluster. a2p does not encrypt the connection. The password is the only protection |
 | Storage | The volume keeps the data and the users when the pod is replaced. The size of the plan is what is asked of the cluster's storage class. **The one of the kind cluster does not enforce it**: there, a service can fill the node's disk, which stops every service |
-| A full volume | It stops a `postgresql`, a `mysql`, a `rabbitmq` or a `kafka` until an operator enlarges or empties it |
+| A full volume | It stops a `postgresql`, a `mysql`, a `rabbitmq` or a `kafka` until an operator [enlarges or empties it](../how-to/run-the-server.md#if-the-volume-of-a-service-is-full) |
 | A pod that does not start, or stops | The phase stays `reconciling`, not `degraded`, until the pod starts or the service is released |
 | A rotation while every connection is in use | Of a `postgresql` or a `mysql`, when other attachments use them all: the new password cannot be tried, so the attachment is `reconciling`, then `degraded`, and the former password is refused. Free a connection, then request another rotation |
 | Version | The tag of `image:` in `platform/<kind>/values.yaml` |

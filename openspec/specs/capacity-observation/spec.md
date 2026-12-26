@@ -18,7 +18,7 @@ The servers SHALL observe each Capacity that has not ended, whether or not an ag
 - **THEN** both transitions are recorded with their times
 
 ### Requirement: Reads cost no upstream call
-An inspection and a list SHALL be answered from the database alone, for the Capacities of the calling agent only.
+An inspection and a list SHALL be answered from the database alone, for the Capacities of the calling agent only. The catalog of `catalog-access` SHALL be answered from the database alone too, for the Capacities of every agent, to a reader only.
 
 #### Scenario: Agents that wait
 - **WHEN** agents read Capacities 200 times within a minute
@@ -31,6 +31,10 @@ An inspection and a list SHALL be answered from the database alone, for the Capa
 #### Scenario: GitLab restarts
 - **WHEN** GitLab does not answer for one minute
 - **THEN** an inspection still gives the last state and its time
+
+#### Scenario: Reader that waits
+- **WHEN** a reader lists the catalog 200 times within a minute
+- **THEN** each read is answered, and neither GitLab nor Kubernetes received a call because of them
 
 ### Requirement: Age is visible
 An inspected Capacity SHALL carry the time at which its evidence was read, and each condition its source. When a living Capacity was not observed for 3 minutes, its phase SHALL be `unknown` with the reason `observation_stale` and its conditions `Unknown`, with their last status and time in the message.

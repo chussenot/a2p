@@ -25,7 +25,7 @@ The commit SHALL create, change or delete the one file of the Capacity and no ot
 - **THEN** neither merge request conflicts with the other
 
 ### Requirement: One open change per Capacity
-The server SHALL refuse a new change of a Capacity that has an open one with the outcome `change_in_progress`. The database SHALL let one of two requests that compete be recorded, whatever server they reached. The branch SHALL be `a2p/<kind>/<name>/<request id>`. A stored state SHALL be checked against GitLab before it is the reason of a refusal.
+The server SHALL refuse a new change of a Capacity that has an open one with the outcome `change_in_progress`. The database SHALL let one of two requests that compete be recorded, whatever server they reached. The branch SHALL be `a2p/<kind>/<name>/<request id>`. A stored state of an open change SHALL be checked against GitLab before it is the reason of a refusal; the refusals of `capacity-attachment` rest on the registry, as that specification says.
 
 #### Scenario: Second change while one is open
 - **WHEN** a Capacity has an open merge request and another key asks for a change
@@ -71,11 +71,11 @@ Every write SHALL carry an `Idempotency-Key` of 22 to 255 printable ASCII charac
 - **THEN** the two requests are independent
 
 ### Requirement: Replay
-An accepted write repeated with the same key, path and body bytes SHALL get the same status and the same body as the first time, and SHALL write nothing, without a limit of time and whether or not GitLab still has the merge request. The receipt SHALL hold only facts that do not change; the current state is read from the Capacity.
+An accepted write repeated with the same key, path and body bytes SHALL get the same status and the same receipt as the first time, and SHALL write nothing, without a limit of time and whether or not GitLab still has the merge request. The receipt SHALL hold only facts that do not change; the current state is read from the Capacity. The envelope SHALL name the version that the repeating call negotiated, and a kind later than that version does not exist for it.
 
 #### Scenario: Repeated request
 - **WHEN** an agent repeats a request, before or after the merge request was merged or closed
-- **THEN** the answer is 202 with an identical body, and there is still one merge request
+- **THEN** the answer is 202 with an identical receipt, and there is still one merge request
 
 #### Scenario: Request that was refused
 - **WHEN** a request had an outcome that wrote nothing, and is repeated with the same key
@@ -84,6 +84,14 @@ An accepted write repeated with the same key, path and body bytes SHALL get the 
 #### Scenario: Key reused for another request
 - **WHEN** the key of an accepted request is used again with another operation, Capacity or body
 - **THEN** the answer is 409 `idempotency_key_reused` and nothing is written
+
+#### Scenario: Repeated under another version
+- **WHEN** a request for a namespace is repeated after the agent's profile went from `2026-12-24` to `2026-12-25`
+- **THEN** the receipt is the same and the envelope names `2026-12-25`
+
+#### Scenario: Repeated once the kind is hidden
+- **WHEN** a request for a `redis` is repeated after the agent's profile went back to `2026-12-24` only
+- **THEN** the answer is the one for a kind that does not exist, and nothing is written
 
 ### Requirement: Interrupted writes are completed, not repeated
 When a recorded request has no merge request yet at the end of the call, the answer SHALL be 503 `outcome_unknown`, which asks to retry with the same key. The server SHALL complete it from the database (`request-registry`). A retry meanwhile SHALL help to complete it, and never start another.

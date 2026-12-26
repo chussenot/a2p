@@ -24,6 +24,12 @@ case "${1:-}" in
     else
       kind create cluster --name "$name" --config "$here/kind.yaml"
     fi
+    # An address that no pod has leaves the node by its default route. In a cloud session the gateway answers it, with 403:
+    # a client that connects while its pod is replaced would keep that connection, and take the answers for its service's.
+    # kind gives pods 10.244.0.0/16, and the route of a pod is more precise than this one.
+    for node in $(kind get nodes --name "$name"); do
+      docker exec "$node" ip route replace unreachable 10.244.0.0/16
+    done
     # The API server answers some seconds after the node starts: wait for it, then for the node.
     for _ in $(seq 60); do
       if kubectl --context "kind-$name" get nodes >/dev/null 2>&1; then break; fi

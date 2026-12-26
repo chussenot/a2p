@@ -22,7 +22,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. Proof against a running server (a2p-wqh.4)
 
-- [ ] 4.1 The scenario `backstage` of `scripts/e2e.py`, which installs the dependencies from the lock file first, the five steps of the design, with the screenshot; in `scripts/e2e.sh all`
+- [x] 4.1 The scenario `backstage` of `scripts/e2e.py`, which installs the dependencies from the lock file first, the five steps of the design, with the screenshot; in `scripts/e2e.sh all`
 - Proof: `scripts/e2e.sh backstage`, then `scripts/e2e.sh all` with more checks than before and none removed
 
 ## 5. Documentation (a2p-wqh.5)
@@ -33,5 +33,5 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 6. Review and archive (a2p-wqh.6)
 
 - [x] 6.1 A fresh reviewer reads the merged diff for credentials, authorization and compatibility; every finding is corrected or written as a limit
-- [ ] 6.2 The specifications are synchronized and the change is archived
+- [x] 6.2 The specifications are synchronized and the change is archived
 - Proof: `openspec validate --all --strict`
