@@ -15,6 +15,7 @@
     "@backstage/frontend-defaults": "^0.5.9",
     "@backstage/plugin-catalog": "^2.2.0",
     "@backstage/ui": "^0.20.1",
+    "@chussenot/backstage-plugin-a2p": "workspace:^",
     "react": "^18.0.2",
     "react-dom": "^18.0.2",
     "react-router": "^6.30.2",
