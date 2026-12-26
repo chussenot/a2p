@@ -13,6 +13,7 @@ import shutil
 import signal
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -2042,6 +2043,27 @@ def shell(namespace, pod, line, *arguments, typed="", limit=("timeout", "10")):
     return done.stdout.strip()
 
 
+@contextlib.contextmanager
+def forwarded(namespace, pod, port):
+    """The address on this machine that leads to a port of a pod."""
+    process = subprocess.Popen(["kubectl", "--context", CONTEXT, "port-forward", "-n", namespace, f"pod/{pod}", f":{port}"], text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        yield "127.0.0.1", int(re.match(r"Forwarding from 127.0.0.1:(\d+)", process.stdout.readline())[1])
+    finally:
+        process.terminate()
+        process.wait()
+
+
+def exactly(connection, size):
+    """That many bytes of a connection."""
+    found = b""
+    while len(found) < size:
+        if not (more := connection.recv(size - len(found))):
+            raise ConnectionError("closed")
+        found += more
+    return found
+
+
 class Service:
     """What `attached` must know of a kind of service: this class says what each member is, and a kind gives it."""
     kind = prefix = ""  # the name of the kind, and what its namespaces have after a2p-
@@ -2117,6 +2139,10 @@ class Service:
 
     def trace(self, name, on):
         """Makes the service log all that it can, where it does not. Turned off, returns that log when it is not that of the pod."""
+
+    # Where a login of two steps can be held between them: login(address, user, password) speaks the protocol of the service, stops before
+    # the message that proves the password, and then says whether it was let in.
+    login = None
 
     def drop(self, name, user):
         """Drops a user by hand. Returns whether it did."""
@@ -2217,6 +2243,31 @@ class Postgresql(Service):
     unnamed = "psql: error: .*no password supplied"
     wrong = "password authentication failed for user|pg_hba.conf rejects connection"  # the second for the superuser, whatever the password
     exists = 'role "{user}" already exists'
+
+    @staticmethod
+    def login(address, user, password):
+        with socket.create_connection(address, 20) as connection:
+            def read():
+                kind, size = struct.unpack("!cI", exactly(connection, 5))
+                return kind, exactly(connection, size - 4)
+
+            def write(kind, body):
+                connection.sendall(kind + struct.pack("!I", len(body) + 4) + body)
+            write(b"", struct.pack("!I", 3 << 16) + f"user\0{user}\0database\0app\0\0".encode())
+            read()
+            # SCRAM-SHA-256, as RFC 5802 has it.
+            first = "n=,r=e2e"
+            write(b"p", b"SCRAM-SHA-256\0" + struct.pack("!I", len(first) + 3) + f"n,,{first}".encode())
+            server = read()[1][4:].decode()
+            nonce, salt, iterations = re.fullmatch("r=(.+),s=(.+),i=(.+)", server).groups()
+            yield
+            last = f"c=biws,r={nonce}"
+            key = hmac.digest(hashlib.pbkdf2_hmac("sha256", password.encode(), base64.b64decode(salt), int(iterations)), b"Client Key", "sha256")
+            signature = hmac.digest(hashlib.sha256(key).digest(), f"{first},{server},{last}".encode(), "sha256")
+            write(b"p", f"{last},p={base64.b64encode(bytes(a ^ b for a, b in zip(key, signature))).decode()}".encode())
+            while (kind := read()[0]) not in b"EZ":  # an error, or ready for a query
+                pass
+            yield kind == b"Z"
 
     def sql(self, name, statements):
         return self.admin(name, *self.SQL, statements)
@@ -2354,6 +2405,30 @@ class Mysql(Service):
     client = 256  # for 30 clients at a time
     # It has no nc: the shell of its image connects by itself.
     CONNECT = 'timeout 3 bash -c \'exec 3<>"/dev/tcp/$0/$1" && echo open\' "$1" "$2"'
+
+    @staticmethod
+    def login(address, user, password):
+        with socket.create_connection(address, 20) as plain:
+            def write(connection, number, body):
+                connection.sendall(struct.pack("<I", len(body) | number << 24) + body)
+
+            def read(connection):
+                head = struct.unpack("<I", exactly(connection, 4))[0]
+                return head >> 24, exactly(connection, head & 0xFFFFFF)
+            read(plain)
+            # The 4.1 protocol, TLS, its way to log in, and a plugin of the client's choice.
+            wanted = struct.pack("<IIB23x", 0x88A00, 1 << 24, 255)
+            write(plain, 1, wanted)
+            context = ssl.create_default_context()
+            context.check_hostname, context.verify_mode = False, ssl.CERT_NONE  # it made its certificate itself
+            with context.wrap_socket(plain) as connection:
+                # With a proof that is wrong: then it asks for the password itself.
+                write(connection, 2, wanted + user.encode() + b"\0" + bytes([32]) + bytes(32) + b"caching_sha2_password\0")
+                number, asked = read(connection)
+                assert asked == b"\1\4", asked
+                yield
+                write(connection, number + 1, password.encode() + b"\0")
+                yield read(connection)[1][:1] == b"\0"
 
     def sql(self, name, statements):
         return self.admin(name, *self.SQL, statements)
@@ -2774,7 +2849,9 @@ def catalog(stage):
         return sql("SELECT json_build_array((SELECT count(*) FROM event WHERE category IN ('administration', 'intent')), (SELECT count(*) FROM request), (SELECT count(*) FROM capacity))")
 
     def audit(type_):
-        return [json.loads(line) for line in stage.a2p("--type", type_, "--json", command="audit").splitlines()]
+        """Those of this reader: another scenario of the run can have made one."""
+        events = [json.loads(line) for line in stage.a2p("--type", type_, "--json", command="audit").splitlines()]
+        return [event for event in events if event["data"]["reader_id"] == record["id"]]
 
     say("--- a reader")
     first = stage.a2p("create", "--name", "backstage", "--description", "the end-to-end test", command="reader")
@@ -2924,6 +3001,137 @@ def catalog(stage):
     wrong = nonconforming("catalog/v1/catalog.json", [["error" if "code" in answer else f"{next(iter(answer))}_answer", answer] for answer in answers])
     check(f"the {len(answers)} different answers of the catalog are valid against its schema", not wrong, wrong[:2000])
     check("which refuses a member that it does not name", nonconforming("catalog/v1/catalog.json", [["capacities_answer", {"capacities": [], "ucp": {}}]]))
+    stage.declares("alice", VERSIONS[0])
+
+
+@contextlib.contextmanager
+def portal(stage, token, component):
+    """Backstage's test application (backstage/), which reads the catalog of the server with this token. Gives its log."""
+    log, own, address = stage.dir / "backstage.log", stage.dir / "backstage.yaml", "http://localhost:7007"
+    # JSON is YAML.
+    own.write_text(json.dumps({"catalog": {"locations": [{"type": "file", "target": str(component)}]},
+                               "a2p": {"schedule": {"frequency": {"seconds": REFRESH}, "timeout": {"seconds": 10}}}}))
+
+    def ready():
+        assert process.poll() is None, log.read_text()[-2000:]
+        try:
+            return request("GET", f"{address}/.backstage/health/v1/readiness", {})[0]
+        except OSError:
+            return "no answer"
+    with socket.socket() as free:
+        check("nothing else is at the port of the application", free.connect_ex(("127.0.0.1", 7007)) != 0)
+    with log.open("w") as output:
+        process = subprocess.Popen(["mise", "exec", "--", "yarn", "start", "--config", "../../app-config.yaml", "--config", str(own)], cwd="backstage", stdout=output,
+                                   stderr=output, start_new_session=True, env=os.environ | {"A2P_URL": stage.url, "A2P_READER_TOKEN_FILE": str(token), "NODE_EXTRA_CA_CERTS": str(stage.dir / "tls.crt")})
+    try:
+        until("the application is ready", lambda status: status == 200, ready, 120)
+        yield log
+    finally:
+        # Yarn and Node start several others.
+        os.killpg(process.pid, signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(20)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+
+REFRESH = 30  # how many seconds are between two readings of the catalog by Backstage
+
+
+def backstage(stage):
+    """What Backstage shows of the Capacities, in a browser, with the token of a reader."""
+    a, service, x = "namespace.e2e-a", "redis.e2e-orders", "attachment.e2e-orders"
+    screenshot = Path("dist/e2e-backstage.png").absolute()
+    component, token, texts = stage.dir / "component.yaml", stage.dir / "reader.token", []
+    alice = json.loads(stage.a2p("inspect", "alice", "--json"))["id"]
+
+    def yarn(*command, **environment):
+        return run("mise", "exec", "--", "yarn", "--cwd", "backstage", *command, env=os.environ | environment)
+
+    def entities():
+        """What the catalog of Backstage has of a2p, by kind and name, as a guest reads it."""
+        identity = json.loads(request("GET", "http://localhost:7007/api/auth/guest/refresh", {})[1])["backstageIdentity"]["token"]
+        status, text, _ = request("GET", "http://localhost:7007/api/catalog/entities", {"Authorization": f"Bearer {identity}"})
+        assert status == 200, text
+        texts.append(text)
+        return {f"{e['kind']} {e['metadata']['name']}": e for e in json.loads(text)
+                if e["metadata"]["annotations"].get("backstage.io/managed-by-location") == f"url:{stage.url}/catalog/v1/capacities"}
+
+    def said(entity, name):
+        return entity["metadata"]["annotations"].get(f"a2p.chussenot.github.io/{name}")
+
+    def looked(what):
+        """What the card shows, which backstage/e2e/capacity.spec.ts checks."""
+        yarn("playwright", "test", "e2e/capacity.spec.ts", "--grep", what, "--trace", "off", "--reporter", "line", "--output", str(stage.dir / "playwright"),
+             E2E_COMPONENT="e2e", E2E_NAMESPACE=a, E2E_ATTACHMENT=x, E2E_SERVICE=service, E2E_SECRET="a2p-att-cache", E2E_SCREENSHOT=str(screenshot))
+
+    def age():
+        """The seconds since the latest observation that Backstage has."""
+        return time.time() - max(datetime.fromisoformat(said(e, "observed-at")).timestamp() for key, e in entities().items() if key.startswith("Resource "))
+
+    say("--- the test application")
+    run("mise", "run", "backstage-install")
+    try:
+        run("mise", "exec", "--", "node", "-e", "require('@playwright/test').chromium.launch().then(browser => browser.close())", cwd="backstage")
+    except RuntimeError as error:
+        raise AssertionError(f"no Chromium starts, which this installs: mise exec -- yarn --cwd backstage playwright install chromium\n{error}") from None
+    yarn("build")
+    component.write_text(json.dumps({"apiVersion": "backstage.io/v1alpha1", "kind": "Component", "spec": {"type": "service", "lifecycle": "production", "owner": "guests"},
+                                     "metadata": {"name": "e2e", "annotations": {"a2p.chussenot.github.io/namespace": "e2e-a"}}}))
+    token.touch(0o600)
+    token.write_text(stage.a2p("create", "--name", "e2e-portal", "--description", "the end-to-end test", command="reader"))
+    stage.former.append(token.read_text())  # to be looked for
+
+    say("--- a namespace, a redis and an attachment")
+    stage.declares("alice", VERSIONS[1], kinds={"namespace": {}, "redis": {}, "attachment": {}})
+    for wanted in ({a: {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, service: {"plan": "small"}},
+                   {x: {"service": service, "namespace": "e2e-a", "alias": "cache", "rotation": 1}}):
+        numbers = [stage.submit("alice", "POST", "/capacities", {"kind": i.split(".")[0], "name": i.split(".")[1], "parameters": parameters}) for i, parameters in wanted.items()]
+        for number in numbers:
+            stage.owner.merge(number)
+        for identity in wanted:
+            stage.reaches(identity, "ready")
+
+    with portal(stage, token, component) as log:
+        wanted = {f"Group {alice}", *(f"Resource {i}" for i in (a, service, x))}
+        until("Backstage has a Resource for each, and a Group for their agent", lambda found: found == wanted, lambda: set(entities()), 2 * REFRESH)
+        found = entities()
+        check("the Group has the name of the agent, and each Resource is owned by it", found[f"Group {alice}"]["spec"]["profile"]["displayName"] == "alice" and all(
+            e["spec"]["owner"] == f"group:a2p/{alice}" for key, e in found.items() if key.startswith("Resource ")), found)
+        depends = {key: {r["targetRef"] for r in e.get("relations", []) if r["type"] == "dependsOn"} for key, e in found.items()}
+        check("the attachment depends on the two others, and they on nothing", depends == {key: set() for key in wanted} | {f"Resource {x}": {f"resource:default/{service}", f"resource:default/{a}"}}, depends)
+        looked("fresh")
+        check(f"in a browser, the card of a Component shows its namespace, the attachment and the redis, all ready: {screenshot}", screenshot.stat().st_size)
+
+        say("--- the server is away")
+        before = {key: e["metadata"]["annotations"] for key, e in entities().items()}
+        check("the server stops with 0", stage.stop() == 0)
+        until("Backstage says that it could not read", bool, lambda: "The entities of a2p stay as they were" in log.read_text(), 2 * REFRESH + 10)
+        until("the last observation is older than three minutes", lambda old: old == "older", lambda: "older" if age() > 185 else "not yet", 240, 10)
+        found = {key: e["metadata"]["annotations"] for key, e in entities().items()}
+        check("Backstage still has them all, as it read them last", set(found) == set(before) and {said({"metadata": {"annotations": n}}, "phase") for n in found.values()} == {"ready", None}, found)
+        looked("stale")
+        say("ok  and the card shows the three as stale")
+        stage.start()
+        until("they are observed again, and Backstage has it", lambda seen: seen == "fresh", lambda: "fresh" if age() < 90 else "old", 60 + 2 * REFRESH)
+
+        say("--- release")
+        for identity in (x, service):
+            released(stage, ("alice", identity))
+            start = time.monotonic()
+            until(f"Backstage has no {identity}", lambda there: not there, lambda: f"Resource {identity}" in entities(), 2 * REFRESH)
+            say(f"ok  the Resource {identity} is gone within two refreshes, after {time.monotonic() - start:.0f} s")
+        check("the namespace is still there", set(entities()) == wanted - {f"Resource {x}", f"Resource {service}"})
+    released(stage, ("alice", a))
+    stage.a2p("revoke", "e2e-portal", command="reader")
+
+    say("--- the token")
+    files = run("git", "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
+    files = [path for path in map(Path, [*files, *Path("backstage/packages/app/dist").rglob("*")]) if path.is_file()]
+    value = token.read_text().removeprefix("a2pr_").encode()
+    found = [str(path) for path in files if value in path.read_bytes()]
+    check(f"the token of the reader is in none of {len(files)} files of the repository and of the built application", not found, found)
+    check("nor in the log of Backstage, nor in an entity", value not in log.read_bytes() and not [1 for text in texts if value.decode() in text])
     stage.declares("alice", VERSIONS[0])
 
 
@@ -3377,6 +3585,23 @@ def attached(stage, pods, of):
         ("alter", one), ("login", one), ("alter", two), ("login", one), ("login", two))]
     check("those that make a user succeed, also for one that exists, which has the second password from then on",
           found == [(0, ""), (0, "ok"), (0, ""), (0, "refused"), (0, "ok")], found)
+    if of.login:
+        def late(password, alteration=None):
+            """Whether a login that began before an alteration and ends after it is let in, and for how many seconds it was held."""
+            with forwarded(service, f"{kind}-0", of.port) as address, contextlib.closing(of.login(address, "att_e2e-hand", password)) as steps:
+                next(steps)
+                begun = time.monotonic()
+                assert alteration is None or by_hand("alter", alteration)[0] == 0
+                held = time.monotonic() - begun
+                try:
+                    return next(steps), held
+                except OSError:  # closed
+                    return False, held
+        current = given[-1]
+        found = late(current), late(current, another())
+        # MySQL ends one by itself after ten seconds.
+        check("a login that began with the former password before that command and ends after it is refused, and one without the command between is not",
+              [accepted for accepted, _ in found] == [True, False] and found[1][1] < 9, found)
     log = kubectl("logs", f"{kind}-0", "-n", service)
     if of.exists:
         check(f"the {kind} refused to make it twice, and its log says so", of.exists.format(user="att_e2e-hand") in log)
@@ -3530,7 +3755,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage}
 
 
 def main():

@@ -1,6 +1,6 @@
 {
   "extends": "@backstage/cli/config/tsconfig.json",
-  "include": ["packages/*/src", "plugins/*/src", "plugins/*/config.d.ts"],
+  "include": ["packages/*/src", "plugins/*/src", "plugins/*/config.d.ts", "e2e"],
   "compilerOptions": {
     "outDir": "dist-types",
     "rootDir": ".",
