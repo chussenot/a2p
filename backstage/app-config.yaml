@@ -1,0 +1,28 @@
+# The test application: not a Backstage to deploy. Its backend serves the built app too.
+app:
+  title: a2p test application
+  baseUrl: http://localhost:7007
+  packages: all
+  extensions:
+    - page:catalog:
+        config:
+          path: /
+
+backend:
+  baseUrl: http://localhost:7007
+  listen: 127.0.0.1:7007
+  database:
+    client: better-sqlite3
+    connection: ':memory:'
+
+auth:
+  providers:
+    guest: {}
+
+catalog:
+  rules:
+    - allow: [Component]
+
+a2p:
+  baseUrl: ${A2P_URL}
+  tokenFile: ${A2P_READER_TOKEN_FILE}

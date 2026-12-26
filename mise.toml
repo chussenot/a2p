@@ -29,12 +29,15 @@ go = "1.27.5"
 # golangci-lint v2, `mise run lint`. Configured in .golangci.yml.
 golangci-lint = "2.16.0"
 
-# Node, for OpenSpec (below) and for the hooks of the Ponytail Claude Code
-# plugin. The current LTS line.
+# Node, for OpenSpec (below), for the hooks of the Ponytail Claude Code plugin
+# and for backstage/. The current LTS line.
 node = "26.15.1"
 # OpenSpec, the spec-driven workflow: openspec/specs/ holds what the tool does,
 # openspec/changes/ what is being changed. See docs/explanation/agent-workflow.md.
 "npm:@fission-ai/openspec" = "2.4.1"
+# Yarn, for backstage/ only (ADR-0015), whose yarn.lock pins every package. Named
+# by its backend: the one that mise takes for `yarn` has no checksum in mise.lock.
+"aqua:yarnpkg/berry" = "4.19.0"
 
 # bd (beads), the issue tracker AGENTS.md asks agents to use.
 "github:gastownhall/beads" = "1.4.0"
@@ -89,6 +92,10 @@ CGO_ENABLED = "0"
 # the caller's GOFLAGS; test failures and panics name files by module path.
 GOFLAGS = "{{ env.GOFLAGS | default(value='') | replace(from='-trimpath', to='') | trim }} -trimpath"
 
+# Yarn's cache, and the one copy of the packages of backstage/ that every worktree
+# links to. A directory of a2p's own, so that scripts/trim.sh may remove it.
+YARN_GLOBAL_FOLDER = "{{ env.XDG_CACHE_HOME | default(value=env.HOME ~ '/.cache') }}/a2p/yarn"
+
 [tasks.build]
 description = "Build the a2p binary into dist/"
 # The version comes from git: the tag on a release commit, a describe string
@@ -100,10 +107,10 @@ echo "dist/a2p ($version)"
 """
 
 [tasks.test]
-description = "Run the test suite with the race detector and a PostgreSQL in Docker, then check the answers of the server against the published schemas, and scripts/database.sh"
+description = "Run the test suite with the race detector and a PostgreSQL in Docker, then check the answers of the server against the published schemas, and scripts/database.sh; then test and build backstage/"
 # -race needs cgo, so it is switched back on for this task alone.
 env = { CGO_ENABLED = "1" }
-run = ["scripts/with-postgres.sh go test -race -count=1 ./...", "scripts/ucp_test.sh", "scripts/database_test.sh"]
+run = ["scripts/with-postgres.sh go test -race -count=1 ./...", "scripts/ucp_test.sh", "scripts/database_test.sh", "mise run backstage-install", "yarn --cwd backstage test", "yarn --cwd backstage build"]
 
 [tasks.fmt]
 description = "Format the Go code"
@@ -117,8 +124,13 @@ if [ -n "$out" ]; then echo "not gofmt-clean:"; echo "$out"; exit 1; fi
 """
 
 [tasks.lint]
-description = "go vet, then golangci-lint (.golangci.yml)"
-run = ["go vet ./...", "golangci-lint run ./..."]
+description = "go vet, then golangci-lint (.golangci.yml); then the types and the lint of backstage/"
+run = ["go vet ./...", "golangci-lint run ./...", "mise run backstage-install", "yarn --cwd backstage tsc", "yarn --cwd backstage lint"]
+
+[tasks.backstage-install]
+description = "Install the dependencies of backstage/ exactly as its yarn.lock has them; lint and test run it first"
+# The touch tells scripts/trim.sh when they were last used.
+run = ['mkdir -p "$YARN_GLOBAL_FOLDER"', 'touch "$YARN_GLOBAL_FOLDER"', "yarn --cwd backstage install --immutable"]
 
 [tasks."lint-scripts"]
 description = "shellcheck scripts/, the scripts of the charts, .claude/hooks/ and the commit-msg hook, at warning severity, then the self-tests of the hooks and scripts, and of the pins kept in several files"

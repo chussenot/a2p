@@ -1,0 +1,36 @@
+{
+  "name": "root",
+  "private": true,
+  "engines": {
+    "node": "^24.15.0 || ^26.13.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "plugins/*"
+  ],
+  "scripts": {
+    "tsc": "tsc",
+    "lint": "backstage-cli repo lint --max-warnings 0",
+    "test": "backstage-cli repo test --watchAll=false --silent --cacheDirectory=${YARN_GLOBAL_FOLDER:-node_modules/.cache}/jest",
+    "build": "yarn workspace app build",
+    "start": "yarn workspace backend start"
+  },
+  "devDependencies": {
+    "@backstage/cli": "^0.37.0",
+    "@backstage/cli-defaults": "^0.1.9",
+    "@jest/environment-jsdom-abstract": "^30.5.0",
+    "@playwright/test": "1.63.0",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^26.0.0",
+    "jest": "^30.5.0",
+    "jsdom": "^27.1.0",
+    "typescript": "~5.9.0"
+  },
+  "resolutions": {
+    "@types/react": "^18",
+    "@types/react-dom": "^18"
+  },
+  "jest": {
+    "rejectFrontendNetworkRequests": true
+  }
+}

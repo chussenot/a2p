@@ -6,7 +6,7 @@
 # Covers the tools of mise.toml and the pins outside it: mise itself, the Ponytail
 # tag, the documentation theme, the schema validators, and what platform/ and scripts/platform.sh pin: Argo CD,
 # Crossplane, its GitLab provider, GitLab, its runner, PostgreSQL, the Alpine of the attachments'
-# jobs and the registry image; and the provider of terraform/. How to bump one:
+# jobs and the registry image; the provider of terraform/, and Backstage. How to bump one:
 # docs/how-to/development.md, "Bump a pinned tool".
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -33,6 +33,7 @@ row "Ponytail plugin" "$(grep -oE -m1 'ponytail#v[0-9.]+' .claude/hooks/session-
   "$(github_latest DietrichGebert/ponytail)"
 row "Argo CD" "$(grep -oE -m1 'argoproj/argocd:v[0-9.]+' platform/argocd/install.yaml | cut -dv -f2)" \
   "$(github_latest argoproj/argo-cd)"
+row Backstage "$(grep -oE '[0-9]+(\.[0-9]+)+' backstage/backstage.json)" "$(github_latest backstage/backstage)"
 row Crossplane "$(awk '$1 == "appVersion:" {print $2}' platform/crossplane/Chart.yaml)" "$(github_latest crossplane/crossplane)"
 row "provider-gitlab" "$(grep -oE -m1 'provider-gitlab:v[0-9.]+' platform/gitlab-provider/provider.yaml | cut -d: -f2 | tr -d v)" \
   "$(github_latest crossplane-contrib/provider-gitlab)"

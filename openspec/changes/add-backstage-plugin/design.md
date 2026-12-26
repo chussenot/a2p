@@ -10,8 +10,9 @@ backstage/
   packages/app/, packages/backend/           the smallest application that loads both
 ```
 
-The application is made with the version of `@backstage/create-app` that the lock file records, and stripped of what the test does not
-need: no TechDocs, no scaffolder, no search, no Kubernetes plugin. It uses the database in memory and the guest sign-in, and it is for
+The application is made from the template of `@backstage/create-app` for the release of Backstage that `backstage/backstage.json`
+records, in the new frontend system, which finds the plugin among the dependencies of the application. It is stripped of what the test does
+not need: no TechDocs, no scaffolder, no search, no Kubernetes plugin. It uses the database in memory and the guest sign-in, and it is for
 tests only: the documentation says that it is not a Backstage to deploy.
 
 ## The provider
@@ -65,7 +66,10 @@ a2p.
 and `scripts/e2e.sh` depend on it, and neither needs Node. `scripts/e2e.sh` adds `backstage` to what it wants committed. Node is already pinned in `mise.toml`, for OpenSpec; Yarn is added. A test validates the samples of the provider
 against `docs/catalog/v1/catalog.json`, so that a change of the catalog breaks the plugin's build and not its users.
 
-The dependencies are a few hundred megabytes on disk. `mise run trim` removes them, and the documentation of resources says what they cost.
+The dependencies are 1.1 GB, and 0.4 GB more for the caches of Yarn and Jest. Yarn keeps one copy of each file, which every worktree links
+to, in a directory of a2p's own (`~/.cache/a2p/yarn`), so another worktree costs 0.1 GB. Only removing every link frees them: `mise run
+trim` removes the copy and the `node_modules` of every worktree together, once nobody used them for two hours. No package runs an install
+script. The documentation of resources says what they cost.
 
 ## Proof
 
