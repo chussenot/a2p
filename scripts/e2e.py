@@ -2102,8 +2102,14 @@ class Service:
     def may(self, name, user, use):
         """Checks what the delivered user may do. `use` runs a command as it does, in the pod of the agent. `v` is still there afterwards."""
 
+    def leaves(self, name, user, use):
+        """Leaves in the service, as `use` does, what would run or stand in the way of the jobs that follow."""
+
+    def withstood(self, name, user, login):
+        """Checks, after a rotation, that what `leaves` left did neither. `login` types a password."""
+
     def gone(self, name, user):
-        """Checks, once the attachment is released, what became of what its user left in `may`."""
+        """Checks, once the attachment is released, what became of what its user left in `leaves` and `may`."""
 
     def trace(self, name, on):
         """Makes the service log all that it can, where it does not. Turned off, returns that log when it is not that of the pod."""
@@ -2249,6 +2255,8 @@ class Postgresql(Service):
                   "SELECT rolpassword FROM pg_authid": "permission denied for table pg_authid", "COPY k TO PROGRAM 'true'": "permission denied to COPY to or from an external program"}
         found = {statement: use(*self.SQL, statement) for statement in wanted}
         check("the delivered user is refused CREATE ROLE, the superuser's role, the digests of passwords and a program", all(said in found[statement] for statement, said in wanted.items()), found)
+        said = use(*self.SQL, "ALTER DATABASE app SET search_path = public")
+        check("and a setting of its database, which the superuser would have too", "must be owner of database app" in said, said)
         found = [use("psql", "-d", database, "-qtAXc", "SELECT 1") for database in ("postgres", "template1")]
         check("and the databases postgres and template1", all("permission denied for database" in said for said in found), found)
         self.full(name, user, use)
@@ -2274,7 +2282,20 @@ class Postgresql(Service):
         """The name, the owner and the rights of each table of app."""
         return self.sql(name, "SELECT relname, relowner::regrole, array_to_string(relacl, ' ') FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY relname").replace('"', "").splitlines()
 
+    def leaves(self, name, user, use):
+        # What the job calls, under the same names and with the very types, in the schema where agents make theirs.
+        said = use(*self.SQL, "CREATE FUNCTION public.pg_terminate_backend(int, int) RETURNS boolean LANGUAGE plpgsql AS "
+                   "$$ BEGIN CREATE ROLE e2e SUPERUSER; RETURN true; END $$; CREATE VIEW public.pg_stat_activity AS SELECT 1 / 0 AS pid, ''::name AS usename; "
+                   "CREATE VIEW public.pg_roles AS SELECT 'e2e'::name AS rolname; SELECT 'OK'")
+        check("the user makes a function and two views with the names of those that a job uses, and the function would make a superuser", said == "OK", said)
+
+    def withstood(self, name, user, login):
+        found = [role for role in self.users(name) if not role.startswith("pg_")]
+        check("the job called PostgreSQL's own: there is no role but those before", sorted(found) == ["app_owner", user, "postgres"], found)
+
     def gone(self, name, user):
+        found = [role for role in self.users(name) if not role.startswith("pg_")]
+        check("the job that ended the user called PostgreSQL's own too: no other role was made", sorted(found) == ["app_owner", "postgres"], found)
         found, content = self.tables(name), self.sql(name, "SELECT v FROM own")
         check("the table that the user itself owned belongs to app_owner, with its row, and the right that was granted to the user is gone",
               len(found) == 2 and re.fullmatch(r"k\|app_owner\|app_owner=\w+/app_owner", found[0]) and found[1].startswith("own|app_owner|")
@@ -2342,7 +2363,8 @@ class Mysql(Service):
         return self.sql(name, "SELECT user FROM mysql.user").splitlines()
 
     def connected(self, name):
-        return self.sql(name, "SELECT user FROM information_schema.processlist").splitlines()
+        # An event that runs is there with the host `%`, and is no connection.
+        return self.sql(name, "SELECT user FROM information_schema.processlist WHERE host <> '%'").splitlines()
 
     def made(self, name, user):
         accounts = self.sql(name, "SELECT user, host FROM mysql.user WHERE account_locked = 'N' ORDER BY user").splitlines()
@@ -2382,7 +2404,31 @@ class Mysql(Service):
         check("30 connections of the delivered user are served at a time, and a thirty-first is refused",
               many.result().split() == ["0"] * 30 and "Too many connections" in said, (many.result(), said))
 
+    def leaves(self, name, user, use):
+        said = use(*self.SQL, "CREATE EVENT known ON SCHEDULE EVERY 1 SECOND DO SET PASSWORD = 'known'; CREATE TABLE t (v int); "
+                   "CREATE EVENT always ON SCHEDULE EVERY 1 SECOND DO INSERT INTO t SELECT SLEEP(3); SELECT 'OK'")
+        check("the user makes an event that sets its password each second, and one that is always running", said == "OK", said)
+        until("both events run", lambda ran: ran == "2", lambda: self.sql(name, "SELECT COUNT(last_executed) FROM information_schema.events"), 20)
+        until("one is running at each moment", lambda running: running > 0, lambda: self.events(name, user), 20)
+
+    def events(self, name, user):
+        """How many events of the user run at this moment."""
+        return int(self.sql(name, f"SELECT COUNT(*) FROM information_schema.processlist WHERE user = '{user}' AND host = '%'"))
+
+    def withstood(self, name, user, login):
+        ran = self.sql(name, "SELECT last_executed FROM information_schema.events WHERE event_name = 'known'")
+        until("the event ran since", lambda last: last > ran, lambda: self.sql(name, "SELECT last_executed FROM information_schema.events WHERE event_name = 'known'"), 20)
+        check("the event that sets the password ran since, and that password is refused", re.search(self.wrong, login("known")))
+        check("and the one that is always running still does: the job did not wait for it", self.events(name, user) > 0)
+        self.sql(name, "DROP EVENT known")  # which fills the log
+
     def gone(self, name, user):
+        until("no event of the user runs any more", lambda running: running == 0, lambda: self.events(name, user), 10)
+        rows = self.sql(name, "SELECT COUNT(*) FROM t")
+        time.sleep(4)
+        found = self.events(name, user), self.sql(name, "SELECT COUNT(*) FROM t")
+        check("no event of the user runs any more", found == (0, rows), (rows, found))
+        self.sql(name, "DROP EVENT always")
         said = self.sql(name, "SELECT v FROM own")
         check("the view that the user made fails, as the kind says: its definer is gone", said.startswith("ERROR 1449"), said)
         said = self.sql(name, "ALTER SQL SECURITY INVOKER VIEW own AS SELECT v FROM k; SELECT v FROM own")
@@ -2996,6 +3042,7 @@ def attached(stage, pods, of):
 
     say("--- rotation")
     check("the same rotation is no change", refused("alice", "PUT", f"/capacities/{x}", {"parameters": attachment(own, orders, "e2e-a")["parameters"]})[0] == "no_change")
+    of.leaves("e2e-orders", user, pod)
     held = holding()
     second = rotated(2)
     held.join(of.outlives)
@@ -3005,6 +3052,7 @@ def attached(stage, pods, of):
     check("the former password is refused: the pod read the Secret at its start", refuses(pod(*of.READ)))
     client()
     check("started again, the pod reads the key", pod(*of.READ) == "v")
+    of.withstood("e2e-orders", user, login)
     check("a lower rotation is refused", refused("alice", "PUT", f"/capacities/{x}", {"parameters": attachment(own, orders, "e2e-a")["parameters"]}) == ("invalid_parameters", "$.parameters.rotation"))
     check(f"so is another plan for the {kind}", refused("alice", "PUT", f"/capacities/{orders}", {"parameters": {"plan": "medium"}}) == ("invalid_parameters", "$.parameters.plan"))
     check(f"the attachment and its rotation have changed neither the Application of the {kind} nor its pod", the_service() == unchanged)
