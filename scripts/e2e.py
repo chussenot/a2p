@@ -1955,6 +1955,13 @@ def admitted(namespace, annotations):
     return "admitted" if done.returncode == 0 else done.stderr.strip()
 
 
+def made_again(namespace, owner):
+    """What the cluster says of the namespace of a service, as a repair of Argo CD would make it. It makes none."""
+    done = subprocess.run(["kubectl", "--context", CONTEXT, "create", "--dry-run=server", "-f", "-"], text=True, capture_output=True, input=json.dumps(
+        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace, "annotations": {OWNER: owner}}}))
+    return "admitted" if done.returncode == 0 else done.stderr.strip()
+
+
 class Pods:
     """What the pods of the namespaces of a prefix are and say, kept while they run: a job that succeeded is deleted with its log."""
 
@@ -2027,11 +2034,12 @@ class Service:
     kind = prefix = ""  # the name of the kind, and what its namespaces have after a2p-
     port = 0
     own = ""  # a user that the service has itself: the attachment of that name must not become it
-    administrator = ""  # the user of ADMINISTER
+    administrator = ""  # the user of ADMINISTER, when it is one of `users`
     plan = ""  # what the description of the parameter `plan` says of small
     values = {}  # what the plan small puts into the file of the service, beside its name and its owner
     memory = 0  # the limit of its pod, in MiB
     limits = ()  # what the description of the kind must state
+    longest = 0  # the most characters of the name of an attachment to it, when it is fewer than for every kind
     more = {}  # what its Secret has besides that of every kind, as the action `more` of the chart's commands
     url = ""  # the form of the address in the Secret
     # Lines of shell, of which "$@" is one of the commands below: as the administrator, in the pod of the service; in the pod of the agent,
@@ -2042,6 +2050,8 @@ class Service:
     WRITE = READ = HOLD = ()
     unnamed = ""  # how the answer to ANONYMOUS begins, as a pattern
     wrong = ""  # what the answer to a password that the service refuses has, as a pattern
+    patience = 10  # how many seconds one of these may take
+    client = 32  # the limit of the pod of the agent, in MiB
     # Connects to the port $2 of the address $1 in the pod of the agent, and says `open`, or "Connection refused" when nothing listens. nc says nothing of it.
     CONNECT = 'nc -z -w 3 "$1" "$2" && echo open || wget -T 3 -O /dev/null "http://$1:$2/"'
     outlives = 10  # how many seconds a connection opened with the former password may last once a rotation is delivered
@@ -2051,7 +2061,7 @@ class Service:
         return f"a2p-{self.prefix}-{name}"
 
     def admin(self, name, *command):
-        return shell(self.namespace(name), f"{self.kind}-0", self.ADMINISTER, *command)
+        return shell(self.namespace(name), f"{self.kind}-0", self.ADMINISTER, *command, limit=("timeout", str(self.patience)))
 
     def password(self, name):
         """The administrator's, where the pod keeps one."""
@@ -2078,6 +2088,9 @@ class Service:
 
     def gone(self, name, user):
         """Checks, once the attachment is released, what became of what its user left in `may`."""
+
+    def trace(self, name, on):
+        """Makes the service log every statement, where it can and does not. Turned off, returns that log."""
 
     def drop(self, name, user):
         """Drops a user by hand. Returns whether it did."""
@@ -2271,12 +2284,135 @@ class Postgresql(Service):
         assert said == "off", said
 
 
+class Mysql(Service):
+    kind = prefix = "mysql"
+    port = 3306
+    own = administrator = "root"
+    plan = "small has 512 MiB of memory, 2048 MiB of storage and 30 connections"
+    values = {"plan": "small", "memoryMiB": 512, "storageMiB": 2048, "maxConnections": 30}
+    memory = 512
+    limits = ("Every pod of the cluster can reach its port", "does not encrypt the connection", "the password is the only protection",
+              "one pod with one volume and no backup", "a full volume stops the service until an operator enlarges or empties it",
+              "reconciling until it starts or the mysql is released", "has 28 characters at most",
+              "fails after the release of that attachment until it is made again", "must ask for the server's public key")
+    longest = 28
+    more = {"database": "app"}
+    url = "mysql://{user}:{password}@{host}:3306/app"
+    # The commands take the user, the host and the database from the environment, as the Secret has them. The administrator comes through the socket.
+    ADMINISTER = 'export username=root host=localhost database=app; exec "$@"'
+    USE = 'export MYSQL_PWD="$password"; exec "$@"'
+    LOGIN = 'read -r MYSQL_PWD; export MYSQL_PWD host="$1" username="$2" database=app; shift 2; exec "$@"'
+    CLIENT = 'mysql --user="$username" --host="$host" --batch --skip-column-names --connect-timeout=5'
+    SQL = ("sh", "-c", f'exec {CLIENT} --execute="$1" "$database"', "sh")  # and statements
+    ANONYMOUS = f'{CLIENT} --execute="SELECT 1"; username=root; {CLIENT} --execute="SELECT 1"'
+    WRITE = (*SQL, "CREATE TABLE k (v text); INSERT INTO k VALUES ('v'); SELECT 'OK'")
+    READ, HOLD = (*SQL, "SELECT v FROM k"), (*SQL, "SELECT SLEEP(3600)")
+    unnamed = r"ERROR 1045 .*'att_root'.*using password: NO\)\nERROR 1045 .*'root'.*using password: NO\)$"
+    wrong = "^ERROR 1045 "
+    patience = 30
+    client = 256  # for 30 clients at a time
+    # It has no nc: the shell of its image connects by itself.
+    CONNECT = 'timeout 3 bash -c \'exec 3<>"/dev/tcp/$0/$1" && echo open\' "$1" "$2"'
+
+    def sql(self, name, statements):
+        return self.admin(name, *self.SQL, statements)
+
+    def works(self, name):
+        settings = self.sql(name, "SELECT @@innodb_buffer_pool_size, @@max_connections, @@performance_schema, @@log_bin").split()
+        check("its buffer pool is 134217728 bytes, a quarter of its memory, its connections are 30, and it has neither performance schema nor binary log",
+              settings == ["134217728", "30", "0", "0"], settings)
+
+    def users(self, name):
+        return self.sql(name, "SELECT user FROM mysql.user").splitlines()
+
+    def connected(self, name):
+        return self.sql(name, "SELECT user FROM information_schema.processlist").splitlines()
+
+    def made(self, name, user):
+        accounts = self.sql(name, "SELECT user, host FROM mysql.user WHERE account_locked = 'N' ORDER BY user").splitlines()
+        rights = self.sql(name, f"SHOW GRANTS FOR '{user}'").splitlines()
+        check(f"the mysql has the account {user} for every host, with every right on app and none elsewhere, and besides it root for its own pod only",
+              sorted(accounts) == sorted([f"{user}\t%", "root\tlocalhost"])
+              and rights == [f"GRANT USAGE ON *.* TO `{user}`@`%`", f"GRANT ALL PRIVILEGES ON `app`.* TO `{user}`@`%`"], (accounts, rights))
+
+    def on_volume(self, name, user, current, every):
+        kept_ = bytes.fromhex(self.sql(name, f"SELECT HEX(authentication_string) FROM mysql.user WHERE user = '{user}'"))
+        # The files of its volume as one: the logs of InnoDB too, which have the digest.
+        files = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-n", self.namespace(name), "mysql-0", "--",
+                                "tar", "-cf", "-", "-C", "/var/lib/mysql", "data"], capture_output=True).stdout
+        check(f"the {len(files) >> 20} MiB of its volume have the salted digest of the password, and no password",
+              kept_.startswith(b"$A$") and kept_ in files and not [1 for password in every if password.encode() in files])
+
+    def may(self, name, user, use):
+        wanted = {"CREATE USER e2e": "ERROR 1227", "SELECT authentication_string FROM mysql.user": "ERROR 1142",
+                  "SET GLOBAL general_log = ON": "ERROR 1227", "SELECT 'v' INTO OUTFILE '/tmp/v'": "ERROR 1227"}
+        found = {statement: use(*self.SQL, statement) for statement in wanted}
+        check("the delivered user is refused CREATE USER, the digests of passwords, a setting of the service and a file", all(
+            found[statement].startswith(said) for statement, said in wanted.items()), found)
+        self.full(name, user, use)
+        said = use(*self.SQL, "CREATE VIEW own AS SELECT v FROM k; SELECT v FROM own")
+        check("it makes a view of its table, and reads it", said == "v", said)
+
+    def full(self, name, user, use):
+        """Checks the number of connections. A probe of the pod can take one for a moment: then again."""
+        for _ in range(5):
+            with ThreadPoolExecutor() as pool:
+                many = pool.submit(use, "sh", "-c", f'for i in $(seq 30); do {self.CLIENT} --execute="SELECT SLEEP(5)" & done; wait')
+                while not many.done() and self.connected(name).count(user) < 30:
+                    time.sleep(0.2)
+                said = use(*self.READ)
+            if many.result().split() == ["0"] * 30 and "Too many connections" in said:
+                break
+        check("30 connections of the delivered user are served at a time, and a thirty-first is refused",
+              many.result().split() == ["0"] * 30 and "Too many connections" in said, (many.result(), said))
+
+    def gone(self, name, user):
+        said = self.sql(name, "SELECT v FROM own")
+        check("the view that the user made fails, as the kind says: its definer is gone", said.startswith("ERROR 1449"), said)
+        said = self.sql(name, "ALTER SQL SECURITY INVOKER VIEW own AS SELECT v FROM k; SELECT v FROM own")
+        check("made again, it works", said == "v", said)
+
+    def trace(self, name, on):
+        file = '"$(' + self.CLIENT + ' --execute="SELECT @@general_log_file")"'
+        self.sql(name, f"SET GLOBAL general_log = {'ON' if on else 'OFF'}")
+        return None if on else self.admin(name, "sh", "-c", f"cat {file} && rm -f {file}")
+
+    def drop(self, name, user):
+        return self.sql(name, f"DROP USER '{user}'") == "" and user not in self.users(name)
+
+    def silence(self, name, seconds):
+        def stays(statements):
+            threading.Thread(target=shell, args=(self.namespace(name), "mysql-0", self.ADMINISTER, *self.SQL, statements), kwargs={"limit": ()}, daemon=True).start()
+
+        def another():
+            said = self.sql(name, "SELECT 1")
+            if "Too many connections" not in said:
+                stays(f"SELECT SLEEP({seconds - 5})")
+            return said
+        # One connection for everybody, which this one has, and the one more that MySQL keeps for its administrator, which another has.
+        stays(f"SET GLOBAL max_connections = 1; SELECT SLEEP({seconds}); SET GLOBAL max_connections = 30")
+        until("the mysql has no connection left, for its administrator either", lambda said: "Too many connections" in said, another, 20, 1)
+        return True
+
+    def forbid(self, name):
+        # The passwords of a job have 64 characters.
+        return self.sql(name, "INSTALL COMPONENT 'file://component_validate_password'; SET GLOBAL validate_password.length = 100; SELECT 'OK'") == "OK"
+
+    def allow(self, name):
+        said = self.sql(name, "UNINSTALL COMPONENT 'file://component_validate_password'")
+        assert said == "", said
+
+
 def redis(stage):
     attachments(stage, Redis())
 
 
 def postgresql(stage):
     attachments(stage, Postgresql())
+
+
+def mysql(stage):
+    attachments(stage, Mysql())
 
 
 def attachments(stage, of):
@@ -2293,7 +2429,7 @@ def attached(stage, pods, of):
     server never has it. Two agents."""
     kind, own = of.kind, of.own
     alone = kind == "redis"  # an attachment that Argo CD cannot end proves the attachment, not the service: seven minutes, once
-    count = {5: "five", 6: "six", 7: "seven"}
+    count = {5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
     a, b = "namespace.e2e-a", "namespace.e2e-b"
     orders, lost, other = f"{kind}.e2e-orders", f"{kind}.e2e-lost", f"{kind}.e2e-other"
     # The user of the first one is att_default: not the user `default` that a redis has itself.
@@ -2352,7 +2488,7 @@ def attached(stage, pods, of):
 
     def pod(*command):
         """As the pod of the agent's namespace, whose environment is the Secret."""
-        return shell(space, "e2e-client", of.USE, *command)
+        return shell(space, "e2e-client", of.USE, *command, limit=("timeout", str(of.patience)))
 
     def refuses(said):
         """Whether the service refused a password."""
@@ -2360,7 +2496,7 @@ def attached(stage, pods, of):
 
     def login(password, to=host, name=user):
         """From the agent's namespace, with a password that the test types on standard input."""
-        return shell(space, "e2e-client", of.LOGIN, to, name, *of.READ, typed=password)
+        return shell(space, "e2e-client", of.LOGIN, to, name, *of.READ, typed=password, limit=("timeout", str(of.patience)))
 
     def client():
         """A pod of the agent's namespace with the Secret as its environment, made again: a pod reads a Secret at its start."""
@@ -2370,7 +2506,7 @@ def attached(stage, pods, of):
                 "name": "client", "image": image, "imagePullPolicy": "IfNotPresent", "command": ["sleep", "86400"],
                 "envFrom": [{"secretRef": {"name": "a2p-att-cache"}}],
                 # The quota of the namespace admits no pod without them.
-                "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "32Mi"}}}]}}))
+                "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": f"{of.client}Mi"}}}]}}))
         kubectl("wait", "pod/e2e-client", "-n", space, "--for=condition=Ready", "--timeout=120s")
 
     def holding():
@@ -2497,6 +2633,11 @@ def attached(stage, pods, of):
     check("nor what is no id of a kind that can be attached", set(found.values()) == {("invalid_parameters", "$.parameters.service")}, found)
     found = {alias: refused("alice", "POST", "/capacities", attachment(own, orders, "e2e-a", alias)) for alias in ("Cache", "", "a" * 21)}
     check("an alias that is not allowed is refused", set(found.values()) == {("invalid_parameters", "$.parameters.alias")}, found)
+    if of.longest:
+        long = attachment("a" * (of.longest + 1), orders, "e2e-a")
+        check(f"so is the name of an attachment to a {kind} with more than {of.longest} characters, and the refusal says how many it may have",
+              refused("alice", "POST", "/capacities", long) == ("invalid_parameters", "$.name")
+              and str(of.longest) in stage.call("alice", "POST", "/capacities", long)[1]["messages"][0]["content"])
     check("nothing was written", requests() == made)
     for identity in numbers:
         stage.owner.merge(numbers[identity])
@@ -2545,7 +2686,7 @@ def attached(stage, pods, of):
     say("--- a pod of the namespace")
     client()
     check("with the Secret as its environment, it writes a key and reads it", (pod(*of.WRITE), pod(*of.READ)) == ("OK", "v"))
-    found = shell(space, "e2e-client", of.ANONYMOUS)
+    found = shell(space, "e2e-client", of.ANONYMOUS, limit=("timeout", str(of.patience)))
     check("without a password it is refused", re.match(of.unnamed, found), found)
     check("with the password of nothing too", refuses(login(secrets.token_hex(32))))
     check(f"and its password is not that of the user {own}", refuses(login(first["password"], name=own)))
@@ -2708,6 +2849,7 @@ def attached(stage, pods, of):
     of.may("e2e-orders", user, pod)
 
     say("--- the commands of a job, by hand")
+    of.trace("e2e-orders", True)
     found = by_hand("drop")
     check("those that end a user succeed for one that was never made", found[0] == 0, found)
     found = [by_hand(action, password) for one, two in [(another(), another())] for action, password in (
@@ -2720,6 +2862,9 @@ def attached(stage, pods, of):
     found = [by_hand("drop"), by_hand("drop"), by_hand("login", given[-1])]
     check("those that end a user succeed for it, and for one already dropped", found == [(0, ""), (0, ""), (0, "refused")] and "att_e2e-hand" not in of.users("e2e-orders"), found)
     log += kubectl("logs", f"{kind}-0", "-n", service)
+    if traced := of.trace("e2e-orders", False):
+        check(f"meanwhile the {kind} logged every statement: {len(traced.splitlines())} lines", "att_e2e-hand" in traced)
+        log += traced
     check(f"what the {len(printed)} commands printed and the log of the {kind} have no password", not [
         1 for password in given + delivered + administrators if password in log or password in "".join(printed)])
 
@@ -2780,7 +2925,12 @@ def attached(stage, pods, of):
     users = of.users("e2e-orders")
     check(f"the pod of the {kind} is deleted: the last password is still refused, and the key still there",
           refuses(login(last["password"])) and user not in users and of.administrator in users and of.admin("e2e-orders", *of.READ) == "v", users)
-    released(("alice", orders))
+    with ThreadPoolExecutor() as pool:
+        # The namespace exists until the end: the policy is asked before.
+        repair = pool.submit(until, f"the cluster refuses the namespace of the {kind} while its Application is being deleted", lambda said: "its Application is being deleted" in said,
+                             lambda: made_again(service, ids["alice"]), RELEASED + 180, 0.2)
+        released(("alice", orders))
+    say(f"ok  meanwhile the cluster refused to make its namespace, as a repair would: {repair.result()[-1][-60:]}")
     check(f"the {kind} is released: its Application and its namespace are gone", get("application", service, "argocd") is None and get("namespace", service) is None)
     until("the cluster has no volume that was its own, within a minute", lambda volumes: not volumes, lambda: [
         v["metadata"]["name"] for v in json.loads(kubectl("get", "pv", "-o", "json"))["items"] if v["spec"].get("claimRef", {}).get("namespace") == service], 60)
@@ -2859,7 +3009,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis, "postgresql": postgresql}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql}
 
 
 def main():
