@@ -51,6 +51,13 @@ authorization is a refusal, also when the service has no user at all.
 Each tool is a Java of about 95 MiB in the pod. One job at a time has one there, behind a lock that it waits for 30 seconds: four jobs at once, on a
 broker under load, ended the container for lack of memory. A job that does not get the lock fails, and Argo CD tries again. Whoever runs a tool in the pod by hand, the proof included, runs one at a time.
 
+Kafka closes no connection on demand. `connections.max.reauth.ms` and `connections.max.idle.ms` are 30 seconds each, so that their sum is the minute that
+`capacity-attachment` gives. Measured: a client that never authenticates again was served for 30.1 seconds, and one that said nothing was closed after 30.0;
+after a rotation, producers and a consumer of librdkafka with the former password stopped after 5 seconds, when they had to authenticate again; after a release,
+the next request was refused. With the current password, over 100 seconds, no message failed, no consumer left its group, and the median of a
+message was 1.5 ms. Less than 30 seconds would come near the 10 seconds before the end at which some clients authenticate again. A former user whose
+attachment is made again under the same name within 30 seconds has its rules again, for what is left of them.
+
 The Secret has the keys `host`, `port`, `bootstrap`, `username`, `password`, `mechanism`, `protocol` and `rotation`.
 
 ## Evidence and release

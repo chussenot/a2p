@@ -86,11 +86,26 @@ The password SHALL reach the pod, and the tool of Kafka that reads it, on standa
 - **THEN** the log of the job says that the step failed and has no password
 
 ### Requirement: End of an attachment to a kafka
-The release of an attachment to a `kafka` SHALL run a job that deletes the credential and the rules of the user. A connection that is open SHALL have to authenticate again within a minute, and fails then. The topics and their messages stay.
+The release of an attachment to a `kafka` SHALL run a job that deletes the rules of the user, then its credential: from the end of the job, a connection that is open SHALL be refused every topic and group. The topics and their messages stay.
 
 #### Scenario: Released
 - **WHEN** the attachment is `released`
 - **THEN** a login with its last password is refused, the service has no connection of that user after a minute, and the data is there
+
+### Requirement: Connections of a former credential
+Kafka closes no connection on demand, so neither a rotation nor a release does. The broker SHALL serve a connection for 30 seconds at most after its last authentication, and SHALL close one that asks nothing for 30 seconds: a connection that was opened with a former password is served for 30 seconds at most after the password was replaced, and none is left after a minute. The documentation SHALL state these limits, and that a client authenticates again by itself or connects again.
+
+#### Scenario: Connection open at the rotation
+- **WHEN** a client goes on asking on a connection that it opened with the former password, and the password was replaced 30 seconds ago
+- **THEN** the connection is closed at its next request
+
+#### Scenario: Connection that asks nothing
+- **WHEN** a client opened a connection with the former password and asks nothing more
+- **THEN** the connection is closed within a minute of the replacement or of the release
+
+#### Scenario: Client with the current password
+- **WHEN** a producer and a consumer work for longer than 30 seconds, and another producer sends one message every 45 seconds
+- **THEN** no message fails and no consumer leaves its group
 
 ### Requirement: Evidence for a ready kafka
 A `kafka` SHALL be `ready` only when its Application has the desired source, values and owner, Argo CD compared that very source and reports it `Synced`, and its health is `Healthy`: the observation is that of a cache. The rules of execution of a cache SHALL apply, with `a2p-kafka` as the Application that delivers.
