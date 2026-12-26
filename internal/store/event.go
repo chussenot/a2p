@@ -22,6 +22,10 @@ const (
 	CredentialRevoked  = "credential.revoked"
 	CapacityImported   = "capacity.imported"
 	RequestImported    = "request.imported"
+	// Of a reader: their data names it, and they have no agent.
+	ReaderCreated           = "reader.created"
+	ReaderCredentialCreated = "reader.credential_created"
+	ReaderRevoked           = "reader.revoked"
 )
 
 // The types of the events of a request and of its Capacity.

@@ -12,6 +12,7 @@ audience: users
 | `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them. A server's connection that is in its way for 0.4 seconds is ended |
 | `a2p database status --database <file>` | Prints the schema's version, the missing migrations and the number of records of each table. Exits with 1 when one is missing |
 | `a2p agent …` | [Manages the agents](#a2p-agent) |
+| `a2p reader create --name <name> [--description <text>]`, `a2p reader list [--json]`, `a2p reader inspect <reader> [--json]`, `a2p reader rotate-token <reader> [--overlap <duration>]`, `a2p reader revoke <reader>` | Manage the readers ([ADR-0017](../explanation/decisions/0017-read-only-catalog-access.md)), which are not agents, with an administrator's connection like `a2p agent`. `<reader>` is a name or an id, `rdr-…`. `create` and `rotate-token` print a token, `a2pr_…`, alone on stdout, once; a rotation ends the former ones at once or after the overlap, `168h` at most. `revoke` ends a reader and its tokens for ever. Each of the three is an event, `reader.created`, `reader.credential_created` or `reader.revoked`, that `a2p audit --type` finds |
 | `a2p capacity …`, `a2p audit` | [Read and release every Capacity](#a2p-capacity-and-a2p-audit), as an administrator |
 | `a2p registry import --config <file> --database <file> [--agent <name>=<id>]... [--apply]` | Prints which requests and owners GitLab has and the database lacks, for the server of this configuration, and with `--apply` records them, all or none ([when](../how-to/run-the-database.md#after-a-restore)). What it cannot take goes to stderr, and is no failure. `--agent` says whose the former records are that have a name and no id, when two agents had that name |
 | `a2p version`, `--version`, `-v` | Prints `a2p <version>` |
@@ -114,7 +115,8 @@ directly.
 ## Logs
 
 JSON lines on stderr. Every request has a `request` line with `request_id`, `method`, `route`,
-`status`, `duration_ms` and `agent`. Every write, accepted or refused, also has a `write` line, the
+`status`, `duration_ms` and `agent`; a call of the catalog (`/catalog/v1/`) has `reader`, the name of
+the reader, in the place of `agent`. Every write, accepted or refused, also has a `write` line, the
 audit trail: `agent`, `action`, `capacity`, `outcome` and `merge_request`. `outcome` is `submitted`,
 `replayed`, `completed` (the server finished an earlier request by itself), the reason why such a request
 [was given up](../how-to/run-the-server.md#when-a-request-does-not-reach-gitlab), or the code of

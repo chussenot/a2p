@@ -245,6 +245,15 @@ func (s *Server) list(ctx context.Context, r request) (answer, error) {
 	return answer{status: http.StatusOK, body: map[string]any{"capacities": capacities}}, nil
 }
 
+// phaseOf is the phase and the reason that are said of a Capacity, to its owner and in the
+// catalog: unknown once what was seen is older than three minutes.
+func phaseOf(o *store.Observed) (phase, reason string) {
+	if o.Stale() {
+		return capacity.Unknown, "observation_stale"
+	}
+	return o.Phase, o.Reason
+}
+
 var errNotFound = refuse("not_found", "You have no such Capacity.")
 
 // inspect answers with what was last seen, and says when that was.
@@ -264,7 +273,7 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 	if onMain && parameters == nil {
 		return answer{}, errNotFound
 	}
-	phase, reason := o.Phase, o.Reason
+	phase, reason := phaseOf(o)
 	conditions, resources := []capacity.Condition{}, []capacity.Resource{}
 	if o.Seen != nil {
 		conditions, resources = o.Seen.Conditions, o.Seen.Resources
@@ -279,7 +288,6 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 		}
 	}
 	if o.Stale() {
-		phase, reason = capacity.Unknown, "observation_stale"
 		for i, c := range conditions {
 			conditions[i].Status, conditions[i].Reason = "Unknown", reason
 			conditions[i].Message = fmt.Sprintf("Not observed since %s. It was %s then, with the reason %s: %s", timestamp(o.ObservedAt), c.Status, c.Reason, c.Message)

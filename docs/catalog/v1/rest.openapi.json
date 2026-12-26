@@ -1,0 +1,208 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Catalog",
+    "version": "v1",
+    "description": "What a reader reads of the Capacities of every agent, on the listener of a2p serve. Two operations, GET only: every other method is answered with 405 before the token is looked at, and every other path with 404. A reader is made with a2p reader create, and is not an agent: its token is refused by the operations of the capability, and an agent's token is refused here. No UCP-Agent header, no envelope. A query parameter that is not named here is ignored, and of one given twice the first value counts. The answers come from the registry alone: no call to GitLab or Kubernetes is made for them."
+  },
+  "servers": [
+    {
+      "url": "{endpoint}",
+      "description": "The public address of the server, then /catalog/v1",
+      "variables": {
+        "endpoint": {
+          "default": "https://127.0.0.1:8443/catalog/v1"
+        }
+      }
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/capacities": {
+      "get": {
+        "operationId": "list_catalog_capacities",
+        "summary": "List the living Capacities of every agent",
+        "description": "One page, ordered by kind, then name. Following next until it is absent gives every Capacity that lived during the whole traversal once, and none twice.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "catalog.json#/$defs/capacities_answer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal_error"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/kinds": {
+      "get": {
+        "operationId": "list_catalog_kinds",
+        "summary": "List the kinds",
+        "description": "Every kind of the server, whatever an agent may request.",
+        "responses": {
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "catalog.json#/$defs/kinds_answer"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal_error"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The token of the reader: a2pr_ and 64 hexadecimal digits."
+      }
+    },
+    "parameters": {
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "The most Capacities in the page. It is not rounded: outside its bounds the answer is 400.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 100
+        }
+      },
+      "after": {
+        "name": "after",
+        "in": "query",
+        "required": false,
+        "description": "The next of the page before.",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "responses": {
+      "invalid_request": {
+        "description": "invalid_request: a limit that is not a whole number from 1 to 500, or an after that is not the next of a page. The token is checked first.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "catalog.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "unauthorized": {
+        "description": "unauthorized: no token, or one that is not of a valid credential of a reader. An agent's token is not one.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "catalog.json#/$defs/error"
+            }
+          }
+        },
+        "headers": {
+          "WWW-Authenticate": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "not_found": {
+        "description": "not_found: every other path under /catalog/v1/, whatever the method and the token.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "catalog.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "method_not_allowed": {
+        "description": "method_not_allowed: every method but GET, HEAD included, whatever the token.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "catalog.json#/$defs/error"
+            }
+          }
+        },
+        "headers": {
+          "Allow": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "internal_error": {
+        "description": "internal_error: the server failed. Its log has the request id.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "catalog.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "unavailable": {
+        "description": "unavailable: the database did not answer. No Retry-After. Without a token the answer is 401 all the same.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "catalog.json#/$defs/error"
+            }
+          }
+        }
+      }
+    }
+  }
+}
