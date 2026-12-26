@@ -2,6 +2,7 @@ package capacity
 
 import (
 	"encoding/json"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -180,6 +181,11 @@ func TestAttachmentFile(t *testing.T) {
 	}
 	if got, p, err := k.Parse("orders-team-a", content); err != nil || got != owner || !reflect.DeepEqual(p, attached) {
 		t.Errorf("read back: %q, %v, %v", got, p, err)
+	}
+	// The page beside the files shows this one: what the chart was tried with is what a2p writes.
+	page, err := os.ReadFile("../../platform/a2p-attachments/README.md")
+	if _, shown, _ := strings.Cut(string(page), "```json\n"); err != nil || !strings.HasPrefix(shown, strings.TrimSuffix(attachmentFile, "\n")+"\n```") {
+		t.Errorf("platform/a2p-attachments/README.md does not show the file a2p writes: %v", err)
 	}
 	// The owner of main may go beyond a range.
 	beyond := strings.Replace(attachmentFile, `"rotation": 1`, `"rotation": 2000000`, 1)

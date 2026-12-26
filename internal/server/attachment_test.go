@@ -247,6 +247,8 @@ func TestAttachmentKind(t *testing.T) {
 	if redis := kindOf(kinds, "redis"); redis == nil || redis["attachable"] != true {
 		t.Errorf("redis beside it: %v", redis)
 	}
+	// platform/apps/a2p-attachments.yaml applies its directory, as the execution expects.
+	t.Run("parent", TestParentApplications)
 
 	for parameter, values := range map[string][]string{
 		"service":   {`"cache.orders"`, `"namespace.team-a"`, `"attachment.y"`, `"orders"`, `5`},
