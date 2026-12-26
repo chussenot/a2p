@@ -4,8 +4,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. The kind postgresql (a2p-edw.1)
 
-- [ ] 1.1 The kind, its plans, its file, its `connection`, its observation and the text of its release
-- [ ] 1.2 Tests of rendering, reading and of each scenario that needs no cluster
+- [x] 1.1 The kind, its plans, its file, its `connection`, its observation and the text of its release
+- [x] 1.2 Tests of rendering, reading and of each scenario that needs no cluster
 - Proof: `mise run test`
 
 ## 2. The chart (a2p-edw.2)

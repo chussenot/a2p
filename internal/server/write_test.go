@@ -816,6 +816,21 @@ func samples(t *testing.T, dir string, versions []string) {
 		keep("receipt_answer", "redis-release", w.send("alice", http.MethodPost, redisX+"/release", "", 3).raw)
 	}
 
+	// The services that followed redis, for the same versions: a kind is data of an answer, and
+	// what a later one says of itself fits the schemas as they were.
+	for _, tt := range services {
+		if !slices.Contains(versions, ucp.Version20261225) {
+			break
+		}
+		s := newServiceWorld(t, tt.kind)
+		declare(t, versions...)
+		s.server = s.start()
+		keep("create_request", tt.kind, s.creation("small"))
+		keep("kinds_answer", tt.kind, s.get("alice", "/v1/kinds").raw)
+		keep("receipt_answer", tt.kind, s.ready().raw)
+		keep("capacity_answer", tt.kind+"-ready", s.read("ready observed").raw)
+	}
+
 	// An attachment, for the same versions: its connection names a Secret and its keys.
 	if slices.Contains(versions, ucp.Version20261225) {
 		w = newAttachmentWorld(t)

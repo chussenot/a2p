@@ -155,6 +155,16 @@ func TestWhatEachKindWrites(t *testing.T) {
 					"helm": {"valuesObject": {"name": "x", "owner": "alice", "plan": "small", "memoryMiB": 64, "storageMiB": 512}}},
 				"destination": {"server": "https://kubernetes.default.svc"},
 				"syncPolicy": {"automated": {"prune": true, "selfHeal": true}}}}`},
+		"postgresql": {Parameters{"plan": "medium"}, `{
+			"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+			"metadata": {"name": "a2p-pg-x", "namespace": "argocd", "annotations": {"a2p.chussenot.github.io/owner": "alice"},
+				"finalizers": ["resources-finalizer.argocd.argoproj.io"]},
+			"spec": {
+				"project": "default",
+				"source": {"repoURL": "http://gitlab.gitlab.svc/root/a2p.git", "targetRevision": "main", "path": "platform/postgresql",
+					"helm": {"valuesObject": {"name": "x", "owner": "alice", "plan": "medium", "memoryMiB": 1024, "storageMiB": 4096, "maxConnections": 100}}},
+				"destination": {"server": "https://kubernetes.default.svc"},
+				"syncPolicy": {"automated": {"prune": true, "selfHeal": true}}}}`},
 	} {
 		if got, err := Lookup(name).Render("x", "alice", tt.p); err != nil || !sameJSON(got, []byte(tt.want)) {
 			t.Errorf("%s: %v\n%s", name, err, got)
@@ -441,7 +451,7 @@ func addLater(t *testing.T) *Kind {
 
 // A kind belongs to the version that introduced it: it exists from that version on.
 func TestKindBelongsToAVersion(t *testing.T) {
-	since := map[string]string{"namespace": "2026-12-24", "gitlab-group": "2026-12-24", "cache": "2026-12-24", "redis": "2026-12-25", "attachment": "2026-12-25"}
+	since := map[string]string{"namespace": "2026-12-24", "gitlab-group": "2026-12-24", "cache": "2026-12-24", "redis": "2026-12-25", "postgresql": "2026-12-25", "attachment": "2026-12-25"}
 	for _, k := range Kinds() {
 		if k.Since != since[k.Name] {
 			t.Errorf("%s came with %q, want %q: a kind that a2p had before the versions is of the first one", k.Name, k.Since, since[k.Name])
@@ -469,7 +479,7 @@ func TestKindBelongsToAVersion(t *testing.T) {
 func TestAddedKindIsRemoved(t *testing.T) {
 	remove := Add(&Kind{Name: "passing"})
 	remove()
-	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 5 {
+	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 6 {
 		t.Errorf("the table keeps a kind of a test: %d kinds", len(Kinds()))
 	}
 }
@@ -707,7 +717,8 @@ func TestConnection(t *testing.T) {
 		t.Errorf("without parameters: %s", without)
 	}
 	for _, k := range Kinds() {
-		if c := k.Connection("orders", nil); (c != nil) != k.Attachable {
+		// A postgresql has its connection before it can be attached: the commands of its attachments come with their chart.
+		if c := k.Connection("orders", nil); (c != nil) != (k.Attachable || k.Name == "postgresql") {
 			t.Errorf("%s, attachable %v, has the connection %v", k.Name, k.Attachable, c)
 		}
 	}

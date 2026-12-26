@@ -25,6 +25,7 @@ var observers = map[string]observer{
 	"gitlab-group": {groupExecution, groupResources},
 	"cache":        {cacheExecution, cacheResources},
 	"redis":        {cacheExecution, cacheResources}, // the observation of a redis is that of a cache
+	"postgresql":   {cacheExecution, cacheResources}, // and so is that of every service
 	"attachment":   {cacheExecution, attachmentResources},
 }
 
