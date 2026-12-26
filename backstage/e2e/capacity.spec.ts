@@ -25,7 +25,7 @@ test('fresh', async ({ page }) => {
   await page.screenshot({ path: E2E_SCREENSHOT, fullPage: true });
 
   await card.getByRole('link', { name: E2E_ATTACHMENT }).click();
-  await expect(page).toHaveURL(`/catalog/default/resource/${E2E_ATTACHMENT}`);
+  await expect(page).toHaveURL(`/catalog/a2p/resource/${E2E_ATTACHMENT}`);
   await expect(page.getByRole('table').filter({ hasText: E2E_SECRET })).toContainText(E2E_SERVICE);
 });
 

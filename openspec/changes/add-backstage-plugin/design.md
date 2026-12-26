@@ -33,14 +33,17 @@ An empty catalog that was read well removes them.
 
 | a2p | Backstage |
 |---|---|
-| a Capacity `<kind>.<name>` | `Resource` named `<kind>.<name>` in the namespace `default`, `spec.type` the kind |
+| a Capacity `<kind>.<name>` | `Resource` named `<kind>.<name>` in the namespace `a2p`, `spec.type` the kind |
 | its owner, an agent | `Group` named like the agent's id in the namespace `a2p`, `spec.type` `agent`, `spec.profile.displayName` the agent's name, and `spec.owner` of the Resource |
 | what it depends on | `spec.dependsOn`, as references to the other Resources |
-| phase, reason, time of observation, plan, provisioner, merge request, on `main` | annotations `a2p.chussenot.github.io/phase`, `reason`, `observed-at`, `plan`, `provisioner`, `merge-request`, `on-main` (`true` or `false`); the merge request also as a link |
+| phase, reason, time of observation, plan, provisioner, merge request, on `main` | annotations `a2p.chussenot.github.io/phase`, `reason`, `observed-at`, `plan`, `provisioner`, `merge-request`, `on-main` (`true` or `false`); the merge request also as a link, and only when its address is http or https |
 | `connection` | annotations `host` and `port`, or `secret-namespace`, `secret-name` and `secret-keys`, the keys in one value with commas |
 
 Each entity has the two location annotations of Backstage, with the address of the catalog, so that it is clear where it comes from.
 The provider makes no relation to a Component.
+
+The Resources are in a namespace of their own: in `default`, a run of the provider silently took over a Resource of another source that had the same name and no location key.
+The card takes for a Capacity only a Resource in that namespace. Who can register a file in the catalog of Backstage can still put one there on purpose: the documentation says so.
 
 ## The plugin
 
@@ -49,7 +52,7 @@ One card, "Capacity", in two forms:
 - On a Resource of a2p: kind, plan, phase with its reason and its age, owner, provisioner, where to connect or which Secret to read,
   what it depends on and what depends on it, and the link to the merge request. A phase `unknown` or older than three minutes is shown
   as stale, not as healthy. The three minutes are fixed and counted on the browser's clock: with a schedule slower than a minute, or a
-  clock that is wrong, healthy Capacities look stale, which the documentation says.
+  clock that is wrong, healthy Capacities look stale, which the documentation says. An observation more than a minute in the future is stale too.
 - On a Component with the annotation `a2p.chussenot.github.io/namespace: <name>`: the Resource `namespace.<name>`, and the attachments
   that depend on it with their services. This is for display only: the annotation gives no right and creates nothing, and a name that no
   Capacity has is shown as "not found".

@@ -1,4 +1,4 @@
-import { type Entity } from '@backstage/catalog-model';
+import { type Entity, stringifyEntityRef } from '@backstage/catalog-model';
 import {
   Link,
   Progress,
@@ -15,11 +15,18 @@ import useAsync from 'react-use/esm/useAsync';
 import { a2p, type Named, readCapacity, readNamespace } from './capacities';
 
 const STALE_AFTER = 3 * 60_000; // as long as a2p itself takes an observation for current
+const AHEAD = -60_000; // an observation in the future by more: the clocks differ, and its age is not known
 const FAILED = ['rejected', 'degraded', 'drifted', 'failed'];
 
 export function CapacityCard() {
   const { entity } = useEntity();
-  return <EntityInfoCard title="Capacity">{entity.kind === 'Component' ? <OfComponent component={entity} /> : <OfResource entity={entity} />}</EntityInfoCard>;
+  // With a key, so that what was read for one entity is not shown with the next.
+  const key = stringifyEntityRef(entity);
+  return (
+    <EntityInfoCard title="Capacity">
+      {entity.kind === 'Component' ? <OfComponent key={key} component={entity} /> : <OfResource key={key} entity={entity} />}
+    </EntityInfoCard>
+  );
 }
 
 function OfResource({ entity }: { entity: Entity }) {
@@ -101,7 +108,7 @@ function Phase({ entity, now }: { entity: Entity; now: number }) {
   const phase = a2p(entity, 'phase')!;
   const observedAt = a2p(entity, 'observed-at');
   const age = observedAt === undefined ? Infinity : now - Date.parse(observedAt);
-  const stale = phase === 'unknown' || !(age <= STALE_AFTER);
+  const stale = phase === 'unknown' || !(age <= STALE_AFTER && age >= AHEAD);
   let Status = StatusPending;
   if (stale) Status = StatusWarning;
   else if (phase === 'ready') Status = StatusOK;

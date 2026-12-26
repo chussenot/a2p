@@ -18,6 +18,7 @@ it('gives an attachment with its owner, what it depends on and its Secret, by na
     kind: 'Resource',
     metadata: {
       name: 'attachment.team-a-cache',
+      namespace: 'a2p',
       annotations: {
         'backstage.io/managed-by-location': `url:${SOURCE}`,
         'backstage.io/managed-by-origin-location': `url:${SOURCE}`,
@@ -36,7 +37,7 @@ it('gives an attachment with its owner, what it depends on and its Secret, by na
     spec: {
       type: 'attachment',
       owner: 'group:a2p/agt-0123456789abcdef0123456789abcdef',
-      dependsOn: ['resource:default/redis.orders', 'resource:default/namespace.team-a'],
+      dependsOn: ['resource:a2p/redis.orders', 'resource:a2p/namespace.team-a'],
     },
   });
 });
@@ -72,6 +73,12 @@ it('leaves out what an unobserved Capacity does not have', () => {
   const names = Object.keys(resource.metadata.annotations!).filter(name => name.startsWith('a2p.'));
   expect(names.map(name => name.split('/')[1])).toEqual(['phase', 'reason', 'provisioner', 'on-main']);
   expect(resource.metadata.annotations!['a2p.chussenot.github.io/on-main']).toBe('false');
+});
+
+it('leaves out an address of a merge request that is none of the web', () => {
+  const [, resource] = entitiesOf([{ ...attachment, merge_request: 'data:text/html,no' }], SOURCE);
+  expect(resource.metadata.links).toBeUndefined();
+  expect(JSON.stringify(resource)).not.toContain('data:');
 });
 
 it('gives one Group for each agent, with its name as display name', () => {

@@ -4,7 +4,9 @@ import type { CatalogApi } from '@backstage/plugin-catalog-react';
 /** The value of an annotation of a2p. */
 export const a2p = (entity: Entity, name: string) => entity.metadata.annotations?.[`a2p.chussenot.github.io/${name}`];
 
-const isCapacity = (entity?: Entity) => entity?.kind === 'Resource' && a2p(entity, 'phase') !== undefined;
+/** A Resource that the provider made: it puts them into a namespace of their own. */
+const isCapacity = (entity?: Entity) =>
+  entity?.kind === 'Resource' && entity.metadata.namespace === 'a2p' && a2p(entity, 'phase') !== undefined;
 
 /** Whether an entity has the card: a Capacity, or a Component that names a namespace. */
 export const isShown = (entity: Entity) =>
@@ -34,16 +36,17 @@ export async function readCapacity(catalog: CatalogApi, entity: Entity) {
 
 /** What the card of a Component shows: the namespace that it names, and the attachments into it with their services. */
 export async function readNamespace(catalog: CatalogApi, component: Entity) {
-  const id = `namespace.${a2p(component, 'namespace')}`;
-  const found = await catalog.getEntityByRef({ kind: 'resource', namespace: 'default', name: id });
-  const namespace: Named = { id, entity: isCapacity(found) ? found : undefined };
+  const name = `namespace.${a2p(component, 'namespace')}`;
+  const found = await catalog.getEntityByRef({ kind: 'resource', namespace: 'a2p', name });
+  // By its own name: Backstage finds it whatever the case of the annotation.
+  const namespace: Named = isCapacity(found) ? { id: found!.metadata.name, entity: found } : { id: name };
   const dependents = namespace.entity ? await related(catalog, namespace.entity, RELATION_DEPENDENCY_OF) : [];
   const attachments = await Promise.all(
     dependents
       .filter(({ entity }) => isCapacity(entity) && entity?.spec?.type === 'attachment')
       .map(async attachment => ({
         attachment,
-        services: (await related(catalog, attachment.entity!, RELATION_DEPENDS_ON)).filter(service => service.id !== id),
+        services: (await related(catalog, attachment.entity!, RELATION_DEPENDS_ON)).filter(service => service.id !== namespace.id),
       })),
   );
   return { now: Date.now(), namespace, attachments };

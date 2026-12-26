@@ -81,7 +81,7 @@ async function start(config: object = {}) {
   });
   const applyMutation = jest.fn();
   await provider!.connect({ applyMutation, refresh: jest.fn() });
-  return { applyMutation, logger, schedule, refresh: async () => run!(AbortSignal.timeout(5000)) };
+  return { applyMutation, logger, schedule, refresh: async (timeout = 5000) => run!(AbortSignal.timeout(timeout)) };
 }
 
 const names = (applyMutation: jest.Mock) => applyMutation.mock.lastCall[0].entities.map((e: any) => e.entity.metadata.name);
@@ -102,6 +102,8 @@ it('replaces its entities by every page, with GET and the token of the file', as
   expect(applyMutation).toHaveBeenCalledTimes(1);
   expect(applyMutation.mock.lastCall[0].type).toBe('full');
   expect(names(applyMutation)).toHaveLength(capacities.length + 2); // and two agents
+  // With it, Backstage refuses the entity where another source has one of the same name.
+  expect(applyMutation.mock.lastCall[0].entities.every((e: any) => e.locationKey === 'a2p')).toBe(true);
   expect(requests.map(({ method, authorization }) => [method, authorization])).toEqual(Array(3).fill(['GET', `Bearer ${TOKEN}`]));
   expect(requests[0].url).toBe('/catalog/v1/capacities');
 
@@ -157,6 +159,16 @@ it('keeps its entities without a2p, and without the file of the token', async ()
   expect(logger.error.mock.lastCall![0]).toContain('ENOENT');
   expect(applyMutation).toHaveBeenCalledTimes(1);
   expectNoToken(logger);
+});
+
+it('gives up an answer that does not end, at the timeout of its schedule', async () => {
+  const slow = await listen('slow', (_req, res) => res.writeHead(200).write('{"capacities": ['));
+  tls.setDefaultCACertificates([...trusted, a2p.cert, slow.cert]);
+  const { applyMutation, logger, refresh } = await start({ baseUrl: slow.url });
+  await refresh(300);
+  await stop(slow.server);
+  expect(logger.error).toHaveBeenCalledTimes(1);
+  expect(applyMutation).not.toHaveBeenCalled();
 });
 
 it('sends no token to an address without TLS', async () => {

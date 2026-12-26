@@ -3099,7 +3099,7 @@ def backstage(stage):
         check("the Group has the name of the agent, and each Resource is owned by it", found[f"Group {alice}"]["spec"]["profile"]["displayName"] == "alice" and all(
             e["spec"]["owner"] == f"group:a2p/{alice}" for key, e in found.items() if key.startswith("Resource ")), found)
         depends = {key: {r["targetRef"] for r in e.get("relations", []) if r["type"] == "dependsOn"} for key, e in found.items()}
-        check("the attachment depends on the two others, and they on nothing", depends == {key: set() for key in wanted} | {f"Resource {x}": {f"resource:default/{service}", f"resource:default/{a}"}}, depends)
+        check("the attachment depends on the two others, and they on nothing", depends == {key: set() for key in wanted} | {f"Resource {x}": {f"resource:a2p/{service}", f"resource:a2p/{a}"}}, depends)
         looked("fresh")
         check(f"in a browser, the card of a Component shows its namespace, the attachment and the redis, all ready: {screenshot}", screenshot.stat().st_size)
 

@@ -35,8 +35,9 @@ node = "26.15.1"
 # OpenSpec, the spec-driven workflow: openspec/specs/ holds what the tool does,
 # openspec/changes/ what is being changed. See docs/explanation/agent-workflow.md.
 "npm:@fission-ai/openspec" = "2.4.1"
-# Yarn, for backstage/ only (ADR-0015), whose yarn.lock pins every package. Named
-# by its backend: the one that mise takes for `yarn` has no checksum in mise.lock.
+# Yarn, for backstage/ only (ADR-0015), whose yarn.lock pins every version, and the
+# checksum of every package but the binaries for one platform. Named by its backend:
+# the one that mise takes for `yarn` has no checksum in mise.lock.
 "aqua:yarnpkg/berry" = "4.19.0"
 
 # bd (beads), the issue tracker AGENTS.md asks agents to use.

@@ -14,7 +14,7 @@ function resource(id: string, annotations: Record<string, string>, relations: Re
     kind: 'Resource',
     metadata: {
       name: id,
-      namespace: 'default',
+      namespace: 'a2p',
       annotations: Object.fromEntries(
         Object.entries({ phase: 'ready', reason: 'observed', 'observed-at': minutesAgo(1), provisioner: 'argocd', ...annotations }).map(
           ([name, value]) => [`a2p.chussenot.github.io/${name}`, value],
@@ -22,7 +22,7 @@ function resource(id: string, annotations: Record<string, string>, relations: Re
       ),
     },
     spec: { type: id.split('.')[0], owner: 'group:a2p/agt-0123456789abcdef0123456789abcdef' },
-    relations: Object.entries(relations).flatMap(([type, ids]) => ids.map(to => ({ type, targetRef: `resource:default/${to}` }))),
+    relations: Object.entries(relations).flatMap(([type, ids]) => ids.map(to => ({ type, targetRef: `resource:a2p/${to}` }))),
   };
 }
 
@@ -103,7 +103,12 @@ it.each([
   ['ready', minutesAgo(3.1), 'status-warning', 'ready (observed), stale, observed 3 min ago'],
   ['ready', minutesAgo(180), 'status-warning', 'ready (observed), stale, observed 3 h ago'],
   ['unknown', minutesAgo(0), 'status-warning', 'unknown (observed), stale, observed less than a minute ago'],
+  ['ready', minutesAgo(-0.9), 'status-ok', 'ready (observed), observed less than a minute ago'],
+  ['ready', minutesAgo(-1.1), 'status-warning', 'ready (observed), stale, observed less than a minute ago'],
   ['failed', minutesAgo(1), 'status-error', 'failed (observed), observed 1 min ago'],
+  ['rejected', minutesAgo(1), 'status-error', 'rejected (observed), observed 1 min ago'],
+  ['degraded', minutesAgo(1), 'status-error', 'degraded (observed), observed 1 min ago'],
+  ['drifted', minutesAgo(1), 'status-error', 'drifted (observed), observed 1 min ago'],
   ['provisioning', minutesAgo(1), 'status-pending', 'provisioning (observed), observed 1 min ago'],
 ])('shows %s, observed at %s, with %s', async (phase, observedAt, icon, text) => {
   await open(resource('redis.x', { phase, 'observed-at': observedAt }), []);
@@ -146,6 +151,18 @@ it('shows on a Component its namespace, and what is attached to it with its serv
   expectNoControl();
 });
 
+it('finds the namespace of a Component whatever the case of its annotation', async () => {
+  await open(component('Team-A'), [attachment, redis, namespace]);
+  expect(within(row('Attachments')!).getAllByRole('link').map(link => link.textContent)).toEqual(['attachment.team-a-cache', 'redis.orders']);
+});
+
+it('shows among the attachments of a namespace nothing else that depends on it', async () => {
+  const other = resource('cache.x', {}, { dependsOn: ['namespace.team-a'] });
+  const both = { ...namespace, relations: [...namespace.relations!, { type: 'dependencyOf', targetRef: 'resource:a2p/cache.x' }] };
+  await open(component('team-a'), [attachment, redis, both, other]);
+  expect(within(row('Attachments')!).queryByRole('link', { name: 'cache.x' })).toBeNull();
+});
+
 it('shows a namespace without attachments', async () => {
   await open(component('team-b'), [resource('namespace.team-b', {})]);
   expect(row('Attachments')).toHaveTextContent('none');
@@ -159,6 +176,7 @@ it.each(['team-z', '../team a'])('says that the namespace %s was not found, when
 
 it.each([
   ['a Resource that is not of a2p', { ...redis, metadata: { name: 'bucket' } }],
+  ['a Resource of another source that looks like one of a2p', { ...redis, metadata: { ...redis.metadata, namespace: 'default' } }],
   ['a Component without the annotation', { ...component('team-a'), metadata: { name: 'orders' } }],
 ])('has no card on %s', async (_case, entity) => {
   renderTestApp({ features: [a2pPlugin], extensions: [createTestEntityPage({ entity })] });
