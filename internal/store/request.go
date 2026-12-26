@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -48,18 +49,26 @@ var (
 )
 
 // Refused says why a request was not recorded. It rests on the state of the requests in Open,
-// which GitLab may have decided since; they can be another agent's.
+// which GitLab may have decided since; they can be another agent's. The refusals about
+// attachments have none: they rest on the registry alone.
 type Refused struct {
 	Reason string
 	Open   []Request
+	// Parameter is the one that InvalidParameters is about: a reference of an attachment, or
+	// its alias.
+	Parameter string
+	// Attachments are the names of those of the agent that InUse rests on.
+	Attachments []string
 }
 
 // The reasons of a refusal, as the API names them.
 const (
-	NotFound         = "not_found"
-	NameUnavailable  = "name_unavailable"
-	ChangeInProgress = "change_in_progress"
-	TooManyChanges   = "too_many_changes"
+	NotFound          = "not_found"
+	NameUnavailable   = "name_unavailable"
+	ChangeInProgress  = "change_in_progress"
+	InUse             = "in_use"
+	InvalidParameters = "invalid_parameters"
+	TooManyChanges    = "too_many_changes"
 )
 
 func (r *Refused) Error() string { return "refused: " + r.Reason }
@@ -219,13 +228,16 @@ func accept(ctx context.Context, pool *pgxpool.Pool, a *Acceptance) (r *Request,
 		if err != nil {
 			return err
 		}
+		if err := a.attachments(ctx, tx); err != nil {
+			return err
+		}
 		// An administrator's release does not count.
 		open, err := requests(ctx, tx, "WHERE r.agent_id = $1 AND r.actor_type <> 'administrator' AND "+requestIsOpen+" ORDER BY r.created_at", a.Agent.ID)
 		if err != nil {
 			return err
 		}
 		if len(open) >= now[0].Policy.MaxOpenChanges {
-			return &Refused{TooManyChanges, open}
+			return &Refused{Reason: TooManyChanges, Open: open}
 		}
 		if r, err = a.insert(ctx, tx, uid); err != nil {
 			return err
@@ -261,9 +273,9 @@ func (a *Acceptance) capacity(ctx context.Context, tx pgx.Tx) (string, error) {
 	}
 	if last != nil && last.isOpen() {
 		if a.Action == capacity.Create && (!mine || last.Action != capacity.Create) {
-			return "", &Refused{NameUnavailable, []Request{*last}}
+			return "", &Refused{Reason: NameUnavailable, Open: []Request{*last}}
 		}
-		return "", &Refused{ChangeInProgress, []Request{*last}}
+		return "", &Refused{Reason: ChangeInProgress, Open: []Request{*last}}
 	}
 	if (last == nil) != (a.Seen == nil) || last != nil && (last.ID != a.Seen.ID || last.Status != a.Seen.Status) {
 		return "", ErrReadAgain
@@ -282,6 +294,60 @@ func (a *Acceptance) capacity(ctx context.Context, tx pgx.Tx) (string, error) {
 	uid := newID(capacityPrefix)
 	_, err = tx.Exec(ctx, "INSERT INTO capacity (uid, kind, name, agent_id) VALUES ($1, $2, $3, $4)", uid, a.Kind, a.Name, a.Agent.ID)
 	return uid, err
+}
+
+// attachments refuses what the registry says of attachments, under the lock of the agent, which
+// owns all that is compared: the release of what a living attachment names, and the creation of
+// an attachment that names what is not a living Capacity of the agent, or one that is being
+// released, or that has the alias of another one in its namespace. GitLab is not asked.
+func (a *Acceptance) attachments(ctx context.Context, tx pgx.Tx) error {
+	if a.Action == capacity.Release {
+		names, err := attachmentsWith(ctx, tx, a.Agent.ID, capacity.NamedBy(a.Kind, a.Name))
+		if err != nil || len(names) == 0 {
+			return err
+		}
+		return &Refused{Reason: InUse, Attachments: names}
+	}
+	references := capacity.Lookup(a.Kind).References(a.Parameters)
+	if a.Action != capacity.Create || len(references) == 0 {
+		return nil
+	}
+	for _, reference := range references {
+		if reference.Kind == nil {
+			return &Refused{Reason: InvalidParameters, Parameter: reference.Parameter}
+		}
+		last, err := latest(ctx, tx, reference.Kind.Name, reference.Name)
+		if err != nil {
+			return err
+		}
+		// A release that was merged, however it went on, as one that is open: only a rejected one
+		// leaves the Capacity to be named.
+		if last == nil || last.AgentID != a.Agent.ID || last.Action == capacity.Release && (last.isOpen() || last.wasMerged()) {
+			return &Refused{Reason: InvalidParameters, Parameter: reference.Parameter}
+		}
+	}
+	names, err := attachmentsWith(ctx, tx, a.Agent.ID, capacity.SameSecret(a.Parameters))
+	if err != nil || len(names) == 0 {
+		return err
+	}
+	return &Refused{Reason: InvalidParameters, Parameter: "alias"}
+}
+
+// attachmentsWith returns the names of the living attachments of an agent that were requested
+// with these parameters among theirs. The first request that the registry has of one decides:
+// its creation, or after an import what main had; a change cannot change what these name.
+func attachmentsWith(ctx context.Context, db querier, agentID string, with capacity.Parameters) ([]string, error) {
+	found, err := collect[struct{ Name string }](ctx, db, `
+		SELECT c.name FROM capacity c
+		 WHERE c.kind = $1 AND c.agent_id = $2 AND c.ended_at IS NULL
+		   AND (SELECT r.parameters FROM request r WHERE r.capacity_uid = c.uid AND r.parameters IS NOT NULL
+		         ORDER BY r.created_at LIMIT 1) @> $3::jsonb
+		 ORDER BY c.name`, capacity.Attachment.Name, agentID, with)
+	names := make([]string, len(found))
+	for i := range found {
+		names[i] = found[i].Name
+	}
+	return names, err
 }
 
 func (a *Acceptance) insert(ctx context.Context, tx pgx.Tx, uid string) (*Request, error) {
@@ -335,6 +401,18 @@ func ReleaseCapacity(ctx context.Context, pool *pgxpool.Pool, id string) (reques
 		if !capacity.ValidAdministrator(administrator) {
 			return fmt.Errorf("the login %q cannot be the author of a commit: use one of letters, digits, '_', '.' and '-'", administrator)
 		}
+		// The lock of the owner, then the Capacity, as a server takes them: a release and an
+		// attachment that names the Capacity cannot both pass.
+		var owner string
+		switch err := tx.QueryRow(ctx, "SELECT agent_id FROM capacity WHERE kind = $1 AND name = $2 AND ended_at IS NULL", k.Name, name).Scan(&owner); {
+		case errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("there is no living Capacity %s", id)
+		case err != nil:
+			return err
+		}
+		if err := lock(ctx, tx, owner); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "SELECT FROM capacity WHERE kind = $1 AND name = $2 AND ended_at IS NULL FOR NO KEY UPDATE", k.Name, name); err != nil {
 			return err
 		}
@@ -342,11 +420,22 @@ func ReleaseCapacity(ctx context.Context, pool *pgxpool.Pool, id string) (reques
 		if err != nil {
 			return err
 		}
-		if last == nil {
-			return fmt.Errorf("there is no living Capacity %s", id)
+		if last == nil || last.AgentID != owner {
+			return fmt.Errorf("there is no living Capacity %s of the agent %s any more: it changed meanwhile", id, owner)
 		}
 		if last.isOpen() {
 			return fmt.Errorf("%s has an open request, %q, to %s it, merge request %d (0: none yet). This is what the registry knows: GitLab was not asked", id, last.ID, last.Action, last.MergeRequest)
+		}
+		attachments, err := attachmentsWith(ctx, tx, owner, capacity.NamedBy(k.Name, name))
+		if err != nil {
+			return err
+		}
+		if len(attachments) > 0 {
+			for i, name := range attachments {
+				attachments[i] = capacity.ID(capacity.Attachment.Name, name)
+			}
+			return fmt.Errorf("%s is in use: these attachments of its agent name it: %s. Release them first. This is what the registry knows: GitLab was not asked",
+				id, strings.Join(attachments, ", "))
 		}
 		request = newID(requestPrefix)
 		if _, err := tx.Exec(ctx, `
@@ -806,8 +895,9 @@ func lockRequest(ctx context.Context, tx pgx.Tx, id string) (*Request, error) {
 	return &found[0], nil
 }
 
-// lock makes the servers' transactions that name the same thing wait for each other. It must never
-// be in the way of an administrator: any login can take it, and keep it.
+// lock makes the transactions that name the same thing wait for each other. Any login can take
+// it, and keep it: an administrator who needs it, as for a release, which must not cross an
+// attachment, ends the connections of the server's role that are in the way (clearWay).
 func lock(ctx context.Context, tx pgx.Tx, name string) error {
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", name)
 	return err

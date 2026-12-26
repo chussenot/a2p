@@ -398,11 +398,18 @@ func TestChangedByHand(t *testing.T) {
 
 // A file that a2p does not understand, or that is another agent's, makes nothing ready.
 func TestFileThatIsNoCapacity(t *testing.T) {
-	examples := map[string]string{"namespace": small, "gitlab-group": `{"description":"Data team"}`, "cache": `{"memory_mib":64}`, "redis": `{"plan":"small"}`}
+	examples := map[string]string{
+		"namespace": small, "gitlab-group": `{"description":"Data team"}`, "cache": `{"memory_mib":64}`, "redis": `{"plan":"small"}`,
+		"attachment": `{"service":"redis.orders","namespace":"team-b","alias":"cache","rotation":1}`,
+	}
 	declare(t, ucp.Versions...)
 	for _, k := range capacity.Kinds() {
 		w := newWorld(t)
 		w.policy("alice", fmt.Sprintf(`{"kinds":{%q:{}}}`, k.Name))
+		if k == capacity.Attachment { // what it names, which are of other kinds
+			w.owns("alice", "redis", "orders", capacity.Parameters{"plan": "small"})
+			w.owns("alice", "namespace", "team-b", capacity.Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5})
+		}
 		w.want(w.send("alice", http.MethodPost, capacities, fmt.Sprintf(`{"kind":%q,"name":"team-a","parameters":%s}`, k.Name, examples[k.Name]), 1), 202, "")
 		w.gitlab.merge(1)
 		w.follow()
@@ -410,8 +417,10 @@ func TestFileThatIsNoCapacity(t *testing.T) {
 		for _, content := range []string{"", "[]", `{"owner":"` + w.id("alice") + `"}`, strings.Replace(good, w.id("alice"), w.id("bob"), 1)} {
 			w.gitlab.edit(func() { w.gitlab.files[k.Path("team-a")] = content })
 			w.observe()
-			if got := w.seen(); strings.HasPrefix(got, "ready") || strings.HasPrefix(got, "released") || w.query("SELECT status FROM request") != "merged" ||
-				w.query("SELECT concat(observation->>'on_main', observation->>'parameters', observation_failures) FROM capacity") != "true0" {
+			got := w.query("SELECT concat_ws(' ', phase, reason, CASE WHEN ended_at IS NOT NULL THEN 'ended' END) FROM capacity WHERE kind = $1", k.Name)
+			if strings.HasPrefix(got, "ready") || strings.HasPrefix(got, "released") ||
+				w.query("SELECT r.status FROM request r JOIN capacity c ON c.uid = r.capacity_uid WHERE c.kind = $1", k.Name) != "merged" ||
+				w.query("SELECT concat(observation->>'on_main', observation->>'parameters', observation_failures) FROM capacity WHERE kind = $1", k.Name) != "true0" {
 				t.Errorf("%s: %s with %q", k.Name, got, content)
 			}
 		}

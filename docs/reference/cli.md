@@ -56,7 +56,7 @@ They need an administrator's connection, like `a2p agent`. `<id>` is that of the
 |---|---|
 | `capacity list [--agent <agent>] [--all] [--json]` | Prints the living Capacities, or every one with `--all`: owner, phase, last observation and open request |
 | `capacity show <id> [--json]` | Prints every Capacity that ever had this id, each with its owner, its requests and its events. With `--json` also the policy that allowed each request |
-| `capacity release <id>` | Records a release in the name of the login, and prints its id. A running server submits it as a merge request. Refused while another request is open. The login becomes the author of the commit: letters, digits, `_`, `.` and `-` only |
+| `capacity release <id>` | Records a release in the name of the login, and prints its id. A running server submits it as a merge request. Refused while another request is open, and while a living attachment of the same agent names the Capacity: the command names the attachments and exits with 1. The login becomes the author of the commit: letters, digits, `_`, `.` and `-` only |
 | `audit [--agent <agent>] [--capacity <id>] [--request <request>] [--type <type>] [--since <time>] [--limit <number>] [--json]` | Prints the latest events that match, 100 unless told otherwise, the newest last. A time is such as `2026-12-24T10:00:00Z` |
 
 ## Exit codes

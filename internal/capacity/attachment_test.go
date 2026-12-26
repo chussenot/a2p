@@ -8,14 +8,6 @@ import (
 	"testing"
 )
 
-// addAttachment puts the kind attachment in the table until the test ends: it is not there
-// yet (add-redis-service, section 5). Not for a test that runs beside others.
-func addAttachment(t *testing.T) *Kind {
-	t.Helper()
-	t.Cleanup(Add(Attachment))
-	return Attachment
-}
-
 var attached = Parameters{"service": "redis.orders", "namespace": "team-a", "alias": "cache", "rotation": 1}
 
 // The file of the attachment orders-team-a, as platform/a2p-attachments/README.md shows it.
@@ -74,17 +66,14 @@ const attachmentFile = `{
 }
 `
 
-// The kind attachment exists, and is not in the table of kinds: no request can name it, and
-// no file of main is read as one, until a test, or section 5, adds it.
-func TestAttachmentIsNotInTheTable(t *testing.T) {
-	if Lookup("attachment") != nil || len(Kinds()) != 4 {
-		t.Fatalf("the table has the kind attachment: %d kinds", len(Kinds()))
+// The kind attachment is in the table of kinds, with the checks of what it names: a request
+// can name it, and a file of main is read as one.
+func TestAttachmentIsInTheTable(t *testing.T) {
+	k := Attachment
+	if Lookup("attachment") != k || len(Kinds()) != 5 {
+		t.Fatalf("the table lacks the kind attachment: %d kinds", len(Kinds()))
 	}
-	if k, _ := ParseID("attachment.x"); k != nil {
-		t.Error("a Capacity can have the id attachment.x")
-	}
-	k := addAttachment(t)
-	if Lookup("attachment") != k || k.Since != "2026-12-25" || k.In("2026-12-24") || k.Attachable ||
+	if k.Since != "2026-12-25" || k.In("2026-12-24") || k.Attachable ||
 		k.Provisioner != "argocd" || k.Executes != "argocd" || k.Provides != "argocd" {
 		t.Errorf("the kind attachment: %+v", k)
 	}
@@ -92,14 +81,34 @@ func TestAttachmentIsNotInTheTable(t *testing.T) {
 		t.Errorf("a2p-att-x is %s, in %s", k.ResourceName("x"), k.Path("x"))
 	}
 	if found, name := ParseID("attachment.x"); found != k || name != "x" {
-		t.Error("no Capacity can have its id once it is in the table")
+		t.Error("no Capacity can have the id attachment.x")
+	}
+}
+
+// An attachment names two Capacities, its service before its namespace; no other kind names
+// any. What names a Capacity is the parameter that an attachment to it has.
+func TestReferences(t *testing.T) {
+	want := []Reference{{"service", redis, "orders"}, {"namespace", namespace, "team-a"}}
+	if got := Attachment.References(attached); !reflect.DeepEqual(got, want) {
+		t.Errorf("an attachment names %+v", got)
+	}
+	for _, k := range Kinds() {
+		if k != Attachment && k.References(attached) != nil {
+			t.Errorf("a %s names Capacities", k.Name)
+		}
+	}
+	if got := NamedBy("redis", "orders"); !reflect.DeepEqual(got, Parameters{"service": "redis.orders"}) {
+		t.Errorf("what names a redis: %v", got)
+	}
+	if got := NamedBy("namespace", "team-a"); !reflect.DeepEqual(got, Parameters{"namespace": "team-a"}) {
+		t.Errorf("what names a namespace: %v", got)
 	}
 }
 
 // Four required parameters: the id of a Capacity of an attachable kind, the name of a
 // namespace, an alias, and a rotation from 1 to 1000000. The three first are immutable.
 func TestAttachmentParameters(t *testing.T) {
-	k := addAttachment(t)
+	k := Attachment
 	described := map[string]Parameter{}
 	for _, p := range k.Parameters {
 		described[p.Name] = p
@@ -170,7 +179,7 @@ func TestAttachmentParameters(t *testing.T) {
 // values, the owner as an annotation, the three finalizers and the synchronization policy of
 // a cache with five retries. Reading it back compares all of it, and it has no credential.
 func TestAttachmentFile(t *testing.T) {
-	k := addAttachment(t)
+	k := Attachment
 	const owner = "agt-0123456789abcdef0123456789abcdef"
 	content, err := k.Render("orders-team-a", owner, attached)
 	if err != nil || string(content) != attachmentFile {
@@ -232,7 +241,7 @@ func TestAttachmentFile(t *testing.T) {
 // The connection of an attachment names the Secret and its keys, and no value. It is made
 // from the namespace and the alias alone: a rotation changes nothing of it.
 func TestAttachmentConnection(t *testing.T) {
-	k := addAttachment(t)
+	k := Attachment
 	got, _ := json.Marshal(k.Connection("orders-team-a", attached))
 	if string(got) != `{"secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-cache","keys":["host","port","username","password","url","rotation"]}}` {
 		t.Errorf("the connection of an attachment: %s", got)
@@ -249,7 +258,7 @@ func TestAttachmentConnection(t *testing.T) {
 // A rotation only goes up. A lower one is reported at rotation, together with every immutable
 // parameter that the change would change; an equal one is no fault of its own.
 func TestRotationOnlyGoesUp(t *testing.T) {
-	k := addAttachment(t)
+	k := Attachment
 	main := Parameters{"service": "redis.orders", "namespace": "team-a", "alias": "cache", "rotation": 2}
 	change := func(edit func(Parameters)) []string {
 		asked := Parameters{}
@@ -296,10 +305,10 @@ func TestRotationOnlyGoesUp(t *testing.T) {
 // A policy can limit the rotation, as any number. It cannot list values for it, or for a
 // parameter of an attachment: none has listed values.
 func TestPolicyOfAnAttachment(t *testing.T) {
-	if _, err := ParsePolicy([]byte(`{"kinds": {"attachment": {}}}`)); err == nil {
-		t.Fatal("a policy names a kind that is not in the table")
+	if _, err := ParsePolicy([]byte(`{"kinds": {"attachment": {}}}`)); err != nil {
+		t.Fatalf("a policy cannot name the kind, which is in the table: %v", err)
 	}
-	k := addAttachment(t)
+	k := Attachment
 	p, err := ParsePolicy([]byte(`{"kinds": {"attachment": {"max": {"rotation": 10}}, "redis": {}, "namespace": {}}}`))
 	if err != nil || p.Kinds["attachment"].Max["rotation"] != 10 {
 		t.Fatalf("policy = %+v, %v", p, err)
@@ -324,7 +333,7 @@ func TestPolicyOfAnAttachment(t *testing.T) {
 // What an agent and a reviewer are told: where the credential is and what its user is, that
 // a2p does not read it, what a rotation does, and what the merge request of a release ends.
 func TestAttachmentSaysWhatItIs(t *testing.T) {
-	k := addAttachment(t)
+	k := Attachment
 	for _, said := range []string{
 		"the Secret a2p-att-ALIAS of the namespace a2p-ns-NAMESPACE", "host, port, username, password, url and rotation", "The user is att_NAME",
 		"a2p never reads it", "the former one is refused at once", "a pod that read the Secret at its start must start again",

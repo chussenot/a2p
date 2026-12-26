@@ -42,10 +42,44 @@ func attachmentSource(name, owner string, p Parameters) ApplicationSource {
 	return chartSource("attachment", v)
 }
 
+// Reference is a Capacity that an attachment names in one of its parameters.
+type Reference struct {
+	Parameter string
+	Kind      *Kind
+	Name      string
+}
+
+// References are the Capacities that a Capacity of this kind names with these parameters, in
+// the order in which they are checked: for an attachment its service, then its namespace.
+// Both must be the requesting agent's, on main and in the registry.
+func (k *Kind) References(p Parameters) []Reference {
+	if k != Attachment {
+		return nil
+	}
+	id, _ := p["service"].(string)
+	service, name := ParseID(id)
+	ns, _ := p["namespace"].(string)
+	return []Reference{{"service", service, name}, {"namespace", namespace, ns}}
+}
+
+// NamedBy returns what the parameters of an attachment have when it names this Capacity: as
+// its namespace, or as its service.
+func NamedBy(kind, name string) Parameters {
+	if kind == namespace.Name {
+		return Parameters{"namespace": name}
+	}
+	return Parameters{"service": ID(kind, name)}
+}
+
+// SameSecret returns what the parameters of another attachment have when its Secret is the
+// one of these: one alias in one namespace is one Secret.
+func SameSecret(p Parameters) Parameters {
+	return Parameters{"namespace": p["namespace"], "alias": p["alias"]}
+}
+
 // Attachment is the kind attachment: a user and a password of a service, for the pods of a
-// namespace (ADR-0014). It is not in the table of kinds yet, so that main never has an
-// attachment whose service and namespace nobody checked: a test adds it, and it enters the
-// table with those checks (add-redis-service, section 5).
+// namespace (ADR-0014). The server checks what it names when it accepts its creation
+// (References), and refuses a release of what a living one names.
 var Attachment = &Kind{
 	Name:        "attachment",
 	Prefix:      "att",
