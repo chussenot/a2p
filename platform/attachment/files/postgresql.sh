@@ -27,8 +27,10 @@ esac
 # administer: the statements of its standard input, as the superuser, in the database of the users.
 # A postgresql that does not answer must not keep a process in its pod: 10 seconds for a connection,
 # 30 for a statement. No `timeout`: it leaves a process to PostgreSQL, whose log then has a line for it.
+# Names are looked up among PostgreSQL's own alone: agents make functions in `public`, and one with the
+# very types of a call would be preferred, and run as the superuser.
 administer() {
-  PGCONNECT_TIMEOUT=10 PGOPTIONS='-c statement_timeout=30s' psql --quiet --no-psqlrc --no-align --tuples-only \
+  PGCONNECT_TIMEOUT=10 PGOPTIONS='-c statement_timeout=30s -c search_path=pg_catalog' psql --quiet --no-psqlrc --no-align --tuples-only \
     --set=ON_ERROR_STOP=1 --username=postgres --dbname="$database"
 }
 # secretly STATEMENT: one that has a password. Neither it nor its failure is in the log of

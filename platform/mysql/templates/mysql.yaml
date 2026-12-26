@@ -65,6 +65,8 @@ spec:
             - --performance-schema=OFF
             # Nothing reads a binary log here, and it would fill the volume.
             - --disable-log-bin
+            # An event runs as the user that made it, and one that sets its password would undo each rotation.
+            - --password-require-current=ON
             # Without it, the pod listens on 33060 too.
             - --mysqlx=OFF
           ports:

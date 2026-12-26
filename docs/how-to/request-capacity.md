@@ -8,7 +8,7 @@ audience: users
 
 For the author of an agent. The same calls, against the real cluster, are in
 `scripts/e2e.py`. Every field, phase and code: [Capacity API](../reference/capacity-api.md).
-For a redis and its password: [Use a service from a pod](use-a-service.md).
+For a redis, postgresql, mysql, rabbitmq or kafka and its password: [Use a service from a pod](use-a-service.md).
 
 ## Before you start
 

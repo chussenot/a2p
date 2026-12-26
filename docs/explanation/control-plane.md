@@ -12,6 +12,7 @@ asks, turns the request into a merge request, and records what became of it. It 
 ```mermaid
 flowchart LR
     A[agent] -- "request, by token" --> S[a2p serve]
+    B[reader] -- "reads, by token" --> S
     S -- "records first" --> D[(PostgreSQL)]
     S -- "one branch, one merge request" --> G[GitLab]
     O[owner] -- "merges or closes" --> G
@@ -70,8 +71,9 @@ A change and a release take the same way. An administrator has no other one eith
 | Who | Holds | Can | Cannot |
 |---|---|---|---|
 | Agent | A token of a2p, of which the database has the digest only | Ask for the kinds in its policy, within its limits; see and release its own | See another agent's, or learn that they exist; reach GitLab |
+| Reader, such as Backstage | A token of a2p for the [catalog](../reference/catalog.md) only, of which the database has the digest | See the Capacities of every agent | Request, change or release one; see a policy, a request or the history; read a Secret |
 | Server | A GitLab account for one project; a database role; a Kubernetes identity that only reads | Create branches and merge requests; record | Merge, approve, close, write to `main`; change an agent, a policy or an event; read a Secret; write to the cluster |
-| Administrator of a2p | A database login of their own | Make, limit, suspend and revoke agents; read everything; ask for the release of any Capacity | Get around the merge request; change or remove an event, unless they first remove the trigger that refuses it |
+| Administrator of a2p | A database login of their own | Make, limit, suspend and revoke agents; make and revoke readers; read everything; ask for the release of any Capacity | Get around the merge request; change or remove an event, unless they first remove the trigger that refuses it |
 | Owner | The GitLab project | Accept or refuse; correct `main` | |
 | Argo CD, Terraform's runner | A token that reads; the runner's own rights | Apply `main` | Write to Git |
 
@@ -103,4 +105,5 @@ The commands: [Recover from a loss](../how-to/recover.md).
 
 The reasons: [ADR-0007](decisions/0007-git-only-writes.md) (two writes), [ADR-0009](decisions/0009-gitlab-gitops-source.md) (GitLab as the source),
 [ADR-0010](decisions/0010-postgresql.md) (the database), [ADR-0011](decisions/0011-agent-identity.md) (identity),
-[ADR-0012](decisions/0012-request-and-audit-data.md) (records) and [ADR-0013](decisions/0013-consistency-and-observation.md) (consistency).
+[ADR-0012](decisions/0012-request-and-audit-data.md) (records), [ADR-0013](decisions/0013-consistency-and-observation.md) (consistency) and
+[ADR-0017](decisions/0017-read-only-catalog-access.md) (readers).
