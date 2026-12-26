@@ -121,7 +121,8 @@ func TestReferencesOnMain(t *testing.T) {
 	// The policy comes first: a rotation above its limit, for a service that is not there.
 	w.policy("alice", `{"kinds":{"attachment":{"max":{"rotation":3}},"namespace":{}}}`)
 	w.want(w.send("alice", http.MethodPost, capacities, strings.Replace(attach("x", "redis.nothing", "team-a", "cache"), `"rotation":1`, `"rotation":4`, 1), 1), 200, "limit_exceeded")
-	// The kind of the service is not in the policy any more: the policy is asked for the kind of the request.
+	// From here on the policy of alice does not name redis, the kind of her service: an
+	// attachment to it is accepted below, as the policy is asked for the kind of the request.
 	read := w.reads()
 
 	// A file that is not on main: the service was never merged, or was removed by hand.

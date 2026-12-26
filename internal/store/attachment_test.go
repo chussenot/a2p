@@ -313,3 +313,26 @@ func TestAdministratorsReleaseInUse(t0 *testing.T) {
 	// And an attachment cannot name what an administrator releases.
 	t.refusedAt(t.attach(t.alice, "y", "orders", "team-a", "cache"), store.InvalidParameters, "service")
 }
+
+// A server that keeps the lock of an agent, or whoever has its password, does not keep an
+// administrator from releasing a Capacity of the agent: its connection is ended.
+func TestServerCannotStopAdministratorsRelease(t0 *testing.T) {
+	t := newRequestTest(t0)
+	t.has(t.alice, "namespace", "team-a")
+	tx, err := t.server.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", t.alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if _, err := store.ReleaseCapacity(ctx, t.admin, "namespace.team-a"); err != nil {
+		t.Errorf("while a server keeps the lock of the agent: %v", err)
+	}
+	if _, err := tx.Exec(t.Context(), "SELECT 1"); err == nil {
+		t.Error("the connection of the server lives on")
+	}
+	_ = tx.Rollback(t.Context())
+}

@@ -895,8 +895,9 @@ func lockRequest(ctx context.Context, tx pgx.Tx, id string) (*Request, error) {
 	return &found[0], nil
 }
 
-// lock makes the servers' transactions that name the same thing wait for each other. It must never
-// be in the way of an administrator: any login can take it, and keep it.
+// lock makes the transactions that name the same thing wait for each other. Any login can take
+// it, and keep it: an administrator who needs it, as for a release, which must not cross an
+// attachment, ends the connections of the server's role that are in the way (clearWay).
 func lock(ctx context.Context, tx pgx.Tx, name string) error {
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", name)
 	return err
