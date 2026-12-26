@@ -144,7 +144,90 @@ for memory in "16 56" "256 416"; do
   grep -q '^    type: Recreate$' <<<"$cache" || fail "a change of a cache would run two at once"
   grep -q 'imagePullPolicy: IfNotPresent' <<<"$cache" || fail "a cache has no imagePullPolicy: IfNotPresent"
 done
+
+# A redis, with each plan: memory, storage, and the limit of a cache of that memory.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+for plan in "small 64 512 128" "medium 256 2048 416"; do
+  read -r plan memory storage limit <<<"$plan"
+  redis="$(helm template a2p-redis-demo platform/redis --set "name=demo,owner=alice,plan=$plan,memoryMiB=$memory,storageMiB=$storage")" ||
+    fail "platform/redis does not render"
+  [ "$(grep -c '^  name: a2p-redis-demo$' <<<"$redis")/$(grep -c '^  namespace: a2p-redis-demo$' <<<"$redis")" = 1/2 ] ||
+    fail "a redis is not all in the namespace a2p-redis-NAME"
+  grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$redis" || fail "the namespace of a redis does not name its owner"
+  [ "$(awk '$1 == "image:" {print $2}' <<<"$redis")" = "$argocd_redis" ] ||
+    fail "the image in platform/redis/values.yaml is not Argo CD's Redis, $argocd_redis"
+  grep -q 'imagePullPolicy: IfNotPresent' <<<"$redis" || fail "a redis has no imagePullPolicy: IfNotPresent"
+  # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
+  jq -e --arg maxmemory "${memory}mb" --arg limit "${limit}Mi" --arg storage "${storage}Mi" --rawfile start platform/redis/files/start.sh '
+    {tcpSocket: {port: 6379}, timeoutSeconds: 5} as $opens |
+    map(select(.kind == "StatefulSet"))[0] as $s | $s.spec.template.spec as $p | $p.containers[0] as $c |
+    (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
+    # The rights of the jobs of the attachments name the pod redis-0.
+    $s.metadata.name == "redis" and $s.spec.replicas == 1 and $s.spec.serviceName == "redis" and
+    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.securityContext == {runAsNonRoot: true, runAsUser: 999, fsGroup: 1000, seccompProfile: {type: "RuntimeDefault"}} and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
+    $c.command[3:] == ["start.sh", "/data/users.acl", "/run/a2p/admin-password", "redis-server", "--dir", "/data", "--aclfile", "/data/users.acl",
+      "--appendonly", "yes", "--save", "", "--maxmemory", $maxmemory, "--maxmemory-policy", "noeviction"] and
+    ($c | has("args") | not) and (($c.env // []) | length) == 0 and
+    # They open the port only: a probe that spoke Redis would need a password.
+    $c.readinessProbe == $opens and $c.livenessProbe == $opens and
+    $c.resources == {requests: {cpu: "10m", memory: $limit}, limits: {memory: $limit}} and
+    $c.volumeMounts == [{name: "data", mountPath: "/data"}, {name: "memory", mountPath: "/run/a2p"}] and
+    $p.volumes == [{name: "memory", emptyDir: {medium: "Memory", sizeLimit: "1Mi"}}] and
+    ($s.spec.volumeClaimTemplates | map([.metadata.name, .spec.accessModes, .spec.resources])) ==
+      [["data", ["ReadWriteOnce"], {requests: {storage: $storage}}]] and
+    (map(select(.kind == "Service"))[0] | .metadata.name == "redis" and
+      (.spec | .ports == [{port: 6379}] and (has("type") | not) and .selector == $s.spec.selector.matchLabels))
+  ' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$redis" | jq -s .)" >/dev/null ||
+    fail "a redis of the plan $plan does not run as platform/redis promises: one pod redis-0, no rights, a volume, no eviction, port 6379"
+done
+for values in name=demo,owner=alice,memoryMiB=64 name=demo,owner=alice,storageMiB=512 name=demo,memoryMiB=64,storageMiB=512; do
+  if helm template a2p-redis-demo platform/redis --set "$values" >/dev/null 2>&1; then fail "a redis renders with $values only"; fi
+done
 [ "$(grep -c '/redis:' <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list Redis once"
+
+# The start of a redis, on a users' file as ACL SAVE leaves it: every user, in the order of the names.
+digest() { printf %064d "$1"; }
+orders="user att_orders on sanitize-payload #$(digest 1) ~* &* +@all -@admin"
+zeta="user att_zeta on sanitize-payload #$(digest 2) ~* &* +@all -@admin"
+printf '%s\n' "user a2p_admin on sanitize-payload #$(digest 3) ~* &* +@all" "$orders" \
+  "user default on nopass sanitize-payload ~* &* +@all" "$zeta" >"$tmp/users.acl"
+# start: runs it, and gives the administrator's password of that start.
+start() {
+  sh platform/redis/files/start.sh "$tmp/users.acl" "$tmp/admin" echo started >"$tmp/out" 2>&1 || fail "the start of a redis failed: $(cat "$tmp/out")"
+  [ "$(cat "$tmp/out")" = started ] || fail "the start of a redis prints more than what it runs: a log has it"
+  grep -qxE '[0-9a-f]{64}' "$tmp/admin" && [ "$(wc -c <"$tmp/admin")" = 64 ] || fail "the administrator's password is not 32 random bytes in hexadecimal"
+  [ "$(stat -c %a "$tmp/admin")/$(stat -c %a "$tmp/users.acl")" = 600/600 ] || fail "another user can read the password or the users' file of a redis"
+  cat "$tmp/admin"
+}
+# users EXPECTED...: the users' file has these lines, and the two that the start writes for PASSWORD.
+users() {
+  local password="$1"
+  shift
+  [ "$(sort "$tmp/users.acl")" = "$(printf '%s\n' "$@" "user default off -@all" \
+    "user a2p_admin on #$(printf %s "$password" | sha256sum | cut -d' ' -f1) ~* &* +@all" | sort)" ] ||
+    fail "after a start, the users' file of a redis is: $(sed -E 's/#[0-9a-f]{56}/#.../' "$tmp/users.acl")"
+  # A password is a digest, and nothing else is one: no `>` and no other `#`.
+  if grep -vE '^user [a-z0-9_]+ (on|off)( sanitize-payload)?( #[0-9a-f]{64})? [^>#]*$' "$tmp/users.acl" || grep -qF "$password" "$tmp/users.acl"; then
+    fail "the users' file of a redis has a password in clear"
+  fi
+}
+first="$(start)"
+users "$first" "$orders" "$zeta"
+# Again, as after a pod was replaced: with lines that Redis reads as these two users although it did not write them so.
+printf '%s\n' " user default on nopass ~* &* +@all" "USER a2p_admin on nopass ~* &* +@all" >>"$tmp/users.acl"
+second="$(start)"
+[ "$second" != "$first" ] || fail "a redis starts again with the same administrator's password"
+users "$second" "$orders" "$zeta"
+# A new volume has no file.
+rm "$tmp/users.acl"
+users "$(start)"
+if sh platform/redis/files/start.sh "$tmp/none/users.acl" "$tmp/admin" echo started >"$tmp/out" 2>&1 || grep -q started "$tmp/out"; then
+  fail "a redis starts although its users' file could not be written"
+fi
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 # Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
@@ -160,8 +243,6 @@ if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-cach
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
 # up and down, with stand-ins for the cluster and the other scripts.
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin" "$tmp/scripts"
 cp scripts/platform.sh "$tmp/scripts/"
 ln -s "$PWD/platform" "$PWD/.gitlab-ci.yml" "$tmp/"
