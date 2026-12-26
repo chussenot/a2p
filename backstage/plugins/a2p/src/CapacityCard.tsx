@@ -1,4 +1,4 @@
-import { type Entity, stringifyEntityRef } from '@backstage/catalog-model';
+import { type Entity, parseEntityRef, stringifyEntityRef } from '@backstage/catalog-model';
 import {
   Link,
   Progress,
@@ -40,7 +40,7 @@ function OfResource({ entity }: { entity: Entity }) {
     Kind: String(entity.spec?.type),
     ...(plan && { Plan: plan }),
     Phase: <Phase entity={entity} now={now} />,
-    Owner: <EntityRefLink entityRef={String(entity.spec?.owner)} defaultKind="group" />,
+    Owner: <EntityRefLink entityRef={parseEntityRef(String(entity.spec?.owner), { defaultKind: 'group' })} />,
     Provisioner: a2p(entity, 'provisioner'),
     ...(host && { Address: `${host}:${a2p(entity, 'port')}` }),
     ...(secret && {

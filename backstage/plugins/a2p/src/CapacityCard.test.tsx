@@ -123,6 +123,12 @@ it('shows a Capacity that nobody has observed as stale', async () => {
   expect(row('Phase')).toHaveTextContent('unknown (not_observed), stale, never observed');
 });
 
+it('shows a Resource that a file registered with a short name of its owner', async () => {
+  const entity = resource('redis.x', {});
+  await open({ ...entity, spec: { ...entity.spec, owner: 'guests' } }, []);
+  expect(within(row('Owner')!).getByRole('link', { name: 'guests' })).toBeInTheDocument();
+});
+
 it('shows a dependency that Backstage does not have as text', async () => {
   await open(attachment, [attachment, namespace]);
   expect(row('Depends on')).toHaveTextContent('redis.orders (not found)');
