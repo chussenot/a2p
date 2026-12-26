@@ -22,7 +22,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. Documentation (a2p-4sx.4)
 
-- [ ] 4.1 Reference of the catalog and of `a2p reader`; how to give Backstage its token; `docs-curator`
+- [x] 4.1 Reference of the catalog and of `a2p reader`; how to give Backstage its token; `docs-curator`
 - Proof: `mise run check-docs && mise run docs-build`
 
 ## 5. Review and archive (a2p-4sx.5)

@@ -28,8 +28,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Documentation (a2p-83h.5)
 
-- [ ] 5.1 Reference of the kind; the how-to names it, with the manifest of a pod that uses it
-- [ ] 5.2 `docs-curator`
+- [x] 5.1 Reference of the kind; the how-to names it, with the manifest of a pod that uses it
+- [x] 5.2 `docs-curator`
 - Proof: `mise run check-docs && mise run docs-build`
 
 ## 6. Review and archive (a2p-83h.6)
