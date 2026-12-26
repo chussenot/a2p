@@ -1901,25 +1901,29 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
-files = [*Path("internal/ucp/testdata/ucp-v2026-08-25").rglob("*.json"), *Path("docs/ucp").glob("*/capacity.json")]
+files = [*Path("internal/ucp/testdata/ucp-v2026-08-25").rglob("*.json"), *Path("docs/ucp").glob("*/capacity.json"), Path("docs/catalog/v1/catalog.json")]
 schemas = [json.loads(file.read_text()) for file in files]
 registry = Registry().with_resources((schema["$id"], DRAFT202012.create_resource(schema)) for schema in schemas)
 for name, answer in json.load(sys.stdin):
-    ref = f"https://chussenot.github.io/a2p/ucp/{sys.argv[1]}/capacity.json#/$defs/{name}"
+    ref = f"https://chussenot.github.io/a2p/{sys.argv[1]}#/$defs/{name}"
     validator = Draft202012Validator({"$ref": ref}, registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER)
     for error in validator.iter_errors(answer):
         print(f"{name}: {error.json_path}: {error.message}")
 """
 
 
-def invalid(version, answers):
-    """What the published schemas of a version of the capability have against answers of the server: nothing when all are valid.
+def nonconforming(file, named):
+    """What a published file of schemas has against answers, each with the name of its schema there: nothing when all are valid.
     With the pinned jsonschema and the files of the repository, as scripts/ucp_test.sh."""
+    pin = os.environ.get("JSONSCHEMA") or re.search(r'"(jsonschema[^"]*)"', Path("mise.toml").read_text())[1]
+    return run("uvx", "--quiet", "--with", pin, "python", "-I", "-c", VALIDATOR, file, input=json.dumps(named))
+
+
+def invalid(version, answers):
+    """What the published schemas of a version of the capability have against answers of the server."""
     schemas = {"kinds": "kinds_answer", "capacities": "capacities_answer", "capacity": "capacity_answer", "receipt": "receipt_answer",
                "history": "history_answer", "messages": "outcome", "code": "error"}
-    named = [[next(schema for member, schema in schemas.items() if member in answer), answer] for answer in answers]
-    pin = os.environ.get("JSONSCHEMA") or re.search(r'"(jsonschema[^"]*)"', Path("mise.toml").read_text())[1]
-    return run("uvx", "--quiet", "--with", pin, "python", "-I", "-c", VALIDATOR, version, input=json.dumps(named))
+    return nonconforming(f"ucp/{version}/capacity.json", [[next(schema for member, schema in schemas.items() if member in answer), answer] for answer in answers])
 
 
 def negotiated(answer):
@@ -2747,6 +2751,182 @@ def kafka(stage):
     attachments(stage, Kafka())
 
 
+def catalog(stage):
+    """A reader sees every Capacity over HTTP, and can write nothing."""
+    a, b, service, x = "namespace.e2e-a", "namespace.e2e-b", "redis.e2e-orders", "attachment.e2e-orders"
+    owner = {x: "alice", a: "alice", b: "bob", service: "alice"}  # in the order of the catalog: by kind, then name
+    ids = {agent: json.loads(stage.a2p("inspect", agent, "--json"))["id"] for agent in ("alice", "bob")}
+    kinds, texts, log = {"namespace": {}, "redis": {}, "attachment": {}}, [], len(stage.log.read_text().splitlines())
+    both = [(path, method) for path in ("/capacities", "/kinds") for method in ("HEAD", "POST", "PUT", "PATCH", "DELETE")]
+
+    def read(path, token, method="GET"):
+        """The status, the answer and the headers of a call of the catalog: without the header of an agent, and without any token for None."""
+        status, text, headers = request(method, f"{stage.url}/catalog/v1{path}", {"Authorization": f"Bearer {token}"} if token else {}, context=stage.trust)
+        texts.append(text)
+        return status, json.loads(text) if text else None, headers
+
+    def listed():
+        """The entries of the catalog, by id."""
+        return {entry["id"]: entry for entry in read("/capacities", reader)[1]["capacities"]}
+
+    def recorded():
+        """How many Capacities, requests and events there are, but for the events of what a2p observes by itself."""
+        return sql("SELECT json_build_array((SELECT count(*) FROM event WHERE category IN ('administration', 'intent')), (SELECT count(*) FROM request), (SELECT count(*) FROM capacity))")
+
+    def audit(type_):
+        return [json.loads(line) for line in stage.a2p("--type", type_, "--json", command="audit").splitlines()]
+
+    say("--- a reader")
+    first = stage.a2p("create", "--name", "backstage", "--description", "the end-to-end test", command="reader")
+    check("the administrator makes a reader, and its token is alone on standard output", re.fullmatch("a2pr_[0-9a-f]{64}", first))
+    check("it reads the catalog, which has no Capacity yet", read("/capacities", first)[:2] == (200, {"capacities": []}))
+    reader = stage.a2p("rotate-token", "backstage", command="reader")
+    stage.former += [first, reader]  # to be looked for
+    check("its token is rotated: the former one is refused, and the new one works", (read("/capacities", first)[0], read("/capacities", reader)[0]) == (401, 200))
+    check("the server's connection cannot make one, nor rotate or revoke the token of this one", all(stage.a2p(*arguments, command="reader", database="server.url", code=1) for arguments in (
+        ("create", "--name", "mallory"), ("rotate-token", "backstage"), ("revoke", "backstage"))) and read("/capacities", reader)[0] == 200)
+    record = json.loads(stage.a2p("inspect", "backstage", "--json", command="reader"))
+    (made,), rotations = audit("reader.created"), audit("reader.credential_created")
+    check("the trail has the creation and the rotation, by the administrator, with the id of the reader and no agent", record["id"].startswith("rdr-") and rotations and all(
+        event["data"]["reader_id"] == record["id"] and event["actor_type"] == "administrator" and event["actor_id"] and not event.get("agent_id") for event in (made, *rotations)), (record, made, rotations))
+
+    say("--- what two agents have")
+    stage.declares("alice", VERSIONS[1], kinds=kinds)
+    wanted = {a: {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, b: {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, service: {"plan": "small"},
+              x: {"service": service, "namespace": "e2e-a", "alias": "cache", "rotation": 1}}
+
+    def asked(identity):
+        kind, name = identity.split(".")
+        return stage.submit(owner[identity], "POST", "/capacities", {"kind": kind, "name": name, "parameters": wanted[identity]})
+    numbers = {identity: asked(identity) for identity in (a, b, service)}
+    entries = listed()
+    check("the catalog has what was only requested, not on main", list(entries) == [a, b, service] and not any(entry["on_main"] for entry in entries.values()), entries)
+    for number in numbers.values():
+        stage.owner.merge(number)
+    for identity in numbers:
+        stage.reaches(identity, "ready", agent=owner[identity])
+    numbers[x] = asked(x)
+    stage.owner.merge(numbers[x])
+    stage.reaches(x, "ready")
+    entries = listed()
+    check(f"the catalog has the {len(owner)} Capacities of both agents, by kind and name, each with its owner", {i: entry["owner"] for i, entry in entries.items()} == {
+        i: {"id": ids[agent], "name": agent} for i, agent in owner.items()} and list(entries) == list(owner), entries)
+    check("each has its parameters, and is on main", all(entry["parameters"] == wanted[i] and entry["on_main"] for i, entry in entries.items()), entries)
+    found = {i: entry["depends_on"] for i, entry in entries.items()}
+    check("the attachment depends on the redis and on the namespace, and the others on nothing", found == {x: [service, a], a: [], b: [], service: []}, found)
+    found = {i: entry.get("merge_request", "") for i, entry in entries.items()}
+    check("each has the address of its merge request", all(address.endswith(f"/merge_requests/{numbers[i]}") for i, address in found.items()), found)
+
+    def differences():
+        """What the owner of a Capacity is told otherwise than the reader at the same time."""
+        now = listed()
+        return [(i, member) for i, agent in owner.items() for own in [stage.capacity(i, agent)] for member in ("parameters", "phase", "reason", "connection")
+                if own.get(member) != now[i].get(member)]
+    until("the owners are told the same", lambda found: not found, differences, 60)
+    say("ok  its owner is told the same parameters, phase, reason and connection of each")
+    data = secret("a2p-ns-e2e-a", "a2p-att-cache")
+    check("the attachment has the place of its Secret and the names of its keys", entries[x]["connection"] == {
+        "secret": {"namespace": "a2p-ns-e2e-a", "name": "a2p-att-cache", "keys": ["host", "port", "username", "password", "url", "rotation"]}} and sorted(data) == sorted(entries[x]["connection"]["secret"]["keys"]),
+        entries[x]["connection"])
+    stage.declares("alice", VERSIONS[0], kinds=kinds)
+    own = [c["id"] for c in stage.call("alice", "GET", "/capacities")[1]["capacities"]]
+    check("with a profile of 2026-12-24 only, alice does not see its redis, and the catalog has it", own == [a] and list(listed()) == list(owner), own)
+    stage.declares("alice", VERSIONS[1], kinds=kinds)
+    described = {kind["name"]: kind for kind in read("/kinds", reader)[1]["kinds"]}
+    check(f"the {len(described)} kinds say whether they can be attached", {"cache", "gitlab-group", "kafka"} <= set(described) and all(
+        type(kind["attachable"]) is bool for kind in described.values()) and described["redis"]["attachable"] and not described["namespace"]["attachable"], described)
+
+    say("--- pages")
+    pages, address = [], "/capacities?limit=1"
+    while address:
+        _, answer, _ = read(address, reader)
+        pages.append([entry["id"] for entry in answer["capacities"]])
+        address = "next" in answer and f"/capacities?limit=1&after={urllib.parse.quote(answer['next'], safe='')}"
+        assert len(pages) < 20, pages
+    check("one at a time, each Capacity comes once", sum(pages, []) == list(owner) and max(map(len, pages)) == 1, pages)
+    found = [read(f"/capacities?limit={limit}", reader)[:2] for limit in ("0", "501", "x", "%zz")]
+    check("a limit of 0, of 501, one that is no number and a query that is not well formed are refused", all((status, answer["code"]) == (400, "invalid_request") for status, answer in found), found)
+    check("without a token such a call gets 401", read("/capacities?limit=0", None)[0] == 401)
+    check("an unknown parameter changes nothing, and of one given twice the first counts",
+          list(listed()) == [entry["id"] for entry in read("/capacities?kind=redis", reader)[1]["capacities"]] and len(read("/capacities?limit=2&limit=1", reader)[1]["capacities"]) == 2)
+
+    say("--- a reader writes nothing")
+    before, writes = recorded(), stage.writes()
+    found = {(path, method, who): (status, headers["Allow"]) for who, token in (("reader", reader), ("wrong", "a2pr_" + "0" * 64), ("nobody", None))
+             for path, method in both for status, _, headers in [read(path, token, method)]}
+    check(f"{len(found)} calls with another method than GET, with its token, a wrong one and none, are answered 405", set(found.values()) == {(405, "GET")}, found)
+    found = [read(path, token)[0] for path in ("/", "/agents", f"/capacities/{a}") for token in (reader, None)]
+    check("another path is 404, whatever the token", set(found) == {404}, found)
+
+    def as_agent(method, path, body, token):
+        """What an operation for agents answers whoever has this token."""
+        headers = {"Authorization": f"Bearer {token}", "UCP-Agent": f'profile="{stage.profile("alice")}"', "Content-Type": "application/json"}
+        if method != "GET":
+            stage.keys.append(secrets.token_hex(16))
+            headers["Idempotency-Key"] = stage.keys[-1]
+        return request(method, f"{stage.url}/v1{path}", headers, json.dumps(body).encode() if body is not None else None, stage.trust)[:2]
+    operations = [("GET", "/kinds", None), ("GET", "/capacities", None), ("GET", f"/capacities/{a}", None), ("GET", f"/capacities/{a}/history", None),
+                  ("POST", "/capacities", cache("e2e-x")), ("PUT", f"/capacities/{a}", {"parameters": wanted[a]}), ("POST", f"/capacities/{x}/release", None)]
+    found = {(method, path): [as_agent(method, path, body, token) for token in (reader, "a2p_" + "0" * 64)] for method, path, body in operations}
+    check(f"its token gets 401 from the {len(operations)} operations for agents, as one that does not exist", all(
+        answers[0][0] == 401 and answers[0] == answers[1] for answers in found.values()), found)
+    found = [read(path, token) for path in ("/capacities", "/kinds") for token in (stage.tokens["alice"], stage.tokens["bob"], "a2pr_" + "0" * 64, None)]
+    check("the token of an agent gets 401 from the catalog, as one that does not exist", all(
+        (status, answer, headers["WWW-Authenticate"]) == (401, found[0][1], "Bearer") for status, answer, headers in found), [status for status, *_ in found])
+    check("nothing was recorded, and nothing written", (recorded(), stage.writes()) == (before, writes), (before, recorded()))
+    profile = request("GET", f"{stage.url}/.well-known/ucp", {}, context=stage.trust)[:2]
+    check("the profile of the server does not name the catalog", profile[0] == 200 and "catalog" not in profile[1], profile)
+
+    say("--- readers cost GitLab nothing")
+    direct = stage.config["gitlab"]["url"]
+    relay = Relay(direct)
+    stage.restart(gitlab={"url": relay.url})
+    for _ in range(3):  # an observation in between is no reason to fail
+        calls, start = relay.calls, time.monotonic()
+        with ThreadPoolExecutor(20) as pool:
+            got = list(pool.map(lambda _: read("/capacities", reader)[0], range(200)))
+        used = relay.calls - calls
+        if used < 20:
+            break
+    check(f"200 reads of the catalog in {time.monotonic() - start:.1f} s, and {used} calls to GitLab meanwhile", set(got) == {200} and used < 20, got)
+    stage.restart(gitlab={"url": direct})
+
+    say("--- the end")
+    released(stage, ("alice", x))
+    check("an attachment that is released is not in the catalog any more", list(listed()) == [a, b, service])
+    released(stage, ("alice", service), ("alice", a), ("bob", b))
+    check("nor are the others", listed() == {})
+    stage.a2p("revoke", "backstage", command="reader")
+    check("the reader is revoked: its next call gets 401", read("/capacities", reader)[0] == 401)
+    check("and its token cannot be rotated", stage.a2p("rotate-token", "backstage", command="reader", code=1))
+    (event,) = audit("reader.revoked")
+    check("the trail has the revocation, with the id of the reader and no agent", event["data"]["reader_id"] == record["id"] and not event.get("agent_id"), event)
+
+    say("--- secrets")
+    lines = [json.loads(line) for line in stage.log.read_text().splitlines()[log:]]
+    calls = [line for line in lines if line["msg"] == "request" and "/catalog/v1/" in line["route"]]
+    names = {line.get("reader") for line in calls}
+    check(f"the log has the {len(calls)} calls of the catalog, with the name of the reader when it has one, and no agent", names == {"backstage", ""} and not [
+        line for line in calls if "agent" in line], names)
+    dump = kubectl("exec", "a2p-database-0", "-n", "a2p-database", "--", "pg_dump", "--username=postgres", "--inserts", "e2e")
+    printed = "".join(stage.a2p(*arguments, command=command) for command, *arguments in (
+        ("reader", "list"), ("reader", "inspect", "backstage"), ("reader", "inspect", "backstage", "--json"), ("audit", "--json", "--limit", "100000")))
+    places = {"the database": dump, "the log": stage.log.read_text(), "the answers": "".join(texts + stage.answers), "what the commands print": printed}
+    everything = [*stage.tokens.values(), *stage.former]
+    found = [(number, place) for number, token in enumerate(everything) for place, text in places.items() if token in text or token.partition("_")[2] in text]
+    check(f"the two tokens of the reader and the others of agents, {len(everything)}, are nowhere: {', '.join(places)}", not found, found)
+    found = [(number, place) for number, value in enumerate((data["password"], data["url"])) for place, text in places.items() if value in text]
+    check("nor is the password that the attachment delivered", not found, found)
+    digests = [hashlib.sha256(token.encode()).hexdigest() for token in (first, reader)]
+    found = [line.split()[2] for line in dump.splitlines() for digest in digests if digest in line]
+    check("the digests of the two are among the credentials of readers, and in no other table", found == ["public.reader_credential"] * 2, found)
+    answers = [json.loads(text) for text in dict.fromkeys(texts) if text]
+    wrong = nonconforming("catalog/v1/catalog.json", [["error" if "code" in answer else f"{next(iter(answer))}_answer", answer] for answer in answers])
+    check(f"the {len(answers)} different answers of the catalog are valid against its schema", not wrong, wrong[:2000])
+    check("which refuses a member that it does not name", nonconforming("catalog/v1/catalog.json", [["capacities_answer", {"capacities": [], "ucp": {}}]]))
+    stage.declares("alice", VERSIONS[0])
+
+
 def attachments(stage, of):
     """Follows the pods of the services of a kind while `attached` runs."""
     pods = Pods(stage.dir / f"pods-{of.kind}", f"a2p-{of.prefix}-")
@@ -2754,6 +2934,22 @@ def attachments(stage, of):
         attached(stage, pods, of)
     finally:
         pods.close()
+
+
+def released(stage, *theirs):
+    """Releases Capacities, each of an agent, once the registry does not hold it in use any more, and follows them to their end."""
+    for agent, identity in theirs:
+        numbers = []
+
+        def asked():
+            status, answer, _ = stage.call(agent, "POST", f"/capacities/{identity}/release")
+            numbers.append(answer.get("receipt", {}).get("change", {}).get("number"))
+            return "accepted" if status == 202 else (answer.get("messages") or [answer])[0].get("code")
+        seen = until(f"the release of {identity} is accepted", lambda s: s == "accepted", asked, 180, 5)
+        say(f"ok  the release of {identity}: {' -> '.join(seen)}")
+        stage.owner.merge(numbers[-1])
+    for agent, identity in theirs:
+        stage.reaches(identity, "released", agent=agent)
 
 
 def attached(stage, pods, of):
@@ -2915,21 +3111,6 @@ def attached(stage, pods, of):
         """What Argo CD says of a deletion that it could not end."""
         status = (get("application", application, "argocd") or {"status": {}})["status"]
         return [c["message"] for c in status.get("conditions", []) if c["type"] == "DeletionError"]
-
-    def released(*theirs):
-        """Releases Capacities, each of an agent, once the registry does not hold it in use any more, and follows them to their end."""
-        for agent, identity in theirs:
-            numbers = []
-
-            def asked():
-                status, answer, _ = stage.call(agent, "POST", f"/capacities/{identity}/release")
-                numbers.append(answer.get("receipt", {}).get("change", {}).get("number"))
-                return "accepted" if status == 202 else (answer.get("messages") or [answer])[0].get("code")
-            seen = until(f"the release of {identity} is accepted", lambda s: s == "accepted", asked, 180, 5)
-            say(f"ok  the release of {identity}: {' -> '.join(seen)}")
-            stage.owner.merge(numbers[-1])
-        for agent, identity in theirs:
-            stage.reaches(identity, "released", agent=agent)
 
     say("--- versions")
     before = others()
@@ -3269,7 +3450,7 @@ def attached(stage, pods, of):
         # The namespace exists until the end: the policy is asked before.
         repair = pool.submit(until, f"the cluster refuses the namespace of the {kind} while its Application is being deleted", lambda said: "its Application is being deleted" in said,
                              lambda: made_again(service, ids["alice"]), RELEASED + 180, 0.2)
-        released(("alice", orders))
+        released(stage, ("alice", orders))
     say(f"ok  meanwhile the cluster refused to make its namespace, as a repair would: {repair.result()[-1][-60:]}")
     check(f"the {kind} is released: its Application and its namespace are gone", get("application", service, "argocd") is None and get("namespace", service) is None)
     until("the cluster has no volume that was its own, within a minute", lambda volumes: not volumes, lambda: [
@@ -3314,10 +3495,10 @@ def attached(stage, pods, of):
 
     say("--- release")
     if alone:
-        released(("bob", z))
+        released(stage, ("bob", z))
         users = of.users("e2e-other")
         check(f"the {kind} of bob has no user of its attachment any more", of.administrator in users and not [u for u in users if u.startswith("att_")], users)
-    released(("alice", a), ("bob", other), ("bob", b))
+    released(stage, ("alice", a), ("bob", other), ("bob", b))
     for name in (space, "a2p-ns-e2e-b", of.namespace("e2e-other")):
         check(f"{name} is gone", get("namespace", name) is None)
     parents = {name: get("application", name, "argocd")["status"] for name in (f"a2p-{kind}", "a2p-attachments")}
@@ -3349,7 +3530,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog}
 
 
 def main():
