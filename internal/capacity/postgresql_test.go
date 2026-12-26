@@ -193,17 +193,50 @@ func TestPostgresqlSaysItsLimits(t *testing.T) {
 	}
 }
 
-// Until the chart of an attachment has the commands of a postgresql, no attachment can name one.
-func TestPostgresqlCannotBeAttachedYet(t *testing.T) {
+// An attachment can name a postgresql (capacity-postgresql, "Attachment to a postgresql"): its
+// file is that of an attachment to a redis but for the kind and the namespace of its service,
+// and its connection names the keys of the Secret, which has the database beside those of a redis.
+func TestAttachmentToAPostgresql(t *testing.T) {
 	k := Lookup("postgresql")
-	if k.Attachable {
-		t.Error("postgresql is attachable")
+	if !k.Attachable || !strings.Contains(k.Description, "request an attachment to use it") {
+		t.Errorf("postgresql is not attachable, or does not say how it is used: %s", k.Description)
 	}
-	p := raw(t, `{"service": "postgresql.orders", "namespace": "team-a", "alias": "db", "rotation": 1}`)
-	if _, problems := Attachment.Check(p); len(problems) != 1 || problems[0].Path != "$.parameters.service" {
-		t.Errorf("an attachment to a postgresql: %v", problems)
+	asked := raw(t, `{"service": "postgresql.orders", "namespace": "team-a", "alias": "db", "rotation": 1}`)
+	p, problems := Attachment.Check(asked)
+	if len(problems) != 0 {
+		t.Fatalf("an attachment to a postgresql: %v", problems)
 	}
-	if c := Attachment.Connection("x", Parameters{"service": "postgresql.orders", "namespace": "team-a", "alias": "db", "rotation": 1}); c != nil {
-		t.Errorf("the connection of an attachment to a postgresql: %v", c)
+	if got, want := Attachment.References(p), []Reference{{"service", k, "orders"}, {"namespace", namespace, "team-a"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("it names %+v", got)
+	}
+	// The name that the service uses itself is a name like another: the user is att_postgres.
+	content, err := Attachment.Render("postgres", "alice", p)
+	toRedis, _ := Attachment.Render("postgres", "alice", Parameters{"service": "redis.orders", "namespace": "team-a", "alias": "db", "rotation": 1})
+	want := strings.NewReplacer(`"serviceKind": "redis"`, `"serviceKind": "postgresql"`, `"serviceNamespace": "a2p-redis-orders"`, `"serviceNamespace": "a2p-pg-orders"`).Replace(string(toRedis))
+	if err != nil || string(content) != want || !strings.Contains(want, `"serviceNamespace": "a2p-pg-orders"`) || !strings.Contains(want, `"name": "postgres"`) {
+		t.Errorf("the file of an attachment to a postgresql: %v\n%s", err, content)
+	}
+	if owner, got, err := Attachment.Parse("postgres", content); err != nil || owner != "alice" || !reflect.DeepEqual(got, p) {
+		t.Errorf("read back: %q, %v, %v", owner, got, err)
+	}
+	for name, edit := range map[string][2]string{
+		"the namespace of a redis": {`"serviceNamespace": "a2p-pg-orders"`, `"serviceNamespace": "a2p-redis-orders"`},
+		"the kind redis":           {`"serviceKind": "postgresql"`, `"serviceKind": "redis"`},
+		"a database":               {`"rotation": 1`, `"rotation": 1, "database": "postgres"`},
+	} {
+		changed := strings.Replace(string(content), edit[0], edit[1], 1)
+		if _, _, err := Attachment.Parse("postgres", []byte(changed)); err == nil || changed == string(content) {
+			t.Errorf("a file with %s was read:\n%s", name, changed)
+		}
+	}
+	got, _ := json.Marshal(Attachment.Connection("postgres", p))
+	if string(got) != `{"secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-db","keys":["host","port","username","password","database","url","rotation"]}}` {
+		t.Errorf("the connection of an attachment to a postgresql: %s", got)
+	}
+	if !strings.Contains(Attachment.Description, "and database for a postgresql") {
+		t.Errorf("the kind attachment does not say what the Secret has for a postgresql: %s", Attachment.Description)
+	}
+	if got := NamedBy("postgresql", "orders"); !reflect.DeepEqual(got, Parameters{"service": "postgresql.orders"}) {
+		t.Errorf("what names a postgresql: %v", got)
 	}
 }

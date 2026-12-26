@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -580,7 +581,7 @@ func TestParameterJSON(t *testing.T) {
 		t.Errorf("a parameter with listed values: %s", listed)
 	}
 	for _, k := range Kinds() {
-		if k.Attachable != (k.Name == "redis") {
+		if k.Attachable != slices.Contains([]string{"redis", "postgresql"}, k.Name) {
 			t.Errorf("%s is attachable: %v", k.Name, k.Attachable)
 		}
 	}
@@ -717,8 +718,7 @@ func TestConnection(t *testing.T) {
 		t.Errorf("without parameters: %s", without)
 	}
 	for _, k := range Kinds() {
-		// A postgresql has its connection before it can be attached: the commands of its attachments come with their chart.
-		if c := k.Connection("orders", nil); (c != nil) != (k.Attachable || k.Name == "postgresql") {
+		if c := k.Connection("orders", nil); (c != nil) != k.Attachable {
 			t.Errorf("%s, attachable %v, has the connection %v", k.Name, k.Attachable, c)
 		}
 	}

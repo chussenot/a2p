@@ -29,6 +29,7 @@ var services = []serviceCase{{
 		"shows as reconciling until it starts or the postgresql is released",
 	},
 	host: "postgresql.a2p-pg-x.svc", port: 5432,
+	keys: []any{"host", "port", "username", "password", "database", "url", "rotation"},
 	loss: "Merging destroys the postgresql, its database, its volume and its roles: nothing of them can be restored",
 }}
 
@@ -40,6 +41,7 @@ type serviceCase struct {
 	limits        []string // what the description of the kind says
 	host          string   // of the service x
 	port          float64
+	keys          []any  // of the Secret of an attachment to it
 	loss          string // what the merge request of a release says
 }
 
@@ -147,6 +149,18 @@ func newServiceWorld(t *testing.T, kind string) service {
 	s.policy("alice", s.allowed("small"))
 	s.policy("bob", s.allowed())
 	return s
+}
+
+// newAttachedWorld is a world where alice may request an attachment and has what the
+// attachment x to a service of this kind names: orders, of that kind, and the namespace team-a.
+func newAttachedWorld(t *testing.T, kind string) *world {
+	t.Helper()
+	declare(t, ucp.Versions...)
+	w := newWorld(t)
+	w.policy("alice", fmt.Sprintf(`{"kinds":{"attachment":{},%q:{},"namespace":{}}}`, kind))
+	w.owns("alice", kind, "orders", capacity.Parameters{"plan": "small"})
+	w.owns("alice", "namespace", "team-a", capacity.Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5})
+	return w
 }
 
 // indented is a setting as the file of main has it.
@@ -415,6 +429,52 @@ func TestServiceHidden(t *testing.T) {
 			s.hiddenFromAFormerVersion(tt.kind, s.creation("small"), s.changeTo("medium"), accepted)
 			if a := s.read("ready observed"); a.capacity()["connection"] == nil {
 				t.Errorf("seen again: %s", a.raw)
+			}
+		})
+	}
+}
+
+// A service can be attached: the attachment is requested, written and observed as one to a
+// redis, its file names the kind and the namespace of its service, its connection names the
+// keys that the Secret has for that kind and no value, and the service is in use while it lives.
+func TestServiceAttachment(t *testing.T) {
+	for _, tt := range services {
+		t.Run(tt.kind, func(t *testing.T) {
+			w := newAttachedWorld(t, tt.kind)
+			k := capacity.Lookup(tt.kind)
+			if kind := kindOf(w.get("alice", "/v1/kinds"), tt.kind); kind == nil || kind["attachable"] != true {
+				t.Fatalf("%s for alice: %v", tt.kind, kind)
+			}
+			accepted := w.send("alice", http.MethodPost, capacities, attach("x", tt.kind+".orders", "team-a", "cache"), 1)
+			w.want(accepted, 202, "")
+			file := w.gitlab.branches[w.gitlab.made[0]]
+			toRedis, _ := capacity.Attachment.Render("x", w.id("alice"), capacity.Parameters{"service": "redis.orders", "namespace": "team-a", "alias": "cache", "rotation": 1})
+			want := strings.NewReplacer(`"serviceKind": "redis"`, `"serviceKind": "`+tt.kind+`"`, `"serviceNamespace": "a2p-redis-orders"`, `"serviceNamespace": "`+k.ResourceName("orders")+`"`).Replace(string(toRedis))
+			if file.path != attachmentFile || file.content != want || want == string(toRedis) {
+				t.Errorf("the merge request writes %s: %s", file.path, file.content)
+			}
+			w.gitlab.merge(1) // commit 2
+			w.attachmentsDelivered(2, "Synced")
+			w.attached(attached{phase: "Succeeded"})
+			ready := w.attachment("ready observed")
+			secret := map[string]any{"namespace": "a2p-ns-team-a", "name": "a2p-att-cache", "keys": tt.keys}
+			if !reflect.DeepEqual(ready.capacity()["connection"], map[string]any{"secret": secret}) {
+				t.Errorf("the connection of an attachment to a %s: %s", tt.kind, ready.raw)
+			}
+			w.kube.edit(func() {
+				for _, at := range w.kube.seen {
+					if strings.Contains(at, "/secrets") {
+						t.Errorf("the server asked Kubernetes for %s", at)
+					}
+				}
+			})
+
+			// The service is in use, and nothing is written.
+			writes, before := w.writes(), w.requests()
+			w.inUse(w.send("alice", http.MethodPost, capacities+"/"+tt.kind+".orders/release", "", 2), inUseByX)
+			w.wantWrites(writes)
+			if got := w.requests(); got != before {
+				t.Errorf("%s requests are recorded, there were %s", got, before)
 			}
 		})
 	}

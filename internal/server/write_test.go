@@ -829,6 +829,15 @@ func samples(t *testing.T, dir string, versions []string) {
 		keep("kinds_answer", tt.kind, s.get("alice", "/v1/kinds").raw)
 		keep("receipt_answer", tt.kind, s.ready().raw)
 		keep("capacity_answer", tt.kind+"-ready", s.read("ready observed").raw)
+		// An attachment to it: the keys of its Secret are a list of strings, whatever they are.
+		a := newAttachedWorld(t, tt.kind)
+		declare(t, versions...)
+		a.server = a.start()
+		a.want(a.send("alice", http.MethodPost, capacities, attach("x", tt.kind+".orders", "team-a", "cache"), 1), 202, "")
+		a.gitlab.merge(1)
+		a.attachmentsDelivered(2, "Synced")
+		a.attached(attached{phase: "Succeeded"})
+		keep("capacity_answer", tt.kind+"-attachment-ready", a.attachment("ready observed").raw)
 	}
 
 	// An attachment, for the same versions: its connection names a Secret and its keys.

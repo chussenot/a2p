@@ -91,7 +91,7 @@ var Attachment = &Kind{
 	Executes:    "argocd",
 	Provides:    "argocd",
 	Description: "A user and a password of one of your services, for the pods of one of your namespaces: " +
-		"the Secret a2p-att-ALIAS of the namespace a2p-ns-NAMESPACE, with the keys host, port, username, password, url and rotation. " +
+		"the Secret a2p-att-ALIAS of the namespace a2p-ns-NAMESPACE, with the keys host, port, username, password, url and rotation, and database for a postgresql. " +
 		"The user is att_NAME. The password is made in the cluster, and a2p never reads it: ready says that the credential of this rotation was delivered. " +
 		"A greater rotation makes another password: the former one is refused at once, logins fail for some seconds, and a pod that read the Secret at its start must start again. " +
 		"A degraded attachment whose service and namespace are there is repaired by a greater rotation. " +
