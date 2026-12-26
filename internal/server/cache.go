@@ -42,8 +42,14 @@ type cacheApplication struct {
 		} `json:"health"`
 		Conditions     []applicationCondition `json:"conditions"`
 		OperationState struct {
-			Phase      string `json:"phase"`
-			Message    string `json:"message"`
+			Phase     string `json:"phase"`
+			Message   string `json:"message"`
+			Operation struct {
+				Sync struct {
+					// Resources are those of an operation that synchronizes some only, as a repair.
+					Resources []any `json:"resources"`
+				} `json:"sync"`
+			} `json:"operation"`
 			SyncResult struct {
 				Source    any              `json:"source"`
 				Resources []syncedResource `json:"resources"`
@@ -52,9 +58,20 @@ type cacheApplication struct {
 	} `json:"status"`
 }
 
-// cacheResources are the Application and the namespace it installs. The source that the
-// Application must have is that of the file a2p writes for the Capacity.
+// cacheResources are the Application and the namespace it installs.
 func cacheResources(ctx context.Context, s *Server, log *slog.Logger, t *target) []capacity.Resource {
+	name := t.kind.ResourceName(t.name)
+	application, _, _ := observeApplication(ctx, s, log, t)
+	var ns object
+	namespace := s.observe(ctx, log, t, "Namespace", name, "/api/v1/namespaces/"+name, &ns, func() bool { return ns.Status.Phase == "Active" })
+	namespace.Owned = true
+	return []capacity.Resource{application, namespace}
+}
+
+// observeApplication reads the Application of a Capacity that is one, and judges it as a
+// cache's. The source that the Application must have is that of the file a2p writes for the
+// Capacity.
+func observeApplication(ctx context.Context, s *Server, log *slog.Logger, t *target) (application capacity.Resource, app cacheApplication, desired any) {
 	name := t.kind.ResourceName(t.name)
 	var file struct {
 		Spec struct {
@@ -64,19 +81,15 @@ func cacheResources(ctx context.Context, s *Server, log *slog.Logger, t *target)
 	if content, err := t.kind.Render(t.name, t.owner, t.parameters); err == nil {
 		_ = json.Unmarshal(content, &file) // of what was just written
 	}
-	desired := file.Spec.Source
-	var app cacheApplication
-	application := s.observe(ctx, log, t, "Application", name, applicationPath(name), &app, func() bool {
+	desired = file.Spec.Source
+	application = s.observe(ctx, log, t, "Application", name, applicationPath(name), &app, func() bool {
 		return app.Metadata.DeletionTimestamp == "" && reflect.DeepEqual(app.Spec.Source, desired) &&
 			app.Metadata.Annotations[capacity.OwnerAnnotation] == t.owner
 	})
 	if application.State == capacity.Matching {
 		application.Health, application.Message = app.health(desired, t.kind.Name)
 	}
-	var ns object
-	namespace := s.observe(ctx, log, t, "Namespace", name, "/api/v1/namespaces/"+name, &ns, func() bool { return ns.Status.Phase == "Active" })
-	namespace.Owned = true
-	return []capacity.Resource{application, namespace}
+	return application, app, desired
 }
 
 // health applies the table of the design of add-capacity-argocd to an Application that is as
