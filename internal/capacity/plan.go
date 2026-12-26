@@ -11,6 +11,8 @@ import (
 type Plan struct {
 	Name                  string
 	MemoryMiB, StorageMiB int
+	// MaxConnections is the most connections, for a kind that limits them.
+	MaxConnections int
 }
 
 var redisPlans = []Plan{
@@ -28,7 +30,11 @@ func planParameter(plans []Plan) Parameter {
 	for _, plan := range plans {
 		p.Values = append(p.Values, plan.Name)
 		p.Minimum, p.Maximum = min(p.Minimum, len(plan.Name)), max(p.Maximum, len(plan.Name))
-		sizes = append(sizes, fmt.Sprintf("%s has %d MiB of memory and %d MiB of storage", plan.Name, plan.MemoryMiB, plan.StorageMiB))
+		size := fmt.Sprintf("%s has %d MiB of memory and %d MiB of storage", plan.Name, plan.MemoryMiB, plan.StorageMiB)
+		if plan.MaxConnections > 0 {
+			size = fmt.Sprintf("%s has %d MiB of memory, %d MiB of storage and %d connections", plan.Name, plan.MemoryMiB, plan.StorageMiB, plan.MaxConnections)
+		}
+		sizes = append(sizes, size)
 	}
 	p.Description = "The size, which cannot be changed afterwards: " + strings.Join(sizes, ", ") + ". No plan has backups or a second pod."
 	return p
