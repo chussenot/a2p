@@ -473,3 +473,46 @@ func TestAdministratorReleasesWhatIsInUse(t *testing.T) {
 		t.Errorf("the release of the attachment: %v", err)
 	}
 }
+
+// After a restore of a backup that is older than an attachment, the import records the
+// attachments of main like every Capacity, and what they name is in use again.
+func TestImportRecordsAttachments(t *testing.T) {
+	declare(t, ucp.Versions...)
+	w := newWorld(t)
+	w.policy("alice", `{"max_open_changes":9,"kinds":{"attachment":{},"redis":{},"namespace":{}}}`)
+	w.want(w.send("alice", http.MethodPost, capacities, `{"kind":"redis","name":"orders","parameters":{"plan":"small"}}`, 1), 202, "")
+	w.want(w.create("alice", 2), 202, "")
+	w.gitlab.merge(1)
+	w.gitlab.merge(2)
+	w.follow()
+	w.backup()
+	w.want(w.send("alice", http.MethodPost, capacities, createAttachment, 3), 202, "")
+	w.gitlab.merge(3)
+	w.want(w.send("alice", http.MethodPut, attachmentX, rotation(2), 4), 202, "")
+	w.gitlab.merge(4)
+	w.want(w.send("alice", http.MethodPost, capacities, attach("y", "redis.orders", "team-a", "other"), 5), 202, "") // open
+	w.follow()
+	w.inUse(w.send("alice", http.MethodPost, redisOrders+"/release", "", 6), "These attachments name it: attachment.x, attachment.y. Release them first.")
+
+	w.restore()
+	if got := w.query("SELECT count(*)::text FROM capacity WHERE kind = 'attachment'"); got != "0" {
+		t.Fatalf("the backup has %s attachments", got)
+	}
+	taken := w.taken()
+	w.wantLeft(taken)
+	recorded := strings.Join(taken.Recorded, "\n")
+	for _, want := range []string{"capacity attachment.x: of alice, living", "create of attachment.x by alice, merged", "change of attachment.x by alice, merged", "create of attachment.y by alice, submitted"} {
+		if !strings.Contains(recorded, want) {
+			t.Errorf("the import did not record %q:\n%s", want, recorded)
+		}
+	}
+	// Their service and their namespace are in use, for the agent and for an administrator.
+	w.inUse(w.send("alice", http.MethodPost, redisOrders+"/release", "", 6), "These attachments name it: attachment.x, attachment.y. Release them first.")
+	w.inUse(w.release("alice", 7), "These attachments name it: attachment.x, attachment.y. Release them first.")
+	if _, err := store.ReleaseCapacity(t.Context(), w.admin, "redis.orders"); err == nil || !strings.Contains(err.Error(), "attachment.x, attachment.y") {
+		t.Errorf("an administrator's release after the import: %v", err)
+	}
+	// And the alias of one that was imported is taken.
+	w.refusedAt(w.send("alice", http.MethodPost, capacities, attach("z", "redis.orders", "team-a", "cache"), 8), "alias",
+		"alias must not be that of another attachment of yours in the same namespace")
+}
