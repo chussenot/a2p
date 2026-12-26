@@ -185,6 +185,9 @@ func TestRecordsKept(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if version >= 7 { // the readers
+				createReader(t, pool, "backstage")
+			}
 			records := map[string][]string{}
 			for _, table := range list(t, pool, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'") {
 				records[table] = list(t, pool, "SELECT to_jsonb(r)::text FROM "+table+" r")
