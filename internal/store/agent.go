@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -496,7 +497,9 @@ func isText(s string) bool {
 // samePolicy compares a policy with the one in force, which can be missing.
 func samePolicy(a, b *capacity.Policy) bool {
 	return b != nil && a.MaxOpenChanges == b.MaxOpenChanges &&
-		maps.EqualFunc(a.Kinds, b.Kinds, func(x, y capacity.Limits) bool { return maps.Equal(x.Max, y.Max) })
+		maps.EqualFunc(a.Kinds, b.Kinds, func(x, y capacity.Limits) bool {
+			return maps.Equal(x.Max, y.Max) && maps.EqualFunc(x.Values, y.Values, slices.Equal[[]string])
+		})
 }
 
 // explain says in words that the name or the profile is in use.

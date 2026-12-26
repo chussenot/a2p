@@ -408,3 +408,147 @@ func TestNoParameters(t *testing.T) {
 		t.Errorf("%v, %v, %v", read.None, read.Empty, err)
 	}
 }
+
+// laterPlans is the table of plans of the tests' own kind.
+var laterPlans = []Plan{{"tiny", 16, 64}, {"large", 512, 4096}}
+
+// later is a kind of the tests' own, which a later version of the capability introduced: a2p
+// has none yet. It has plans, a number, and can be attached. Its file is that of a namespace.
+func addLater(t *testing.T) *Kind {
+	t.Helper()
+	k := &Kind{
+		Name: "later", Prefix: "later", Since: "2026-12-25", Provisioner: "argocd", Description: "A kind of the tests.", Attachable: true,
+		Parameters: []Parameter{
+			planParameter(laterPlans),
+			{Name: "size", Type: "integer", Required: true, Minimum: 1, Maximum: 9, Description: "Its size."},
+		},
+		directory: "platform/a2p-later", render: namespace.render, parse: namespace.parse,
+	}
+	t.Cleanup(Add(k))
+	return k
+}
+
+// A kind belongs to the version that introduced it: it exists from that version on.
+func TestKindBelongsToAVersion(t *testing.T) {
+	for _, k := range Kinds() {
+		if k.Since != "2026-12-24" {
+			t.Errorf("%s came with %q: a kind that a2p had before the versions is of the first one", k.Name, k.Since)
+		}
+		if !k.In("2026-12-24") || !k.In("2026-12-25") {
+			t.Errorf("%s is missing from a version", k.Name)
+		}
+	}
+	before := len(Kinds())
+	k := addLater(t)
+	if k.In("2026-12-24") || !k.In("2026-12-25") || !k.In("2027-01-01") {
+		t.Errorf("a kind of 2026-12-25 is in 2026-12-24, or missing afterwards")
+	}
+	if Lookup("later") != k || len(Kinds()) != before+1 {
+		t.Error("the kind is not in the table")
+	}
+	if found, name := ParseID("later.x"); found != k || name != "x" {
+		t.Error("no Capacity can have its id")
+	}
+}
+
+func TestAddedKindIsRemoved(t *testing.T) {
+	remove := Add(&Kind{Name: "passing"})
+	remove()
+	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 3 {
+		t.Errorf("the table keeps a kind of a test: %d kinds", len(Kinds()))
+	}
+}
+
+// The parameter plan is made from the table of plans: its values, the lengths of their names,
+// and a description with the settings of each. A plan cannot be changed.
+func TestPlanParameter(t *testing.T) {
+	p := planParameter(redisPlans)
+	want := Parameter{Name: "plan", Type: "string", Required: true, Minimum: 5, Maximum: 6, Values: []string{"small", "medium"}, Immutable: true, Description: p.Description}
+	if !reflect.DeepEqual(p, want) {
+		t.Errorf("the plans of redis: %+v", p)
+	}
+	for _, text := range []string{"small has 64 MiB of memory and 512 MiB of storage", "medium has 256 MiB of memory and 2048 MiB of storage"} {
+		if !strings.Contains(p.Description, text) {
+			t.Errorf("the description %q does not state that %s", p.Description, text)
+		}
+	}
+	if p := planParameter(laterPlans); p.Minimum != 4 || p.Maximum != 5 || !strings.Contains(p.Description, "tiny has 16 MiB of memory and 64 MiB of storage") {
+		t.Errorf("the plans of the tests: %+v", p)
+	}
+}
+
+// What a kind says: values and immutable are absent when a parameter has none.
+func TestParameterJSON(t *testing.T) {
+	plain, _ := json.Marshal(namespace.Parameters[0])
+	if strings.Contains(string(plain), "values") || strings.Contains(string(plain), "immutable") {
+		t.Errorf("a parameter without listed values: %s", plain)
+	}
+	listed, _ := json.Marshal(planParameter(laterPlans))
+	if !strings.Contains(string(listed), `"minimum":4,"maximum":5,"values":["tiny","large"],"immutable":true`) {
+		t.Errorf("a parameter with listed values: %s", listed)
+	}
+	for _, k := range Kinds() {
+		if k.Attachable {
+			t.Errorf("%s is attachable", k.Name)
+		}
+	}
+}
+
+func TestListedValues(t *testing.T) {
+	k := addLater(t)
+	if p, problems := k.Check(raw(t, `{"plan": "tiny", "size": 1}`)); len(problems) > 0 || p["plan"] != "tiny" {
+		t.Fatalf("%v, %v", p, problems)
+	}
+	for body, want := range map[string]string{
+		`{"plan": "huge", "size": 1}`:  "tiny, large",
+		`{"plan": "Tiny", "size": 1}`:  "tiny, large",
+		`{"plan": "small", "size": 1}`: "tiny, large", // a plan of another kind
+		`{"plan": 5, "size": 1}`:       "must be a string",
+		`{"size": 1}`:                  "required",
+	} {
+		p, problems := k.Check(raw(t, body))
+		if p != nil || len(problems) != 1 || problems[0].Path != "$.parameters.plan" || !strings.Contains(problems[0].Content, want) {
+			t.Errorf("%s: %v, %v", body, p, problems)
+		}
+	}
+	// The owner of main may go beyond a range, not beyond the list: a2p has no settings for another plan.
+	if _, p, err := k.Parse("x", []byte(`{"owner": "alice", "parameters": {"plan": "large", "size": 500}}`)); err != nil || p["size"] != 500 {
+		t.Errorf("a file beyond the range: %v", err)
+	}
+	if _, _, err := k.Parse("x", []byte(`{"owner": "alice", "parameters": {"plan": "huge", "size": 1}}`)); err == nil {
+		t.Error("a file with a plan that is not listed was read")
+	}
+}
+
+// A value that the kind lists and the policy does not is refused, with the allowed ones.
+func TestNotAllowed(t *testing.T) {
+	k := addLater(t)
+	asked := Parameters{"plan": "large", "size": 1}
+	got := k.NotAllowed(asked, map[string][]string{"plan": {"tiny"}})
+	if len(got) != 1 || got[0].Path != "$.parameters.plan" || !strings.Contains(got[0].Content, "tiny") || strings.Contains(got[0].Content, "large") {
+		t.Errorf("a plan that the policy does not list: %v", got)
+	}
+	for name, values := range map[string]map[string][]string{
+		"listed":  {"plan": {"tiny", "large"}},
+		"no list": nil,
+	} {
+		if got := k.NotAllowed(asked, values); len(got) != 0 {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// A change cannot change an immutable parameter. Every one it would change is reported.
+func TestChangesImmutable(t *testing.T) {
+	k := addLater(t)
+	main := Parameters{"plan": "tiny", "size": 1}
+	if got := k.ChangesImmutable(main, Parameters{"plan": "large", "size": 2}); len(got) != 1 || got[0].Path != "$.parameters.plan" {
+		t.Errorf("another plan: %v", got)
+	}
+	if got := k.ChangesImmutable(main, Parameters{"plan": "tiny", "size": 2}); len(got) != 0 {
+		t.Errorf("another size: %v", got)
+	}
+	if got := namespace.ChangesImmutable(Parameters{"pods": 1}, Parameters{"pods": 2}); len(got) != 0 {
+		t.Errorf("a namespace: %v", got)
+	}
+}

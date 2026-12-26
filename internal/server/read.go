@@ -13,6 +13,7 @@ import (
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
 	"github.com/chussenot/a2p/internal/store"
+	"github.com/chussenot/a2p/internal/ucp"
 )
 
 // target is a Capacity with its latest request, and its file on main once that was read.
@@ -186,18 +187,29 @@ func (s *Server) listKinds(_ context.Context, r request) (answer, error) {
 	kinds := []any{}
 	for _, k := range capacity.Kinds() {
 		policy, ok := r.agent.Policy.Kinds[k.Name]
-		if !ok {
+		if !ok || !k.In(r.call.version) {
 			continue
 		}
+		// What 2026-12-25 added is absent from an answer of a former version.
+		added := r.call.version >= ucp.Version20261225
 		parameters := slices.Clone(k.Parameters)
 		for i, p := range parameters {
 			if limit, ok := policy.Max[p.Name]; ok {
 				parameters[i].Maximum = min(p.Maximum, limit)
 			}
+			if allowed, listed := policy.Values[p.Name]; !added {
+				parameters[i].Values, parameters[i].Immutable = nil, false
+			} else if listed { // those that remain, in the order of the kind
+				parameters[i].Values = slices.DeleteFunc(slices.Clone(p.Values), func(v string) bool { return !slices.Contains(allowed, v) })
+			}
 		}
-		kinds = append(kinds, map[string]any{
+		described := map[string]any{
 			"kind": k.Name, "description": k.Description, "provisioner": k.Provisioner, "parameters": parameters,
-		})
+		}
+		if added && k.Attachable {
+			described["attachable"] = true
+		}
+		kinds = append(kinds, described)
 	}
 	return answer{status: http.StatusOK, body: map[string]any{"kinds": kinds}}, nil
 }
@@ -221,6 +233,9 @@ func (s *Server) list(ctx context.Context, r request) (answer, error) {
 	capacities := []any{}
 	for i := range living {
 		o := &living[i]
+		if r.kind(o.Kind) == nil {
+			continue
+		}
 		onMain, parameters := lastSeen(o)
 		// A creation that was merged waits to be executed, before the file was seen.
 		if onMain && parameters != nil || !onMain && (o.Phase == capacity.Requested || o.Phase == capacity.Provisioning || o.Seen == nil && targetOf(nil, "", o.Latest()).state == capacity.Open) {
@@ -234,7 +249,7 @@ var errNotFound = refuse("not_found", "You have no such Capacity.")
 
 // inspect answers with what was last seen, and says when that was.
 func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
-	k, name := capacity.ParseID(r.PathValue("id"))
+	k, name := r.parseID(r.PathValue("id"))
 	if k == nil {
 		return answer{}, errNotFound
 	}

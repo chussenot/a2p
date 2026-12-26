@@ -16,16 +16,29 @@ import (
 const (
 	// Version is the version of UCP the server speaks, the only one.
 	Version = "2026-08-25"
-	// CapabilityVersion is the version of the service, of the capability and of their schemas.
-	CapabilityVersion = "2026-12-24"
+	// Version20261224 is the first version of the service, of the capability and of their schemas.
+	Version20261224 = "2026-12-24"
+	// Version20261225 adds the listed values and the immutability of a parameter, the kinds
+	// that can be attached, the connection of a Capacity and the outcome in_use (ADR-0016).
+	Version20261225 = "2026-12-25"
 	// ServiceName is the key of the service in the profile.
 	ServiceName = "io.github.chussenot.platform"
 	// CapabilityName is the key of the capability in the profile and in each envelope.
 	CapabilityName = "io.github.chussenot.platform.capacity"
 
 	specURL   = "https://chussenot.github.io/a2p/reference/capacity-api/"
-	schemaURL = "https://chussenot.github.io/a2p/ucp/" + CapabilityVersion + "/"
+	schemaURL = "https://chussenot.github.io/a2p/ucp/"
 )
+
+// Versions are those of the capability that the server has, the oldest first. They are dates,
+// so the later of two is the greater text. The files of each are in docs/ucp/<version>/.
+var Versions = []string{Version20261224, Version20261225}
+
+// introduced has the version of each outcome that the first version does not have.
+var introduced = map[string]string{"in_use": Version20261225}
+
+// HasOutcome says whether a version of the capability has this code of a business outcome.
+func HasOutcome(version, code string) bool { return introduced[code] <= version }
 
 // Error is a protocol error: an HTTP status with a code and a content. Its JSON is the
 // body of the answer.
@@ -62,40 +75,47 @@ type Message struct {
 	Severity string `json:"severity"`
 }
 
-// Success is the envelope of an answer that carries what was asked for.
-func Success() Envelope { return envelope("success") }
+// Success is the envelope of an answer that carries what was asked for, in the version of the
+// capability that was negotiated.
+func Success(version string) Envelope { return envelope("success", version) }
 
 // Failure is the envelope of a business outcome.
-func Failure() Envelope { return envelope("error") }
+func Failure(version string) Envelope { return envelope("error", version) }
 
 // IncompatibleEnvelope is the envelope of the outcome capabilities_incompatible.
 func IncompatibleEnvelope() Envelope {
 	return Envelope{Version: Version, Status: "error", Capabilities: map[string][]Entity{}}
 }
 
-func envelope(status string) Envelope {
+func envelope(status, version string) Envelope {
 	return Envelope{Version: Version, Status: status, Capabilities: map[string][]Entity{
-		CapabilityName: {{Version: CapabilityVersion}},
+		CapabilityName: {{Version: version}},
 	}}
 }
 
 // ProfileHandler serves the business profile of a server whose address is publicURL.
 func ProfileHandler(publicURL string) http.Handler {
 	type object = map[string]any
-	body, err := json.Marshal(object{"ucp": object{
-		"version": Version,
-		"services": object{ServiceName: []object{{
-			"version":   CapabilityVersion,
+	// One entry per version, each with the files of its own directory; one page and one endpoint.
+	var services, capabilities []object
+	for _, version := range Versions {
+		services = append(services, object{
+			"version":   version,
 			"spec":      specURL,
 			"transport": "rest",
 			"endpoint":  strings.TrimSuffix(publicURL, "/") + "/v1",
-			"schema":    schemaURL + "rest.openapi.json",
-		}}},
-		"capabilities": object{CapabilityName: []object{{
-			"version": CapabilityVersion,
+			"schema":    schemaURL + version + "/rest.openapi.json",
+		})
+		capabilities = append(capabilities, object{
+			"version": version,
 			"spec":    specURL,
-			"schema":  schemaURL + "capacity.json",
-		}}},
+			"schema":  schemaURL + version + "/capacity.json",
+		})
+	}
+	body, err := json.Marshal(object{"ucp": object{
+		"version":          Version,
+		"services":         object{ServiceName: services},
+		"capabilities":     object{CapabilityName: capabilities},
 		"payment_handlers": object{},
 	}})
 	if err != nil {

@@ -159,10 +159,13 @@ var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 // call is what a request leaves for its log line.
 type call struct {
-	id     string
-	agent  string
-	log    *slog.Logger
-	status int
+	id    string
+	agent string
+	// version is that of the capability which was negotiated with the agent's profile, as the
+	// server last read it. Every later step of the request follows it.
+	version string
+	log     *slog.Logger
+	status  int
 }
 
 type callKey struct{}
@@ -281,6 +284,25 @@ type request struct {
 	call  *call
 }
 
+// kind returns the kind of this name, or nil when the server has none or the version that the
+// agent negotiated does not: a kind that came later does not exist for it, and is refused
+// wherever an unknown one is.
+func (r request) kind(name string) *capacity.Kind {
+	if k := capacity.Lookup(name); k != nil && k.In(r.call.version) {
+		return k
+	}
+	return nil
+}
+
+// parseID returns nil when no Capacity of the negotiated version can have this id.
+func (r request) parseID(id string) (*capacity.Kind, string) {
+	k, name := capacity.ParseID(id)
+	if k == nil || !k.In(r.call.version) {
+		return nil, ""
+	}
+	return k, name
+}
+
 // answer is a success. A write also names its Capacity.
 type answer struct {
 	status   int
@@ -310,7 +332,7 @@ func (s *Server) operation(action string, f func(context.Context, request) (answ
 			s.fail(w, c, err)
 			return
 		}
-		result.body["ucp"] = ucp.Success()
+		result.body["ucp"] = ucp.Success(c.version)
 		if result.location != "" {
 			w.Header().Set("Location", result.location)
 		}
@@ -334,7 +356,8 @@ func (s *Server) admit(r *http.Request, c *call) (*store.Agent, error) {
 	if profile != a.Profile {
 		return nil, &ucp.Error{Status: http.StatusForbidden, Code: "forbidden", Content: "The token does not belong to the agent of this profile."}
 	}
-	return a, s.profiles.Negotiate(r.Context(), profile)
+	c.version, err = s.profiles.Negotiate(r.Context(), profile)
+	return a, err
 }
 
 // authenticate reads the registry at each request, so that what an administrator changes counts
@@ -360,6 +383,9 @@ func (s *Server) authenticate(ctx context.Context, header string) (*store.Agent,
 type outcome struct {
 	code     string
 	messages []ucp.Message
+	// former says why to an agent whose version of the capability does not have the code, and
+	// names no Capacity of a kind that came later.
+	former string
 }
 
 func (o *outcome) Error() string { return o.code }
@@ -370,16 +396,17 @@ func refuse(code, format string, args ...any) *outcome {
 	case "not_found", "name_unavailable", "already_released", "capabilities_incompatible":
 		severity = "unrecoverable"
 	}
-	return &outcome{code, []ucp.Message{{Type: "error", Code: code, Content: fmt.Sprintf(format, args...), Severity: severity}}}
+	return &outcome{code: code, messages: []ucp.Message{{Type: "error", Code: code, Content: fmt.Sprintf(format, args...), Severity: severity}}}
 }
 
 func (s *Server) fail(w http.ResponseWriter, c *call, err error) {
 	var protocol *ucp.Error
 	var business *outcome
-	envelope := ucp.Failure()
+	envelope := ucp.Failure(c.version)
 	switch {
 	case errors.Is(err, ucp.ErrIncompatible):
-		business = refuse("capabilities_incompatible", "The agent's profile does not declare %s in version %s.", ucp.CapabilityName, ucp.CapabilityVersion)
+		business = refuse("capabilities_incompatible", "The agent's profile does not declare %s in a version this server has: %s.",
+			ucp.CapabilityName, strings.Join(ucp.Versions, ", "))
 		envelope = ucp.IncompatibleEnvelope()
 	case errors.As(err, &business), errors.As(err, &protocol):
 	case errors.Is(err, upstream.ErrUnavailable):
@@ -388,6 +415,15 @@ func (s *Server) fail(w http.ResponseWriter, c *call, err error) {
 	default:
 		c.log.Error("upstream", "error", err.Error())
 		protocol = &ucp.Error{Status: http.StatusBadGateway, Code: "upstream_refused", Content: "A system the server depends on refused the server's request."}
+	}
+	if business != nil && !ucp.HasOutcome(c.version, business.code) {
+		// A client of that version may refuse a code it does not know: it gets a protocol error
+		// that it has (ADR-0016), and the log keeps the code.
+		c.log.Info("refused without a code of the negotiated version", "code", business.code, "version", c.version)
+		protocol, business = &ucp.Error{Status: http.StatusForbidden, Code: "forbidden", Content: business.former}, nil
+		if protocol.Content == "" {
+			protocol.Content = "The request is refused for a reason that this version of the capability cannot name."
+		}
 	}
 	if business != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ucp": envelope, "messages": business.messages})
