@@ -186,6 +186,11 @@ of the agent whose latest request is not a release that is `queued`, `submitted`
 A rotation checks neither: the references cannot change, and what they name cannot be released. A reference that fails either check is `invalid_parameters` at its parameter, with one
 message for "does not exist" and "is not yours".
 
+A release counts from its acceptance and in every state after its merge, while the Capacity lives: only one that was rejected, or never
+submitted, leaves the Capacity to be named. `in_use` and the alias are read from the first recorded request of each living attachment,
+which is its creation, or after an import the change that the registry has; the three parameters are immutable, so it is the same. A
+release reads the Capacity's own file first, as every release does: a service whose file was removed by hand is `already_released`.
+
 In the same transaction, a release of a service or of a namespace is refused with `in_use` while the registry has a living attachment
 of the agent that names it: from the acceptance of its creation until its end was observed. The transaction already locks the agent, so a
 release and an attachment cannot cross. An administrator's release takes the same lock and gets the same refusal, as an error of the

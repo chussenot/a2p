@@ -36,7 +36,7 @@ The user of an attachment in its service SHALL be `att_<name>`, a form that no u
 - **THEN** its user is `att_default`, and the user `default` of the service is as it was
 
 ### Requirement: An attachment joins Capacities of one agent
-An attachment SHALL be accepted only when the service and the namespace it names are Capacities of the calling agent whose files are on `main`, with the agent's id as their owner, and that have no release that is queued, submitted or merged. Otherwise the outcome SHALL be `invalid_parameters` at the parameter, with one message whatever the cause. The files come first, then the registry, `service` before `namespace` in each, and only the first refusal is reported.
+An attachment SHALL be accepted only when the service and the namespace it names are Capacities of the calling agent whose files are on `main`, with the agent's id as their owner, and that have no release that is queued, submitted, merged or later. Otherwise the outcome SHALL be `invalid_parameters` at the parameter, with one message whatever the cause. The files come first, then the registry, `service` before `namespace` in each, and only the first refusal is reported.
 
 #### Scenario: Service of another agent
 - **WHEN** an agent names a `redis` that another agent owns
@@ -279,7 +279,7 @@ When the job that ends an attachment can never succeed, because its service does
 - **THEN** that one is executed as usual: an attachment that cannot be ended SHALL NOT delay another
 
 ### Requirement: What an attachment names cannot be released
-In `2026-12-25`, a release of a Capacity SHALL be refused with the outcome `in_use` while the registry has a living attachment of the same agent whose creation named it as its service or as its namespace: from the acceptance of the attachment's creation until its end was observed. The message SHALL have the ids of those attachments. An administrator's release SHALL be refused in the same way, as an error of the command.
+In `2026-12-25`, a release of a Capacity SHALL be refused with the outcome `in_use` while the registry has a living attachment of the same agent whose first recorded request names it as its service or as its namespace: from the acceptance of the attachment's creation until its end was observed. The message SHALL have the ids of those attachments. An administrator's release SHALL be refused in the same way, as an error of the command.
 
 #### Scenario: Service in use
 - **WHEN** the owner releases a `redis` that one of its attachments names
@@ -313,7 +313,7 @@ The files of the references SHALL be read after the policy and before the name's
 - **THEN** the outcome is `change_in_progress`
 
 ### Requirement: Use is decided by the registry
-`in_use`, and the refusal of an attachment whose service or namespace has a release, SHALL rest on the registry alone, without a reading of GitLab: they can last until the next observation or the next reading of the merge requests, and SHALL never let through a release of what an attachment of the registry names. After a restore, `a2p registry import` SHALL be applied before a server runs, and SHALL record the attachments of `main` like every Capacity.
+`in_use`, and the refusal of an attachment whose service or namespace has a release, SHALL rest on the registry alone, without a reading of GitLab beyond the Capacity's own file: they can last until the next observation or the next reading of the merge requests, and SHALL never let through a release of what an attachment of the registry names. After a restore, `a2p registry import` SHALL be applied before a server runs, and SHALL record the attachments of `main` like every Capacity.
 
 #### Scenario: Attachment released a moment ago
 - **WHEN** the release of an attachment was executed and no server has observed it yet
