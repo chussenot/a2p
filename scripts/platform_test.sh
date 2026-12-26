@@ -90,17 +90,49 @@ jq -e '
 ' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
 # What is being removed is not made again: a cache, and a redis, whose namespace has the name of its Application.
 jq -e '
-  map(select(.kind == "ValidatingAdmissionPolicy"))[0].spec as $p |
+  map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-cache-removed"))[0].spec as $p |
   $p.matchConstraints.resourceRules == [{apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["namespaces"]}] and
   ($p.matchConditions | map(.expression)) ==
     ["object.metadata.name.startsWith(\u0027a2p-cache-\u0027) || object.metadata.name.startsWith(\u0027a2p-redis-\u0027)"] and
   ($p.validations | map(.expression)) == ["params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)"] and
-  (map(select(.kind == "ValidatingAdmissionPolicyBinding"))[0].spec |
+  (map(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "a2p-cache-removed"))[0].spec |
     .policyName == "a2p-cache-removed" and .validationActions == ["Deny"] and .paramRef.namespace == "argocd")
 ' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache and of a redis that are being removed"
+# An object of an attachment is made only in a namespace of its owner: by a policy that is closed, so
+# its condition must hold for an object without annotations, and whose text names no agent.
+jq -e '
+  def kinds: [.matchConstraints.resourceRules[] | select(.apiVersions == ["v1"]) | .apiGroups[] as $group | .resources[] | "\($group)/\(.)"] | sort;
+  def binding($name): map(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == $name))[0].spec |
+    select(.policyName == $name and .validationActions == ["Deny"] and (has("matchResources") | not));
+  map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-attachment-owner"))[0].spec as $p |
+  $p.failurePolicy == "Fail" and ($p | has("paramKind") | not) and
+  ($p | kinds) == ["/secrets", "/serviceaccounts", "batch/jobs", "rbac.authorization.k8s.io/rolebindings", "rbac.authorization.k8s.io/roles"] and
+  all($p.matchConstraints.resourceRules[]; .operations == ["CREATE", "UPDATE"]) and
+  ($p.matchConditions | map(.expression)) ==
+    ["has(object.metadata.annotations) && \u0027a2p.chussenot.github.io/attachment\u0027 in object.metadata.annotations"] and
+  # With the namespace, which a condition cannot read; a namespace or an object without an owner is refused.
+  $p.validations == [{message: "this namespace does not belong to the owner of the attachment", expression: (
+    "has(namespaceObject.metadata.annotations) && " +
+    "\u0027a2p.chussenot.github.io/owner\u0027 in namespaceObject.metadata.annotations && " +
+    "\u0027a2p.chussenot.github.io/owner\u0027 in object.metadata.annotations && " +
+    "namespaceObject.metadata.annotations[\u0027a2p.chussenot.github.io/owner\u0027] == object.metadata.annotations[\u0027a2p.chussenot.github.io/owner\u0027]")}] and
+  (binding("a2p-attachment-owner") | has("paramRef") | not) and
+  # What a repair would make again while an attachment is deleted; the job that drops the user is a hook, and is made then.
+  (map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-attachment-removed"))[0].spec as $r |
+    $r.failurePolicy == "Ignore" and $r.paramKind == {apiVersion: "argoproj.io/v1alpha1", kind: "Application"} and
+    ($r | kinds) == ["/secrets", "/serviceaccounts", "rbac.authorization.k8s.io/rolebindings", "rbac.authorization.k8s.io/roles"] and
+    all($r.matchConstraints.resourceRules[]; .operations == ["CREATE"]) and
+    ($r.matchConditions | map(.expression)) == ["has(object.metadata.annotations) && " +
+      "\u0027a2p.chussenot.github.io/attachment\u0027 in object.metadata.annotations && " +
+      "!(\u0027argocd.argoproj.io/hook\u0027 in object.metadata.annotations)"] and
+    ($r.validations | map(.expression)) == ["params.metadata.name != \u0027a2p-att-\u0027 + " +
+      "object.metadata.annotations[\u0027a2p.chussenot.github.io/attachment\u0027] || !has(params.metadata.deletionTimestamp)"]) and
+  binding("a2p-attachment-removed").paramRef == {namespace: "argocd", selector: {}, parameterNotFoundAction: "Allow"}
+' <<<"$rights" >/dev/null ||
+  fail "platform/a2p/attachments.yaml does not keep the objects of an attachment with its owner, or lets a removed attachment be made again"
 
 # What agents requested is of one kind per directory, and nothing else is beside it.
-for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application; do
+for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-attachments/Application; do
   while read -r file; do
     [ "$file" = "platform/${requests%/*}/README.md" ] || [ "$(jq -r .kind "$file" 2>/dev/null)" = "${requests#*/}" ] ||
       fail "$file is not a ${requests#*/} of an agent"
@@ -228,6 +260,249 @@ users "$(start)"
 if sh platform/redis/files/start.sh "$tmp/none/users.acl" "$tmp/admin" echo started >"$tmp/out" 2>&1 || grep -q started "$tmp/out"; then
   fail "a redis starts although its users' file could not be written"
 fi
+# An attachment, with the values that each file of platform/a2p-attachments/ gives.
+values=name=demo,owner=alice,serviceKind=redis,service=orders,serviceNamespace=a2p-redis-orders,namespace=team,alias=cache,rotation=3
+attachment="$(helm template a2p-att-demo platform/attachment --set "$values")" || fail "platform/attachment does not render"
+# A job cannot download anything: its image is known by the versions it was built with.
+attach_image="$(awk '$1 == "image:" {print $2}' platform/attachment/values.yaml)"
+grep -qxE "a2p/attach:[0-9]+\.[0-9]+\.[0-9]+-kubectl-$(awk -F'"' '$1 == "kubectl = " {print $2}' mise.toml)" <<<"$attach_image" ||
+  fail "the image of platform/attachment/values.yaml is not a2p/attach:ALPINE-kubectl-VERSION, with the kubectl of mise.toml, which scripts/platform.sh puts into it"
+# shellcheck disable=SC2016 # the argument of the Dockerfile, not a variable of this script
+grep -qx 'FROM alpine:${ALPINE_VERSION}' platform/attach-image/Dockerfile || fail "the image of the attachments' jobs is not the alpine of its tag"
+[ "$(grep -c '^a2p/attach:' <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list the image of the attachments' jobs once"
+# What it installs, compared whole: a line that disappears here is a safeguard or a promise lost.
+jq -e --arg image "$attach_image" --rawfile job platform/attachment/files/job.sh --rawfile commands platform/attachment/files/redis.sh '
+  def named($kind; $name): map(select(.kind == $kind and .metadata.name == $name))[0];
+  {"a2p.chussenot.github.io/attachment": "demo", "a2p.chussenot.github.io/owner": "alice"} as $of |
+  # Argo CD makes the failed job of an end again, and removes all four objects once it succeeded.
+  ($of + {"argocd.argoproj.io/hook": "PostDelete", "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation,HookSucceeded"}) as $ending |
+  # By the name of the pod: no list, and no other pod of the service.
+  [{apiGroups: [""], resources: ["pods"], resourceNames: ["redis-0"], verbs: ["get"]},
+    {apiGroups: [""], resources: ["pods/exec"], resourceNames: ["redis-0"], verbs: ["create"]}] as $reach |
+  # The job of a delivery has no name of its own, and comes first.
+  (map(select(.kind == "Job")) | sort_by(.metadata.name)) as [$deliver, $end] |
+  (map("\(.kind) \(.metadata.namespace) \(.metadata.name // .metadata.generateName)") | sort) == [
+    "Job a2p-redis-orders a2p-att-0end-demo", "Job a2p-redis-orders a2p-att-demo-",
+    "Role a2p-ns-team a2p-att-cache", "Role a2p-redis-orders a2p-att-0end-demo", "Role a2p-redis-orders a2p-att-demo",
+    "RoleBinding a2p-ns-team a2p-att-cache", "RoleBinding a2p-redis-orders a2p-att-0end-demo", "RoleBinding a2p-redis-orders a2p-att-demo",
+    "Secret a2p-ns-team a2p-att-cache",
+    "ServiceAccount a2p-redis-orders a2p-att-0end-demo", "ServiceAccount a2p-redis-orders a2p-att-demo"] and
+  # The policy of platform/a2p/attachments.yaml finds every object by these two.
+  all(.[]; .metadata.annotations | contains($of)) and
+  # No data in Git: the job writes it, and another rotation is the difference that runs the job.
+  (named("Secret"; "a2p-att-cache") | (has("data") or has("stringData") | not) and .type == "Opaque" and
+    .metadata.annotations == $of + {"a2p.chussenot.github.io/service": "redis.orders", "a2p.chussenot.github.io/rotation": "3"}) and
+  named("Role"; "a2p-att-cache").rules == [{apiGroups: [""], resources: ["secrets"], resourceNames: ["a2p-att-cache"], verbs: ["get", "patch"]}] and
+  named("Role"; "a2p-att-demo").rules == $reach and named("Role"; "a2p-att-0end-demo").rules == $reach and
+  # The job that ends the attachment has no right on the Secret.
+  (map(select(.kind == "RoleBinding") | [.metadata.namespace, .metadata.name, .roleRef, .subjects]) | sort) == ([
+    ["a2p-ns-team", "a2p-att-cache", "a2p-att-demo"], ["a2p-redis-orders", "a2p-att-0end-demo", "a2p-att-0end-demo"],
+    ["a2p-redis-orders", "a2p-att-demo", "a2p-att-demo"]] | map([.[0], .[1], {apiGroup: "rbac.authorization.k8s.io", kind: "Role", name: .[1]},
+      [{kind: "ServiceAccount", name: .[2], namespace: "a2p-redis-orders"}]])) and
+  # One name for the four objects of the end, which no object of another attachment can have; a new one for each delivery.
+  all(.[] | select(.metadata.name == "a2p-att-0end-demo"); .metadata.annotations == $ending) and
+  ([.[] | select(.metadata.annotations | has("argocd.argoproj.io/hook")) | .metadata.name] | sort) == [null, "a2p-att-0end-demo", "a2p-att-0end-demo", "a2p-att-0end-demo", "a2p-att-0end-demo"] and
+  $deliver.metadata.annotations == $of + {"argocd.argoproj.io/hook": "PostSync", "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation,HookSucceeded"} and
+  # No retry of their own: Argo CD makes the attempts.
+  all($deliver, $end; .spec | (del(.template) == {backoffLimit: 0, activeDeadlineSeconds: 120}) and (.template | has("metadata") | not) and
+    (.template.spec | del(.containers, .serviceAccountName) ==
+      {restartPolicy: "Never", securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: "RuntimeDefault"}}}) and
+    (.template.spec.containers | length) == 1 and (.template.spec.containers[0] | del(.command) == {name: "attach", image: $image, imagePullPolicy: "IfNotPresent",
+      resources: {requests: {cpu: "10m", memory: "64Mi"}, limits: {memory: "64Mi"}},
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}}) and
+    .template.spec.containers[0].command[:4] == ["sh", "-c", $job, "job.sh"]) and
+  ([$deliver, $end] | map(.spec.template.spec | [.serviceAccountName, .containers[0].command[4:]])) == [
+    ["a2p-att-demo", ["deliver", $commands, "redis", "demo", "a2p-redis-orders", "team", "cache", "3"]],
+    ["a2p-att-0end-demo", ["end", $commands, "redis", "demo", "a2p-redis-orders"]]]
+' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$attachment" | jq -s 'map(del(.metadata.annotations.test))')" >/dev/null ||
+  fail "an attachment is not what platform/attachment promises: an empty Secret, rights by name, two jobs without retries and with a deadline, the one that ends it with a fixed name"
+for missing in name owner serviceKind service serviceNamespace namespace alias rotation; do
+  if helm template a2p-att-demo platform/attachment --set "$(tr , '\n' <<<"$values" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then
+    fail "an attachment renders without $missing"
+  fi
+done
+# A mistake in the server must not attach to something else.
+if helm template a2p-att-demo platform/attachment --set "$values,serviceKind=cache" >/dev/null 2>&1; then
+  fail "an attachment renders for a kind of service that the chart has no commands for"
+fi
+# Argo CD names the job of a delivery by 27 more characters, and Kubernetes refuses one of more than
+# 63: an attachment with a long name would never be delivered. Two of them keep two names.
+generated() { helm template a2p-att-demo platform/attachment --set "$values,name=$1" | awk '$1 == "generateName:" {print $2}'; }
+long=abcdefghijklmnopqrstuvwxyz0123456789abcd
+[ "$(generated "${long:0:27}")" = "a2p-att-${long:0:27}-" ] || fail "the job of an attachment with a name of 27 characters does not have that name"
+for name in "${long:0:28}" "$long"; do
+  name="$(generated "$name")"
+  [ "${#name}" = 36 ] && [[ "$name" =~ ^a2p-att-[a-z0-9-]+-$ ]] || fail "the job of an attachment with a long name would have the name $name and 27 characters more"
+done
+[ "$(generated "$long")" != "$(generated "${long:0:39}x")" ] || fail "two attachments with long names have the same job"
+[ "$(helm template a2p-att-demo platform/attachment --set "$values,name=$long" | grep -c "name: a2p-att-0end-$long\$")" = 6 ] ||
+  fail "the job that ends an attachment with a long name, or one of its three objects, does not have its whole name"
+
+# The two scripts of an attachment, with stand-ins for kubectl and redis-cli. $A/delivered and
+# $A/password are what the Secret has; $A/login and $A/admin are what the redis answers to the
+# attachment's user and to the administrator.
+A="$tmp/attachment"
+mkdir -p "$A/bin"
+cat >"$A/bin/redis-cli" <<'SH'
+#!/bin/sh
+echo "redis-cli $*" >>"$A/calls"
+asked="$(cat)"
+printf '%s\n' "$asked" >>"$A/asked"
+case "$asked" in
+  # As Redis does, an error has the word that it refused: PASSWORD, in $A/admin.
+  "AUTH a2p_admin "*) sed "s/PASSWORD/$(printf '%s\n' "$asked" | sed -n 's/.*>//p')/" "$A/admin" ;;
+  # $A/login.next is what it says from the second login on.
+  *)
+    cat "$A/login"
+    [ ! -e "$A/login.next" ] || mv -f "$A/login.next" "$A/login"
+    ;;
+esac
+SH
+cat >"$A/bin/kubectl" <<'SH'
+#!/bin/sh
+# The scripts are arguments of several lines: not kept.
+shown=""
+for argument in "$@"; do
+  case "$argument" in *"
+"*) argument=SCRIPT ;; esac
+  shown="$shown $argument"
+done
+echo "kubectl$shown" >>"$A/calls"
+case "$shown" in
+  *" get secret "*) [ ! -e "$A/unreadable" ] || exit 1; case "$shown" in *.rotation*) cat "$A/delivered" ;; *) cat "$A/password" ;; esac ;;
+  # Here, where redis-cli is the stand-in above.
+  *" exec -i redis-0 -c redis -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
+  *" patch secret "*) cat >"$A/patch" ;;
+esac
+SH
+chmod +x "$A/bin/"*
+export A ADMIN="$A/administrator"
+digest 7 >"$ADMIN"
+# job ACTION: with the values of the chart above. What it prints is in $A/out.
+job() {
+  rm -f "$A/patch"
+  : >"$A/calls"
+  : >"$A/asked"
+  PATH="$A/bin:$PATH" sh platform/attachment/files/job.sh "$1" "$(cat platform/attachment/files/redis.sh)" redis demo a2p-redis-orders team cache 3 >"$A/out" 2>&1
+}
+# answers LOGIN ADMIN...: what the redis says to a login of the user, and to each command of the administrator.
+answers() {
+  echo "$1" >"$A/login"
+  shift
+  printf '%s\n' "$@" >"$A/admin"
+}
+# secret ROTATION PASSWORD: what the Secret has, of the user att_demo; nothing, without arguments.
+secret() {
+  rm -f "$A/unreadable"
+  echo "${1:+$1 att_demo}" >"$A/delivered"
+  printf %s "${2:-}" >"$A/password"
+}
+# altered: the password that the administrator gave the user, if it did.
+altered() { sed -n 's/^ACL SETUSER att_demo reset on ~\* &\* +@all -@admin >//p' "$A/asked"; }
+# nowhere PASSWORD...: none is an argument of a command, nor printed.
+nowhere() {
+  local password
+  for password in "$@" "$(cat "$ADMIN")"; do
+    if grep -qF -- "$password" "$A/calls" "$A/out"; then fail "an attachment's job has a password in an argument or in its output: $(grep -lF -- "$password" "$A/calls" "$A/out")"; fi
+  done
+}
+# delivered: the job gave the user a new password and wrote it, with the rest, into the Secret.
+delivered() {
+  local password
+  password="$(altered)"
+  grep -qxE '[0-9a-f]{64}' <<<"$password" || fail "$1: the password of an attachment is not 32 random bytes in hexadecimal"
+  jq -e --arg password "$password" '. == {stringData: {host: "redis.a2p-redis-orders.svc", port: "6379", username: "att_demo", password: $password,
+    url: "redis://att_demo:\($password)@redis.a2p-redis-orders.svc:6379", rotation: "3"}}' "$A/patch" >/dev/null ||
+    fail "$1: the Secret does not get host, port, username, password, url and rotation, with the password that the service has"
+  # Kept by the service, then tried through the Service, then written.
+  [ "$(grep -c . "$A/asked")" = 4 ] && [ "$(tail -3 "$A/asked")" = "$(printf '%s\n' "ACL SETUSER att_demo reset on ~* &* +@all -@admin >$password" "ACL SAVE" "AUTH att_demo $password")" ] ||
+    fail "$1: the job does not alter the user, keep it with ACL SAVE, then log in with the new password"
+  grep -qx 'redis-cli -h redis.a2p-redis-orders.svc -p 6379' "$A/calls" || fail "$1: the login is not tried through the Service"
+  grep -qx 'kubectl -n a2p-ns-team patch secret a2p-att-cache --type merge --patch-file /dev/stdin' "$A/calls" || fail "$1: the Secret is not written from standard input"
+  nowhere "$password"
+  echo "$password"
+}
+# untouched WHY: nothing was altered and nothing written.
+untouched() {
+  [ -z "$(altered)" ] && [ ! -e "$A/patch" ] && ! grep -q 'ACL' "$A/asked" || fail "$1, and the job altered the user or the Secret all the same"
+}
+old="$(digest 5)"
+
+# A Secret without data: the first delivery, and after someone emptied it.
+secret
+answers OK OK OK OK
+job deliver || fail "the first delivery failed: $(cat "$A/out")"
+first="$(delivered "a first delivery")"
+grep -q '^kubectl -n a2p-redis-orders exec -i redis-0 -c redis -- sh -c SCRIPT redis.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod redis-0 of the service"
+job deliver || fail "a second delivery failed: $(cat "$A/out")"
+[ "$(delivered "a second delivery")" != "$first" ] || fail "two deliveries make the same password"
+# Another rotation than the file's: a new password, without a question to the service.
+secret 2 "$old"
+job deliver || fail "a rotation failed: $(cat "$A/out")"
+delivered "a rotation" >/dev/null
+# The rotation of the file, and a password that works: nothing, as after a change of the chart.
+secret 3 "$old"
+job deliver || fail "a synchronization at the same rotation failed: $(cat "$A/out")"
+untouched "the Secret has the rotation and a password that works"
+[ "$(cat "$A/asked")" = "AUTH att_demo $old" ] || fail "the job does not try the password of the Secret"
+nowhere "$old"
+# The same, and the service refuses the password: made again without its users, or the user dropped by hand.
+answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK
+# The second login, with the new password, is accepted.
+echo OK >"$A/login.next"
+job deliver || fail "a delivery after the service refused the password failed: $(cat "$A/out")"
+[ "$(head -1 "$A/asked")" = "AUTH att_demo $old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
+[ "$(delivered "a password that the service refuses")" != "$old" ] || fail "the job delivered the password that the service refuses"
+nowhere "$old"
+# The same, and the service does not say: no answer, or no connection left. A password that works is not replaced.
+for answer in "" "ERR max number of clients reached"; do
+  answers "$answer" OK OK OK
+  if job deliver; then fail "the job succeeded although the service did not say whether the password works"; fi
+  untouched "the service answered '$answer' to the login"
+  grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
+done
+# A Secret that cannot be read is not one without data.
+secret 3 "$old"
+touch "$A/unreadable"
+answers OK OK OK OK
+if job deliver; then fail "the job succeeded although the Secret could not be read"; fi
+untouched "the Secret could not be read"
+# The service refuses the command that sets the password, with an error that repeats it: the log names the step, and has no password.
+secret
+answers OK OK "ERR Error in ACL SETUSER modifier '>PASSWORD': Syntax error" NOAUTH
+if job deliver; then fail "the job succeeded although the service refused the new password"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that the service refused into the Secret"
+grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+nowhere "$(altered)"
+# The removal that the service did not keep would be undone by its next start.
+answers OK OK OK "ERR There was an error trying to save the ACLs"
+if job deliver; then fail "the job succeeded although the service did not keep the user"; fi
+[ ! -e "$A/patch" ] && grep -q "ACL SAVE failed" "$A/out" || fail "the job delivered a user that the service did not keep"
+# The new password is refused through the Service: nothing is written.
+answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK
+if job deliver; then fail "the job succeeded although the new password is refused"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
+nowhere "$(altered)"
+
+# The end: the user is dropped and the removal kept. One that does not exist counts as dropped.
+for dropped in 1 0; do
+  answers OK OK "$dropped" OK
+  job end || fail "the end of an attachment failed, the service having dropped $dropped user: $(cat "$A/out")"
+  [ "$(tail -2 "$A/asked")" = "$(printf '%s\n' "ACL DELUSER att_demo" "ACL SAVE")" ] || fail "the end does not drop the user att_demo and keep that"
+  [ "$(cat "$A/calls")" = "$(printf '%s\n' "kubectl -n a2p-redis-orders exec -i redis-0 -c redis -- sh -c SCRIPT redis.sh drop att_demo" "redis-cli -h 127.0.0.1 -p 6379")" ] ||
+    fail "the end does more than one command in the pod of the service: $(cat "$A/calls")"
+  nowhere
+done
+for answer in "OK 1 ERR" "NOAUTH" ""; do
+  # shellcheck disable=SC2086 # one reply per word
+  answers OK $answer
+  if job end; then fail "the end of an attachment succeeded although the service answered '$answer'"; fi
+  nowhere
+done
+# The address that a pod of the agent uses.
+[ "$(printf %s "$old" | sh platform/attachment/files/redis.sh url att_demo redis.a2p-redis-orders.svc)" = "redis://att_demo:$old@redis.a2p-redis-orders.svc:6379" ] ||
+  fail "the url of a redis is not redis://USER:PASSWORD@HOST:6379"
+
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 # Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
@@ -235,11 +510,11 @@ forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
 made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
 [ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -xE 'a2p-(caches|groups|redis)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+if grep -xE 'a2p-(caches|groups|redis|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
 grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
   fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
-if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis; then
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-attachments; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
 # up and down, with stand-ins for the cluster and the other scripts.
@@ -259,6 +534,10 @@ case "$*" in
   *"get deployment gitlab"*) cat "$T/deployment" ;;
   *"get pvc gitlab"*) [ ! -e "$T/down" ] && cat "$T/volume" ;;
   *"get statefulset"*) cat "$T/annotations" ;;
+  # An attachment that does not end keeps its parent, until its finalizers are taken off.
+  *"delete application a2p-attachments "*) [ ! -s "$T/left" ] ;;
+  *"get applications -o name"*) printf 'application.argoproj.io/%s\n' platform a2p-attachments a2p-redis; cat "$T/left" ;;
+  *"patch application.argoproj.io/a2p-att-"*) sed -i "\,^$4\$,d" "$T/left" ;;
   *"get application "*sync.revision*) echo "Synced/Healthy http://gitlab.gitlab.svc/root/a2p.git $(head -1 "$T/revisions")"; sed -i '1{$!d}' "$T/revisions" ;;
 esac
 SH
@@ -285,6 +564,7 @@ reset() {
   echo found >"$tmp/database"
   echo persistentvolumeclaim/data-a2p-database-0 >"$tmp/records"
   echo new >"$tmp/revisions"
+  : >"$tmp/left"
 }
 
 reset
@@ -326,6 +606,24 @@ for saved in "gitlab.sh backup $tmp/state/a2p/gitlab-main-" "database.sh backup 
 done
 [ "$(line "database.sh backup")" -lt "$(line "gitlab.sh backup")" ] || fail "down saves main before the database: what is merged in between is lost"
 [[ "$(grep ' delete ' "$tmp/calls" | tail -1)" == *"delete namespace a2p-database "* ]] || fail "down does not remove the database's namespace last"
+# The job that ends an attachment drops a user in its service: the attachments go first, and get three minutes.
+[ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-redis ")" ] ||
+  fail "down does not give the attachments three minutes to end before it removes a redis"
+if called "patch application.argoproj.io/"; then fail "down took the finalizers off an Application although the attachments ended"; fi
+# Those that are left go without their job, by name, and nothing else does.
+reset
+printf 'application.argoproj.io/%s\n' a2p-att-stuck a2p-att-other >"$tmp/left"
+platform down || fail "down with attachments that do not end: $(tail -3 "$tmp/out")"
+for left in stuck other; do
+  grep -qx "the attachment $left did not end: it is removed without the job that drops its user" "$tmp/out" ||
+    fail "down does not name the attachment $left, which it removed without its job"
+  called "patch application.argoproj.io/a2p-att-$left --type merge --patch {\"metadata\":{\"finalizers\":null}}" ||
+    fail "down left the attachment $left, which cannot end, with its finalizers"
+done
+[ "$(grep -c 'patch application.argoproj.io/' "$tmp/calls")" = 2 ] || fail "down took the finalizers off something else than the attachments that were left"
+[ "$(line "patch application.argoproj.io/a2p-att-stuck")" -lt "$(line "delete application a2p-redis ")" ] &&
+  [ "$(grep -c 'delete application a2p-attachments ' "$tmp/calls")" = 2 ] ||
+  fail "down did not end the attachments before it removed a redis"
 for case in "the database could not be saved" "the backup failed" "GitLab's Deployment is missing" "the cluster did not answer"; do
   reset
   case "$case" in *database*) touch "$tmp/fail-database" ;; *) touch "$tmp/fail-backup" ;; esac

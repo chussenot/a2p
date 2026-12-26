@@ -53,7 +53,7 @@ tree is locked under `.mise/locks/`.
 | shellcheck | The `lint-scripts` task |
 | uv | Runs MkDocs with the pinned `mkdocs-material` (`MKDOCS_MATERIAL`), and `scripts/ucp_test.sh` with `jsonschema` and `openapi-spec-validator` (`JSONSCHEMA`, `OPENAPI_SPEC_VALIDATOR`) |
 | kind | A Kubernetes cluster in a Docker container: [`scripts/kind.sh`](../../scripts/kind.sh) |
-| kubectl | Talks to that cluster; same minor version as kind's node image |
+| kubectl | Talks to that cluster; same minor version as kind's node image. `scripts/platform.sh` puts it into the image of the attachments' jobs, whose tag has its version |
 | terraform | Checks [`terraform/`](../../terraform/), and gathers the providers for the image of the GitLab jobs, which has the same version |
 | helm | Renders [`platform/cache/`](../../platform/cache/) in `scripts/platform_test.sh`; the version Argo CD has |
 | jq | Reads GitHub's JSON in the merge rule, [`scripts/automerge.sh`](../../scripts/automerge.sh), and its self-test |
@@ -278,7 +278,7 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.claude/` | Claude Code settings, the session hook, agents and skills |
 | `.agents/skills/` | Agent skills shared by Claude Code and Codex (beads, OpenSpec) |
 | `.codex/` | Codex hooks and configuration written by `bd init` |
-| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`), GitLab's runner (`gitlab-runner/`), the image of the Terraform jobs (`terraform-image/`), the identity of `a2p serve` (`a2p/`), the charts of a cache and of a redis (`cache/`, `redis/`), and the groups, caches and redis agents requested (`a2p-groups/`, `a2p-caches/`, `a2p-redis/`) |
+| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`), GitLab's runner (`gitlab-runner/`), the image of the Terraform jobs (`terraform-image/`), the image of the attachments' jobs (`attach-image/`), the identity of `a2p serve` and the admission policies (`a2p/`), the charts of a cache, of a redis and of an attachment (`cache/`, `redis/`, `attachment/`), and the groups, caches, redis and attachments agents requested (`a2p-groups/`, `a2p-caches/`, `a2p-redis/`, `a2p-attachments/`) |
 | `terraform/` | Terraform root modules: `platform/`, applied by GitLab CI |
 | `templates/`, `.gitlab-ci.yml` | The GitLab CI template for a Terraform directory, and the pipeline that includes it |
 | `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, the push to its GitLab and the provider's token, what `a2p serve` needs to run, self-tests |

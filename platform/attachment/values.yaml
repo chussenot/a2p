@@ -1,0 +1,16 @@
+# Each Application of platform/a2p-attachments/ gives these eight.
+name: null
+owner: null
+# The kind of the service, as `redis`: files/<kind>.sh has its commands, and the chart fails without that file.
+# A service of a kind is a StatefulSet, a container and a Service of that name: its pod is <kind>-0.
+serviceKind: null
+# The name of the service, as `orders`, and its namespace, as `a2p-redis-orders`.
+service: null
+serviceNamespace: null
+# The name of the agent's namespace Capacity: the Secret a2p-att-<alias> is in a2p-ns-<namespace>.
+namespace: null
+alias: null
+# A whole number: another one makes another password.
+rotation: null
+# Built from platform/attach-image/ by scripts/platform.sh: alpine and the kubectl of mise.toml.
+image: a2p/attach:3.25.1-kubectl-1.37.4
