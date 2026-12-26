@@ -207,7 +207,7 @@ for plan in "small 64 512 128" "medium 256 2048 416"; do
     (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
     # The rights of the jobs of the attachments name the pod redis-0.
     $s.metadata.name == "redis" and $s.spec.replicas == 1 and $s.spec.serviceName == "redis" and
-    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.automountServiceAccountToken == false and $p.shareProcessNamespace and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
     $p.securityContext == {runAsNonRoot: true, runAsUser: 999, fsGroup: 1000, seccompProfile: {type: "RuntimeDefault"}} and
     $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
     $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
@@ -435,7 +435,7 @@ rmq_start() { HOME="$R/volume" sh platform/rabbitmq/files/start.sh "$R/configura
 # from the pod only, and nobody logs in without a name; no plugin, so no management interface and no metrics;
 # 40 percent of the memory of the plan.
 rmq_settings() {
-  [ "$(cat "$R/configuration/rabbitmq.conf")" = "$(printf '%s\n' "listeners.tcp.default = 5672" "loopback_users.guest = true" "anonymous_login_user = none" \
+  [ "$(cat "$R/configuration/rabbitmq.conf")" = "$(printf '%s\n' "listeners.tcp.default = 5672" "handshake_timeout = 10000" "loopback_users.guest = true" "anonymous_login_user = none" \
     "definitions.import_backend = local_filesystem" "definitions.local.path = $R/configuration/definitions.json" \
     "vm_memory_high_watermark.relative = 0.4" "total_memory_available_override_value = ${1}MiB" "log.console = true" "log.file = false")" ] &&
     jq -e '. == {vhosts: [{name: "/"}]}' "$R/configuration/definitions.json" >/dev/null && [ "$(cat "$R/configuration/enabled_plugins")" = "[]." ] ||
@@ -975,7 +975,7 @@ pg_job() {
 # pg_altered: the password that the superuser gave the user, if it did.
 pg_altered() { sed -nE "s/^(CREATE ROLE \"att_demo\" LOGIN PASSWORD '([0-9a-f]*)' IN ROLE app_owner|ALTER ROLE \"att_demo\" LOGIN PASSWORD '([0-9a-f]*)');\$/\\2\\3/p" "$A/asked" | sort -u; }
 # What closes the connections of the user, and looks that none is left.
-pg_closed=("SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = 'att_demo' \\g /dev/null"
+pg_closed=("SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = 'att_demo' OR usename IS NULL AND backend_type = 'client backend' \\g /dev/null"
   "SELECT count(*) FROM pg_stat_activity WHERE usename = 'att_demo';")
 # pg_delivered WHAT STATEMENT...: the job gave the user a new password with these statements, tried it through
 # the Service, and wrote it, with the rest, into the Secret.
@@ -1154,8 +1154,9 @@ said="$(cat "$A/login")"
 [ -n "$said" ] || { echo "erl: crash with $password" >&2; exit 1; }
 echo "$said"
 SH
-# A connection that is closing is looked at again after a second: not waited for here.
-printf '#!/bin/sh\n' >"$A/bin/sleep"
+# What waits, for a connection that is closing or for the job of another attachment, does not wait here.
+printf '#!/bin/sh\necho "sleep $*" >>"$A/calls"\n' >"$A/bin/sleep"
+export LOCK="$A/lock"
 chmod +x "$A/bin/rabbitmqctl" "$A/bin/erl" "$A/bin/sleep"
 # Where the image has the client.
 mkdir -p "$A/rabbitmq/plugins/amqp_client-1/ebin"
@@ -1188,10 +1189,13 @@ rmq_delivered() {
   jq -e --arg password "$password" '. == {stringData: {host: "rabbitmq.a2p-rmq-orders.svc", port: "5672", username: "att_demo", password: $password,
     vhost: "/", url: "amqp://att_demo:\($password)@rabbitmq.a2p-rmq-orders.svc:5672/%2F", rotation: "3"}}' "$A/patch" >/dev/null ||
     fail "$what: the Secret does not get host, port, username, password, vhost, url and rotation, with the password that the service has"
-  # The password is the standard input of each command that sets it, then of the login.
+  # The password is the standard input of each command that sets it, then of the login. When there was a former one, a
+  # client that gave it has 10 seconds to open its connection: the end of the connections comes after them.
   [ "$(cat "$A/asked")" = "$(for _ in "$@"; do echo "$password"; done; echo "LOGIN $password")" ] &&
-    [ "$(grep '^rabbitmqctl ' "$A/calls")" = "$(for command in "$@"; do echo "$ctl $command att_demo"; done
-      printf '%s\n' "$ctl set_user_tags att_demo" "$ctl set_permissions --vhost / att_demo .* .* .*" "${rmq_closed[@]}")" ] ||
+    [ "$(grep -E '^(rabbitmqctl|sleep) ' "$A/calls")" = "$(for command in "$@"; do echo "$ctl $command att_demo"; done
+      printf '%s\n' "$ctl set_user_tags att_demo" "$ctl set_permissions --vhost / att_demo .* .* .*"
+      [ "$#" != 1 ] || echo "sleep 11"
+      printf '%s\n' "${rmq_closed[@]}")" ] ||
     fail "$what: the job does not give the password on standard input, take the tags off the user, give it the virtual host, close its connections, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked" "$A/calls")"
   grep -qx "erl -noshell -pa $A/rabbitmq/plugins/amqp_client-1/ebin -eval PROGRAM -extra att_demo rabbitmq.a2p-rmq-orders.svc 5672" "$A/calls" ||
     fail "$what: the login is not tried through the Service, with the client of the image"
@@ -1239,8 +1243,8 @@ done
 # rabbitmqctl fails with an error that repeats the password: the log names the step, and has no password. A user is
 # made only when the broker said that it has none; one without its rights, or with a connection of the former password, is not delivered.
 secret
-stays="$(printf 'att_demo %.0s' 1 2 3 4 5 6 7 8 9 10)"
-for answer in "69" "67 70" "OK 70" "OK OK 70" "OK OK OK 70" "OK OK OK OK 70" "OK OK OK OK $stays NONE"; do
+stays="$(printf 'OK att_demo %.0s' 1 2 3 4 5 6 7 8 9 10)"
+for answer in "69" "67 70" "OK 70" "OK OK 70" "OK OK OK 70" "OK OK OK OK 70" "OK OK OK $stays OK NONE"; do
   # shellcheck disable=SC2086 # one answer per word
   rmq_answers ok $answer
   if rmq_job deliver; then fail "the job succeeded although rabbitmqctl ended with $answer"; fi
@@ -1259,22 +1263,38 @@ nowhere "$(rmq_altered)"
 # in between, until none is left. rabbitmqctl succeeds for a user that does not exist: one never made, or already dropped, is dropped.
 ended="$(printf '%s\n' "kubectl -n a2p-rmq-orders exec -i rabbitmq-0 -c rabbitmq -- sh -c SCRIPT rabbitmq.sh drop att_demo" "$ctl delete_user att_demo" \
   "$ctl list_users --no-table-headers" "${rmq_closed[@]}")"
-for lists in "NONE OK NONE" 'att_other\t[] OK att_other\natt_demo-2' 'att_demo-2\t[] OK att_demo\natt_other NONE'; do
+for lists in "NONE OK NONE" 'att_other\t[] OK att_other\natt_demo-2' 'att_demo-2\t[] OK att_demo\natt_other OK NONE'; do
   # shellcheck disable=SC2086 # one answer per word
   rmq_answers ok OK $lists
   rmq_job end || fail "the end of an attachment to a rabbitmq failed, the broker having answered '$lists': $(cat "$A/out")"
-  [ "$(head -5 "$A/calls")" = "$ended" ] && [ "$(sed 1,5d "$A/calls" | sort -u)" = "$(grep -q 'att_demo\\n' <<<"$lists" && echo "$ctl list_connections user --no-table-headers")" ] ||
+  [ "$(head -5 "$A/calls")" = "$ended" ] && [ "$(sed 1,5d "$A/calls" | grep -v '^sleep ')" = "$(if grep -q 'att_demo\\n' <<<"$lists"; then printf '%s\n' "${rmq_closed[@]}"; fi)" ] ||
     fail "the end does not delete the user att_demo, look that the rabbitmq has it no more, and close its connections: $(cat "$A/calls")"
   nowhere
 done
 # A user that stays, a connection that does not close, a command that fails, no answer: the user is not counted as dropped.
-for answer in "70" "OK 70" "OK" 'OK att_demo\t[] OK NONE' "OK NONE" "OK NONE 70" "OK NONE OK" "OK NONE OK $stays NONE"; do
+for answer in "70" "OK 70" "OK" 'OK att_demo\t[] OK NONE' "OK NONE" "OK NONE 70" "OK NONE OK" "OK NONE $stays OK NONE"; do
   # shellcheck disable=SC2086 # one answer per word
   rmq_answers ok $answer
   if rmq_job end; then fail "the end of an attachment succeeded although the rabbitmq answered '$answer'"; fi
   grep -q "the user att_demo could not be dropped" "$A/out" || fail "the log of the job does not say that the user stays: $(cat "$A/out")"
   nowhere
 done
+# One job at a time is at work in the pod: another one waits outside of it, then fails, and nothing is touched.
+secret 3 "$old"
+exec 8>"$LOCK"
+flock -n 8 || fail "a job of a rabbitmq that ended keeps the lock"
+for action in deliver end; do
+  rmq_answers ok OK NONE OK NONE
+  if rmq_job "$action" 8>&-; then fail "two jobs are at work in the pod of a rabbitmq at the same time: $action"; fi
+  if grep -qE '^(rabbitmqctl|erl) ' "$A/calls"; then fail "a job of a rabbitmq is at work while another one has the lock: $action"; fi
+  [ "$(grep -c '^sleep 2$' "$A/calls")" = 25 ] && grep -q "the jobs of other attachments kept the service busy" "$A/out" || fail "a job does not wait for another one, or its log does not say so: $(cat "$A/out")"
+done
+# It goes on when the other one has ended, which the first wait stands for here.
+printf '#!/bin/sh\necho "sleep $*" >>"$A/calls"\nrm -f "$LOCK"\n' >"$A/bin/sleep"
+rmq_answers ok OK NONE OK NONE
+rmq_job end 8>&- && [ "$(grep -c '^sleep 2$' "$A/calls")" = 1 ] || fail "a job does not go on after the one that it waited for: $(cat "$A/out")"
+exec 8>&-
+printf '#!/bin/sh\necho "sleep $*" >>"$A/calls"\n' >"$A/bin/sleep"
 # What the job asks of the file of a kind without the pod: the address that a pod of the agent uses, and what else the Secret has.
 [ "$(printf %s "$old" | sh platform/attachment/files/rabbitmq.sh url att_demo rabbitmq.a2p-rmq-orders.svc)" = "amqp://att_demo:$old@rabbitmq.a2p-rmq-orders.svc:5672/%2F" ] ||
   fail "the url of a rabbitmq is not amqp://USER:PASSWORD@HOST:5672/%2F"
@@ -1378,7 +1398,8 @@ mysql_untouched() {
 }
 create="CREATE USER 'att_demo'@'%' IDENTIFIED BY PASSWORD;"
 alter="ALTER USER 'att_demo'@'%' IDENTIFIED BY PASSWORD ACCOUNT UNLOCK;"
-open="SELECT id FROM information_schema.processlist WHERE user = 'att_demo' AND host <> '%';"
+open="SELECT id FROM information_schema.processlist WHERE user = 'att_demo' AND host <> '%' OR user = 'unauthenticated user';"
+left="SELECT id FROM information_schema.processlist WHERE user = 'att_demo' AND host <> '%';"
 wrong="ERROR 1045 (28000): Access denied for user 'att_demo'@'10.244.0.9' (using password: YES)"
 
 # A Secret without data: the user is made.
@@ -1438,7 +1459,7 @@ nowhere "$(mysql_altered)"
 # when one stays.
 answers OK OK OK 41,42 OK OK
 mysql_job deliver || fail "a delivery to a mysql failed for a user with connections: $(cat "$A/out")"
-[ "$(grep -v '^[0-9a-f]*$' "$A/asked" | tail -4)" = "$(printf '%s\n' "$open" "KILL 41;" "KILL 42;" "$open")" ] || fail "a delivery does not close the connections of the user att_demo"
+[ "$(grep -v '^[0-9a-f]*$' "$A/asked" | tail -4)" = "$(printf '%s\n' "$open" "KILL 41;" "KILL 42;" "$left")" ] || fail "a delivery does not close the connections of the user att_demo"
 rm -f "$A/patch"
 stays="$(printf '41 OK %.0s' 1 2 3 4 5 6 7 8 9 10) 41"
 for answer in "OK OK ERR" "OK OK $stays"; do
@@ -1458,7 +1479,7 @@ nowhere "$(mysql_altered)"
 drop="DROP USER IF EXISTS 'att_demo'@'%';"
 answers OK OK 41,42 OK OK
 mysql_job end || fail "the end of an attachment to a mysql failed: $(cat "$A/out")"
-[ "$(cat "$A/asked")" = "$(printf '%s\n' "$drop" "$open" "KILL 41;" "KILL 42;" "$open")" ] ||
+[ "$(cat "$A/asked")" = "$(printf '%s\n' "$drop" "$open" "KILL 41;" "KILL 42;" "$left")" ] ||
   fail "the end does not drop the user att_demo and close its connections: $(cat "$A/asked")"
 [ "$(cat "$A/calls")" = "$(printf '%s\n' "kubectl -n a2p-mysql-orders exec -i mysql-0 -c mysql -- sh -c SCRIPT mysql.sh drop att_demo" \
   "$administrator " "$administrator " "$administrator --force " "sleep 1" "$administrator ")" ] ||
@@ -1545,7 +1566,6 @@ said="$(cat "$A/login")"
 echo "Error: Executing consumer group command failed due to org.apache.kafka.common.errors.$said $settings" >&2
 SH
 chmod +x "$A/bin/"*
-export LOCK="$A/lock"
 # kafka_job ACTION: with the values of the chart above. What it prints is in $A/out.
 kafka_job() {
   rm -f "$A/patch" "$A/settings"
@@ -1578,9 +1598,9 @@ kafka_delivered() {
     username: "att_demo", password: $password, mechanism: "SCRAM-SHA-512", protocol: "SASL_PLAINTEXT", rotation: "3"}}' "$A/patch" >/dev/null ||
     fail "$1: the Secret does not get host, port, bootstrap, username, password, mechanism, protocol and rotation alone, with the password that the service has"
   [ "$(cat "$A/asked")" = "SCRAM-SHA-512=password=$password"$'\n'"LOGIN $password" ] &&
-    [ "$(grep '^kafka-' "$A/calls" | tail -3)" = "$(printf '%s\n' "kafka-configs.sh $local_tool --alter $credential --add-config-file /dev/stdin" \
+    [ "$(grep '^kafka-' "$A/calls" | tail -3 | sed -E 's/ a2p-login-[0-9a-f]{16}$/ a2p-login-RANDOM/')" = "$(printf '%s\n' "kafka-configs.sh $local_tool --alter $credential --add-config-file /dev/stdin" \
       "kafka-acls.sh $local_tool --add $of_user" \
-      "kafka-consumer-groups.sh --bootstrap-server kafka.a2p-kafka-orders.svc:9092 --command-config /dev/stdin --describe --group a2p-login")" ] ||
+      "kafka-consumer-groups.sh --bootstrap-server kafka.a2p-kafka-orders.svc:9092 --command-config /dev/stdin --describe --group a2p-login-RANDOM")" ] ||
     fail "$1: the job does not give the password on standard input, then the rules, then log in through the Service: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked" "$A/calls")"
   [ "$(cat "$A/settings")" = "$(printf '%s\n' default.api.timeout.ms=20000 request.timeout.ms=10000 security.protocol=SASL_PLAINTEXT sasl.mechanism=SCRAM-SHA-512 \
     "sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=\"att_demo\" password=\"$password\";")" ] &&

@@ -3,11 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Capacities are Resources of Backstage
-The entity provider SHALL give Backstage one `Resource` for each Capacity of the catalog of a2p, named like its id, with the kind as its type, the agent as its owner, and `dependsOn` for each Capacity it depends on. It SHALL give one `Group` for each agent that owns one, named like the agent's id, with the agent's name as its display name. It SHALL replace all its entities at each reading, so that a Capacity that left the catalog leaves Backstage.
+The entity provider SHALL give Backstage one `Resource` for each Capacity of the catalog of a2p, named like its id in the namespace `a2p`, with the kind as its type, the agent as its owner, and `dependsOn` for each Capacity it depends on. It SHALL give one `Group` for each agent that owns one, named like the agent's id there, with the agent's name as its display name. It SHALL replace all its entities at each reading, so that a Capacity that left the catalog leaves Backstage.
 
 #### Scenario: Attachment
 - **WHEN** the catalog has `redis.orders`, `namespace.team-a` and the attachment `team-a-cache` of one agent
 - **THEN** Backstage has three Resources, the attachment depends on the two others, and the three are owned by the Group of that agent
+
+#### Scenario: Resource of another source with the same name
+- **WHEN** another source of Backstage has a Resource `namespace.team-a` in the namespace `default`
+- **THEN** it stays as it is, and the Resource of a2p is another one, in the namespace `a2p`
 
 #### Scenario: Released
 - **WHEN** a Capacity was released and the provider has read the catalog again

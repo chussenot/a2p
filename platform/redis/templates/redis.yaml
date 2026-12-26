@@ -30,6 +30,8 @@ spec:
         app.kubernetes.io/name: redis
     spec:
       automountServiceAccountToken: false
+      # Process 1 is then not Redis, which leaves what `timeout` ends in the commands of the jobs as zombies.
+      shareProcessNamespace: true
       securityContext:
         runAsNonRoot: true
         runAsUser: 999

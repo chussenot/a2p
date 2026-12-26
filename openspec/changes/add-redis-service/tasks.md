@@ -52,6 +52,6 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 8. Review and archive (a2p-3gl.8)
 
-- [ ] 8.1 A fresh reviewer reads the merged diff for credentials, authorization and compatibility; every finding is corrected or written as a limit
+- [x] 8.1 A fresh reviewer reads the merged diff for credentials, authorization and compatibility; every finding is corrected or written as a limit
 - [ ] 8.2 The specifications are synchronized and the change is archived
 - Proof: `openspec validate --all --strict`

@@ -2,6 +2,9 @@ module github.com/chussenot/a2p
 
 go 1.27.0
 
+// npm packages in backstage/node_modules have Go files.
+ignore ./backstage
+
 require github.com/jackc/pgx/v5 v5.14.0
 
 require (

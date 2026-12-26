@@ -39,6 +39,10 @@ The chart `attachment` gets one file of commands for `rabbitmq`: make or alter t
 is over AMQP, with those lines given to `erl` as an argument and the password on its standard input: `authenticate_user` does not go through the Service. Each can be run
 again, and the last counts a user that does not exist as dropped. The password SHALL reach `rabbitmqctl` on standard input, never as an argument.
 
+One job at a time is at work in the pod, as for a `kafka`: the `rabbitmqctl` of four rotations at once ended a pod of 384 MiB. A rotation waits 11 seconds between
+the new password and the end of the connections, without the lock: a client of AMQP 1.0 has the 10 seconds of `handshake_timeout` between its login and the opening
+of its connection, which no list shows until then. The end of the connections is asked again each second, as a client that does not answer keeps one that was asked to end once.
+
 The Secret has the keys `host`, `port`, `username`, `password`, `vhost`, `url` and `rotation`.
 
 ## Evidence and release

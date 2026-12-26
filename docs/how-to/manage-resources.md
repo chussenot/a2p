@@ -37,7 +37,8 @@ another system the command prints nothing.
 In this order, stopping when there is enough:
 
 1. `mise run trim` prints what it would remove; `mise run trim -- --apply` removes it:
-   old Go build cache entries and finished git worktrees
+   old Go build cache entries, the packages of `backstage/` when nobody used them for two
+   hours, and finished git worktrees
    ([exact rules](../reference/harness.md#session-machine)). It is safe while builds
    run.
 2. `scripts/kind.sh down` if the cluster is not needed: 1.2 GB of disk and 0.6 GB of

@@ -19,6 +19,7 @@ audience: contributors
 - [Manage readers](manage-readers.md)
 - [Request a Capacity](request-capacity.md)
 - [Use a service from a pod](use-a-service.md)
+- [Show Capacity in Backstage](show-capacity-in-backstage.md)
 - [Read the history of a Capacity](read-the-history.md)
 - [Recover from a loss](recover.md)
 - [Configure the GitHub repository](configure-github.md)

@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chussenot.github.io/a2p/catalog/v1/catalog.json",
+  "version": "v1",
+  "title": "Catalog",
+  "description": "The bodies of the answers of the catalog of a2p, under /catalog/v1/: what a reader reads of the Capacities of every agent. The catalog is not a part of the capability io.github.chussenot.platform.capacity: it has no UCP-Agent header and no envelope. No object here has a member that is not named: a member more is v2, beside v1.",
+
+  "$defs": {
+    "capacities_answer": {
+      "title": "Capacities",
+      "description": "The answer of GET /capacities: one page of the living Capacities of every agent, from the acceptance of their creation until their end was observed, ordered by kind, then name. A page has at most `limit` of them, and can have fewer, or none, and still have a next one.",
+      "type": "object",
+      "required": ["capacities"],
+      "additionalProperties": false,
+      "properties": {
+        "capacities": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/capacity" } },
+        "next": {
+          "description": "What `after` must be to get the next page. Absent on the last page. Its content means nothing to a client.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "examples": [
+        {
+          "capacities": [
+            {
+              "id": "attachment.orders-api",
+              "kind": "attachment",
+              "name": "orders-api",
+              "owner": { "id": "agt-0123456789abcdef0123456789abcdef", "name": "alice" },
+              "provisioner": "argocd",
+              "parameters": { "service": "redis.orders", "namespace": "team-a", "alias": "cache", "rotation": 1 },
+              "phase": "ready",
+              "reason": "observed",
+              "observed_at": "2026-12-26T10:00:00Z",
+              "on_main": true,
+              "connection": {
+                "secret": {
+                  "namespace": "a2p-ns-team-a",
+                  "name": "a2p-att-cache",
+                  "keys": ["host", "port", "username", "password", "url", "rotation"]
+                }
+              },
+              "depends_on": ["redis.orders", "namespace.team-a"],
+              "merge_request": "https://gitlab.example/root/a2p/-/merge_requests/3"
+            },
+            {
+              "id": "namespace.team-b",
+              "kind": "namespace",
+              "name": "team-b",
+              "owner": { "id": "agt-fedcba9876543210fedcba9876543210", "name": "bob" },
+              "provisioner": "terraform",
+              "parameters": { "cpu_millicores": 500, "memory_mib": 512, "pods": 5 },
+              "phase": "unknown",
+              "reason": "not_observed",
+              "on_main": false,
+              "depends_on": []
+            }
+          ],
+          "next": "bmFtZXNwYWNlLnRlYW0tYg"
+        }
+      ]
+    },
+
+    "kinds_answer": {
+      "title": "Kinds",
+      "description": "The answer of GET /kinds: every kind of Capacity that the server has.",
+      "type": "object",
+      "required": ["kinds"],
+      "additionalProperties": false,
+      "properties": {
+        "kinds": { "type": "array", "items": { "$ref": "#/$defs/kind_description" } }
+      },
+      "examples": [
+        {
+          "kinds": [
+            {
+              "name": "redis",
+              "description": "A Redis with a volume, for the namespaces that attach to it.",
+              "provisioner": "argocd",
+              "attachable": true
+            }
+          ]
+        }
+      ]
+    },
+
+    "error": {
+      "title": "Error",
+      "description": "The body of every answer whose status is 4xx or 5xx: invalid_request with 400, unauthorized with 401, not_found with 404, method_not_allowed with 405, internal_error with 500, unavailable with 503.",
+      "type": "object",
+      "required": ["code", "content"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "enum": ["invalid_request", "unauthorized", "not_found", "method_not_allowed", "internal_error", "unavailable"] },
+        "content": { "description": "For people.", "type": "string", "minLength": 1 }
+      },
+      "examples": [{ "code": "unauthorized", "content": "A valid bearer token of a reader is required." }]
+    },
+
+    "id": {
+      "description": "The id of a Capacity: <kind>.<name>.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*\\.[a-z]([a-z0-9-]{0,38}[a-z0-9])?$"
+    },
+
+    "kind": {
+      "description": "The name of one of the kinds that GET /kinds lists.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+
+    "kind_description": {
+      "type": "object",
+      "required": ["name", "description", "provisioner", "attachable"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/kind" },
+        "description": { "type": "string", "minLength": 1 },
+        "provisioner": { "$ref": "#/$defs/provisioner" },
+        "attachable": {
+          "description": "Whether an attachment can name a Capacity of this kind as its service. Always present.",
+          "type": "boolean"
+        }
+      }
+    },
+
+    "provisioner": {
+      "description": "What provides the kind, as terraform, crossplane or argocd. More can be added.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+
+    "capacity": {
+      "description": "A living Capacity, as it was last observed. Its parameters, its phase and its reason are those that an inspection in the latest version of the capability gives its owner.",
+      "type": "object",
+      "required": ["id", "kind", "name", "owner", "provisioner", "parameters", "phase", "reason", "on_main", "depends_on"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/kind" },
+        "name": { "type": "string", "pattern": "^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$" },
+        "owner": {
+          "description": "The agent that requested it. Its id never changes; its name can.",
+          "type": "object",
+          "required": ["id", "name"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "pattern": "^agt-[0-9a-f]{32}$" },
+            "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}$" }
+          }
+        },
+        "provisioner": { "$ref": "#/$defs/provisioner" },
+        "parameters": {
+          "description": "The parameters of the kind, by name: strings and whole numbers.",
+          "type": "object",
+          "additionalProperties": { "type": ["string", "integer"] }
+        },
+        "phase": {
+          "description": "unknown when the observation is older than three minutes, with the reason observation_stale, and until the first one, with the reason not_observed.",
+          "enum": ["requested", "rejected", "provisioning", "reconciling", "ready", "degraded", "drifted", "failed", "releasing", "released", "unknown"]
+        },
+        "reason": {
+          "description": "A word for programs. More can be added.",
+          "type": "string",
+          "pattern": "^[a-z]+(_[a-z]+)*$"
+        },
+        "observed_at": {
+          "description": "When it was last observed. Absent until the first observation.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "on_main": {
+          "description": "Whether its file was on main when it was last observed, as observed_at says. False until the first observation after its creation was merged.",
+          "type": "boolean"
+        },
+        "connection": { "$ref": "#/$defs/connection" },
+        "depends_on": {
+          "description": "The ids of the Capacities that its parameters name: for an attachment its service, then its namespace. Empty when they name none.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "merge_request": {
+          "description": "The address of the merge request of its latest request, whatever its state. Absent while that request has none.",
+          "type": "string",
+          "format": "uri"
+        }
+      }
+    },
+
+    "connection": {
+      "description": "Where the Capacity is used from once it is ready, for a kind that has one: references only, never a credential. Made from the kind, the name and the parameters: nothing is read for it.",
+      "oneOf": [
+        {
+          "description": "Of a service: its address inside the cluster.",
+          "type": "object",
+          "required": ["host", "port"],
+          "additionalProperties": false,
+          "properties": {
+            "host": { "type": "string", "minLength": 1 },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+          }
+        },
+        {
+          "description": "Of an attachment: the Secret that holds its credential.",
+          "type": "object",
+          "required": ["secret"],
+          "additionalProperties": false,
+          "properties": {
+            "secret": {
+              "type": "object",
+              "required": ["namespace", "name", "keys"],
+              "additionalProperties": false,
+              "properties": {
+                "namespace": { "type": "string", "minLength": 1 },
+                "name": { "type": "string", "minLength": 1 },
+                "keys": {
+                  "description": "The keys of the Secret's data, which depend on the kind of the service. Never a value.",
+                  "type": "array",
+                  "items": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

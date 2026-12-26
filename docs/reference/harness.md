@@ -15,9 +15,10 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `check` | Every gate below, serially | `ci`, `docs` |
 | `fmt-check` | Fails if a Go file is not `gofmt`-clean | `ci` |
 | `fmt` | Formats the Go code | |
-| `lint` | `go vet`, then `golangci-lint` ([`.golangci.yml`](../../.golangci.yml)) | `ci` |
+| `lint` | `go vet`, then `golangci-lint` ([`.golangci.yml`](../../.golangci.yml)); then `backstage-install`, and the types and the lint of [`backstage/`](../../backstage/) | `ci` |
+| `backstage-install` | `yarn install --immutable` in `backstage/`: its dependencies, exactly as `yarn.lock` has them. `lint`, `test` and `mise run e2e backstage` run it; nothing else needs it | `ci` |
 | `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts, [`platform_test.sh`](../../scripts/platform_test.sh): the manifests of `platform/` build, no container always pulls its image, every Application reads GitLab's `main`, no commit can remove GitLab's volume, Crossplane packages are pinned and served from a service address, every GitLab group can be removed without waiting for GitLab, a cache of an agent has the memory it asked for and Argo CD's image, `a2p serve` may only `get` the kinds it observes, `up` does not wait for what agents requested, `up` and `down` stop at each failure and `down` saves before it removes, [`terraform_test.sh`](../../scripts/terraform_test.sh): `terraform/` is formatted and valid, a file in `terraform/platform/capacity/` plans its three resources and a malformed one is refused, its versions are the same everywhere they are written, the apply runner is reserved for protected branches, and Terraform's namespaces have the label `down` finds them by, [`gitlab_test.sh`](../../scripts/gitlab_test.sh): `scripts/gitlab.sh push` keeps what was merged in GitLab, refuses to fill an empty GitLab with less than the cluster has, never undoes a merge made meanwhile, and Argo CD's token is replaced without a gap or a trace, and [`pins_test.sh`](../../scripts/pins_test.sh): the mise version, the Ponytail tag and the PostgreSQL image are the same everywhere they are written | `ci` |
-| `test` | `go test -race` on every package, with a PostgreSQL in Docker ([`with-postgres.sh`](../../scripts/with-postgres.sh)), then [`ucp_test.sh`](../../scripts/ucp_test.sh): the profile and the answers of the server are valid against the official schemas of UCP and those of [`docs/ucp/`](../ucp/2026-12-24/capacity.json), and the answers of the [catalog](catalog.md), its errors included, against [`docs/catalog/v1/`](../catalog/v1/catalog.json), which refuses each of them with a member more, then [`database_test.sh`](../../scripts/database_test.sh): setup, backup and restore, also interrupted or with a damaged file | `ci` |
+| `test` | `go test -race` on every package, with a PostgreSQL in Docker ([`with-postgres.sh`](../../scripts/with-postgres.sh)), then [`ucp_test.sh`](../../scripts/ucp_test.sh): the profile and the answers of the server are valid against the official schemas of UCP and those of [`docs/ucp/`](../ucp/2026-12-24/capacity.json), and the answers of the [catalog](catalog.md), its errors included, against [`docs/catalog/v1/`](../catalog/v1/catalog.json), which refuses each of them with a member more, then [`database_test.sh`](../../scripts/database_test.sh): setup, backup and restore, also interrupted or with a damaged file; then `backstage-install`, the tests of `backstage/` and the build of its test application | `ci` |
 | `openspec-check` | `openspec validate --all --strict` | `ci` |
 | `build` | Builds `dist/a2p`, stamped with `git describe` | `ci` |
 | `check-docs` | Front matter, Diátaxis sections, `nav` against the files ([`scripts/check-docs.sh`](../../scripts/check-docs.sh)) | `docs` |
@@ -28,7 +29,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `gitlab` | `mise run gitlab -- push [--accept-removal] \| main \| backup FILE \| argocd [--if-needed] \| pipeline \| token \| secret \| groups \| url`: this repository in the cluster's GitLab, as the remote `gitlab`; `push` sends GitHub's `main` to it (`GITLAB_MAIN` names another commit, or a backup), `main` fetches its `main` and prints the commit, `backup` writes it to a file, `argocd` renews the token Argo CD reads it with, `pipeline` prints the last pipeline, its jobs and the end of their logs (`BRANCH=name` limits it to one branch), `secret` gives Crossplane's provider its token, `groups` lists GitLab's groups except those being removed ([`scripts/gitlab.sh`](../../scripts/gitlab.sh)) | |
 | `database` | `mise run database -- setup \| admin NAME \| create NAME \| drop NAME \| backup FILE \| restore FILE`: a2p's PostgreSQL in the cluster ([how](../how-to/run-the-database.md), [`scripts/database.sh`](../../scripts/database.sh)); `A2P_DATABASE` names another database than `a2p` for the last two | |
 | `serve` | Builds a2p and runs `a2p serve` with `config.json` of `~/.config/a2p/serve/` or `$A2P_SERVE_DIR`, which [`scripts/a2p.sh setup`](../../scripts/a2p.sh) made ([how](../how-to/run-the-server.md)) | |
-| `e2e` | [`e2e.sh`](../../scripts/e2e.sh) proves `a2p serve` on the kind cluster: `mise run e2e terraform`, `crossplane`, `argocd`, `gitops`, `agents`, `recovery`, `observe`, `attribution`, `redis` or `postgresql`, or several; or `all`; or `rebuild` alone, which deletes the cluster first. It merges as the owner, in a project and a database of its own, and refuses to start while a Capacity exists | |
+| `e2e` | [`e2e.sh`](../../scripts/e2e.sh) proves `a2p serve` on the kind cluster: `mise run e2e terraform`, `crossplane`, `argocd`, `gitops`, `agents`, `recovery`, `observe`, `attribution`, `catalog`, `backstage`, `redis`, `postgresql`, `mysql`, `rabbitmq` or `kafka`, or several; or `all`; or `rebuild` alone, which deletes the cluster first. It merges as the owner, in a project and a database of its own, and refuses to start while a Capacity exists | |
 | `resources` | Disk allowance and what uses it, memory, CPU, I/O, Docker ([`scripts/resources.py`](../../scripts/resources.py)) | |
 | `trim` | Prints what would free disk; `mise run trim -- --apply` frees it ([`scripts/trim.sh`](../../scripts/trim.sh)) | |
 | `outdated` | Lists what is pinned, in `mise.toml` or outside it, and has a newer release ([`scripts/outdated.sh`](../../scripts/outdated.sh)) | `tools` |
@@ -44,7 +45,8 @@ tree is locked under `.mise/locks/`.
 |---|---|
 | Go | The language |
 | golangci-lint | The `lint` task |
-| Node | OpenSpec, and the Ponytail plugin's hooks |
+| Node | OpenSpec, the Ponytail plugin's hooks, and `backstage/` |
+| Yarn (`aqua:yarnpkg/berry`) | The packages of `backstage/`, pinned in its `yarn.lock` |
 | OpenSpec (`openspec`) | Specifications: `openspec/specs/`, `openspec/changes/` |
 | beads (`bd`) | Work items: `.beads/` |
 | pact | Multi-agent coordination: leases, messages, audit; its protocol is in `AGENTS.md` |
@@ -181,6 +183,8 @@ holds about 0.7 GB of memory):
 | The same with Crossplane's GitLab provider and four groups | 1 min 22 s more | 6.7 GB in all; the provider 84 MB, the package registry 14 MB | Not measured |
 | The same with the runner, the Terraform image and one apply | 1 min 6 s more | Not measured | Not measured |
 | The cold build next to the cluster alone | 20 s | | |
+| `backstage/`, on two cores, the first time | 78 s to install; 12 s more in `lint`, 29 s in `test` | Not measured | 1.5 GB, shared by the worktrees |
+| The same again | 12 s in `lint`, 19 s in `test` | Not measured | 0.1 GB for each worktree |
 
 The cluster alone, at rest, keeps a fifth of one core busy. Limiting each build to one
 compiler (`-p=1`) did not make three parallel builds finish sooner.
@@ -214,12 +218,15 @@ samples stay on the machine, in `$A2P_RESOURCES_DIR` (default
 [`scripts/trim.sh`](../../scripts/trim.sh) (`mise run trim -- <options>`) removes the Go
 build cache entries unused for 120 minutes, and the worktrees that are unlocked, on a
 branch merged into the shared branch, without uncommitted or untracked files, and
-untouched for 6 hours. It always keeps the main checkout and the current worktree.
+untouched for 6 hours. It always keeps the main checkout and the current worktree. When
+no worktree ran `lint` or `test` for 120 minutes, it also removes the packages of
+`backstage/`, from the cache (`~/.cache/a2p/yarn`) and from every worktree: the next run
+installs them again.
 
 | Option | Does |
 |---|---|
 | `--apply` | Removes; without it, `trim.sh` only prints what it would do |
-| `--cache-only` | Leaves the worktrees alone |
+| `--cache-only` | Leaves the worktrees and the packages of `backstage/` alone |
 | `--hours N` | Keeps a worktree touched in the last `N` hours (default 6) |
 | `--branch NAME` | The shared branch (default: the main checkout's) |
 
@@ -280,6 +287,7 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.codex/` | Codex hooks and configuration written by `bd init` |
 | `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`), GitLab's runner (`gitlab-runner/`), the image of the Terraform jobs (`terraform-image/`), the image of the attachments' jobs (`attach-image/`), the identity of `a2p serve` and the admission policies (`a2p/`), the charts of a cache, of a redis, of a postgresql, of a mysql, of a rabbitmq, of a kafka and of an attachment (`cache/`, `redis/`, `postgresql/`, `mysql/`, `rabbitmq/`, `kafka/`, `attachment/`), and the groups, caches, redis, postgresql, mysql, rabbitmq, kafka and attachments agents requested (`a2p-groups/`, `a2p-caches/`, `a2p-redis/`, `a2p-postgresql/`, `a2p-mysql/`, `a2p-rabbitmq/`, `a2p-kafka/`, `a2p-attachments/`) |
 | `terraform/` | Terraform root modules: `platform/`, applied by GitLab CI |
+| `backstage/` | The only TypeScript ([ADR-0015](../explanation/decisions/0015-go-server-typescript-plugin.md)): the entity provider and the card for Backstage (`plugins/`), and the application that tests them (`packages/`), which is not a Backstage to deploy |
 | `templates/`, `.gitlab-ci.yml` | The GitLab CI template for a Terraform directory, and the pipeline that includes it |
 | `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, the push to its GitLab and the provider's token, what `a2p serve` needs to run, self-tests |
 | `AGENTS.md`, `CLAUDE.md` | Agent instructions; the beads and pact blocks are tool-managed |

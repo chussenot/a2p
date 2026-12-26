@@ -33,14 +33,16 @@ administer() { mysql --user=root --batch --skip-column-names --connect-timeout=1
 secretly() { printf 'SET SESSION sql_log_off = 1;\n%s;\n' "$1" | administer >/dev/null 2>&1; }
 # disconnect: closes the connections of the user, which outlive its password and its account. An event
 # that runs is there too, with the host `%`: it is no connection, and one can always be running.
+# The first time with the logins that have not ended, of whoever they are: one that began before the password was
+# replaced is accepted after it with the former one. Not each time: others begin, and none may keep this from ending.
 disconnect() {
-  tries=0
+  tries=0 pending=" OR user = 'unauthenticated user'"
   while :; do
-    open="$(printf "SELECT id FROM information_schema.processlist WHERE user = '%s' AND host <> '%%';\n" "$user" | administer)" ||
+    open="$(printf "SELECT id FROM information_schema.processlist WHERE user = '%s' AND host <> '%%'%s;\n" "$user" "$pending" | administer)" ||
       fail "the service does not say which connections the user $user has"
     [ -n "$open" ] || break
     [ "$tries" -lt 10 ] || fail "a connection of the user $user did not close"
-    tries=$((tries + 1))
+    tries=$((tries + 1)) pending=""
     # One that ended meanwhile cannot be closed, which is no failure: the next look decides.
     for id in $open; do printf 'KILL %s;\n' "$id"; done | administer --force >/dev/null 2>&1 || true
     sleep 1

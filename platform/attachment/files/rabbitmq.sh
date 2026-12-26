@@ -32,12 +32,18 @@ esac
 administer() { rabbitmqctl --quiet --timeout 30 ${NODE:+--node "$NODE"} "$@" 2>/dev/null; }
 # has LIST: the user has a line in that list of rabbitmqctl, whose first column is the user.
 has() { printf '%s\n' "$1" | cut -f1 | grep -qxF -e "$user"; }
+# alone: one job at a time is at work in the pod. With four at once, the pod of a small plan was killed for its
+# memory, with the broker. 75 tells files/job.sh to try again. LOCK is for scripts/platform_test.sh.
+alone() {
+  exec 9>"${LOCK:-/etc/rabbitmq/attachment.lock}"
+  flock -n 9 || exit 75
+}
 # disconnect: closes the connections of the user, which outlive its password.
 disconnect() {
-  administer close_all_user_connections "$user" "the credential was replaced or ended" >/dev/null ||
-    fail "the connections of the user $user could not be closed"
-  # A connection ends a moment after it was asked to.
   for _ in 1 2 3 4 5 6 7 8 9 10; do
+    # Each time: a client that does not answer keeps a connection that was asked to end once.
+    administer close_all_user_connections "$user" "the credential was replaced or ended" >/dev/null ||
+      fail "the connections of the user $user could not be closed"
     open="$(administer list_connections user --no-table-headers)" || fail "the service does not say which connections it has"
     has "$open" || return 0
     sleep 1
@@ -52,6 +58,7 @@ case "$action" in
   login)
     password="$(cat)"
     hex "$password" || { echo refused; exit 0; }
+    alone
     # The AMQP client of the image, without a node of its own: it opens no port. Erlang reads the
     # password on its standard input, and what the client logs of a refusal is not printed.
     # shellcheck disable=SC2016 # Erlang, not a variable of this script
@@ -77,16 +84,26 @@ case "$action" in
   alter)
     password="$(cat)"
     hex "$password" || fail "no password was given"
+    alone
     # 67 is rabbitmqctl's answer for a user that does not exist, which is then made.
+    former=yes
     printf %s "$password" | administer change_password "$user" >/dev/null || {
-      [ $? = 67 ] && printf %s "$password" | administer add_user "$user" >/dev/null
+      [ $? = 67 ] && former="" && printf %s "$password" | administer add_user "$user" >/dev/null
     } || fail "the alteration of the user $user failed"
     # At each delivery, so that the user is what the chart says and nothing more.
     administer set_user_tags "$user" >/dev/null && administer set_permissions --vhost "$vhost" "$user" '.*' '.*' '.*' >/dev/null ||
       fail "the user $user did not get its rights"
+    if [ -n "$former" ]; then
+      # A client that gave the former password can wait for the 10 seconds of handshake_timeout before it
+      # opens its connection, which no list has until then. Others may work meanwhile.
+      exec 9>&-
+      sleep 11
+      alone
+    fi
     disconnect
     ;;
   drop)
+    alone
     # Deleting a user that does not exist succeeds; closing the connections of one too.
     administer delete_user "$user" >/dev/null || fail "the removal of the user $user failed"
     users="$(administer list_users --no-table-headers)" || fail "the service does not say whether the user $user exists"

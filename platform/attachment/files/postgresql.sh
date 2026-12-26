@@ -40,8 +40,10 @@ secretly() {
     administer >/dev/null 2>&1
 }
 # disconnect: closes the connections of the user, which PostgreSQL leaves open when its password changes.
+# With them, the logins that have not ended, of whoever they are: one that began before the password was
+# replaced is accepted after it with the former one.
 disconnect() {
-  open="$(printf "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = '%s' \\\\g /dev/null\nSELECT count(*) FROM pg_stat_activity WHERE usename = '%s';\n" \
+  open="$(printf "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = '%s' OR usename IS NULL AND backend_type = 'client backend' \\\\g /dev/null\nSELECT count(*) FROM pg_stat_activity WHERE usename = '%s';\n" \
     "$user" "$user" | administer)" || fail "the connections of the user $user could not be closed"
   [ "$open" = 0 ] || fail "a connection of the user $user did not close"
 }

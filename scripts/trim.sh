@@ -1,11 +1,12 @@
 #!/bin/bash
 # Free the disk a session of many worktrees fills : Go build cache
-# entries unused for 120 minutes, and finished git worktrees. Prints only, unless
-# --apply. Never `go clean -cache`: it removes entries that running builds use. Of the
+# entries unused for 120 minutes, the packages of backstage/ when no worktree used them
+# for 120 minutes, and finished git worktrees. Prints only, unless --apply. Never `go clean -cache`: it removes entries that running builds use. Of the
 # cache, only its entries (the two-hex-digit directories) are touched: the fuzz
 # corpus in fuzz/ and any other file stay.
 #
 # usage: trim.sh [--apply] [--cache-only] [--hours N] [--branch NAME]
+#   --cache-only   only the Go build cache
 #   --hours N      a worktree touched in the last N hours is kept (default 6)
 #   --branch NAME  the shared branch (default: the main checkout's branch)
 set -euo pipefail
@@ -78,6 +79,23 @@ keep_reason() {
 
 if [ "$cache_only" = 0 ]; then
   list="$(worktrees)"
+
+  # The packages of backstage/ are one copy of each file, linked from every worktree: only
+  # removing all the links frees them. `mise run lint` and `test` touch the directory
+  # (YARN_GLOBAL_FOLDER in mise.toml) before they use it, and install what is not there.
+  packages="${XDG_CACHE_HOME:-$HOME/.cache}/a2p/yarn"
+  if [ ! -d "$packages" ]; then
+    echo "packages of backstage/ $packages: none"
+  elif [ -z "$(find "$packages" -maxdepth 0 -mmin +120)" ]; then
+    echo "packages of backstage/ $packages: used in the last 120 minutes"
+  elif [ "$apply" = 0 ]; then
+    echo "packages of backstage/ $packages: would remove them, unused for 120 minutes"
+  else
+    while IFS=$'\t' read -r path _; do rm -rf "$path/backstage/node_modules"; done <<<"$list"
+    rm -rf "$packages"
+    echo "packages of backstage/ $packages: removed, unused for 120 minutes"
+  fi
+
   IFS=$'\t' read -r main main_branch _ <<<"$list"
   current="$(git rev-parse --show-toplevel)"
   shared="${shared:-$main_branch}"

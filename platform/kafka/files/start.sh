@@ -15,7 +15,7 @@ rm -rf "${configuration:?}"/*
 # whoever comes there is ANONYMOUS, the administrator, which nobody can be on the first.
 # Kafka closes no connection on demand. One must authenticate again within 30 seconds, or its next
 # request ends it, and one that asks nothing for 30 seconds is closed: a minute after a password was
-# replaced or a user dropped, no connection of before is left.
+# replaced or a user dropped, no connection of before is left. A login that began before and ends later has 30 seconds too.
 cat >"$configuration/server.properties" <<CONF
 process.roles=broker,controller
 node.id=1

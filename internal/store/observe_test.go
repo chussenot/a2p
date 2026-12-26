@@ -317,7 +317,8 @@ func TestChangedDuringTheObservation(t0 *testing.T) {
 	if got := phase(); got != "released f" {
 		t.Errorf("given away meanwhile: %s", got)
 	}
-	// And back, while a server says how it ended.
+	// And back, while a server says how it ended. Bob's own is due at the same instant.
+	t.sql("UPDATE capacity SET next_observation_at = NULL WHERE uid <> '" + taken.CapacityUID + "'")
 	if o = t.take(t.server); o == nil || o.UID != taken.CapacityUID {
 		t.Fatalf("taken: %+v", o)
 	}

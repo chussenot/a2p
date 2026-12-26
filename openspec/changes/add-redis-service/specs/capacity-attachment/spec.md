@@ -229,6 +229,17 @@ The connections opened with the former password SHALL be closed before the attac
 - **WHEN** a pod holds a connection that it opened with the former password, and the attachment is `ready` with the next rotation
 - **THEN** that connection is closed
 
+#### Scenario: Login that began before the rotation
+- **WHEN** a client began a login with the former password before the rotation, and ends it after the password was replaced
+- **THEN** it has no connection when the attachment is `ready` with the next rotation, or within the bound that the kind states
+
+### Requirement: Jobs in the pod of a service do not add up
+Where the tools of a kind take memory in the pod of the service, one job at a time SHALL use them. The others SHALL wait outside of the pod, so that a job which was stopped leaves nothing behind that could give the user another password later.
+
+#### Scenario: Six attachments merged together
+- **WHEN** six attachments to one `rabbitmq` or one `kafka` of the plan `small` are applied at the same time
+- **THEN** all are delivered, and the service was not killed for its memory
+
 ### Requirement: A rotation only goes up
 A change of an attachment SHALL have a `rotation` greater than the one on `main`; a lower one SHALL have the outcome `invalid_parameters` with the path `$.parameters.rotation`, reported together with every immutable parameter that the change would change, and an equal one alone is `no_change`. So the rotation that a Secret has is never the one of a later request, and the job of that request always makes a password.
 

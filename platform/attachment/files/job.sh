@@ -11,8 +11,18 @@ set -eu
 action="$1" commands="$2" kind="$3" name="$4" service_namespace="$5"
 user="att_$name" host="$kind.$service_namespace.svc"
 fail() { echo "attachment $name: $*" >&2; exit 1; }
-# service ACTION [HOST]: a command of the kind inside the pod of the service, with this standard input.
-service() { kubectl -n "$service_namespace" exec -i "$kind-0" -c "$kind" -- sh -c "$commands" "$kind.sh" "$1" "$user" ${2:+"$2"}; }
+# service ACTION PASSWORD [HOST]: a command of the kind inside the pod of the service, with PASSWORD on its standard
+# input. 75 is its answer when the job of another attachment is at work there, and it did nothing. The wait is here and
+# not in the pod, where a command outlives a job that is killed: it would give the user a password that nobody has.
+service() {
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+    answered=0
+    printf %s "$2" | kubectl -n "$service_namespace" exec -i "$kind-0" -c "$kind" -- sh -c "$commands" "$kind.sh" "$1" "$user" ${3:+"$3"} || answered=$?
+    [ "$answered" = 75 ] || return "$answered"
+    sleep 2
+  done
+  fail "the jobs of other attachments kept the service busy"
+}
 
 case "$action" in
   deliver)
@@ -24,7 +34,7 @@ case "$action" in
       password="$(data '{{with .password}}{{base64decode .}}{{end}}')"
       # A password that the Secret has and that works is not replaced. One that the service refuses is,
       # as after the service was made again without its users.
-      state="$(printf %s "$password" | service login "$host")" ||
+      state="$(service login "$password" "$host")" ||
         fail "the service did not say whether the delivered password works: nothing was altered"
       case "$state" in
         ok)
@@ -38,9 +48,9 @@ case "$action" in
     password=""
     for byte in $(od -An -v -N32 -tx1 /dev/urandom); do password="$password$byte"; done
     [ ${#password} = 64 ] || fail "no password could be made"
-    printf %s "$password" | service alter >/dev/null || fail "the user $user did not get a new password"
+    service alter "$password" >/dev/null || fail "the user $user did not get a new password"
     # Through the Service, as the pods of the agent will: the socket inside the pod proves less.
-    state="$(printf %s "$password" | service login "$host")" || state=""
+    state="$(service login "$password" "$host")" || state=""
     [ "$state" = ok ] || fail "$host does not accept the new password of $user: the Secret was not written"
     port="$(sh -c "$commands" "$kind.sh" port)"
     url="$(printf %s "$password" | sh -c "$commands" "$kind.sh" url "$user" "$host")"
@@ -54,7 +64,7 @@ case "$action" in
     echo "attachment $name: the rotation $rotation is delivered to the Secret $namespace/$secret"
     ;;
   end)
-    service drop </dev/null >/dev/null || fail "the user $user could not be dropped"
+    service drop "" >/dev/null || fail "the user $user could not be dropped"
     echo "attachment $name: the user $user is dropped"
     ;;
   *) fail "no action $action" ;;
