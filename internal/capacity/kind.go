@@ -46,6 +46,12 @@ type Parameter struct {
 	// Immutable says that a change cannot change the parameter.
 	Immutable   bool   `json:"immutable,omitempty"`
 	Description string `json:"description"`
+
+	// valid says what a string must do beyond its length, as "be the name of ...", or "" when it
+	// does. It holds for a file of main too: a2p makes the names of resources from such a string.
+	valid func(value string) string
+	// rising says that a change cannot lower the number.
+	rising bool
 }
 
 // Parameters holds an int or a string per parameter.
@@ -115,7 +121,11 @@ type Kind struct {
 	connection func(name string, p Parameters) any
 }
 
-var kinds = []*Kind{namespace, gitlabGroup, cache, redis}
+// The table is filled when the package starts, not where it is declared: the file of an
+// attachment is made with the table, for the kind of its service.
+var kinds []*Kind
+
+func init() { kinds = []*Kind{namespace, gitlabGroup, cache, redis} }
 
 // Kinds returns every kind, in a fixed order.
 func Kinds() []*Kind { return kinds }
@@ -258,6 +268,10 @@ func (k *Kind) check(raw map[string]json.RawMessage, ranges bool) (Parameters, [
 				fail(d.Name, "%s must be from %d to %d", d.Name, d.Minimum, d.Maximum)
 			}
 		case string:
+			wrong := ""
+			if d.valid != nil {
+				wrong = d.valid(v)
+			}
 			switch n := utf8.RuneCountInString(v); {
 			case err != nil || d.Type != "string":
 				fail(d.Name, "%s must be a whole number", d.Name)
@@ -266,6 +280,8 @@ func (k *Kind) check(raw map[string]json.RawMessage, ranges bool) (Parameters, [
 				fail(d.Name, "%s must be one of: %s", d.Name, strings.Join(d.Values, ", "))
 			case ranges && (n < d.Minimum || n > d.Maximum):
 				fail(d.Name, "%s must have %d to %d characters", d.Name, d.Minimum, d.Maximum)
+			case wrong != "":
+				fail(d.Name, "%s must %s", d.Name, wrong)
 			case !textPattern.MatchString(v):
 				fail(d.Name, "%s must start with a letter or a digit and have only letters, digits, spaces and ,.()'_-", d.Name)
 			}
@@ -325,12 +341,18 @@ func (k *Kind) NotAllowed(p Parameters, values map[string][]string) []Problem {
 	return problems
 }
 
-// ChangesImmutable returns the immutable parameters that a change of main would change.
+// ChangesImmutable returns the immutable parameters that a change of main would change, and
+// the numbers that only go up and that it would lower.
 func (k *Kind) ChangesImmutable(main, asked Parameters) []Problem {
 	var problems []Problem
 	for _, d := range k.Parameters {
-		if d.Immutable && main[d.Name] != asked[d.Name] {
+		was, _ := main[d.Name].(int)
+		now, _ := asked[d.Name].(int)
+		switch {
+		case d.Immutable && main[d.Name] != asked[d.Name]:
 			problems = append(problems, Problem{"$.parameters." + d.Name, d.Name + " cannot be changed: release the Capacity and request another"})
+		case d.rising && now < was:
+			problems = append(problems, Problem{"$.parameters." + d.Name, fmt.Sprintf("%s only goes up: it is %d, so it must be greater", d.Name, was)})
 		}
 	}
 	return problems
@@ -457,21 +479,34 @@ type Application struct {
 				Prune    bool `json:"prune"`
 				SelfHeal bool `json:"selfHeal"`
 			} `json:"automated"`
+			// Retry is that of a kind whose file limits the attempts of a synchronization.
+			Retry *SyncRetry `json:"retry,omitempty"`
 		} `json:"syncPolicy"`
 	} `json:"spec"`
 }
 
-// ApplicationSource is what an Application installs: a chart of the repository, with its values.
+// SyncRetry is how often Argo CD makes a failed synchronization again, and how long it waits.
+type SyncRetry struct {
+	Limit   int `json:"limit"`
+	Backoff struct {
+		Duration    string `json:"duration"`
+		Factor      int    `json:"factor"`
+		MaxDuration string `json:"maxDuration"`
+	} `json:"backoff"`
+}
+
+// ApplicationSource is what an Application installs: a chart of the repository, with the
+// values a2p gives it, which are those of the kind.
 type ApplicationSource struct {
 	RepoURL        string `json:"repoURL"`
 	TargetRevision string `json:"targetRevision"`
 	Path           string `json:"path"`
 	Helm           struct {
-		ValuesObject chartValues `json:"valuesObject"`
+		ValuesObject json.RawMessage `json:"valuesObject"`
 	} `json:"helm"`
 }
 
-// chartValues are those a2p gives a chart. A kind with plans gives the name of the plan and
+// chartValues are those a2p gives the chart of a cache or of a service. A kind with plans gives the name of the plan and
 // its settings; a cache has neither a plan nor storage.
 type chartValues struct {
 	Name       string `json:"name"`
@@ -481,9 +516,9 @@ type chartValues struct {
 	StorageMiB int    `json:"storageMiB,omitempty"`
 }
 
-func chartSource(chart string, v chartValues) ApplicationSource {
+func chartSource(chart string, values any) ApplicationSource {
 	s := ApplicationSource{RepoURL: "http://gitlab.gitlab.svc/root/a2p.git", TargetRevision: "main", Path: "platform/" + chart}
-	s.Helm.ValuesObject = v
+	s.Helm.ValuesObject, _ = json.Marshal(values) // strings and whole numbers: it cannot fail
 	return s
 }
 
@@ -521,10 +556,12 @@ func application(name, owner string, source ApplicationSource) Application {
 
 // parseApplication reads the owner and the values of such a file. Parse then compares the
 // whole file with the one a2p writes for them.
-func parseApplication(content []byte) (owner string, v chartValues, err error) {
+func parseApplication(content []byte, values any) (owner string, err error) {
 	var a Application
-	err = decodeStrict(content, &a)
-	return a.Metadata.Annotations[OwnerAnnotation], a.Spec.Source.Helm.ValuesObject, err
+	if err = decodeStrict(content, &a); err == nil {
+		err = decodeStrict(a.Spec.Source.Helm.ValuesObject, values)
+	}
+	return a.Metadata.Annotations[OwnerAnnotation], err
 }
 
 var cache = &Kind{
@@ -545,7 +582,8 @@ var cache = &Kind{
 		return application("a2p-cache-"+name, owner, CacheSource(name, owner, p))
 	},
 	parse: func(content []byte) (string, Parameters, error) {
-		owner, v, err := parseApplication(content)
+		var v chartValues
+		owner, err := parseApplication(content, &v)
 		return owner, Parameters{"memory_mib": v.MemoryMiB}, err
 	},
 }
@@ -572,7 +610,8 @@ var redis = &Kind{
 		return application("a2p-redis-"+name, owner, planSource("redis", redisPlans, name, owner, p))
 	},
 	parse: func(content []byte) (string, Parameters, error) {
-		owner, v, err := parseApplication(content)
+		var v chartValues
+		owner, err := parseApplication(content, &v)
 		return owner, Parameters{"plan": v.Plan}, err
 	},
 	connection: func(name string, _ Parameters) any {

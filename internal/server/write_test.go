@@ -816,6 +816,32 @@ func samples(t *testing.T, dir string, versions []string) {
 		keep("receipt_answer", "redis-release", w.send("alice", http.MethodPost, redisX+"/release", "", 3).raw)
 	}
 
+	// An attachment, for the same versions: its connection names a Secret and its keys.
+	if slices.Contains(versions, ucp.Version20261225) {
+		w = newAttachmentWorld(t)
+		declare(t, versions...)
+		w.server = w.start()
+		keep("create_request", "attachment", createAttachment)
+		keep("change_request", "attachment", rotation(2))
+		keep("kinds_answer", "attachment", w.get("alice", "/v1/kinds").raw)
+		keep("receipt_answer", "attachment", w.send("alice", http.MethodPost, capacities, createAttachment, 1).raw)
+		keep("capacities_answer", "attachment", w.get("alice", capacities).raw)
+		keep("capacity_answer", "attachment-requested", w.attachment("requested awaiting_merge").raw)
+		w.gitlab.merge(1)
+		w.attachmentsDelivered(2, "Synced")
+		w.attached(attached{phase: "Running", message: retrying})
+		keep("capacity_answer", "attachment-reconciling", w.attachment("reconciling awaiting_provider").raw)
+		w.attached(attached{phase: "Succeeded"})
+		keep("capacity_answer", "attachment-ready", w.attachment("ready observed").raw)
+		w.attached(attached{phase: "Succeeded", some: "Secret"})
+		keep("capacity_answer", "attachment-repaired", w.attachment("degraded provider_error").raw)
+		w.rotated(2)
+		lower := w.send("alice", http.MethodPut, attachmentX, strings.Replace(rotation(1), "cache", "other", 1), 2)
+		w.want(lower, 200, "invalid_parameters")
+		keep("outcome", "attachment-invalid_parameters", lower.raw)
+		keep("receipt_answer", "attachment-release", w.send("alice", http.MethodPost, attachmentX+"/release", "", 3).raw)
+	}
+
 	// Beside a Capacity of a kind that came with the latest version, which alice requested with
 	// a profile that declared it: every operation, whether these versions have the kind or not.
 	addLater(t)
