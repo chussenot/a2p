@@ -1,6 +1,6 @@
 ---
 title: Reference
-description: Facts about the command line, the two APIs and the harness.
+description: Facts about the command line, the two APIs, the Backstage integration and the harness.
 audience: everyone
 ---
 
@@ -9,4 +9,5 @@ audience: everyone
 - [Command line](cli.md): the commands and the configuration of `a2p serve`
 - [Capacity API](capacity-api.md): what an agent can ask for, the phases and the codes
 - [Catalog API](catalog.md): what a reader, such as Backstage, sees of every agent's Capacities
+- [Backstage integration](backstage.md): the settings, the entities, the annotations and the card
 - [Development harness](harness.md)

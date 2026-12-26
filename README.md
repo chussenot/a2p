@@ -39,7 +39,7 @@ Then [set up the database](docs/how-to/run-the-database.md) and [the server](doc
 | Keep the records: backup, restore, upgrade | [Run the database](docs/how-to/run-the-database.md) |
 | Configure, start and repair the server | [Run the server](docs/how-to/run-the-server.md) |
 | Give an agent an identity, a policy and a token, or stop it | [Manage agents](docs/how-to/manage-agents.md) |
-| Let Backstage read every Capacity | [Manage readers](docs/how-to/manage-readers.md) |
+| Show every Capacity in your Backstage | [Show Capacity in Backstage](docs/how-to/show-capacity-in-backstage.md) |
 | See who asked for what, and what became of it | [Read the history](docs/how-to/read-the-history.md) |
 | Bring back what was lost | [Recover from a loss](docs/how-to/recover.md) |
 | Write an agent | [Capacity API](docs/reference/capacity-api.md) |
@@ -53,7 +53,7 @@ The documentation is in [`docs/`](docs/index.md), sorted on the four
 | Section | Start with |
 |---|---|
 | [How-to guides](docs/how-to/index.md) | [Run the server](docs/how-to/run-the-server.md), [Request a Capacity](docs/how-to/request-capacity.md), [Set up a development environment](docs/how-to/development.md), [Plan and track work](docs/how-to/track-work.md), [Cut a release](docs/how-to/release.md) |
-| [Reference](docs/reference/index.md) | [Command line](docs/reference/cli.md), [Capacity API](docs/reference/capacity-api.md), [Catalog API](docs/reference/catalog.md), [Development harness](docs/reference/harness.md) |
+| [Reference](docs/reference/index.md) | [Command line](docs/reference/cli.md), [Capacity API](docs/reference/capacity-api.md), [Catalog API](docs/reference/catalog.md), [Backstage integration](docs/reference/backstage.md), [Development harness](docs/reference/harness.md) |
 | [Explanation](docs/explanation/index.md) | [Agent workflow](docs/explanation/agent-workflow.md), [Decisions](docs/explanation/decisions/index.md) |
 | [Tutorials](docs/tutorials/index.md) | None yet |
 

@@ -6,7 +6,7 @@ audience: users
 
 # Catalog API
 
-A reader, such as Backstage, sees the living Capacities of every agent and can write nothing
+A reader, such as [Backstage](backstage.md), sees the living Capacities of every agent and can write nothing
 ([why](../explanation/decisions/0017-read-only-catalog-access.md)). The catalog is apart from the
 [Capacity API](capacity-api.md): it takes no `UCP-Agent` header, its answers have no envelope, and
 `GET /.well-known/ucp` does not name it.

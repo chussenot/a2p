@@ -35,7 +35,7 @@ If the command says that it needs a newer schema, [migrate the database](run-the
 
 3. Give whoever runs Backstage the address of the server, its certificate `tls.crt`, and the token, through a file or a secret store, not in a
    message. The token belongs in Backstage's backend, never in a page or in a configuration that is committed: whoever has it reads
-   the names, the owners and the parameters of every Capacity.
+   the names, the owners and the parameters of every Capacity. The rest is theirs: [Show Capacity in Backstage](show-capacity-in-backstage.md).
 
 ## Replace the token
 

@@ -82,6 +82,7 @@ nav:
       - Manage readers: how-to/manage-readers.md
       - Request a Capacity: how-to/request-capacity.md
       - Use a service from a pod: how-to/use-a-service.md
+      - Show Capacity in Backstage: how-to/show-capacity-in-backstage.md
       - Read the history of a Capacity: how-to/read-the-history.md
       - Recover from a loss: how-to/recover.md
       - Configure the GitHub repository: how-to/configure-github.md
@@ -92,6 +93,7 @@ nav:
       - Command line: reference/cli.md
       - Capacity API: reference/capacity-api.md
       - Catalog API: reference/catalog.md
+      - Backstage integration: reference/backstage.md
       - Development harness: reference/harness.md
   - Explanation:
       - explanation/index.md
