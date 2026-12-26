@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import hashlib
+import hmac
 import http.server
 import json
 import os
@@ -26,9 +27,10 @@ from pathlib import Path
 
 CONTEXT = "kind-" + os.environ.get("KIND_CLUSTER", "a2p")
 PROJECT, ASIDE = "a2p", "a2p-before-e2e"
-DIRECTORIES = ("terraform/platform/capacity", "platform/a2p-groups", "platform/a2p-caches", "platform/a2p-redis", "platform/a2p-attachments")
+DIRECTORIES = ("terraform/platform/capacity", "platform/a2p-groups", "platform/a2p-caches", "platform/a2p-redis", "platform/a2p-postgresql",
+               "platform/a2p-mysql", "platform/a2p-rabbitmq", "platform/a2p-kafka", "platform/a2p-attachments")
 # What holds the requests of agents: Argo CD delivers a merge through one of them.
-PARENTS = ("a2p-caches", "a2p-groups", "a2p-redis", "a2p-attachments")
+PARENTS = ("a2p-caches", "a2p-groups", "a2p-redis", "a2p-postgresql", "a2p-mysql", "a2p-rabbitmq", "a2p-kafka", "a2p-attachments")
 # The versions of the capability, the oldest first: a profile declares each of them up to its own.
 VERSIONS = ("2026-12-24", "2026-12-25")
 GROUPS = "groups.groups.gitlab.m.crossplane.io"
@@ -269,7 +271,7 @@ def existing(api):
     found += [f"HEAD: {f}" for f in run("git", "ls-tree", "--name-only", "HEAD", *(d + "/" for d in DIRECTORIES)).splitlines() if f.endswith(".json")]
     kinds = f"namespaces,applications.argoproj.io,{GROUPS}"
     for name in kubectl("get", kinds, "-A", "-o", "name").splitlines():
-        if re.search(r"/a2p-(ns|cache|group|redis|att)-", name):
+        if re.search(r"/a2p-(ns|cache|group|redis|pg|mysql|rmq|kafka|att)-", name):
             found.append(f"the cluster: {name}")
     return found
 
@@ -516,7 +518,11 @@ class Stage:
 
     def followed(self):
         """Until Argo CD has compared the cluster with GitLab's main."""
-        until("Argo CD reads GitLab's main", lambda seen: seen == {self.main()}, lambda: {argo(name)[0] for name in PARENTS}, 120)
+        # Those that main has: the project that was aside can be older than the commit under test, and Argo CD makes or removes the difference.
+        there = {f["name"] for f in self.api("GET", f"projects/{self.project['id']}/repository/tree?ref=main&per_page=100&path=platform/apps")}
+        parents = [name for name in PARENTS if f"{name}.yaml" in there]
+        until("Argo CD reads GitLab's main", lambda seen: seen == {self.main()},
+              lambda: {get("application", name, "argocd") and argo(name)[0] for name in parents}, 120)
 
     def retire(self, project):
         """The project of the run ends: nobody has a token for it, and its name is free."""
@@ -543,7 +549,7 @@ class Stage:
         # What the run left there goes with its files.
         until("Argo CD has removed what the run requested", lambda left: not left, lambda: [
             n for n in kubectl("get", f"applications.argoproj.io,{GROUPS}", "-A", "-o", "name").splitlines()
-            if re.search(r"/a2p-(cache|group|redis|att)-", n)], 180)
+            if re.search(r"/a2p-(cache|group|redis|pg|mysql|rmq|kafka|att)-", n)], 180)
         self.api("POST", f"projects/{first['id']}/pipeline", {"ref": "main"})
         status = Owner(self.api, first["id"]).wait_for_main()
         self.renamed = False
@@ -2036,6 +2042,10 @@ class Service:
     WRITE = READ = HOLD = ()
     unnamed = ""  # how the answer to ANONYMOUS begins, as a pattern
     wrong = ""  # what the answer to a password that the service refuses has, as a pattern
+    # Connects to the port $2 of the address $1 in the pod of the agent, and says `open`, or "Connection refused" when nothing listens. nc says nothing of it.
+    CONNECT = 'nc -z -w 3 "$1" "$2" && echo open || wget -T 3 -O /dev/null "http://$1:$2/"'
+    outlives = 10  # how many seconds a connection opened with the former password may last once a rotation is delivered
+    exists = ""  # what the log of the service has when it refuses to make the user {user} because it exists, where the chart's commands try that
 
     def namespace(self, name):
         return f"a2p-{self.prefix}-{name}"
@@ -2065,6 +2075,9 @@ class Service:
 
     def may(self, name, user, use):
         """Checks what the delivered user may do. `use` runs a command as it does, in the pod of the agent. `v` is still there afterwards."""
+
+    def gone(self, name, user):
+        """Checks, once the attachment is released, what became of what its user left in `may`."""
 
     def drop(self, name, user):
         """Drops a user by hand. Returns whether it did."""
@@ -2142,8 +2155,128 @@ class Redis(Service):
         return self.admin(name, "ACL", "SETUSER", "a2p_admin", "-acl|setuser") == "OK"
 
 
+class Postgresql(Service):
+    kind = "postgresql"
+    prefix = "pg"
+    port = 5432
+    own = administrator = "postgres"
+    plan = "small has 256 MiB of memory, 1024 MiB of storage and 30 connections"
+    values = {"plan": "small", "memoryMiB": 256, "storageMiB": 1024, "maxConnections": 30}
+    memory = 256
+    limits = ("Every pod of the cluster can reach its port", "does not encrypt the connection", "the password is the only protection",
+              "one pod with one volume and no backup", "a full volume stops the service until an operator enlarges or empties it",
+              "reconciling until it starts or the postgresql is released")
+    more = {"database": "app"}
+    url = "postgresql://{user}:{password}@{host}:5432/app"
+    ADMINISTER = 'export PGUSER=postgres PGDATABASE=app; exec "$@"'
+    USE = 'export PGHOST="$host" PGPORT="$port" PGUSER="$username" PGPASSWORD="$password" PGDATABASE="$database"; exec "$@"'
+    LOGIN = 'read -r PGPASSWORD; export PGPASSWORD PGHOST="$1" PGUSER="$2" PGDATABASE=app; shift 2; exec "$@"'
+    ANONYMOUS = 'PGHOST="$host" PGUSER="$username" PGDATABASE="$database" exec psql -wqtAXc "SELECT 1"'
+    SQL = ("psql", "-qtAXc")  # and statements
+    WRITE = (*SQL, "CREATE TABLE k (v text); INSERT INTO k VALUES ('v') RETURNING 'OK'")
+    READ, HOLD = (*SQL, "SELECT v FROM k"), (*SQL, "SELECT pg_sleep(3600)")
+    unnamed = "psql: error: .*no password supplied"
+    wrong = "password authentication failed for user|pg_hba.conf rejects connection"  # the second for the superuser, whatever the password
+    exists = 'role "{user}" already exists'
+
+    def sql(self, name, statements):
+        return self.admin(name, *self.SQL, statements)
+
+    def works(self, name):
+        settings = self.sql(name, "SHOW shared_buffers; SHOW max_connections; SHOW superuser_reserved_connections").split()
+        check("SHOW shared_buffers answers 64MB and SHOW max_connections 33, of which 3 are the superuser's", settings == ["64MB", "33", "3"], settings)
+        found = self.sql(name, "SELECT datname, array_to_string(datacl, ' ') FROM pg_database WHERE datname <> 'template0' ORDER BY datname").splitlines()
+        # The right of every role has no name before its sign.
+        check("PUBLIC has no right on app, postgres and template1", [line.split("|")[0] for line in found] == ["app", "postgres", "template1"]
+              and not [line for line in found if line.endswith("|") or re.search(r"[| ]=", line)], found)
+
+    def users(self, name):
+        return self.sql(name, "SELECT rolname FROM pg_roles").splitlines()
+
+    def connected(self, name):
+        return self.sql(name, "SELECT usename FROM pg_stat_activity WHERE usename IS NOT NULL").splitlines()
+
+    def made(self, name, user):
+        roles = self.sql(name, "SELECT rolname, rolcanlogin, rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls, rolconfig "
+                         "FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY rolname").splitlines()
+        members = self.sql(name, "SELECT member::regrole, roleid::regrole, admin_option FROM pg_auth_members WHERE member >= 16384")
+        check(f"the postgresql has the role {user}, a member of app_owner that acts as it and has no other right; app_owner cannot log in, and postgres is as it was",
+              roles == ["app_owner|f|f|", f"{user}|t|f|{{role=app_owner}}", "postgres|t|t|"] and members == f"{user}|app_owner|f", (roles, members))
+
+    def on_volume(self, name, user, current, every):
+        kept_ = self.sql(name, f"SELECT rolpassword FROM pg_authid WHERE rolname = '{user}'")
+        iterations, salt, stored = re.fullmatch(r"SCRAM-SHA-256\$(\d+):([^$]+)\$([^:]+):.+", kept_).groups()
+        # RFC 5802: the digest that the service keeps of the password.
+        salted = hashlib.pbkdf2_hmac("sha256", current[0].encode(), base64.b64decode(salt), int(iterations))
+        digest = hashlib.sha256(hmac.digest(salted, b"Client Key", "sha256")).digest()
+        # The files of its volume as one: the log of the changes too, which has the digest.
+        files = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-n", self.namespace(name), "postgresql-0", "--",
+                                "tar", "-cf", "-", "-C", "/var/lib/postgresql", "data"], capture_output=True).stdout
+        check(f"the {len(files) >> 20} MiB of its volume have the SCRAM digest of the password, and no password",
+              base64.b64decode(stored) == digest and kept_.encode() in files and not [1 for password in every if password.encode() in files])
+
+    def may(self, name, user, use):
+        wanted = {"CREATE ROLE e2e": "permission denied to create role", "SET ROLE postgres": 'permission denied to set role "postgres"',
+                  "SELECT rolpassword FROM pg_authid": "permission denied for table pg_authid", "COPY k TO PROGRAM 'true'": "permission denied to COPY to or from an external program"}
+        found = {statement: use(*self.SQL, statement) for statement in wanted}
+        check("the delivered user is refused CREATE ROLE, the superuser's role, the digests of passwords and a program", all(said in found[statement] for statement, said in wanted.items()), found)
+        found = [use("psql", "-d", database, "-qtAXc", "SELECT 1") for database in ("postgres", "template1")]
+        check("and the databases postgres and template1", all("permission denied for database" in said for said in found), found)
+        self.full(name, user, use)
+        said = use(*self.SQL, f"GRANT SELECT ON k TO \"{user}\"; SET ROLE NONE; CREATE TABLE own (v text); INSERT INTO own VALUES ('own') RETURNING v")
+        found = self.tables(name)
+        check("what it makes belongs to app_owner; after SET ROLE NONE, to the user itself, which also has a right on the first table",
+              said == "own" and found[0].startswith("k|app_owner|") and f"{user}=r/app_owner" in found[0] and found[1:] == [f"own|{user}|"], (said, found))
+
+    def full(self, name, user, use):
+        """Checks the number of connections. A probe of the pod can take one for a moment: then again."""
+        for _ in range(5):
+            with ThreadPoolExecutor() as pool:
+                bench = pool.submit(use, "sh", "-c", "echo 'SELECT pg_sleep(5)' | pgbench -n -c 30 -t 1 -f -")
+                while not bench.done() and self.connected(name).count(user) < 30:
+                    time.sleep(0.2)
+                said = use(*self.READ)
+            if "actually processed: 30/30" in bench.result() and "remaining connection slots are reserved" in said:
+                break
+        check("30 connections of the delivered user are served at a time, and a thirty-first is refused", "actually processed: 30/30" in bench.result()
+              and "remaining connection slots are reserved" in said, (bench.result(), said))
+
+    def tables(self, name):
+        """The name, the owner and the rights of each table of app."""
+        return self.sql(name, "SELECT relname, relowner::regrole, array_to_string(relacl, ' ') FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY relname").replace('"', "").splitlines()
+
+    def gone(self, name, user):
+        found, content = self.tables(name), self.sql(name, "SELECT v FROM own")
+        check("the table that the user itself owned belongs to app_owner, with its row, and the right that was granted to the user is gone",
+              len(found) == 2 and re.fullmatch(r"k\|app_owner\|app_owner=\w+/app_owner", found[0]) and found[1].startswith("own|app_owner|")
+              and user not in found[1] and content == "own", (found, content))
+
+    def drop(self, name, user):
+        return self.sql(name, f'DROP ROLE "{user}"') == "" and user not in self.users(name)
+
+    def silence(self, name, seconds):
+        # A login reads the table of the roles, and waits as long as another session has it.
+        lock = f"BEGIN; LOCK TABLE pg_authid IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep({seconds}); COMMIT"
+        threading.Thread(target=shell, args=(self.namespace(name), "postgresql-0", self.ADMINISTER, *self.SQL, lock), kwargs={"limit": ()}, daemon=True).start()
+        until("the postgresql serves no login", lambda said: "timeout expired" in said, lambda: self.admin(name, "env", "PGCONNECT_TIMEOUT=2", *self.SQL, "SELECT 1"), 20, 0.5)
+        return True
+
+    def forbid(self, name):
+        self.sql(name, "ALTER ROLE postgres SET default_transaction_read_only = on")
+        return self.sql(name, "SHOW default_transaction_read_only") == "on"
+
+    def allow(self, name):
+        self.sql(name, "BEGIN READ WRITE; ALTER ROLE postgres RESET default_transaction_read_only; COMMIT")
+        said = self.sql(name, "SHOW default_transaction_read_only")
+        assert said == "off", said
+
+
 def redis(stage):
     attachments(stage, Redis())
+
+
+def postgresql(stage):
+    attachments(stage, Postgresql())
 
 
 def attachments(stage, of):
@@ -2172,6 +2305,7 @@ def attached(stage, pods, of):
     kinds = {"namespace": {}, kind: {}, "attachment": {}}
     ids = {agent: json.loads(stage.a2p("inspect", agent, "--json"))["id"] for agent in ("alice", "bob")}
     delivered, administrators = [], []  # every password that the test read, to look for them
+    commands, given, printed = Path(f"platform/attachment/files/{kind}.sh").read_text(), [], []  # what `by_hand` runs, each password it gave and all that was said
     started = len(stage.answers)
 
     def namespace(name):
@@ -2239,6 +2373,13 @@ def attached(stage, pods, of):
                 "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "32Mi"}}}]}}))
         kubectl("wait", "pod/e2e-client", "-n", space, "--for=condition=Ready", "--timeout=120s")
 
+    def holding():
+        """A connection that the pod of the agent keeps until the service closes it: a thread, which then ends."""
+        held = threading.Thread(target=shell, args=(space, "e2e-client", of.USE, *of.HOLD), kwargs={"limit": ()}, daemon=True)
+        held.start()
+        until("the pod of the agent holds a connection", lambda users: user in users, lambda: of.connected("e2e-orders"), 30)
+        return held
+
     def credential():
         """The Secret of the first attachment. Its password joins those to look for."""
         data = secret(space, "a2p-att-cache") or {}
@@ -2275,6 +2416,18 @@ def attached(stage, pods, of):
         stage.reaches(x, "ready")
         job_said(f"attachment {own}: the rotation {rotation} is delivered to the Secret {space}/a2p-att-cache")
         return credential()
+
+    def by_hand(action, password=""):
+        """The chart's file of commands, run as a job runs it, for a user that no attachment has. Returns its exit code and what it said."""
+        done = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-i", "-n", service, f"{kind}-0", "-c", kind, "--", "sh", "-c", commands, f"{kind}.sh",
+                               action, "att_e2e-hand", *([host] if action == "login" else [])], input=password, text=True, capture_output=True)
+        printed.append(done.stdout + done.stderr)
+        return done.returncode, printed[-1].strip()
+
+    def another():
+        """A password as a job makes one. It joins those to look for."""
+        given.append(secrets.token_hex(32))
+        return given[-1]
 
     def token(account):
         """A token of a ServiceAccount of the service's namespace, as its job has one."""
@@ -2408,12 +2561,16 @@ def attached(stage, pods, of):
     message = json.loads(theirs)["messages"][0]
     check(f"bob cannot attach to alice's {kind}, and is told what it is told of a {kind} that does not exist, to the byte",
           theirs == absent and (message["code"], message["path"]) == ("invalid_parameters", "$.parameters.service"), (theirs, absent))
-    check("nor its own redis into alice's namespace", refused("bob", "POST", "/capacities", attachment("e2e-other", other, "e2e-a")) == ("invalid_parameters", "$.parameters.namespace"))
+    check(f"nor its own {kind} into alice's namespace", refused("bob", "POST", "/capacities", attachment("e2e-other", other, "e2e-a")) == ("invalid_parameters", "$.parameters.namespace"))
     check("nothing was written", requests() == made)
 
     say("--- rotation")
     check("the same rotation is no change", refused("alice", "PUT", f"/capacities/{x}", {"parameters": attachment(own, orders, "e2e-a")["parameters"]})[0] == "no_change")
+    held = holding()
     second = rotated(2)
+    held.join(of.outlives)
+    connected = of.connected("e2e-orders")
+    check("the connection that the pod held with the former password is closed", not held.is_alive() and user not in connected, connected)
     check("the Secret has the rotation 2 and another password for the same user", (second["rotation"], second["username"]) == ("2", user) and second["password"] != first["password"])
     check("the former password is refused: the pod read the Secret at its start", refuses(pod(*of.READ)))
     client()
@@ -2489,6 +2646,9 @@ def attached(stage, pods, of):
     check(f"the {len(said)} lines of the jobs so far name the step that failed, and have no password", not [
         line for line in said if re.search("[0-9a-f]{64}", line) or any(password in line for password in delivered + administrators)])
     check("the Secret is as it was, and its password works", credential() == third and pod(*of.READ) == "v")
+    failed = by_hand("alter", another())
+    check("the command that gives a user its password, run by hand, fails too, and its output names the step and has no password",
+          failed[0] and f"{kind}: the alteration of the user att_e2e-hand failed" in failed[1] and given[-1] not in failed[1], failed[0])
     of.allow("e2e-orders")
     replaced("e2e-orders")
     stage.reaches(x, "ready")
@@ -2547,6 +2707,33 @@ def attached(stage, pods, of):
     check(f"the token of the job may do three things, and Kubernetes refuses it the {len(wanted) - 3} others", found == {what: status for what, (_, _, status) in wanted.items()}, found)
     of.may("e2e-orders", user, pod)
 
+    say("--- the commands of a job, by hand")
+    found = by_hand("drop")
+    check("those that end a user succeed for one that was never made", found[0] == 0, found)
+    found = [by_hand(action, password) for one, two in [(another(), another())] for action, password in (
+        ("alter", one), ("login", one), ("alter", two), ("login", one), ("login", two))]
+    check("those that make a user succeed, also for one that exists, which has the second password from then on",
+          found == [(0, ""), (0, "ok"), (0, ""), (0, "refused"), (0, "ok")], found)
+    log = kubectl("logs", f"{kind}-0", "-n", service)
+    if of.exists:
+        check(f"the {kind} refused to make it twice, and its log says so", of.exists.format(user="att_e2e-hand") in log)
+    found = [by_hand("drop"), by_hand("drop"), by_hand("login", given[-1])]
+    check("those that end a user succeed for it, and for one already dropped", found == [(0, ""), (0, ""), (0, "refused")] and "att_e2e-hand" not in of.users("e2e-orders"), found)
+    log += kubectl("logs", f"{kind}-0", "-n", service)
+    check(f"what the {len(printed)} commands printed and the log of the {kind} have no password", not [
+        1 for password in given + delivered + administrators if password in log or password in "".join(printed)])
+
+    say("--- the other ports of the pod")
+    address = get("pod", f"{kind}-0", service)["status"]["podIP"]
+    # In the kernel's table: the address and the port in hexadecimal, and 0A for a socket that listens.
+    sockets = re.findall(r"^ *\d+: (\w+):(\w{4}) \S+ 0A ", shell(service, f"{kind}-0", "cat /proc/net/tcp*"), re.M)
+    inside = {int(number, 16) for at, number in sockets if re.fullmatch("0{24}01000000|(0{16}FFFF0000)?.{6}7F", at)}
+    outside = {int(number, 16) for at, number in sockets} - inside
+    check(f"it listens on {of.port} only, but for itself: {sorted(inside)}", outside == {of.port}, (outside, sockets))
+    found = {port: shell(space, "e2e-client", of.CONNECT, address, str(port)) for port in sorted(inside | {22, 80, 443, 8080, of.port, of.port + 1})}
+    check(f"from the pod of the agent, {of.port} is open and the {len(found) - 1} others are refused: {', '.join(str(port) for port in found if port != of.port)}",
+          found.pop(of.port) == "open" and all("Connection refused" in said for said in found.values()), found)
+
     say("--- the passwords")
     places, where = kept(stage, pods)
     found = where(delivered + administrators)
@@ -2556,9 +2743,7 @@ def attached(stage, pods, of):
           f"and url of the Secret, and none is anywhere else: {places} places", sorted(found) == sorted(current), found)
 
     say(f"--- release, while the {kind} does not answer")
-    held = threading.Thread(target=shell, args=(space, "e2e-client", of.USE, *of.HOLD), kwargs={"limit": ()}, daemon=True)
-    held.start()
-    until("the pod of the agent holds a connection", lambda users: user in users, lambda: of.connected("e2e-orders"), 30)
+    held = holding()
     number = stage.submit("alice", "POST", f"/capacities/{x}/release")
     description = stage.api("GET", f"{project}/merge_requests/{number}")["description"]
     check("the merge request says that the credential stops working, and that pods will fail", "the credential stops working, and the pods that use it will fail" in description, description)
@@ -2590,6 +2775,7 @@ def attached(stage, pods, of):
     connected, users = of.connected("e2e-orders"), of.users("e2e-orders")
     check(f"the {kind} has no connection of that user, no such user, and its key", user not in connected and of.administrator in connected
           and user not in users and of.administrator in users and of.admin("e2e-orders", *of.READ) == "v", (connected, users))
+    of.gone("e2e-orders", user)
     replaced("e2e-orders")
     users = of.users("e2e-orders")
     check(f"the pod of the {kind} is deleted: the last password is still refused, and the key still there",
@@ -2651,6 +2837,8 @@ def attached(stage, pods, of):
     places, where = kept(stage, pods)
     found = where(delivered + administrators)
     check(f"none of the {len(delivered) + len(administrators)} passwords is anywhere now: {places} places", not found, found)
+    found = where(given)
+    check(f"nor is one of the {len(given)} that the test gave by hand", not found, found)
     for agent in ("alice", "bob"):
         stage.declares(agent, VERSIONS[0])
     theirs = {version: [] for version in VERSIONS}
@@ -2671,7 +2859,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql}
 
 
 def main():
