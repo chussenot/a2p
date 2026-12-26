@@ -199,6 +199,11 @@ case "${1:-}" in
     # Before the renames: the copy can be older than this program, and $name works at every moment.
     a2p migrate "${name}_restore"
     former="${name}_before_$(date -u +%Y%m%d%H%M%S)"
+    # A restore that was stopped after its renames, within this second, left that name.
+    while [ -n "$(oid_of "$former")" ]; do
+      sleep 1
+      former="${name}_before_$(date -u +%Y%m%d%H%M%S)"
+    done
     # PostgreSQL refuses to rename a database that someone uses.
     if ! sql postgres <<SQL; then
 BEGIN;

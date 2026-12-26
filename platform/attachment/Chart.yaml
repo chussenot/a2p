@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-attachment
+description: The credential of one agent for one of its services, in a Secret of one of its namespaces.
+version: 0.1.0
