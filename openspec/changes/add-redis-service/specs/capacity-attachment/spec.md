@@ -245,7 +245,7 @@ An attachment SHALL be `released` only when its Application is gone and the remo
 - **THEN** the phase is `releasing` with the message of a cache that is being removed, Argo CD's own message stays in Argo CD, and the attachment is `released` by itself once the service answers
 
 #### Scenario: Synchronization still failing
-- **WHEN** an attachment whose job fails is released
+- **WHEN** an attachment whose job fails is released, or Argo CD begins a repair of a `ready` one as it is released
 - **THEN** the phase is `releasing` while Argo CD ends its retries, sixteen minutes at most, and until the job that drops the user succeeded
 
 ### Requirement: A dropped user stays dropped
