@@ -28,5 +28,5 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 5. Review and archive (a2p-4sx.5)
 
 - [x] 5.1 A fresh reviewer reads the merged diff for credentials, authorization and compatibility; every finding is corrected or written as a limit
-- [ ] 5.2 The specifications are synchronized and the change is archived
+- [x] 5.2 The specifications are synchronized and the change is archived
 - Proof: `openspec validate --all --strict`

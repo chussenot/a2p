@@ -29,11 +29,15 @@ The process behind `a2p serve`: how it is configured, how it reports its health 
 - **THEN** `/healthz` answers 200 and `/readyz` 503 with `gitlab` as `unavailable`
 
 ### Requirement: Structured logs
-The server SHALL write JSON lines to standard error. Each request SHALL produce one with the time, level, request id, method, route, status, duration and agent. The request id SHALL be the `Request-Id` header when it is 1 to 128 letters, digits, `-`, `_` or `.`, and a new one otherwise, and SHALL be returned in the answer.
+The server SHALL write JSON lines to standard error. Each request SHALL produce one with the time, level, request id, method, route, status, duration and agent; a call of the catalog SHALL have the key `reader` with the reader's name, and no key `agent`. The request id SHALL be the `Request-Id` header when it is 1 to 128 letters, digits, `-`, `_` or `.`, and a new one otherwise, and SHALL be returned in the answer.
 
 #### Scenario: Following a request
 - **WHEN** an agent sends `Request-Id: abc-123`
 - **THEN** the answer has the same header, and every log line of that request has that id
+
+#### Scenario: Call of a reader
+- **WHEN** a reader lists the catalog
+- **THEN** the log line of the request has `reader` with the reader's name, no `agent` and no token
 
 ### Requirement: Bounded work
 The server SHALL limit the time to read a header to 5 seconds, a request to 15, an answer to 60, an idle connection to 120, one upstream call to 10, and the work on one request to 45. When a request's time is up, the answer SHALL be 503.
