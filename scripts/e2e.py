@@ -2054,6 +2054,8 @@ class Service:
     client = 32  # the limit of the pod of the agent, in MiB
     # Connects to the port $2 of the address $1 in the pod of the agent, and says `open`, or "Connection refused" when nothing listens. nc says nothing of it.
     CONNECT = 'nc -z -w 3 "$1" "$2" && echo open || wget -T 3 -O /dev/null "http://$1:$2/"'
+    elsewhere = ""  # a node that does not answer, for the variable NODE of the chart's commands, where they have it
+    pause = 60  # how many seconds it must answer nobody for a job to start and to give up
     outlives = 10  # how many seconds a connection opened with the former password may last once a rotation is delivered
     exists = ""  # what the log of the service has when it refuses to make the user {user} because it exists, where the chart's commands try that
 
@@ -2090,7 +2092,7 @@ class Service:
         """Checks, once the attachment is released, what became of what its user left in `may`."""
 
     def trace(self, name, on):
-        """Makes the service log every statement, where it can and does not. Turned off, returns that log."""
+        """Makes the service log all that it can, where it does not. Turned off, returns that log when it is not that of the pod."""
 
     def drop(self, name, user):
         """Drops a user by hand. Returns whether it did."""
@@ -2403,6 +2405,117 @@ class Mysql(Service):
         assert said == "", said
 
 
+class Rabbitmq(Service):
+    kind = "rabbitmq"
+    prefix = "rmq"
+    port = 5672
+    own = "guest"
+    plan = "small has 384 MiB of memory and 1024 MiB of storage"
+    values = {"plan": "small", "memoryMiB": 384, "storageMiB": 1024}
+    memory = 384
+    limits = ("Every pod of the cluster can reach its port", "does not encrypt the connection", "the password is the only protection",
+              "one pod with one volume and no backup", "a full volume stops the service until an operator enlarges or empties it",
+              "reconciling until it starts or the rabbitmq is released", "stops accepting messages when it uses 40 percent of the memory")
+    more = {"vhost": "/"}
+    url = "amqp://{user}:{password}@{host}:5672/%2F"
+    # The image has no AMQP client for a shell, but Erlang's among its plugins. This program has its address in the environment, as `url`. The
+    # tuples are the records of amqp_client: a durable queue `k`, and a message that is written to the disk, and that `read` gives back.
+    PROGRAM = """
+        [Action] = init:get_plain_arguments(),
+        logger:set_primary_config(level, none),
+        Say = fun(Text) -> io:put_chars([Text, "\\n"]), halt(0) end,
+        {ok, Address} = amqp_uri:parse(os:getenv("url") ++ "?heartbeat=0"),
+        Connection = case amqp_connection:start(Address) of
+          {ok, Started} -> Started;
+          {error, {auth_failure, Why}} -> Say(Why);
+          {error, Why} -> Say(io_lib:format("~p", [Why]))
+        end,
+        {ok, Channel} = amqp_connection:open_channel(Connection),
+        case Action of
+          "write" ->
+            {_, _, _, _} = amqp_channel:call(Channel, {list_to_atom("queue.declare"), 0, <<"k">>, false, true, false, false, false, []}),
+            _ = amqp_channel:call(Channel, {list_to_atom("confirm.select"), false}),
+            ok = amqp_channel:call(Channel, {list_to_atom("basic.publish"), 0, <<>>, <<"k">>, true, false},
+              {amqp_msg, erlang:make_tuple(15, undefined, [{1, list_to_atom("P_basic")}, {5, 2}]), <<"v">>}),
+            true = amqp_channel:wait_for_confirms(Channel, 10),
+            Say("OK");
+          "read" ->
+            {_, {amqp_msg, _, Text}} = amqp_channel:call(Channel, {list_to_atom("basic.get"), 0, <<"k">>, false}),
+            Say(Text);
+          "hold" ->
+            monitor(process, Connection),
+            receive {_, _, _, _, _} -> Say("closed") end
+        end."""
+    CLIENT = f"exec erl -noshell -pa \"$RABBITMQ_HOME\"/plugins/*/ebin -eval '{PROGRAM}' -extra"
+    USE = f'case "$1" in write | read | hold) {CLIENT} "$1" ;; *) exec "$@" ;; esac'
+    LOGIN = f'read -r password; export url="amqp://$2:$password@$1:5672/%2F"; {CLIENT} "$3"'
+    # As the user that RabbitMQ has by default, and as the delivered one with nothing for a password.
+    ANONYMOUS = f'for user in guest:guest "$username:"; do (export url="amqp://$user@$host:5672/%2F"; {CLIENT} read); done'
+    # The administrator has no user, and reads the message in the queue.
+    MESSAGE = """
+        {ok, Queue} = rabbit_amqqueue:lookup(rabbit_misc:r(<<"/">>, queue, <<"k">>)),
+        {ok, _, {_, _, _, _, {mc, _, Content, _}}, _} = rabbit_amqqueue:basic_get(Queue, false, self(), <<"e2e">>, rabbit_queue_type:init()),
+        binary_to_atom(iolist_to_binary(lists:reverse(element(6, Content))))."""
+    ADMINISTER = f"case \"$1\" in read) exec rabbitmqctl --quiet eval '{MESSAGE}' ;; *) exec rabbitmqctl --quiet \"$@\" ;; esac"
+    # What the service says to a client that does not name itself: the mechanisms that it offers. Nothing, when it does not answer. $1 is its address, when it is not that of the Secret.
+    GREETING = 'printf "AMQP\\0\\0\\011\\001" | nc -w 3 "${1:-$host}" 5672 | strings | grep PLAIN'
+    WRITE, READ, HOLD = ("write",), ("read",), ("hold",)
+    unnamed = "ACCESS_REFUSED.*\nACCESS_REFUSED.*$"
+    wrong = "^ACCESS_REFUSED"
+    elsewhere = "none@localhost"
+    pause = 110  # its client waits a minute for the first word of the service
+    patience = 30
+    client = 128  # for two of Erlang at a time
+
+    def works(self, name):
+        found = self.admin(name, "eval", "{vm_memory_monitor:get_memory_limit(), rabbit_plugins:active()}.")
+        check("it stops accepting messages at 161061273 bytes, 40 percent of its memory, and has no plugin", found == "{161061273,[]}", found)
+
+    def users(self, name):
+        return [line.split("\t")[0] for line in self.admin(name, "list_users", "--no-table-headers").splitlines()]
+
+    def connected(self, name):
+        return self.admin(name, "list_connections", "user", "--no-table-headers").splitlines()
+
+    def made(self, name, user):
+        users = self.admin(name, "list_users", "--no-table-headers")
+        rights = self.admin(name, "list_permissions", "--vhost", "/", "--no-table-headers"), self.admin(name, "list_vhosts", "--no-table-headers")
+        check(f"the rabbitmq has one user, {user}, without tags, with every right in its one virtual host: no user guest",
+              users == f"{user}\t[]" and rights == (f"{user}\t.*\t.*\t.*", "/"), (users, rights))
+
+    def on_volume(self, name, user, current, every):
+        (kept_,) = [u["password_hash"] for u in json.loads(self.admin(name, "export_definitions", "-"))["users"] if u["name"] == user]
+        digest = base64.b64decode(kept_)
+        files = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-n", self.namespace(name), "rabbitmq-0", "--",
+                                "tar", "-cf", "-", "-C", "/var/lib", "rabbitmq"], capture_output=True).stdout
+        # Four bytes of salt, and the digest of them and of the password.
+        check(f"the {len(files) >> 10} KiB of its volume have the salted digest of the password, and no password",
+              digest[4:] == hashlib.sha256(digest[:4] + current[0].encode()).digest() and digest in files and not [1 for password in every if password.encode() in files])
+
+    def may(self, name, user, use):
+        found = use("sh", "-c", self.GREETING)
+        check("the rabbitmq asks everyone for a name and a password: it does not offer ANONYMOUS", sorted(found.split()) == ["AMQPLAIN", "PLAIN"], found)
+
+    def trace(self, name, on):
+        self.admin(name, "set_log_level", "debug" if on else "info")
+
+    def drop(self, name, user):
+        self.admin(name, "delete_user", user)
+        return user not in self.users(name)
+
+    def silence(self, name, seconds):
+        # Erlang itself stops, all of it, and goes on by itself.
+        block = f"erts_debug:set_internal_state(available_internal_state, true), erts_debug:set_internal_state(block, {seconds * 1000})."
+        threading.Thread(target=shell, args=(self.namespace(name), "rabbitmq-0", self.ADMINISTER, "eval", block), kwargs={"limit": ()}, daemon=True).start()
+        until("the rabbitmq greets nobody", lambda said: not said, lambda: shell(self.namespace(name), "rabbitmq-0", self.GREETING, "127.0.0.1"), 20, 0.5)
+        return True
+
+    def forbid(self, name):
+        # The passwords of a job have 64 characters. Until the next start.
+        said = self.admin(name, "eval", "application:set_env(rabbit, credential_validator, [{validation_backend, rabbit_credential_validator_min_password_length}, {min_length, 100}]).")
+        return said == "ok"
+
+
 def redis(stage):
     attachments(stage, Redis())
 
@@ -2413,6 +2526,10 @@ def postgresql(stage):
 
 def mysql(stage):
     attachments(stage, Mysql())
+
+
+def rabbitmq(stage):
+    attachments(stage, Rabbitmq())
 
 
 def attachments(stage, of):
@@ -2441,6 +2558,7 @@ def attached(stage, pods, of):
     kinds = {"namespace": {}, kind: {}, "attachment": {}}
     ids = {agent: json.loads(stage.a2p("inspect", agent, "--json"))["id"] for agent in ("alice", "bob")}
     delivered, administrators = [], []  # every password that the test read, to look for them
+    administrator = {of.administrator} - {""}
     commands, given, printed = Path(f"platform/attachment/files/{kind}.sh").read_text(), [], []  # what `by_hand` runs, each password it gave and all that was said
     started = len(stage.answers)
 
@@ -2553,9 +2671,9 @@ def attached(stage, pods, of):
         job_said(f"attachment {own}: the rotation {rotation} is delivered to the Secret {space}/a2p-att-cache")
         return credential()
 
-    def by_hand(action, password=""):
+    def by_hand(action, password="", node=""):
         """The chart's file of commands, run as a job runs it, for a user that no attachment has. Returns its exit code and what it said."""
-        done = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-i", "-n", service, f"{kind}-0", "-c", kind, "--", "sh", "-c", commands, f"{kind}.sh",
+        done = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-i", "-n", service, f"{kind}-0", "-c", kind, "--", "env", f"NODE={node}", "sh", "-c", commands, f"{kind}.sh",
                                action, "att_e2e-hand", *([host] if action == "login" else [])], input=password, text=True, capture_output=True)
         printed.append(done.stdout + done.stderr)
         return done.returncode, printed[-1].strip()
@@ -2762,14 +2880,13 @@ def attached(stage, pods, of):
     stage.reaches(x, "ready")
 
     say("--- a service that does not answer")
-    # Longer than a job takes to start and to give up, which it does after 20 seconds.
     paused = time.monotonic()
-    check(f"the administrator pauses the {kind} for a minute", of.silence("e2e-orders", 60))
+    check(f"the administrator pauses the {kind} for {'a minute' if of.pause == 60 else f'{of.pause} seconds'}", of.silence("e2e-orders", of.pause))
     ended = synchronized(f"a2p-att-{own}")
     check("a synchronization of everything at the same rotation fails", ended in ("Failed", "Error"), ended)
     job_said(f"attachment {own}: the service did not say whether the delivered password works: nothing was altered")
     stage.reaches(x, "degraded")
-    time.sleep(max(0, 62 - (time.monotonic() - paused)))
+    time.sleep(max(0, of.pause + 2 - (time.monotonic() - paused)))
     until(f"the pod of the {kind} is ready", bool, lambda: working("e2e-orders"), 60)
     check("the user was not altered: the Secret is as it was, and its password works", credential() == third and pod(*of.READ) == "v")
     ended = synchronized(f"a2p-att-{own}")
@@ -2850,6 +2967,10 @@ def attached(stage, pods, of):
 
     say("--- the commands of a job, by hand")
     of.trace("e2e-orders", True)
+    if of.elsewhere:
+        failed = by_hand("alter", another(), of.elsewhere)
+        check("the one that gives a user its password fails when its tool finds no service, and names the step",
+              failed[0] and f"{kind}: the alteration of the user att_e2e-hand failed" in failed[1], failed)
     found = by_hand("drop")
     check("those that end a user succeed for one that was never made", found[0] == 0, found)
     found = [by_hand(action, password) for one, two in [(another(), another())] for action, password in (
@@ -2918,13 +3039,13 @@ def attached(stage, pods, of):
     until("the connection that the pod held is closed", lambda alive: not alive, held.is_alive, 60)
     say("ok  the connection that the pod held is closed")
     connected, users = of.connected("e2e-orders"), of.users("e2e-orders")
-    check(f"the {kind} has no connection of that user, no such user, and its key", user not in connected and of.administrator in connected
-          and user not in users and of.administrator in users and of.admin("e2e-orders", *of.READ) == "v", (connected, users))
+    check(f"the {kind} has no connection of that user, no such user, and its key", user not in connected and administrator <= set(connected)
+          and user not in users and administrator <= set(users) and of.admin("e2e-orders", *of.READ) == "v", (connected, users))
     of.gone("e2e-orders", user)
     replaced("e2e-orders")
     users = of.users("e2e-orders")
     check(f"the pod of the {kind} is deleted: the last password is still refused, and the key still there",
-          refuses(login(last["password"])) and user not in users and of.administrator in users and of.admin("e2e-orders", *of.READ) == "v", users)
+          refuses(login(last["password"])) and user not in users and administrator <= set(users) and of.admin("e2e-orders", *of.READ) == "v", users)
     with ThreadPoolExecutor() as pool:
         # The namespace exists until the end: the policy is asked before.
         repair = pool.submit(until, f"the cluster refuses the namespace of the {kind} while its Application is being deleted", lambda said: "its Application is being deleted" in said,
@@ -3009,7 +3130,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq}
 
 
 def main():
