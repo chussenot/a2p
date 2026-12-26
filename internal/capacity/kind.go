@@ -119,13 +119,15 @@ type Kind struct {
 	parse     func(content []byte) (owner string, p Parameters, err error)
 	// connection is that of a kind which has one.
 	connection func(name string, p Parameters) any
+	// secretKeys are those of the Secret of an attachment to a Capacity of this kind.
+	secretKeys []string
 }
 
 // The table is filled when the package starts, not where it is declared: the file of an
 // attachment is made with the table, for the kind of its service.
 var kinds []*Kind
 
-func init() { kinds = []*Kind{namespace, gitlabGroup, cache, redis, Attachment} }
+func init() { kinds = []*Kind{namespace, gitlabGroup, cache, redis, postgresql, Attachment} }
 
 // Kinds returns every kind, in a fixed order.
 func Kinds() []*Kind { return kinds }
@@ -507,13 +509,14 @@ type ApplicationSource struct {
 }
 
 // chartValues are those a2p gives the chart of a cache or of a service. A kind with plans gives the name of the plan and
-// its settings; a cache has neither a plan nor storage.
+// its settings, those that its plans have; a cache has neither a plan nor storage.
 type chartValues struct {
-	Name       string `json:"name"`
-	Owner      string `json:"owner"`
-	Plan       string `json:"plan,omitempty"`
-	MemoryMiB  int    `json:"memoryMiB"`
-	StorageMiB int    `json:"storageMiB,omitempty"`
+	Name           string `json:"name"`
+	Owner          string `json:"owner"`
+	Plan           string `json:"plan,omitempty"`
+	MemoryMiB      int    `json:"memoryMiB"`
+	StorageMiB     int    `json:"storageMiB,omitempty"`
+	MaxConnections int    `json:"maxConnections,omitempty"`
 }
 
 func chartSource(chart string, values any) ApplicationSource {
@@ -534,7 +537,7 @@ func planSource(chart string, plans []Plan, name, owner string, p Parameters) Ap
 	v := chartValues{Name: name, Owner: owner}
 	v.Plan, _ = p["plan"].(string)
 	if i := slices.IndexFunc(plans, func(plan Plan) bool { return plan.Name == v.Plan }); i >= 0 {
-		v.MemoryMiB, v.StorageMiB = plans[i].MemoryMiB, plans[i].StorageMiB
+		v.MemoryMiB, v.StorageMiB, v.MaxConnections = plans[i].MemoryMiB, plans[i].StorageMiB, plans[i].MaxConnections
 	}
 	return chartSource(chart, v)
 }
@@ -588,33 +591,38 @@ var cache = &Kind{
 	},
 }
 
-// redis is a service: a kind with plans that an attachment can name. Its file states the
-// settings of the plan, and reading it compares them with the table.
-var redis = &Kind{
-	Name:        "redis",
-	Prefix:      "redis",
-	Since:       "2026-12-25",
-	Provisioner: "argocd",
-	Executes:    "argocd",
-	Provides:    "argocd",
+// service makes the kind of a service (ADR-0014): a kind of 2026-12-25 with plans, whose
+// Capacity is an Application of the chart platform/<kind>, written in platform/a2p-<kind>, and
+// which listens at <kind>.a2p-<prefix>-<name>.svc on this port. Its file states the settings of
+// the plan, and reading it compares them with the table. The literal has what a service has of
+// its own: its name, its prefix, its texts, and what an attachment to it gets.
+func service(k Kind, port int, plans []Plan) *Kind {
+	k.Since, k.Provisioner, k.Executes, k.Provides = "2026-12-25", "argocd", "argocd", "argocd"
+	k.Parameters = []Parameter{planParameter(plans)}
+	k.directory = "platform/a2p-" + k.Name
+	k.render = func(name, owner string, p Parameters) any {
+		return application(k.ResourceName(name), owner, planSource(k.Name, plans, name, owner, p))
+	}
+	k.parse = func(content []byte) (string, Parameters, error) {
+		var v chartValues
+		owner, err := parseApplication(content, &v)
+		return owner, Parameters{"plan": v.Plan}, err
+	}
+	k.connection = func(name string, _ Parameters) any {
+		return Address{Host: k.Name + "." + k.ResourceName(name) + ".svc", Port: port}
+	}
+	return &k
+}
+
+var redis = service(Kind{
+	Name:   "redis",
+	Prefix: "redis",
 	Description: "A Redis that keeps its data on a volume, at redis.a2p-redis-NAME.svc:6379, inside the cluster. " +
 		"It serves only the users of its attachments, each with a password: request an attachment to use it. " +
 		"Every pod of the cluster can reach its port and a2p does not encrypt the connection, so the password is the only protection. " +
 		"It is one pod with one volume and no backup, and refuses writes when the memory of its plan is full. " +
 		"A pod that does not start shows as reconciling until it starts or the redis is released.",
 	Attachable: true,
-	Parameters: []Parameter{planParameter(redisPlans)},
+	secretKeys: []string{"host", "port", "username", "password", "url", "rotation"},
 	Loss:       "the redis, its keys, its volume and its users: nothing of them can be restored",
-	directory:  "platform/a2p-redis",
-	render: func(name, owner string, p Parameters) any {
-		return application("a2p-redis-"+name, owner, planSource("redis", redisPlans, name, owner, p))
-	},
-	parse: func(content []byte) (string, Parameters, error) {
-		var v chartValues
-		owner, err := parseApplication(content, &v)
-		return owner, Parameters{"plan": v.Plan}, err
-	},
-	connection: func(name string, _ Parameters) any {
-		return Address{Host: "redis.a2p-redis-" + name + ".svc", Port: 6379}
-	},
-}
+}, 6379, redisPlans)

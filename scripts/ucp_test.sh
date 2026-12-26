@@ -6,6 +6,11 @@
 # Also checks those files themselves, the authority of the addresses in the profile, and
 # that a broken sample is refused. No schema is fetched: every $ref is resolved from the
 # files of the repository.
+#
+# The catalog (docs/catalog/v1) is checked the same way, apart: it is not a version of the
+# capability. TestCatalogSamples writes its answers into $A2P_CATALOG_SAMPLES, named alike after
+# a $def of catalog.json. There must be a sample of each answer and of each code of an error, and
+# a copy of each with a member that the schema does not name must be refused.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,8 +25,8 @@ OPENAPI_SPEC_VALIDATOR="${OPENAPI_SPEC_VALIDATOR:-$(pin openapi-spec-validator)}
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-mkdir "$tmp/samples"
-A2P_SAMPLES="$tmp/samples" scripts/with-postgres.sh go test -count=1 -run '^TestSamples$' ./...
+mkdir "$tmp/samples" "$tmp/catalog"
+A2P_SAMPLES="$tmp/samples" A2P_CATALOG_SAMPLES="$tmp/catalog" scripts/with-postgres.sh go test -count=1 -run '^Test(Catalog)?Samples$' ./...
 
 cat >"$tmp/check.py" <<'PY'
 import copy, ipaddress, json, sys
@@ -51,8 +56,13 @@ def base(version):
 schemas = {s["$id"]: s for s in map(load, OFFICIAL.rglob("*.json"))}
 schemas |= {base(v) + "capacity.json": load(PUBLISHED / v / "capacity.json") for v in VERSIONS}
 documents = schemas | {base(v) + "rest.openapi.json": load(PUBLISHED / v / "rest.openapi.json") for v in VERSIONS}
+# The catalog, which is no version of the capability: the profile must not name its files.
+CATALOG = Path("docs/catalog/v1")
+CATALOG_BASE = "https://chussenot.github.io/a2p/catalog/v1/"
+catalog = load(CATALOG / "catalog.json")
 # A registry without `retrieve`: a $ref to anything else is an error, not a request.
-registry = Registry().with_resources((uri, DRAFT202012.create_resource(d)) for uri, d in documents.items())
+registry = Registry().with_resources((uri, DRAFT202012.create_resource(d)) for uri, d in (
+    documents | {CATALOG_BASE + "catalog.json": catalog, CATALOG_BASE + "rest.openapi.json": load(CATALOG / "rest.openapi.json")}).items())
 # The version whose samples are checked.
 BASE = capacity = None
 
@@ -174,11 +184,67 @@ def check_refusals(samples):
     yield from broken("error__header", lambda d: d.update(status=400))
 
 
-directory, wanted = Path(sys.argv[1]), sys.argv[2:]
-problems = list(check_files())
+def objects(node, member=""):
+    """Every object of an answer of the catalog that its schema closes: all but the parameters."""
+    if isinstance(node, dict) and member != "parameters":
+        yield node
+        for name, child in node.items():
+            yield from objects(child, name)
+    if isinstance(node, list):
+        for child in node:
+            yield from objects(child)
+
+
+def check_catalog(directory):
+    """The files of docs/catalog/v1, and the answers that TestCatalogSamples wrote."""
+    def invalid(name, document):
+        schema = name.split("__")[0]
+        if schema not in catalog["$defs"]:
+            return [f"{schema} is not a $def of catalog.json"]
+        return errors(document, f"{CATALOG_BASE}catalog.json#/$defs/{schema}")
+
+    Draft202012Validator.check_schema(catalog)
+    if catalog["$id"] != CATALOG_BASE + "catalog.json" or catalog["version"] != "v1":
+        yield f"catalog.json says it is {catalog['$id']}, version {catalog['version']}"
+    openapi = CATALOG / "rest.openapi.json"
+    for ref in refs(load(openapi)):
+        registry.resolver(CATALOG_BASE + "rest.openapi.json").lookup(ref)
+    if load(openapi)["info"]["version"] != "v1":
+        yield f"{openapi} is of another version"
+    validate_openapi(load(openapi), base_uri=openapi.resolve().as_uri())
+    samples = {path.stem: load(path) for path in sorted(directory.glob("*.json"))}
+    samples |= {f"{name}__example-{i}": example
+                for name, definition in catalog["$defs"].items() for i, example in enumerate(definition.get("examples", []))}
+    codes = catalog["$defs"]["error"]["properties"]["code"]["enum"]
+    for wanted in ["capacities_answer__", "kinds_answer__"] + [f"error__{status}-{code}" for status, code in zip((400, 401, 404, 405, 500, 503), codes)]:
+        if not any(name.startswith(wanted) for name in samples if "__example-" not in name):
+            yield f"no sample {wanted}"
+    entries = 0
+    for name, document in samples.items():
+        yield from (f"{name}: {problem}" for problem in invalid(name, document))
+        entries += len(document.get("capacities", []))
+        # Break it: no object takes a member that is not named, or lacks one that is required.
+        for i, closed in enumerate(objects(document)):
+            for member in ["unnamed", *closed]:
+                broken = copy.deepcopy(document)
+                target = list(objects(broken))[i]
+                if member == "unnamed":
+                    target[member] = 1
+                elif member in ("next", "observed_at", "connection", "merge_request"):
+                    continue
+                else:
+                    del target[member]
+                if not invalid(name, broken):
+                    yield f"{name}: a copy {'with' if member == 'unnamed' else 'without'} {member} in its object {i} was accepted"
+    if not entries:
+        yield "no sample has a Capacity"
+    counts.append(f"{len(samples)} samples and examples of the catalog")
+
+
+directory, wanted, counts = Path(sys.argv[1]), sys.argv[2:], []
+problems = list(check_files()) + list(check_catalog(directory.parent / "catalog"))
 if (found := sorted(path.name for path in directory.iterdir())) != VERSIONS:
     problems.append(f"the samples are of the versions {found}, and docs/ucp has {VERSIONS}")
-counts = []
 for version in VERSIONS:
     samples = {path.stem: load(path) for path in sorted((directory / version).glob("*.json"))}
     counts.append(f"{len(samples)} samples of {version}")

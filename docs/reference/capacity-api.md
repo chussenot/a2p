@@ -39,7 +39,7 @@ version, and the answer is valid against the files of that version, which never 
 | Version | Came with it |
 |---|---|
 | `2026-12-24` | The operations, the outcomes and the kinds `namespace`, `gitlab-group` and `cache` |
-| `2026-12-25` | The kinds `redis` and `attachment`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
+| `2026-12-25` | The kinds `redis`, `postgresql` and `attachment`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
 
 A kind belongs to the version that came with it. To an agent whose profile declares a former
 version only, a later kind does not exist: it is not in the kinds, its Capacities are not in the
@@ -89,6 +89,7 @@ It has nothing of another agent that had the same name, and does not say who dec
 | `gitlab-group` | Crossplane | `description`, 1 to 200 characters: letters, digits, spaces and `,.()'_-`, starting with a letter or a digit | The private group `a2p-group-<name>` and its projects, once GitLab's own delay has passed |
 | `cache` | Argo CD | `memory_mib` 16 to 256 | The Redis `cache.a2p-cache-<name>.svc:6379` and everything it holds |
 | `redis` | Argo CD | `plan`, which a change cannot change: `small` (64 MiB of memory, 512 MiB of storage) or `medium` (256 MiB, 2048 MiB) | The Redis `redis.a2p-redis-<name>.svc:6379`, its keys, its volume and its users: nothing of them can be restored |
+| `postgresql` | Argo CD | `plan`, which a change cannot change: `small` (256 MiB of memory, 1024 MiB of storage, 30 connections) or `medium` (1024 MiB, 4096 MiB, 100) | The PostgreSQL `postgresql.a2p-pg-<name>.svc:5432`, its database `app`, its volume and its roles: nothing of them can be restored |
 | `attachment` | Argo CD | `service`, the id of one of the agent's Capacities of a kind that is `attachable`, as `redis.orders`; `namespace`, the name of one of its `namespace` Capacities; `alias`, 1 to 20 lower-case letters, digits and hyphens; `rotation` 1 to 1000000, which only goes up. A change cannot change the three first | The user `att_<name>` of the service and its password, in the Secret `a2p-att-<alias>` of the namespace `a2p-ns-<namespace>`. The data of the service stays |
 
 An `attachment` joins two Capacities of one agent. Its `service` and its `namespace` must be
@@ -106,7 +107,7 @@ write it: keep no secret in it. It is reachable inside the cluster only, keeps n
 and evicts the least recently used keys when it is full. A change of its memory empties it and
 interrupts it for some seconds.
 
-Argo CD applies a `gitlab-group`, a `cache`, a `redis` or an `attachment` from GitLab's `main`, which it reads every 30 seconds. Until it
+Argo CD applies a `gitlab-group`, a `cache`, a `redis`, a `postgresql` or an `attachment` from GitLab's `main`, which it reads every 30 seconds. Until it
 has read a merge, the phase is `provisioning`, or `releasing` for a release, with the reason
 `awaiting_execution`.
 

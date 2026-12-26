@@ -275,7 +275,7 @@ for plan in "small 256 1024 30 64" "medium 1024 4096 100 256"; do
   grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$postgresql" || fail "the namespace of a postgresql does not name its owner"
   # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
   jq -e --arg image "$pg_image" --arg limit "${memory}Mi" --arg storage "${storage}Mi" --arg buffers "shared_buffers=${buffers}MB" \
-    --arg connections "max_connections=$connections" --rawfile start platform/postgresql/files/start.sh '
+    --arg connections "max_connections=$((connections + 3))" --rawfile start platform/postgresql/files/start.sh '
     map(select(.kind == "StatefulSet"))[0] as $s | $s.spec.template.spec as $p | $p.containers[0] as $c |
     (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
     # The rights of the jobs of the attachments name the pod postgresql-0 and its container.

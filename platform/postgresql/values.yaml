@@ -7,7 +7,8 @@ plan: null
 memoryMiB: null
 # The size asked for the volume. The storage class of the kind cluster does not enforce it.
 storageMiB: null
-# The most connections at a time, the three that PostgreSQL keeps for its superuser included.
+# The most connections of the agents at a time. The chart adds the three that PostgreSQL keeps
+# for its superuser, which the jobs of the attachments use.
 maxConnections: null
 # A pin of its own, today that of a2p's database (platform/a2p-database/), which the node already has:
 # a bump of that one must not move the data of the agents. Another major version does not start on

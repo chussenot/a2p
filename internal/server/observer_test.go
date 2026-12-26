@@ -400,6 +400,7 @@ func TestChangedByHand(t *testing.T) {
 func TestFileThatIsNoCapacity(t *testing.T) {
 	examples := map[string]string{
 		"namespace": small, "gitlab-group": `{"description":"Data team"}`, "cache": `{"memory_mib":64}`, "redis": `{"plan":"small"}`,
+		"postgresql": `{"plan":"small"}`,
 		"attachment": `{"service":"redis.orders","namespace":"team-b","alias":"cache","rotation":1}`,
 	}
 	declare(t, ucp.Versions...)
