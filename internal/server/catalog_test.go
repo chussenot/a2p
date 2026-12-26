@@ -415,7 +415,7 @@ func TestCatalogPages(t *testing.T) {
 
 	// A limit is not rounded, and a cursor is the next of a page.
 	for _, query := range []string{
-		"limit=0", "limit=501", "limit=-1", "limit=", "limit=x", "limit=1.5", "limit=1e2", "limit=99999999999999999999", "limit=0&limit=1",
+		"limit=%zz", "limit=2;x", "after=%zz", "limit=0", "limit=501", "limit=-1", "limit=", "limit=x", "limit=1.5", "limit=1e2", "limit=99999999999999999999", "limit=0&limit=1",
 		"after=", "after=x", "after=%21%21", "after=namespace.a", "after=" + base64.RawURLEncoding.EncodeToString([]byte("namespace")),
 		"after=" + base64.RawURLEncoding.EncodeToString([]byte("namespace.A")), "after=" + base64.StdEncoding.EncodeToString([]byte("namespace.a")) + "=",
 	} {
@@ -518,6 +518,52 @@ func TestCatalogReadsInOneReadOnlyTransaction(t *testing.T) {
 	}
 }
 
+// Readers use two connections at once, whatever they ask: the others wait, and an agent does not. A
+// page has the latest request of a Capacity and not those before, which only grow.
+func TestCatalogLeavesTheDatabaseToTheAgents(t *testing.T) {
+	w := newWorld(t)
+	token := w.reader("backstage")
+	w.ready()
+	w.want(w.change("alice", 2), 202, "")
+	err := store.AsReader(t.Context(), w.server.catalog.database, token, func(_ *store.Reader, tx pgx.Tx) error {
+		page, err := store.CatalogPage(t.Context(), tx, "", "", 10)
+		if err == nil && (len(page) != 1 || len(page[0].Requests) != 1 || page[0].Latest().Action != capacity.Change) {
+			t.Errorf("a page: %+v", page)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range catalogTurns {
+		w.server.catalog.turns <- struct{}{}
+	}
+	w.server.catalog.databaseLimit = 200 * time.Millisecond
+	w.want(w.catalog(token, catalogOfCapacities), 503, "unavailable")
+	w.want(w.get("alice", teamA), 200, "")
+	<-w.server.catalog.turns
+	for range 3 { // a call gives its turn back
+		w.want(w.catalog(token, catalogOfCapacities), 200, "")
+	}
+}
+
+// A Capacity whose resources and file are gone is not listed, though a change of it is still open.
+func TestCatalogOfOneRemovedByHand(t *testing.T) {
+	w := newWorld(t)
+	token := w.reader("backstage")
+	w.ready()
+	w.want(w.change("alice", 2), 202, "")
+	w.byHand("", "success")
+	w.kube.remove()
+	w.observe()
+	if phase := w.get("alice", teamA).phase(); !strings.HasPrefix(phase, "released") {
+		t.Fatalf("the phase is %s", phase)
+	}
+	if a := w.catalog(token, catalogOfCapacities); len(w.page(a)) != 0 {
+		t.Errorf("the catalog has %s", a.raw)
+	}
+}
+
 // The catalog is answered from the registry alone, 200 times in a row, while GitLab and
 // Kubernetes fail every call; after three minutes without an observation the phase is unknown.
 func TestCatalogAsksNobody(t *testing.T) {
@@ -529,7 +575,7 @@ func TestCatalogAsksNobody(t *testing.T) {
 	// Its handlers have the database and nothing of a system that could be called.
 	for i := range reflect.TypeFor[catalog]().NumField() {
 		field := reflect.TypeFor[catalog]().Field(i)
-		if !slices.Contains([]string{"*pgxpool.Pool", "time.Duration"}, field.Type.String()) {
+		if !slices.Contains([]string{"*pgxpool.Pool", "time.Duration", "chan struct {}"}, field.Type.String()) {
 			t.Errorf("the catalog has %s, a %s", field.Name, field.Type)
 		}
 	}

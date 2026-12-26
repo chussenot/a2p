@@ -60,11 +60,12 @@ rejected, is not.
 | `provisioner` | `terraform`, `crossplane` or `argocd` |
 | `parameters`, `phase`, `reason` | What its owner reads in the latest version of the capability, whatever version that agent negotiates ([phases](capacity-api.md#phases)) |
 | `observed_at` | When it was last observed. Absent until the first observation: the phase is then `unknown` and the reason `not_observed` |
-| `on_main` | Whether its file is on GitLab's `main` |
+| `on_main` | Whether its file was on GitLab's `main` at the last observation |
 | `connection` | For a [service](capacity-api.md#services), its address. For an [attachment](capacity-api.md#attachment), the namespace, the name and the keys of its Secret. Absent for the other kinds |
 | `depends_on` | The ids that its parameters name: for an attachment its service, then its namespace. Else `[]` |
 | `merge_request` | The address of the merge request of its latest request, whatever its state. Absent while there is none |
 
+Two calls use the database at once; the others wait, 10 seconds at most, then get a 503.
 An answer comes from the database alone. No call goes to GitLab or Kubernetes for a reader, so reading more often costs them nothing and shows
 nothing new. When the last observation is older than 3 minutes, the phase is `unknown` with the reason `observation_stale`.
 
