@@ -10,13 +10,13 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. The chart (a2p-83h.2)
 
-- [ ] 2.1 The image on the node, pinned; the chart `platform/kafka`; the Application `a2p-kafka`; the admission policy for `a2p-kafka-*`; `a2p-kafka` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
-- [ ] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
+- [x] 2.1 The image on the node, pinned; the chart `platform/kafka`; the Application `a2p-kafka`; the admission policy for `a2p-kafka-*`; `a2p-kafka` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
+- [x] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
 - Proof: `mise run check`
 
 ## 3. Attachment to a kafka (a2p-83h.3)
 
-- [ ] 3.1 The commands for `kafka` in the chart `attachment`: make or alter, verify, drop and close; no password in an argument or an output
+- [x] 3.1 The commands for `kafka` in the chart `attachment`: make or alter, verify, drop and close; no password in an argument or an output
 - [ ] 3.2 The kind is attachable; the keys of its Secret in `connection`
 - Proof: `mise run check`
 

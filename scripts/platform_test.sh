@@ -88,18 +88,18 @@ jq -e '
     . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name)) and
   all(.[] | select(.kind | test("RoleBinding$")) | .subjects[]; [.kind, .namespace, .name] == ["ServiceAccount", "a2p", "server"])
 ' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
-# What is being removed is not made again: a cache, and a redis, a postgresql, a mysql or a rabbitmq, whose namespace has the name of its Application.
+# What is being removed is not made again: a cache, and a redis, a postgresql, a mysql, a rabbitmq or a kafka, whose namespace has the name of its Application.
 jq -e '
   map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-cache-removed"))[0].spec as $p |
   $p.matchConstraints.resourceRules == [{apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["namespaces"]}] and
   ($p.matchConditions | map(.expression)) ==
     ["object.metadata.name.startsWith(\u0027a2p-cache-\u0027) || object.metadata.name.startsWith(\u0027a2p-redis-\u0027) || " +
       "object.metadata.name.startsWith(\u0027a2p-pg-\u0027) || object.metadata.name.startsWith(\u0027a2p-mysql-\u0027) || " +
-      "object.metadata.name.startsWith(\u0027a2p-rmq-\u0027)"] and
+      "object.metadata.name.startsWith(\u0027a2p-rmq-\u0027) || object.metadata.name.startsWith(\u0027a2p-kafka-\u0027)"] and
   ($p.validations | map(.expression)) == ["params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)"] and
   (map(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "a2p-cache-removed"))[0].spec |
     .policyName == "a2p-cache-removed" and .validationActions == ["Deny"] and .paramRef.namespace == "argocd")
-' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis, of a postgresql, of a mysql and of a rabbitmq that are being removed"
+' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis, of a postgresql, of a mysql, of a rabbitmq and of a kafka that are being removed"
 # An object of an attachment is made only in a namespace of its owner: by a policy that is closed, so
 # its condition must hold for an object without annotations, and whose text names no agent.
 jq -e '
@@ -141,7 +141,7 @@ jq -e '
   fail "platform/a2p/attachments.yaml does not keep the objects of an attachment with its owner, or lets a removed attachment be made again"
 
 # What agents requested is of one kind per directory, and nothing else is beside it.
-for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-mysql/Application a2p-rabbitmq/Application \
+for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-mysql/Application a2p-rabbitmq/Application a2p-kafka/Application \
   a2p-attachments/Application; do
   while read -r file; do
     [ "$file" = "platform/${requests%/*}/README.md" ] || [ "$(jq -r .kind "$file" 2>/dev/null)" = "${requests#*/}" ] ||
@@ -461,6 +461,116 @@ if PATH="$R/bin:$PATH" rmq_start 384 || grep -q started "$R/out" || [ -e "$R/vol
   fail "a rabbitmq starts although its cookie could not be made"
 fi
 
+# A kafka, with each plan: the memory is the limit of the pod, and half of it the heap of the broker.
+# Its tools administer it and log in for the jobs of the attachments, so its image is the one with them.
+kafka_image="$(awk '$1 == "image:" {print $2}' platform/kafka/values.yaml)"
+grep -qxE 'apache/kafka:[0-9]+\.[0-9]+\.[0-9]+' <<<"$kafka_image" || fail "the image of platform/kafka/values.yaml is not apache/kafka:MAJOR.MINOR.PATCH"
+[ "$(grep -cxF "$kafka_image" <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list the image of a kafka once"
+for plan in "small 768 2048" "medium 2048 8192"; do
+  read -r plan memory storage <<<"$plan"
+  kafka="$(helm template a2p-kafka-demo platform/kafka --set "name=demo,owner=alice,plan=$plan,memoryMiB=$memory,storageMiB=$storage")" ||
+    fail "platform/kafka does not render"
+  [ "$(grep -c '^  name: a2p-kafka-demo$' <<<"$kafka")/$(grep -c '^  namespace: a2p-kafka-demo$' <<<"$kafka")" = 1/2 ] ||
+    fail "a kafka is not all in the namespace a2p-kafka-NAME"
+  grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$kafka" || fail "the namespace of a kafka does not name its owner"
+  # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
+  jq -e --arg image "$kafka_image" --arg memory "$memory" --arg limit "${memory}Mi" --arg storage "${storage}Mi" \
+    --rawfile start platform/kafka/files/start.sh '
+    map(select(.kind == "StatefulSet"))[0] as $s | $s.spec.template.spec as $p | $p.containers[0] as $c |
+    (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
+    # The rights of the jobs of the attachments name the pod kafka-0 and its container.
+    $s.metadata.name == "kafka" and $s.spec.replicas == 1 and $s.spec.serviceName == "kafka" and
+    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.securityContext == {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: "RuntimeDefault"}} and
+    $c.name == "kafka" and $c.image == $image and $c.imagePullPolicy == "IfNotPresent" and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
+    # The clients are sent to the name of the Service, whatever they asked first.
+    $c.command[3:] == ["start.sh", "/tmp", "/var/lib/kafka/data/log", $memory, "kafka.a2p-kafka-demo.svc", "kafka-server-start.sh"] and
+    # No password in the environment, and no other port than that of the Service.
+    ($c | has("args") | not) and (($c.env // []) | length) == 0 and (($c.envFrom // []) | length) == 0 and $c.ports == [{containerPort: 9092}] and
+    # It opens the port only: a probe that spoke Kafka would need a password.
+    $c.readinessProbe == {tcpSocket: {port: 9092}, timeoutSeconds: 5} and ($c | has("livenessProbe") | not) and
+    $c.resources == {requests: {cpu: "10m", memory: $limit}, limits: {memory: $limit}} and
+    # The image declares this directory as a volume: a claim mounted above it would stay empty.
+    $c.volumeMounts == [{name: "data", mountPath: "/var/lib/kafka/data"}, {name: "memory", mountPath: "/tmp"}] and
+    $p.volumes == [{name: "memory", emptyDir: {medium: "Memory", sizeLimit: "16Mi"}}] and
+    ($s.spec.volumeClaimTemplates | map([.metadata.name, .spec.accessModes, .spec.resources])) ==
+      [["data", ["ReadWriteOnce"], {requests: {storage: $storage}}]] and
+    (map(select(.kind == "Service"))[0] | .metadata.name == "kafka" and
+      (.spec | .ports == [{port: 9092}] and (has("type") | not) and .selector == $s.spec.selector.matchLabels))
+  ' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$kafka" | jq -s .)" >/dev/null ||
+    fail "a kafka of the plan $plan does not run as platform/kafka promises: one pod kafka-0, no rights, a volume, the memory of the plan, port 9092 alone"
+done
+kafka_values=name=demo,owner=alice,memoryMiB=768,storageMiB=2048
+for missing in name owner memoryMiB storageMiB; do
+  if helm template a2p-kafka-demo platform/kafka --set "$(tr , '\n' <<<"$kafka_values" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then
+    fail "a kafka renders without $missing"
+  fi
+done
+
+# The start of a kafka, with stand-ins for the tool that makes its data and for the broker. $K/calls has what they
+# are called with and the environment that decides their heap, their ports and their files.
+K="$tmp/kafka"
+mkdir -p "$K/volume" "$K/memory" "$K/bin"
+cat >"$K/bin/kafka-storage.sh" <<'SH'
+#!/bin/sh
+echo "format $* heap=$KAFKA_HEAP_OPTS jmx=[$KAFKA_JMX_OPTS]" >>"$K/calls"
+echo "Formatting metadata directory"
+[ ! -e "$K/fail-format" ] || exit 1
+mkdir "$K/volume/log" && touch "$K/volume/log/meta.properties"
+SH
+cat >"$K/bin/kafka-server-start.sh" <<'SH'
+#!/bin/sh
+echo "broker $* heap=$KAFKA_HEAP_OPTS jmx=[$KAFKA_JMX_OPTS] log=$KAFKA_LOG4J_OPTS directory=$LOG_DIR extra=$EXTRA_ARGS options=$KAFKA_OPTS" >>"$K/calls"
+echo started
+SH
+chmod +x "$K/bin/"*
+export K
+# kafka_start MEMORY: runs it. What it prints is in $K/out.
+kafka_start() {
+  : >"$K/calls"
+  PATH="$K/bin:$PATH" sh platform/kafka/files/start.sh "$K/memory" "$K/volume/log" "$1" kafka.a2p-kafka-demo.svc kafka-server-start.sh >"$K/out" 2>&1
+}
+# kafka_settings MEMORY: nobody without a password on the listener of the Service; the two others, the controller's
+# included, on the address of the pod itself, and only there the administrator; nothing allowed without a rule; no
+# topic made by a message; one copy of everything; segments of 64 MiB for seven days; a connection of a former
+# credential gone within a minute.
+kafka_settings() {
+  [ "$(cat "$K/memory/server.properties")" = "$(printf '%s\n' "process.roles=broker,controller" "node.id=1" "controller.quorum.voters=1@127.0.0.1:9093" \
+    "listeners=SERVICE://:9092,LOCAL://127.0.0.1:9091,CONTROLLER://127.0.0.1:9093" \
+    "advertised.listeners=SERVICE://kafka.a2p-kafka-demo.svc:9092,LOCAL://127.0.0.1:9091" \
+    "listener.security.protocol.map=SERVICE:SASL_PLAINTEXT,LOCAL:PLAINTEXT,CONTROLLER:PLAINTEXT" \
+    "controller.listener.names=CONTROLLER" "inter.broker.listener.name=LOCAL" "sasl.enabled.mechanisms=SCRAM-SHA-512" \
+    "listener.name.service.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;" \
+    "connections.max.reauth.ms=30000" "connections.max.idle.ms=30000" \
+    "authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer" "allow.everyone.if.no.acl.found=false" "super.users=User:ANONYMOUS" \
+    "log.dirs=$K/volume/log" "log.segment.bytes=67108864" "log.retention.hours=168" "auto.create.topics.enable=false" \
+    "offsets.topic.replication.factor=1" "transaction.state.log.replication.factor=1" "transaction.state.log.min.isr=1" \
+    "share.coordinator.state.topic.replication.factor=1" "share.coordinator.state.topic.min.isr=1")" ] ||
+    fail "a kafka does not start with the settings of platform/kafka: $(cat "$K/memory/server.properties")"
+  # A blank for JMX: Kafka opens a port on every address when it is empty. Nothing is written beside the program.
+  [ "$(tail -1 "$K/calls")" = "broker $K/memory/server.properties heap=-Xms$(($1 / 2))m -Xmx$(($1 / 2))m jmx=[ ] log=-Dlog4j2.configurationFile=$K/memory/log4j2.properties directory=$K/memory extra=-name kafkaServer options=-XX:+ExitOnOutOfMemoryError" ] ||
+    fail "a kafka of $1 MiB does not run with half of it as its heap, no port for JMX, its log on its output, and an end when its memory does: $(cat "$K/calls")"
+  if grep -E 'type=(File|Rolling)' "$K/memory/log4j2.properties"; then fail "a kafka writes its log into a file"; fi
+}
+kafka_start 768 || fail "the first start of a kafka failed: $(cat "$K/out")"
+[ "$(cat "$K/out")" = started ] || fail "the start of a kafka prints more than what it runs: $(cat "$K/out")"
+kafka_settings 768
+grep -qxE "format format --cluster-id [A-Za-z0-9]{22} --config $K/memory/server.properties heap=-Xmx128m jmx=\[ \]" "$K/calls" ||
+  fail "the first start of a kafka does not make its data with an identifier of its own: $(cat "$K/calls")"
+# Again, as after a pod was replaced: the data stays, and what a killed container left in memory goes.
+touch "$K/memory/libzstd-left.so"
+kafka_start 2048 && [ "$(cat "$K/out")" = started ] || fail "the second start of a kafka failed: $(cat "$K/out")"
+kafka_settings 2048
+if grep -q '^format' "$K/calls"; then fail "the second start of a kafka makes its data again"; fi
+[ ! -e "$K/memory/libzstd-left.so" ] || fail "what a killed kafka left in the memory of its pod stays there"
+# Data that could not be made: no broker, and the log says why.
+rm -r "$K/volume/log"
+touch "$K/fail-format"
+if kafka_start 768 || grep -q '^broker' "$K/calls"; then fail "a kafka starts although its data could not be made"; fi
+grep -q "Formatting metadata directory" "$K/out" || fail "the log of a kafka does not say why its data could not be made"
+
 # A mysql, with each plan: the memory is the limit of the pod, a quarter of it the InnoDB buffer pool, and the
 # connections are those of the plan, as MySQL lets its administrator in once more. Its image is pinned on its own.
 mysql_image="$(awk '$1 == "image:" {print $2}' platform/mysql/values.yaml)"
@@ -667,8 +777,8 @@ done
 echo "kubectl$shown" >>"$A/calls"
 case "$shown" in
   *" get secret "*) [ ! -e "$A/unreadable" ] || exit 1; case "$shown" in *.rotation*) cat "$A/delivered" ;; *) cat "$A/password" ;; esac ;;
-  # Here, where redis-cli is the stand-in above, and psql, mysql, rabbitmqctl and erl those below.
-  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "* | *" exec -i mysql-0 -c mysql -- "* | *" exec -i rabbitmq-0 -c rabbitmq -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
+  # Here, where redis-cli is the stand-in above, and psql, mysql, rabbitmqctl, erl and the tools of Kafka those below.
+  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "* | *" exec -i mysql-0 -c mysql -- "* | *" exec -i rabbitmq-0 -c rabbitmq -- "* | *" exec -i kafka-0 -c kafka -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
   *" patch secret "*) cat >"$A/patch" ;;
 esac
 SH
@@ -1384,6 +1494,197 @@ done
 answers OK OK OK OK
 printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh alter "att_$(printf 'a%.0s' {1..28})" || fail "the commands of a mysql refuse the user of an attachment of 28 characters"
 
+# An attachment to a kafka: the same objects, with rights on the pod kafka-0 and the commands of that kind.
+kafka_values=name=demo,owner=alice,serviceKind=kafka,service=orders,serviceNamespace=a2p-kafka-orders,namespace=team,alias=events,rotation=3
+attachment="$(helm template a2p-att-demo platform/attachment --set "$kafka_values")" || fail "platform/attachment does not render for a kafka"
+jq -e --rawfile commands platform/attachment/files/kafka.sh '
+  [{apiGroups: [""], resources: ["pods"], resourceNames: ["kafka-0"], verbs: ["get"]},
+    {apiGroups: [""], resources: ["pods/exec"], resourceNames: ["kafka-0"], verbs: ["create"]}] as $reach |
+  (map(select(.kind == "Role" and .metadata.namespace == "a2p-kafka-orders") | .rules)) == [$reach, $reach] and
+  map(select(.kind == "Secret"))[0].metadata.annotations["a2p.chussenot.github.io/service"] == "kafka.orders" and
+  (map(select(.kind == "Job")) | sort_by(.metadata.name) | map(.spec.template.spec.containers[0].command[4:])) == [
+    ["deliver", $commands, "kafka", "demo", "a2p-kafka-orders", "team", "events", "3"], ["end", $commands, "kafka", "demo", "a2p-kafka-orders"]]
+' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$attachment" | jq -s .)" >/dev/null ||
+  fail "an attachment to a kafka does not reach the pod kafka-0 alone, with the commands of platform/attachment/files/kafka.sh"
+
+# The two scripts for a kafka, with the stand-in for kubectl above and one for each tool of Kafka. $A/login is what the
+# broker answers to a login of the attachment's user, and $A/admin has a line for each call of the two other tools:
+# OK, FAIL, or what the tool prints.
+cat >"$A/bin/kafka-configs.sh" <<'SH'
+#!/bin/sh
+echo "${0##*/} $*" >>"$A/calls"
+cat /dev/fd/3 >>"$A/patience"
+asked=""
+case " $* " in *" --add-config-file /dev/stdin "*) asked="$(cat /dev/stdin)" ;; esac
+[ -z "$asked" ] || printf '%s\n' "$asked" >>"$A/asked"
+said="$(head -1 "$A/admin")"
+sed -i 1d "$A/admin"
+case "$said" in
+  OK) ;;
+  # As Kafka does, an error has the setting that it refused.
+  "" | FAIL) echo "Invalid credential property $asked"; echo "Error while executing config command $asked" >&2; exit 1 ;;
+  *) echo "$said" ;;
+esac
+SH
+cp "$A/bin/kafka-configs.sh" "$A/bin/kafka-acls.sh"
+cat >"$A/bin/kafka-consumer-groups.sh" <<'SH'
+#!/bin/sh
+echo "${0##*/} $*" >>"$A/calls"
+settings="$(cat /dev/stdin)"
+printf 'LOGIN %s\n' "$(printf '%s\n' "$settings" | sed -n 's/.* password="\([^"]*\)";$/\1/p')" >>"$A/asked"
+printf '%s\n' "$settings" >"$A/settings"
+said="$(cat "$A/login")"
+# $A/login.next is what it says from the second login on.
+[ ! -e "$A/login.next" ] || mv -f "$A/login.next" "$A/login"
+# As Kafka does: its answer is in what it prints, and it ends with 0 whatever happened. The settings are for the test.
+echo "Error: Executing consumer group command failed due to org.apache.kafka.common.errors.$said $settings" >&2
+SH
+chmod +x "$A/bin/"*
+export LOCK="$A/lock"
+# kafka_job ACTION: with the values of the chart above. What it prints is in $A/out.
+kafka_job() {
+  rm -f "$A/patch" "$A/settings"
+  : >"$A/calls"
+  : >"$A/asked"
+  : >"$A/patience"
+  PATH="$A/bin:$PATH" sh platform/attachment/files/job.sh "$1" "$(cat platform/attachment/files/kafka.sh)" kafka demo a2p-kafka-orders team events 3 >"$A/out" 2>&1
+}
+# kafka_answers LOGIN ADMIN...: what the broker says to a login of the user, and to each call of the two other tools.
+kafka_answers() {
+  rm -f "$A/login.next"
+  echo "$1" >"$A/login"
+  shift
+  printf '%s\n' "$@" >"$A/admin"
+}
+accepted="GroupIdNotFoundException: Group a2p-login not found."
+refused="SaslAuthenticationException: Authentication failed during authentication due to invalid credentials with SASL mechanism SCRAM-SHA-512"
+# kafka_altered: the password that the administrator gave the user, if it did.
+kafka_altered() { sed -n 's/^SCRAM-SHA-512=password=//p' "$A/asked"; }
+local_tool="--bootstrap-server 127.0.0.1:9091 --command-config /dev/fd/3"
+of_user="--allow-principal User:att_demo --operation All --topic * --group * --transactional-id *"
+credential="--entity-type users --entity-name att_demo"
+# kafka_delivered WHAT: the job gave the user a new password and its rules, tried the password through the Service, and
+# wrote it, with the rest, into the Secret, which has no url.
+kafka_delivered() {
+  local password
+  password="$(kafka_altered)"
+  grep -qxE '[0-9a-f]{64}' <<<"$password" || fail "$1: the password of an attachment to a kafka is not 32 random bytes in hexadecimal"
+  jq -e --arg password "$password" '. == {stringData: {host: "kafka.a2p-kafka-orders.svc", port: "9092", bootstrap: "kafka.a2p-kafka-orders.svc:9092",
+    username: "att_demo", password: $password, mechanism: "SCRAM-SHA-512", protocol: "SASL_PLAINTEXT", rotation: "3"}}' "$A/patch" >/dev/null ||
+    fail "$1: the Secret does not get host, port, bootstrap, username, password, mechanism, protocol and rotation alone, with the password that the service has"
+  [ "$(cat "$A/asked")" = "SCRAM-SHA-512=password=$password"$'\n'"LOGIN $password" ] &&
+    [ "$(grep '^kafka-' "$A/calls" | tail -3)" = "$(printf '%s\n' "kafka-configs.sh $local_tool --alter $credential --add-config-file /dev/stdin" \
+      "kafka-acls.sh $local_tool --add $of_user" \
+      "kafka-consumer-groups.sh --bootstrap-server kafka.a2p-kafka-orders.svc:9092 --command-config /dev/stdin --describe --group a2p-login")" ] ||
+    fail "$1: the job does not give the password on standard input, then the rules, then log in through the Service: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked" "$A/calls")"
+  [ "$(cat "$A/settings")" = "$(printf '%s\n' default.api.timeout.ms=20000 request.timeout.ms=10000 security.protocol=SASL_PLAINTEXT sasl.mechanism=SCRAM-SHA-512 \
+    "sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=\"att_demo\" password=\"$password\";")" ] &&
+    [ "$(sort -u "$A/patience")" = "$(printf '%s\n' default.api.timeout.ms=20000 request.timeout.ms=10000)" ] ||
+    fail "$1: a tool does not get its settings, or waits longer than 20 seconds for a kafka that does not answer"
+  nowhere "$password"
+  echo "$password"
+}
+# kafka_untouched WHY: no call of the tools that administer, and nothing written.
+kafka_untouched() {
+  [ ! -e "$A/patch" ] && ! grep -qE '^kafka-(configs|acls)' "$A/calls" || fail "$1, and the job altered the user or the Secret all the same"
+}
+
+# A Secret without data, then another rotation.
+secret
+kafka_answers "$accepted" OK OK
+kafka_job deliver || fail "the first delivery to a kafka failed: $(cat "$A/out")"
+first="$(kafka_delivered "a first delivery to a kafka")"
+grep -q '^kubectl -n a2p-kafka-orders exec -i kafka-0 -c kafka -- sh -c SCRIPT kafka.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod kafka-0 of the service"
+secret 2 "$old"
+kafka_answers "$accepted" OK OK
+kafka_job deliver || fail "a rotation of a kafka failed: $(cat "$A/out")"
+again="$(kafka_delivered "a rotation of a kafka")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries to a kafka make the same password"
+# The rotation of the file, and a password that works: nothing.
+secret 3 "$old"
+kafka_answers "$accepted"
+kafka_job deliver || fail "a synchronization of a kafka at the same rotation failed: $(cat "$A/out")"
+kafka_untouched "the Secret has the rotation and a password that the kafka accepts"
+[ "$(cat "$A/asked")" = "LOGIN $old" ] || fail "the job does not try the password of the Secret on the kafka"
+nowhere "$old"
+# The same, and the broker refuses the password, or allows the user nothing: the user or its rules were deleted by hand.
+for answer in "$refused" "GroupAuthorizationException: FindCoordinator request for groupId failed due to authorization failure"; do
+  kafka_answers "$answer" OK OK
+  echo "$accepted" >"$A/login.next"
+  kafka_job deliver || fail "a delivery after a kafka refused the user failed: $(cat "$A/out")"
+  [ "$(head -1 "$A/asked")" = "LOGIN $old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
+  again="$(kafka_delivered "a password that a kafka refuses")"
+  [ "$again" != "$old" ] || fail "the job delivered the password that the kafka refuses"
+  nowhere "$old"
+done
+# The same, and the broker does not say: no answer in time, or another error. A password that works is not replaced.
+for answer in "" "TimeoutException: Timed out waiting for a node assignment." "CoordinatorLoadInProgressException: The coordinator is loading."; do
+  kafka_answers "$answer" OK OK
+  if kafka_job deliver; then fail "the job succeeded although the kafka did not say whether the password works"; fi
+  kafka_untouched "the kafka answered '$answer' to the login"
+  grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
+  nowhere "$old"
+done
+# A tool fails with an error that repeats the password: the log names the step, and has no password.
+secret
+for answer in "FAIL" "OK FAIL"; do
+  # shellcheck disable=SC2086 # one answer per word
+  kafka_answers "$accepted" $answer
+  if kafka_job deliver; then fail "the job succeeded although the tools of Kafka answered $answer"; fi
+  [ ! -e "$A/patch" ] || fail "the job wrote a password into the Secret although the tools of Kafka answered $answer"
+  grep -qE "the alteration of the user att_demo failed|the user att_demo did not get its rules" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+  nowhere "$(kafka_altered)"
+done
+# The new password is refused through the Service: nothing is written.
+kafka_answers "$refused" OK OK
+if kafka_job deliver; then fail "the job succeeded although the kafka refuses the new password"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that does not work on the kafka into the Secret"
+nowhere "$(kafka_altered)"
+
+# The end: the rules first, without which an open connection can do nothing, then the credential. The removal of
+# a credential that does not exist fails, and the user then has none to show: it is dropped.
+ended="$(printf '%s\n' "kafka-acls.sh $local_tool --remove --force $of_user" "kafka-configs.sh $local_tool --alter $credential --delete-config SCRAM-SHA-512")"
+shown="kafka-configs.sh $local_tool --describe $credential"
+kafka_answers "$accepted" OK OK
+kafka_job end || fail "the end of an attachment to a kafka failed: $(cat "$A/out")"
+[ "$(sed 1d "$A/calls")" = "$ended" ] || fail "the end does not remove the rules of the user att_demo, then its credential: $(cat "$A/calls")"
+nowhere
+kafka_answers "$accepted" OK FAIL OK
+kafka_job end || fail "the end of an attachment whose user the kafka does not have failed: $(cat "$A/out")"
+[ "$(sed 1d "$A/calls")" = "$ended"$'\n'"$shown" ] || fail "the end does not ask whether the user att_demo is left when its removal failed: $(cat "$A/calls")"
+# A tool that fails, a credential that stays, no answer: the user is not counted as dropped.
+for answer in "FAIL" "OK FAIL FAIL" "OK FAIL SCRAM"; do
+  # shellcheck disable=SC2086 # one answer per word
+  kafka_answers "$accepted" $answer
+  if kafka_job end; then fail "the end of an attachment succeeded although the tools of Kafka answered $answer"; fi
+  grep -q "the user att_demo could not be dropped" "$A/out" || fail "the log of the job does not say that the user stays: $(cat "$A/out")"
+done
+# One job at a time has a tool in the pod, whose memory has no place for more: another one waits, then fails, and nothing is touched.
+secret 3 "$old"
+kafka_answers "$accepted" OK OK
+exec 8>"$LOCK"
+flock -n 8 || fail "a job of a kafka that ended keeps the lock"
+for action in deliver end; do
+  if kafka_job "$action" 8>&-; then fail "two jobs run the tools of Kafka in the pod at the same time: $action"; fi
+  if grep -q '^kafka-' "$A/calls"; then fail "a job of a kafka runs a tool while another one has the lock: $action"; fi
+  grep -q "the jobs of other attachments kept the service busy" "$A/out" || fail "the log of a job does not say that another one kept the kafka busy: $(cat "$A/out")"
+done
+exec 8>&-
+# What the job asks of the file of a kind without the pod: no address with a password.
+[ -z "$(printf %s "$old" | sh platform/attachment/files/kafka.sh url att_demo kafka.a2p-kafka-orders.svc)" ] || fail "a kafka has a url"
+[ "$(sh platform/attachment/files/kafka.sh port)" = 9092 ] || fail "the Secret of an attachment to a kafka does not get the port 9092"
+# A name is a part of a setting: one with another character is no name of an attachment, nor is a user that no
+# attachment made. A password that the job did not make is no part of a setting. Nothing is asked.
+: >"$A/calls"
+for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x=y' 'att_x y' 'att_*' ANONYMOUS; do
+  if printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/kafka.sh alter "$user" >/dev/null 2>&1 ||
+    PATH="$A/bin:$PATH" sh platform/attachment/files/kafka.sh drop "$user" >/dev/null 2>&1 || [ -s "$A/calls" ]; then
+    fail "the commands of a kafka take $user for the user of an attachment"
+  fi
+done
+[ "$(printf 'x" y="z' | PATH="$A/bin:$PATH" sh platform/attachment/files/kafka.sh login att_demo kafka.a2p-kafka-orders.svc)" = refused ] && [ ! -s "$A/calls" ] ||
+  fail "the commands of a kafka try a password that the job did not make"
+
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 # Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
@@ -1391,11 +1692,11 @@ forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
 made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
 [ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -xE 'a2p-(caches|groups|redis|postgresql|mysql|rabbitmq|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+if grep -xE 'a2p-(caches|groups|redis|postgresql|mysql|rabbitmq|kafka|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
 grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
   fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
-if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-mysql platform/a2p-rabbitmq platform/a2p-attachments; then
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-mysql platform/a2p-rabbitmq platform/a2p-kafka platform/a2p-attachments; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
 # up and down, with stand-ins for the cluster and the other scripts.
@@ -1491,8 +1792,9 @@ done
 [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-redis ")" ] &&
   [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-postgresql ")" ] &&
   [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-mysql ")" ] &&
-  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-rabbitmq ")" ] ||
-  fail "down does not give the attachments three minutes to end before it removes a redis, a postgresql, a mysql or a rabbitmq"
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-rabbitmq ")" ] &&
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-kafka ")" ] ||
+  fail "down does not give the attachments three minutes to end before it removes a redis, a postgresql, a mysql, a rabbitmq or a kafka"
 if called "patch application.argoproj.io/"; then fail "down took the finalizers off an Application although the attachments ended"; fi
 # Those that are left go without their job, by name, and nothing else does.
 reset
