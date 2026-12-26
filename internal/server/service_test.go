@@ -65,6 +65,23 @@ var services = []serviceCase{{
 	host: "rabbitmq.a2p-rmq-x.svc", port: 5672,
 	keys: []any{"host", "port", "username", "password", "vhost", "url", "rotation"},
 	loss: "Merging destroys the rabbitmq, its queues, its messages, its volume and its users: nothing of them can be restored",
+}, {
+	kind:   "kafka",
+	small:  []string{`"memoryMiB":768`, `"storageMiB":2048`},
+	medium: []string{`"memoryMiB":2048`, `"storageMiB":8192`},
+	sizes: []string{
+		"small has 768 MiB of memory and 2048 MiB of storage", "medium has 2048 MiB of memory and 8192 MiB of storage",
+		"No plan has backups or a second pod",
+	},
+	limits: []string{
+		"very pod of the cluster can reach its port", "a2p does not encrypt the connection", "the password is the only protection",
+		"one pod with one volume and no backup", "a full volume stops the service until an operator enlarges or empties it",
+		"shows as reconciling until it starts or the kafka is released",
+		"Messages are kept seven days, whatever their size", "segments of 64 MiB",
+	},
+	host: "kafka.a2p-kafka-x.svc", port: 9092,
+	keys: []any{"host", "port", "bootstrap", "username", "password", "mechanism", "protocol", "rotation"},
+	loss: "Merging destroys the kafka, its topics, its messages, its volume and its users: nothing of them can be restored",
 }}
 
 // serviceCase is what the specification of a service states of it.

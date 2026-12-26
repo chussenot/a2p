@@ -131,7 +131,7 @@ type Kind struct {
 var kinds []*Kind
 
 func init() {
-	kinds = []*Kind{namespace, gitlabGroup, cache, redis, postgresql, mysql, rabbitmq, Attachment}
+	kinds = []*Kind{namespace, gitlabGroup, cache, redis, postgresql, mysql, rabbitmq, kafka, Attachment}
 }
 
 // Kinds returns every kind, in a fixed order.

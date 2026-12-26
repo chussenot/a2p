@@ -39,7 +39,7 @@ version, and the answer is valid against the files of that version, which never 
 | Version | Came with it |
 |---|---|
 | `2026-12-24` | The operations, the outcomes and the kinds `namespace`, `gitlab-group` and `cache` |
-| `2026-12-25` | The kinds `redis`, `postgresql`, `mysql`, `rabbitmq` and `attachment`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
+| `2026-12-25` | The kinds `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka` and `attachment`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
 
 A kind belongs to the version that came with it. To an agent whose profile declares a former
 version only, a later kind does not exist: it is not in the kinds, its Capacities are not in the
@@ -92,6 +92,7 @@ It has nothing of another agent that had the same name, and does not say who dec
 | `postgresql` | Argo CD | `plan`, which a change cannot change: `small` (256 MiB of memory, 1024 MiB of storage, 30 connections) or `medium` (1024 MiB, 4096 MiB, 100) | The PostgreSQL `postgresql.a2p-pg-<name>.svc:5432`, its database `app`, its volume and its roles: nothing of them can be restored |
 | `mysql` | Argo CD | `plan`, which a change cannot change: `small` (512 MiB of memory, 2048 MiB of storage, 30 connections) or `medium` (1536 MiB, 8192 MiB, 100) | The MySQL `mysql.a2p-mysql-<name>.svc:3306`, its database `app`, its volume and its accounts: nothing of them can be restored |
 | `rabbitmq` | Argo CD | `plan`, which a change cannot change: `small` (384 MiB of memory, 1024 MiB of storage) or `medium` (1024 MiB, 4096 MiB) | The RabbitMQ `rabbitmq.a2p-rmq-<name>.svc:5672`, its queues, its messages, its volume and its users: nothing of them can be restored |
+| `kafka` | Argo CD | `plan`, which a change cannot change: `small` (768 MiB of memory, 2048 MiB of storage) or `medium` (2048 MiB, 8192 MiB) | The Kafka `kafka.a2p-kafka-<name>.svc:9092`, its topics, its messages, its volume and its users: nothing of them can be restored |
 | `attachment` | Argo CD | `service`, the id of one of the agent's Capacities of a kind that is `attachable`, as `redis.orders`; `namespace`, the name of one of its `namespace` Capacities; `alias`, 1 to 20 lower-case letters, digits and hyphens; `rotation` 1 to 1000000, which only goes up. A change cannot change the three first | The user `att_<name>` of the service and its password, in the Secret `a2p-att-<alias>` of the namespace `a2p-ns-<namespace>`. The data of the service stays |
 
 **A `cache` has no password and no network restriction.** Every pod of the cluster can read and
@@ -99,7 +100,7 @@ write it: keep no secret in it. It is reachable inside the cluster only, keeps n
 and evicts the least recently used keys when it is full. A change of its memory empties it and
 interrupts it for some seconds.
 
-Argo CD applies a `gitlab-group`, a `cache`, a `redis`, a `postgresql`, a `mysql`, a `rabbitmq` or an `attachment` from GitLab's `main`, which it reads every 30 seconds. Until it
+Argo CD applies a `gitlab-group`, a `cache`, a `redis`, a `postgresql`, a `mysql`, a `rabbitmq`, a `kafka` or an `attachment` from GitLab's `main`, which it reads every 30 seconds. Until it
 has read a merge, the phase is `provisioning`, or `releasing` for a release, with the reason
 `awaiting_execution`.
 
@@ -136,10 +137,11 @@ Its `connection` is a reference to the Secret that has the credential, never the
 | `host`, `port` | The address of the service inside the cluster |
 | `username` | `att_<name>`, with the name of the attachment |
 | `password` | 64 hexadecimal digits, made in the cluster |
-| `url` | The address with the user and the password, for a `redis` as `redis://<username>:<password>@<host>:6379`, for a `mysql` as `mysql://<username>:<password>@<host>:3306/app`, for a `rabbitmq` as `amqp://<username>:<password>@<host>:5672/%2F` |
+| `url` | The address with the user and the password, for a `redis` as `redis://<username>:<password>@<host>:6379`, for a `mysql` as `mysql://<username>:<password>@<host>:3306/app`, for a `rabbitmq` as `amqp://<username>:<password>@<host>:5672/%2F`. Not for a `kafka` |
 | `rotation` | The rotation that this password was made for |
 | `database` | For a `postgresql` or a `mysql` only: `app` |
 | `vhost` | For a `rabbitmq` only: `/` |
+| `bootstrap`, `mechanism`, `protocol` | For a `kafka` only: `<host>:9092`, `SCRAM-SHA-512` and `SASL_PLAINTEXT` |
 
 The name of an attachment to a `mysql` has at most 28 characters: a longer one is `invalid_parameters` at `$.name`.
 
