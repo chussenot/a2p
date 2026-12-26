@@ -60,12 +60,18 @@ func (w *world) installed(i installed) {
 
 // parent makes a2p-caches report the revision it compared and, unless status is empty, the cache.
 func (w *world) parent(compared int, status string) {
+	w.delivers(cachesApplication, "a2p-cache-x", compared, status)
+}
+
+// delivers makes the Application that holds what agents requested of a kind report the revision
+// it compared and, unless status is empty, the Application of one Capacity.
+func (w *world) delivers(parent, child string, compared int, status string) {
 	resources := "[]"
 	if status != "" {
-		resources = fmt.Sprintf(`[{"kind":"Application","namespace":"argocd","name":"a2p-cache-x","status":%q}]`, status)
+		resources = fmt.Sprintf(`[{"kind":"Application","namespace":"argocd","name":%q,"status":%q}]`, child, status)
 	}
 	w.kube.edit(func() {
-		w.kube.objects[cachesApplication] = fmt.Sprintf(`{"status":{"sync":{"revision":%q},"resources":%s}}`, sha(compared), resources)
+		w.kube.objects[parent] = fmt.Sprintf(`{"status":{"sync":{"revision":%q},"resources":%s}}`, sha(compared), resources)
 	})
 }
 
