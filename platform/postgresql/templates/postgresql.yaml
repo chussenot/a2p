@@ -58,7 +58,7 @@ spec:
             - -c
             - shared_buffers={{ div $memory 4 }}MB
             - -c
-            - max_connections={{ int (required "maxConnections is required" .Values.maxConnections) }}
+            - max_connections={{ add 3 (int (required "maxConnections is required" .Values.maxConnections)) }}
             # A job of an attachment reads in English whether a password was refused.
             - -c
             - lc_messages=C

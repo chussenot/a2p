@@ -10,11 +10,11 @@ The kind `postgresql` SHALL belong to the version `2026-12-25` of the capability
 - **THEN** the outcome is `invalid_parameters` with the path `$.parameters.plan`
 
 ### Requirement: Settings of a plan of a postgresql
-A quarter of the memory SHALL be the shared buffers, and the connections SHALL be limited to those of the plan.
+A quarter of the memory SHALL be the shared buffers, and the connections SHALL be limited to those of the plan, beside the 3 that PostgreSQL keeps for its superuser.
 
 #### Scenario: Settings of the plan
 - **WHEN** a `postgresql` of the plan `small` is `ready`
-- **THEN** `SHOW shared_buffers` answers 64MB and `SHOW max_connections` answers 30
+- **THEN** `SHOW shared_buffers` answers 64MB and `SHOW max_connections` answers 33, and a thirty-first connection of the agent is refused
 
 ### Requirement: File of a postgresql
 The desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Application named `a2p-pg-<name>` that installs the chart `platform/postgresql` of the repository, with the name, the owner, the plan and the three numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
