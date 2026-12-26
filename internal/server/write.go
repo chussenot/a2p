@@ -317,6 +317,11 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 			return nil, false, err
 		}
 	}
+	if w.action == capacity.Create {
+		if err := s.checkReferences(ctx, w); err != nil {
+			return nil, false, err
+		}
+	}
 	latest, err := store.LatestRequest(ctx, s.database, w.kind.Name, w.name)
 	if err != nil {
 		return nil, false, databaseError(err)
@@ -353,6 +358,39 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 	return r, accepted, databaseError(err)
 }
 
+// checkReferences reads on main the files of what a creation names, as the file of a Capacity
+// that is changed is read: each must be there, with the id of the agent as its owner. It comes
+// after the policy and before the name's availability, and the store asks the registry in the
+// transaction. The first refusal alone is reported.
+func (s *Server) checkReferences(ctx context.Context, w *write) error {
+	for _, reference := range w.kind.References(w.parameters) {
+		content, there, err := s.gitlab.File(ctx, reference.Kind.Path(reference.Name))
+		if err != nil {
+			return err
+		}
+		owner := ""
+		if there {
+			owner, _, _ = reference.Kind.Parse(reference.Name, content) // a file that is not one of a Capacity has no owner
+		}
+		if owner != w.agent.ID {
+			return notYours(reference.Parameter)
+		}
+	}
+	return nil
+}
+
+// notYours refuses what an attachment names: one message whether it does not exist, is another
+// agent's, is not merged or is being released, so that an agent learns nothing of what is not
+// its own.
+func notYours(parameter string) *outcome {
+	return invalid(capacity.Problem{Path: "$.parameters." + parameter,
+		Content: parameter + " must name a Capacity of yours that is merged and has no release under way"})
+}
+
+// namedByAttachments says why a release is refused to an agent whose version of the capability
+// has no in_use: it names no attachment, a kind that does not exist for it.
+const namedByAttachments = "Attachments name this Capacity: release them first. A profile that declares 2026-12-25 sees them."
+
 var errReleased = refuse("already_released", "This Capacity is released or being released.")
 
 func (w *write) checkFile(t *target) error {
@@ -383,6 +421,19 @@ func (w *write) refusal(r *store.Refused) error {
 			return refuse(r.Reason, "The merge request %d of this Capacity is open: %s", open.MergeRequest, open.MergeRequestURL)
 		}
 		return refuse(r.Reason, "A request for this Capacity is being submitted.")
+	case store.InUse:
+		ids := make([]string, len(r.Attachments))
+		for i, name := range r.Attachments {
+			ids[i] = capacity.ID(capacity.Attachment.Name, name)
+		}
+		o := refuse(r.Reason, "These attachments name it: %s. Release them first.", strings.Join(ids, ", "))
+		o.former = namedByAttachments
+		return o
+	case store.InvalidParameters:
+		if r.Parameter == "alias" {
+			return invalid(capacity.Problem{Path: "$.parameters.alias", Content: "alias must not be that of another attachment of yours in the same namespace"})
+		}
+		return notYours(r.Parameter)
 	}
 	return errNotFound
 }

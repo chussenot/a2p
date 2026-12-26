@@ -39,7 +39,7 @@ version, and the answer is valid against the files of that version, which never 
 | Version | Came with it |
 |---|---|
 | `2026-12-24` | The operations, the outcomes and the kinds `namespace`, `gitlab-group` and `cache` |
-| `2026-12-25` | The kind `redis`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
+| `2026-12-25` | The kinds `redis` and `attachment`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
 
 A kind belongs to the version that came with it. To an agent whose profile declares a former
 version only, a later kind does not exist: it is not in the kinds, its Capacities are not in the
@@ -89,13 +89,24 @@ It has nothing of another agent that had the same name, and does not say who dec
 | `gitlab-group` | Crossplane | `description`, 1 to 200 characters: letters, digits, spaces and `,.()'_-`, starting with a letter or a digit | The private group `a2p-group-<name>` and its projects, once GitLab's own delay has passed |
 | `cache` | Argo CD | `memory_mib` 16 to 256 | The Redis `cache.a2p-cache-<name>.svc:6379` and everything it holds |
 | `redis` | Argo CD | `plan`, which a change cannot change: `small` (64 MiB of memory, 512 MiB of storage) or `medium` (256 MiB, 2048 MiB) | The Redis `redis.a2p-redis-<name>.svc:6379`, its keys, its volume and its users: nothing of them can be restored |
+| `attachment` | Argo CD | `service`, the id of one of the agent's Capacities of a kind that is `attachable`, as `redis.orders`; `namespace`, the name of one of its `namespace` Capacities; `alias`, 1 to 20 lower-case letters, digits and hyphens; `rotation` 1 to 1000000, which only goes up. A change cannot change the three first | The user `att_<name>` of the service and its password, in the Secret `a2p-att-<alias>` of the namespace `a2p-ns-<namespace>`. The data of the service stays |
+
+An `attachment` joins two Capacities of one agent. Its `service` and its `namespace` must be
+merged, have the agent's id as the owner of their file on `main`, and have no release that is
+requested or merged: otherwise the outcome is `invalid_parameters` at that parameter, with one
+message whatever the cause, `service` first. A file from before the registry names its agent
+and not its id: any merged change of that Capacity writes the id. One alias in one namespace is
+one Secret, so a second attachment of the agent with both is `invalid_parameters` at
+`$.parameters.alias`. A rotation checks none of this again. While an attachment lives, from the
+acceptance of its creation until its end was observed, a release of its service or of its
+namespace is `in_use`.
 
 **A `cache` has no password and no network restriction.** Every pod of the cluster can read and
 write it: keep no secret in it. It is reachable inside the cluster only, keeps nothing on disk,
 and evicts the least recently used keys when it is full. A change of its memory empties it and
 interrupts it for some seconds.
 
-Argo CD applies a `gitlab-group`, a `cache` or a `redis` from GitLab's `main`, which it reads every 30 seconds. Until it
+Argo CD applies a `gitlab-group`, a `cache`, a `redis` or an `attachment` from GitLab's `main`, which it reads every 30 seconds. Until it
 has read a merge, the phase is `provisioning`, or `releasing` for a release, with the reason
 `awaiting_execution`.
 
@@ -145,17 +156,18 @@ A request that was understood and cannot be satisfied is answered with **200**, 
 
 | Code | Means |
 |---|---|
-| `invalid_parameters` | A field is unknown, missing, of another type, out of range or not a value that the kind lists, or a change would change a parameter that is `immutable`. `path` names it |
+| `invalid_parameters` | A field is unknown, missing, of another type, out of range or not a value that the kind lists, or a change would change a parameter that is `immutable`, or an attachment names what is not a merged Capacity of the agent, or an alias that another of its attachments has in the namespace. `path` names it |
 | `limit_exceeded` | Above this agent's limit, or a value that its policy does not list. The content states the limit or the allowed values |
 | `change_in_progress` | The Capacity has an open merge request |
 | `too_many_changes` | The agent has too many open merge requests |
 | `no_change` | The parameters are already those of `main` |
+| `in_use` | In `2026-12-25`. A release of a Capacity that living attachments of the agent name as their service or their namespace. The content has their ids: release them first. It rests on the registry alone, so it lasts until a server has observed the end of the attachment. To an agent whose profile declares `2026-12-24` only, the answer is 403 `forbidden`, whose content says why and names no attachment |
 | `name_unavailable` | In use, or its resources or its removal are not finished |
 | `already_released` | Nothing to change or release any more |
 | `not_found` | No such Capacity for this agent |
 | `capabilities_incompatible` | The profile does not declare the capability in a version the server has |
 
-The first five can be corrected (`recoverable`); the others cannot (`unrecoverable`).
+The first six can be corrected (`recoverable`); the others cannot (`unrecoverable`).
 
 ## Errors
 
