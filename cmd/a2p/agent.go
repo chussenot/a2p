@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -53,7 +52,7 @@ func agent(args []string, stdout, stderr io.Writer) int {
 				return err
 			}
 			fmt.Fprintf(stderr, "created %s, %s\n", created.Name, created.ID)
-			return printToken(token, stdout, stderr)
+			return printToken("agent", token, stdout, stderr)
 		}
 	case "list":
 		wantNames = 0
@@ -112,7 +111,7 @@ func agent(args []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return err
 			}
-			return printToken(token, stdout, stderr)
+			return printToken("agent", token, stdout, stderr)
 		}
 	case "revoke-token":
 		wantNames = 2
@@ -230,10 +229,11 @@ func formerAgents(path string) ([]store.FormerAgent, error) {
 	return agents, nil
 }
 
-func printToken(token string, stdout, stderr io.Writer) error {
+// printToken prints the token of an agent or of a reader, alone on stdout.
+func printToken(whose, token string, stdout, stderr io.Writer) error {
 	fmt.Fprintln(stderr, "its token follows, and cannot be shown again")
 	if _, err := fmt.Fprintln(stdout, token); err != nil {
-		return errors.New("the token is recorded but could not be printed: a2p agent rotate-token makes another")
+		return fmt.Errorf("the token is recorded but could not be printed: a2p %s rotate-token makes another", whose)
 	}
 	return nil
 }

@@ -182,7 +182,7 @@ func InspectAgent(ctx context.Context, pool *pgxpool.Pool, agent string) (*Agent
 // CreateAgent records an active agent with the name, the owner, the description, the profile
 // and the policy of a. It returns the agent and its token, which nothing can show again.
 func CreateAgent(ctx context.Context, pool *pgxpool.Pool, a Agent) (*Agent, string, error) {
-	token, digest := newToken()
+	token, digest := newToken(tokenPrefix)
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		return insertAgent(ctx, tx, &a, digest, AgentCreated)
 	})
@@ -331,7 +331,7 @@ func RotateToken(ctx context.Context, pool *pgxpool.Pool, agent string, overlap 
 	if overlap < 0 || overlap > MaxOverlap {
 		return "", fmt.Errorf("the overlap must be from 0 to %v", MaxOverlap)
 	}
-	token, digest := newToken()
+	token, digest := newToken(tokenPrefix)
 	err := changeAgent(ctx, pool, agent, func(tx pgx.Tx, a *Agent) error {
 		former, err := validCredentials(ctx, tx, a.ID)
 		if err != nil {
@@ -519,10 +519,11 @@ func newID(prefix string) string {
 	return prefix + strings.ReplaceAll(uuid.New().String(), "-", "")
 }
 
-func newToken() (string, [sha256.Size]byte) {
+// newToken makes a token of 256 random bits after the prefix, and its digest, which alone is kept.
+func newToken(prefix string) (string, [sha256.Size]byte) {
 	var secret [32]byte
 	_, _ = rand.Read(secret[:]) // never fails
-	token := tokenPrefix + hex.EncodeToString(secret[:])
+	token := prefix + hex.EncodeToString(secret[:])
 	return token, sha256.Sum256([]byte(token))
 }
 

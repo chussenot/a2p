@@ -62,6 +62,14 @@ Usage:
   a2p agent revoke <agent>     Refuse its requests for ever and end its tokens
   a2p agent import --config <file>
                                Record the agents of a former configuration of a2p serve
+  a2p reader create --name <name> [--description <text>]
+                               Record a reader of the catalog and print its token, once
+  a2p reader list [--json]     Print every reader
+  a2p reader inspect <reader> [--json]
+                               Print a reader, its credentials and its events
+  a2p reader rotate-token <reader> [--overlap <duration>]
+                               Print a new token, once, and end the former ones, as for an agent
+  a2p reader revoke <reader>   Refuse its requests for ever and end its tokens
   a2p registry import --config <file> [--agent <name>=<id>]... [--apply]
                                Print what GitLab has and the registry lacks, for the server of
                                this configuration, and record it with --apply. --agent says
@@ -70,7 +78,7 @@ Usage:
   a2p --version                Same as version
   a2p --help                   Print this help
 
-An <agent> is a name or an id. All commands but serve, version and help also need
+An <agent> or a <reader> is a name or an id. All commands but serve, version and help also need
 --database <file>, or the variable A2P_DATABASE_URL_FILE: the file has an administrator's
 connection string.
 `
@@ -91,6 +99,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "agent" {
 		return agent(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "reader" {
+		return reader(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "capacity" {
 		return capacities(args[1:], stdout, stderr)

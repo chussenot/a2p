@@ -80,7 +80,7 @@ A query parameter that the catalog does not know SHALL be ignored, and of one gi
 An entry of the catalog SHALL have the parameters, the phase and the reason that an inspection in the latest version of the capability would give its owner, whatever version that owner negotiated, and the time of the observation. A Capacity that such an inspection answers `not_found` SHALL NOT be listed. Until its first observation an entry SHALL have the phase `unknown`, the reason `not_observed` and no `observed_at`.
 
 #### Scenario: Not observed yet
-- **WHEN** the creation of a Capacity was accepted a second ago
+- **WHEN** the registry has a Capacity and no observation of it, as after `a2p registry import`
 - **THEN** its entry has the phase `unknown`, the reason `not_observed`, and no `observed_at`
 
 #### Scenario: Owner of a former version
