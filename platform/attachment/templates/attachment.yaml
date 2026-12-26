@@ -1,0 +1,218 @@
+{{- $name := required "name is required" .Values.name }}
+{{- $kind := required "serviceKind is required" .Values.serviceKind }}
+{{- /* A kind without commands is no service that this chart can attach to. */}}
+{{- $commands := required (printf "the chart has no commands for a service of the kind %s" $kind) (.Files.Get (printf "files/%s.sh" $kind)) }}
+{{- $service := printf "%s.%s" $kind (required "service is required" .Values.service) }}
+{{- $serviceNamespace := required "serviceNamespace is required" .Values.serviceNamespace }}
+{{- $namespace := printf "a2p-ns-%s" (required "namespace is required" .Values.namespace) }}
+{{- $secret := printf "a2p-att-%s" (required "alias is required" .Values.alias) }}
+{{- $rotation := int (required "rotation is required" .Values.rotation) }}
+{{- /* The pod of a StatefulSet keeps its name: the rights below hold after it was replaced. */}}
+{{- $pod := printf "%s-0" $kind }}
+{{- $job := printf "a2p-att-%s" $name }}
+{{- /* Argo CD adds 27 characters, as -40682da-postsync-1798246189, and a job has 63 at most: its
+     pods have its name as a label. A name of a Capacity has up to 40. A longer one is told from
+     another with the same beginning by a part of its digest. */}}
+{{- $generated := $job }}
+{{- if gt (len $name) 27 }}
+{{- $generated = printf "a2p-att-%s-%s" (trunc 18 $name) (sha256sum $name | trunc 8) }}
+{{- end }}
+{{- /* No name of a Capacity begins with a digit: no object of another attachment has this one. */}}
+{{- $end := printf "a2p-att-0end-%s" $name }}
+{{- /* On every object: platform/a2p/attachments.yaml compares the owner with that of the namespace. */}}
+{{- define "a2p.attachment" -}}
+a2p.chussenot.github.io/attachment: {{ .Values.name | quote }}
+a2p.chussenot.github.io/owner: {{ required "owner is required" .Values.owner | quote }}
+{{- end }}
+{{- /* Its token reaches the pod of the service and nothing else there: no list, no other pod. */}}
+{{- define "a2p.attachment.reach" }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: [{{ .pod }}]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    resourceNames: [{{ .pod }}]
+    verbs: [create]
+{{- end }}
+{{- /* The pod of a job: files/job.sh with the commands of the kind, and no retry of its own, as Argo CD makes the attempts. */}}
+{{- define "a2p.attachment.job" -}}
+backoffLimit: 0
+activeDeadlineSeconds: 120
+template:
+  spec:
+    serviceAccountName: {{ .account }}
+    restartPolicy: Never
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65534
+      seccompProfile:
+        type: RuntimeDefault
+    containers:
+      - name: attach
+        image: {{ .root.Values.image }}
+        imagePullPolicy: IfNotPresent
+        command:
+          - sh
+          - -c
+          - |
+            {{- .root.Files.Get "files/job.sh" | nindent 12 }}
+          - job.sh
+          {{- range .arguments }}
+          - {{ . | quote }}
+          {{- end }}
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+{{- end }}
+# What the pods of the agent read. Without data, here and in Git: the job below writes it, and Argo CD
+# does not take data that it never applied for a difference. Another rotation is one, and runs the job.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $namespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+    a2p.chussenot.github.io/service: {{ $service | quote }}
+    a2p.chussenot.github.io/rotation: {{ $rotation | quote }}
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $namespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $secret }}]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $namespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $secret }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $job }}
+    namespace: {{ $serviceNamespace }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $job }}
+  namespace: {{ $serviceNamespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $job }}
+  namespace: {{ $serviceNamespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+{{- include "a2p.attachment.reach" (dict "pod" $pod) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $job }}
+  namespace: {{ $serviceNamespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $job }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $job }}
+    namespace: {{ $serviceNamespace }}
+---
+# Makes and delivers the credential, after each synchronization of everything. A name of its own each
+# time: with one name, Argo CD took the job of the synchronization before for the new one.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: {{ $generated }}-
+  namespace: {{ $serviceNamespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  {{- include "a2p.attachment.job" (dict "root" . "account" $job "arguments" (list "deliver" $commands $kind $name $serviceNamespace .Values.namespace .Values.alias $rotation)) | nindent 2 }}
+---
+# Drops the user, once Argo CD removed everything above: the Application is gone only when it succeeded.
+# One name: with a generated one, Argo CD made a new job at each look while the first failed. Its
+# account is its own, as that of the job above is gone by then, and has no right on the Secret.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $end }}
+  namespace: {{ $serviceNamespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+    argocd.argoproj.io/hook: PostDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $end }}
+  namespace: {{ $serviceNamespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+    argocd.argoproj.io/hook: PostDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+{{- include "a2p.attachment.reach" (dict "pod" $pod) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $end }}
+  namespace: {{ $serviceNamespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+    argocd.argoproj.io/hook: PostDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $end }}
+    namespace: {{ $serviceNamespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $end }}
+  namespace: {{ $serviceNamespace }}
+  annotations:
+    {{- include "a2p.attachment" . | nindent 4 }}
+    argocd.argoproj.io/hook: PostDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  {{- include "a2p.attachment.job" (dict "root" . "account" $end "arguments" (list "end" $commands $kind $name $serviceNamespace)) | nindent 2 }}

@@ -5,8 +5,8 @@
 #
 # Covers the tools of mise.toml and the pins outside it: mise itself, the Ponytail
 # tag, the documentation theme, the schema validators, and what platform/ and scripts/platform.sh pin: Argo CD,
-# Crossplane, its GitLab provider, GitLab, its runner, PostgreSQL and the registry image; and the
-# provider of terraform/. How to bump one:
+# Crossplane, its GitLab provider, GitLab, its runner, PostgreSQL, the Alpine of the attachments'
+# jobs and the registry image; and the provider of terraform/. How to bump one:
 # docs/how-to/development.md, "Bump a pinned tool".
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -50,6 +50,12 @@ row GitLab "$(grep -oE -m1 'gitlab-ce:[0-9.]+' platform/gitlab/gitlab.yaml | cut
 import json, re, sys
 tags = [t["name"] for t in json.load(sys.stdin)["results"]]
 print(".".join(map(str, max(tuple(map(int, m.groups())) for t in tags if (m := re.fullmatch(r"(\d+)\.(\d+)\.(\d+)-ce\.0", t))))))')"
+# The kubectl of that image is mise.toml's.
+row "Alpine (attachments' jobs)" "$(grep -oE -m1 'a2p/attach:[0-9.]+' platform/attachment/values.yaml | cut -d: -f2)" \
+  "$(curl -fsS 'https://hub.docker.com/v2/repositories/library/alpine/tags?page_size=100&ordering=last_updated' | python3 -I -c '
+import json, re, sys
+tags = [t["name"] for t in json.load(sys.stdin)["results"]]
+print(".".join(map(str, max(tuple(map(int, t.split("."))) for t in tags if re.fullmatch(r"\d+\.\d+\.\d+", t)))))')"
 for package in mkdocs-material jsonschema openapi-spec-validator; do
   row "$package" "$(grep -oE -m1 "\"$package(\[[a-z-]+\])?==[0-9.]+" mise.toml | cut -d= -f3)" \
     "$(curl -fsS "https://pypi.org/pypi/$package/json" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')"
