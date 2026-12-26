@@ -422,8 +422,9 @@ func TestNoParameters(t *testing.T) {
 // laterPlans is the table of plans of the tests' own kind.
 var laterPlans = []Plan{{"tiny", 16, 64}, {"large", 512, 4096}}
 
-// later is a kind of the tests' own, which a later version of the capability introduced: a2p
-// has none yet. It has plans, a number, and can be attached. Its file is that of a namespace.
+// later is a kind of the tests' own, which a later version of the capability introduced, with
+// more to check than a redis has. It has plans, a number, and can be attached. Its file is
+// that of a namespace.
 func addLater(t *testing.T) *Kind {
 	t.Helper()
 	k := &Kind{
