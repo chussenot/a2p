@@ -32,7 +32,7 @@ rule of agents: a phase older than three minutes is `unknown`.
 
 The list has the living Capacities of the registry: from the acceptance of a creation until the end was observed. One whose request
 has not reached GitLab yet is there, not on `main`, without `merge_request`. A page is one selection, so a
-Capacity that changes between two pages can be seen in its former or its new state, never twice: the order is that of the id, so a name that ends and is requested again during a traversal is given once. The token is
+Capacity that changes between two pages can be seen in its former or its new state, never twice: the order is by kind, then name, which no change of a Capacity alters, so a name that ends and is requested again during a traversal is given once. The token is
 checked before the parameters. Until the first observation an entry has the phase `unknown`, the reason `not_observed` and no
 `observed_at`; its parameters are those an inspection gives its owner, and what an inspection answers `not_found` is not listed.
 
