@@ -6,7 +6,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [x] 1.1 `docs/ucp/2026-12-25/`: schemas and OpenAPI with `values`, `immutable`, `attachable`, `connection` and `in_use`; `2026-12-24` unchanged, by a test that compares its files with their digests
 - [x] 1.2 The profile declares both versions; negotiation takes the latest common one; the envelope names it
-- [x] 1.3 A kind has its version; lists and operations hide later kinds from an agent whose profile has a former version, a replay included, and a refusal without a code in that version is 403: the code, with tests of `internal/capacity` and `internal/ucp` whose test files add a kind of their own to the table
+- [x] 1.3 A kind has its version; lists and operations hide later kinds from an agent whose profile has a former version, a replay included, and a refusal without a code in that version is 403: the code, with tests of `internal/capacity` and `internal/server` whose test files add a kind of their own to the table, and of `internal/ucp` for the versions, the negotiation and the codes
 - [x] 1.4 Samples and schema tests once per version
 - Proof: `mise run test`
 
