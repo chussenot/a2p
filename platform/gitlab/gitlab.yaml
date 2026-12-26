@@ -78,6 +78,10 @@ spec:
                 gitaly['env'] = { 'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000', 'GITALY_COMMAND_SPAWN_MAX_PARALLEL' => '2' }
                 # No outbound network: nothing to report to, nothing to check.
                 gitlab_rails['usage_ping_enabled'] = false
+            # For the startup probe: GitLab answers before its configuration has ended, which restarts a part of it
+            # and makes it answer 502 for a moment.
+            - name: GITLAB_POST_RECONFIGURE_SCRIPT
+              value: touch /run/configured
           ports:
             - name: http
               containerPort: 80
@@ -87,7 +91,7 @@ spec:
           # Not /opt/gitlab/bin/gitlab-healthcheck, which succeeds before GitLab is configured.
           startupProbe:
             exec:
-              command: [/opt/gitlab/embedded/bin/curl, --fail, --silent, --output, /dev/null, --max-time, "10", "http://localhost/-/readiness"]
+              command: [sh, -c, "test -e /run/configured && /opt/gitlab/embedded/bin/curl --fail --silent --output /dev/null --max-time 10 http://localhost/-/readiness"]
             periodSeconds: 10
             timeoutSeconds: 15
             failureThreshold: 180 # a first start migrates the database: up to 30 minutes
