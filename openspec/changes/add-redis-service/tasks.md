@@ -4,10 +4,10 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. Version 2026-12-25 of the capability (a2p-3gl.1)
 
-- [ ] 1.1 `docs/ucp/2026-12-25/`: schemas and OpenAPI with `values`, `immutable`, `attachable`, `connection` and `in_use`; `2026-12-24` unchanged, by a test that compares its files with their digests
-- [ ] 1.2 The profile declares both versions; negotiation takes the latest common one; the envelope names it
-- [ ] 1.3 A kind has its version; lists and operations hide later kinds from an agent whose profile has a former version, a replay included, and a refusal without a code in that version is 403: the code, with tests of `internal/capacity` and `internal/ucp` whose test files add a kind of their own to the table
-- [ ] 1.4 Samples and schema tests once per version
+- [x] 1.1 `docs/ucp/2026-12-25/`: schemas and OpenAPI with `values`, `immutable`, `attachable`, `connection` and `in_use`; `2026-12-24` unchanged, by a test that compares its files with their digests
+- [x] 1.2 The profile declares both versions; negotiation takes the latest common one; the envelope names it
+- [x] 1.3 A kind has its version; lists and operations hide later kinds from an agent whose profile has a former version, a replay included, and a refusal without a code in that version is 403: the code, with tests of `internal/capacity` and `internal/ucp` whose test files add a kind of their own to the table
+- [x] 1.4 Samples and schema tests once per version
 - Proof: `mise run test`
 
 ## 2. Listed values, immutable parameters and plans (a2p-3gl.2)
