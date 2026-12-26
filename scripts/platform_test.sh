@@ -88,17 +88,17 @@ jq -e '
     . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name)) and
   all(.[] | select(.kind | test("RoleBinding$")) | .subjects[]; [.kind, .namespace, .name] == ["ServiceAccount", "a2p", "server"])
 ' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
-# What is being removed is not made again: a cache, and a redis or a postgresql, whose namespace has the name of its Application.
+# What is being removed is not made again: a cache, and a redis, a postgresql or a rabbitmq, whose namespace has the name of its Application.
 jq -e '
   map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-cache-removed"))[0].spec as $p |
   $p.matchConstraints.resourceRules == [{apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["namespaces"]}] and
   ($p.matchConditions | map(.expression)) ==
     ["object.metadata.name.startsWith(\u0027a2p-cache-\u0027) || object.metadata.name.startsWith(\u0027a2p-redis-\u0027) || " +
-      "object.metadata.name.startsWith(\u0027a2p-pg-\u0027)"] and
+      "object.metadata.name.startsWith(\u0027a2p-pg-\u0027) || object.metadata.name.startsWith(\u0027a2p-rmq-\u0027)"] and
   ($p.validations | map(.expression)) == ["params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)"] and
   (map(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "a2p-cache-removed"))[0].spec |
     .policyName == "a2p-cache-removed" and .validationActions == ["Deny"] and .paramRef.namespace == "argocd")
-' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis and of a postgresql that are being removed"
+' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis, of a postgresql and of a rabbitmq that are being removed"
 # An object of an attachment is made only in a namespace of its owner: by a policy that is closed, so
 # its condition must hold for an object without annotations, and whose text names no agent.
 jq -e '
@@ -133,7 +133,7 @@ jq -e '
   fail "platform/a2p/attachments.yaml does not keep the objects of an attachment with its owner, or lets a removed attachment be made again"
 
 # What agents requested is of one kind per directory, and nothing else is beside it.
-for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-attachments/Application; do
+for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-rabbitmq/Application a2p-attachments/Application; do
   while read -r file; do
     [ "$file" = "platform/${requests%/*}/README.md" ] || [ "$(jq -r .kind "$file" 2>/dev/null)" = "${requests#*/}" ] ||
       fail "$file is not a ${requests#*/} of an agent"
@@ -363,6 +363,93 @@ rm "$P/fail-psql"
 pg_start || fail "the start of a postgresql after one that stopped half-way failed: $(cat "$P/out")"
 [ -e "$P/volume/data/PG_VERSION" ] && [ ! -e "$P/volume/data/left" ] || fail "a postgresql takes what a first start left half-way for its data"
 
+# A rabbitmq, with each plan: the memory is the limit of the pod, and what the broker takes 40 percent of.
+# Its image is pinned whole: a job of an attachment logs in with the client that it has.
+rmq_image="$(awk '$1 == "image:" {print $2}' platform/rabbitmq/values.yaml)"
+grep -qxE 'rabbitmq:[0-9]+\.[0-9]+\.[0-9]+-alpine' <<<"$rmq_image" || fail "the image of platform/rabbitmq/values.yaml is not rabbitmq:MAJOR.MINOR.PATCH-alpine"
+[ "$(grep -cxF "$rmq_image" <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list the image of a rabbitmq once"
+for plan in "small 384 1024" "medium 1024 4096"; do
+  read -r plan memory storage <<<"$plan"
+  rabbitmq="$(helm template a2p-rmq-demo platform/rabbitmq --set "name=demo,owner=alice,plan=$plan,memoryMiB=$memory,storageMiB=$storage")" ||
+    fail "platform/rabbitmq does not render"
+  [ "$(grep -c '^  name: a2p-rmq-demo$' <<<"$rabbitmq")/$(grep -c '^  namespace: a2p-rmq-demo$' <<<"$rabbitmq")" = 1/2 ] ||
+    fail "a rabbitmq is not all in the namespace a2p-rmq-NAME"
+  grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$rabbitmq" || fail "the namespace of a rabbitmq does not name its owner"
+  # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
+  jq -e --arg image "$rmq_image" --arg memory "$memory" --arg limit "${memory}Mi" --arg storage "${storage}Mi" \
+    --rawfile start platform/rabbitmq/files/start.sh '
+    map(select(.kind == "StatefulSet"))[0] as $s | $s.spec.template.spec as $p | $p.containers[0] as $c |
+    (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
+    # The rights of the jobs of the attachments name the pod rabbitmq-0 and its container.
+    $s.metadata.name == "rabbitmq" and $s.spec.replicas == 1 and $s.spec.serviceName == "rabbitmq" and
+    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.securityContext == {runAsNonRoot: true, runAsUser: 100, runAsGroup: 101, fsGroup: 101, seccompProfile: {type: "RuntimeDefault"}} and
+    $c.name == "rabbitmq" and $c.image == $image and $c.imagePullPolicy == "IfNotPresent" and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
+    # The memory of the plan is what the start gives the broker.
+    $c.command[3:] == ["start.sh", "/etc/rabbitmq", $memory, "rabbitmq-server"] and
+    # No password in the environment: a node that is named after no address of the cluster, and the
+    # ports of Erlang, those of rabbitmqctl too, on the address of the pod itself.
+    ($c | has("args") | not) and (($c.envFrom // []) | length) == 0 and
+    $c.env == [{name: "RABBITMQ_NODENAME", value: "rabbit@localhost"}, {name: "ERL_EPMD_ADDRESS", value: "127.0.0.1"},
+      {name: "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS", value: "-kernel inet_dist_use_interface {127,0,0,1}"},
+      {name: "RABBITMQ_CTL_ERL_ARGS", value: "-kernel inet_dist_use_interface {127,0,0,1}"}] and
+    # No other port than that of the Service, which the probe opens without a word: no probe has a password.
+    $c.ports == [{containerPort: 5672}] and
+    $c.readinessProbe == {tcpSocket: {port: 5672}, timeoutSeconds: 5} and ($c | has("livenessProbe") | not) and
+    $c.resources == {requests: {cpu: "10m", memory: $limit}, limits: {memory: $limit}} and
+    # The home directory, where the cookie is, is the volume; the configuration is made again at each start.
+    $c.volumeMounts == [{name: "data", mountPath: "/var/lib/rabbitmq"}, {name: "configuration", mountPath: "/etc/rabbitmq"}] and
+    $p.volumes == [{name: "configuration", emptyDir: {medium: "Memory", sizeLimit: "1Mi"}}] and
+    ($s.spec.volumeClaimTemplates | map([.metadata.name, .spec.accessModes, .spec.resources])) ==
+      [["data", ["ReadWriteOnce"], {requests: {storage: $storage}}]] and
+    (map(select(.kind == "Service"))[0] | .metadata.name == "rabbitmq" and
+      (.spec | .ports == [{port: 5672}] and (has("type") | not) and .selector == $s.spec.selector.matchLabels))
+  ' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$rabbitmq" | jq -s .)" >/dev/null ||
+    fail "a rabbitmq of the plan $plan does not run as platform/rabbitmq promises: one pod rabbitmq-0, no rights, a volume, the memory of the plan, port 5672 alone"
+done
+rmq_values=name=demo,owner=alice,memoryMiB=384,storageMiB=1024
+for missing in name owner memoryMiB storageMiB; do
+  if helm template a2p-rmq-demo platform/rabbitmq --set "$(tr , '\n' <<<"$rmq_values" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then
+    fail "a rabbitmq renders without $missing"
+  fi
+done
+
+# The start of a rabbitmq. Its home directory is the volume, and $R/configuration what the broker reads.
+R="$tmp/rabbitmq"
+mkdir -p "$R/volume" "$R/configuration" "$R/bin"
+# rmq_start MEMORY: runs it. What it prints is in $R/out.
+rmq_start() { HOME="$R/volume" sh platform/rabbitmq/files/start.sh "$R/configuration" "$1" echo started >"$R/out" 2>&1; }
+# rmq_settings MEMORY: the broker has the virtual host / and no user, so no guest; one that is ever made comes
+# from the pod only; no plugin, so no management interface and no metrics; 40 percent of the memory of the plan.
+rmq_settings() {
+  [ "$(cat "$R/configuration/rabbitmq.conf")" = "$(printf '%s\n' "listeners.tcp.default = 5672" "loopback_users.guest = true" \
+    "definitions.import_backend = local_filesystem" "definitions.local.path = $R/configuration/definitions.json" \
+    "vm_memory_high_watermark.relative = 0.4" "total_memory_available_override_value = ${1}MiB" "log.console = true" "log.file = false")" ] &&
+    jq -e '. == {vhosts: [{name: "/"}]}' "$R/configuration/definitions.json" >/dev/null && [ "$(cat "$R/configuration/enabled_plugins")" = "[]." ] ||
+    fail "a rabbitmq of $1 MiB does not start with the virtual host / alone, no user, no plugin, and a watermark of 40 percent of its memory: $(cat "$R/configuration/rabbitmq.conf")"
+}
+rmq_start 384 || fail "the first start of a rabbitmq failed: $(cat "$R/out")"
+[ "$(cat "$R/out")" = started ] || fail "the start of a rabbitmq prints more than what it runs: a log has it"
+rmq_settings 384
+cookie="$(cat "$R/volume/.erlang.cookie")"
+grep -qxE '[0-9a-f]{64}' <<<"$cookie" && [ "$(stat -c %a "$R/volume/.erlang.cookie")" = 400 ] ||
+  fail "the first start of a rabbitmq does not make a cookie of 32 random bytes that only its user reads"
+if grep -rqF -- "$cookie" "$R/out" "$R/configuration"; then fail "the cookie of a rabbitmq is in a log or beside the volume"; fi
+[ "$(find "$R/volume" -type f | wc -l)" = 1 ] || fail "the start of a rabbitmq leaves more than the cookie on the volume"
+# Again, as after a pod was replaced, with another plan: the cookie is kept, and the settings are written again.
+rm -f "$R/configuration"/*
+rmq_start 1024 && [ "$(cat "$R/out")" = started ] || fail "the second start of a rabbitmq failed: $(cat "$R/out")"
+[ "$(cat "$R/volume/.erlang.cookie")" = "$cookie" ] || fail "the second start of a rabbitmq makes another cookie"
+rmq_settings 1024
+# No random bytes: no cookie that anyone could guess, and no broker.
+rm -f "$R/volume/.erlang.cookie"
+printf '#!/bin/sh\n' >"$R/bin/od"
+chmod +x "$R/bin/od"
+if PATH="$R/bin:$PATH" rmq_start 384 || grep -q started "$R/out" || [ -e "$R/volume/.erlang.cookie" ]; then
+  fail "a rabbitmq starts although its cookie could not be made"
+fi
 # An attachment, with the values that each file of platform/a2p-attachments/ gives.
 values=name=demo,owner=alice,serviceKind=redis,service=orders,serviceNamespace=a2p-redis-orders,namespace=team,alias=cache,rotation=3
 attachment="$(helm template a2p-att-demo platform/attachment --set "$values")" || fail "platform/attachment does not render"
@@ -473,8 +560,8 @@ done
 echo "kubectl$shown" >>"$A/calls"
 case "$shown" in
   *" get secret "*) [ ! -e "$A/unreadable" ] || exit 1; case "$shown" in *.rotation*) cat "$A/delivered" ;; *) cat "$A/password" ;; esac ;;
-  # Here, where redis-cli is the stand-in above, and psql the one below.
-  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
+  # Here, where redis-cli is the stand-in above, and psql, rabbitmqctl and erl those below.
+  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "* | *" exec -i rabbitmq-0 -c rabbitmq -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
   *" patch secret "*) cat >"$A/patch" ;;
 esac
 SH
@@ -778,6 +865,191 @@ for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x y' app_owner postgres; do
   fi
 done
 
+# An attachment to a rabbitmq: the same objects, with rights on the pod rabbitmq-0 and the commands of that kind.
+rmq_values=name=demo,owner=alice,serviceKind=rabbitmq,service=orders,serviceNamespace=a2p-rmq-orders,namespace=team,alias=queue,rotation=3
+attachment="$(helm template a2p-att-demo platform/attachment --set "$rmq_values")" || fail "platform/attachment does not render for a rabbitmq"
+jq -e --rawfile commands platform/attachment/files/rabbitmq.sh '
+  [{apiGroups: [""], resources: ["pods"], resourceNames: ["rabbitmq-0"], verbs: ["get"]},
+    {apiGroups: [""], resources: ["pods/exec"], resourceNames: ["rabbitmq-0"], verbs: ["create"]}] as $reach |
+  (map(select(.kind == "Role" and .metadata.namespace == "a2p-rmq-orders") | .rules)) == [$reach, $reach] and
+  map(select(.kind == "Secret"))[0].metadata.annotations["a2p.chussenot.github.io/service"] == "rabbitmq.orders" and
+  (map(select(.kind == "Job")) | sort_by(.metadata.name) | map(.spec.template.spec.containers[0].command[4:])) == [
+    ["deliver", $commands, "rabbitmq", "demo", "a2p-rmq-orders", "team", "queue", "3"], ["end", $commands, "rabbitmq", "demo", "a2p-rmq-orders"]]
+' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$attachment" | jq -s .)" >/dev/null ||
+  fail "an attachment to a rabbitmq does not reach the pod rabbitmq-0 alone, with the commands of platform/attachment/files/rabbitmq.sh"
+
+# The two scripts for a rabbitmq, with the stand-in for kubectl above, one for rabbitmqctl and one for Erlang, whose
+# client logs in. $A/login is what the broker answers to a login of the attachment's user, and $A/admin has a line
+# for each call of rabbitmqctl: OK, the number it ends with, NONE for a list without a line, or the lines of a list.
+cat >"$A/bin/rabbitmqctl" <<'SH'
+#!/bin/sh
+echo "rabbitmqctl $*" >>"$A/calls"
+asked="$(cat)"
+[ -z "$asked" ] || printf '%s\n' "$asked" >>"$A/asked"
+said="$(head -1 "$A/admin")"
+sed -i 1d "$A/admin"
+case "$said" in
+  "") echo "Error: unable to perform an operation on node 'rabbit@localhost'" >&2; exit 69 ;;
+  OK | NONE) ;;
+  # An error that repeats what the command was given.
+  [0-9]*) echo "Error: $* $asked" >&2; exit "$said" ;;
+  *) printf '%b\n' "$said" ;;
+esac
+SH
+cat >"$A/bin/erl" <<'SH'
+#!/bin/sh
+# The program is an argument of several lines: not kept.
+shown=""
+for argument in "$@"; do
+  case "$argument" in *"
+"*) argument=PROGRAM ;; esac
+  shown="$shown $argument"
+done
+echo "erl$shown" >>"$A/calls"
+password="$(cat)"
+printf 'LOGIN %s\n' "$password" >>"$A/asked"
+said="$(cat "$A/login")"
+# $A/login.next is what it says from the second login on.
+[ ! -e "$A/login.next" ] || mv -f "$A/login.next" "$A/login"
+# A failure of Erlang that shows what it read.
+[ -n "$said" ] || { echo "erl: crash with $password" >&2; exit 1; }
+echo "$said"
+SH
+# A connection that is closing is looked at again after a second: not waited for here.
+printf '#!/bin/sh\n' >"$A/bin/sleep"
+chmod +x "$A/bin/rabbitmqctl" "$A/bin/erl" "$A/bin/sleep"
+# Where the image has the client.
+mkdir -p "$A/rabbitmq/plugins/amqp_client-1/ebin"
+# rmq_job ACTION: with the values of the chart above. What it prints is in $A/out.
+rmq_job() {
+  rm -f "$A/patch"
+  : >"$A/calls"
+  : >"$A/asked"
+  PATH="$A/bin:$PATH" RABBITMQ_HOME="$A/rabbitmq" sh platform/attachment/files/job.sh "$1" "$(cat platform/attachment/files/rabbitmq.sh)" rabbitmq demo a2p-rmq-orders team queue 3 >"$A/out" 2>&1
+}
+# rmq_answers LOGIN ADMIN...: what the broker says to a login of the user, and to each call of rabbitmqctl.
+rmq_answers() {
+  rm -f "$A/login.next"
+  echo "$1" >"$A/login"
+  shift
+  printf '%s\n' "$@" >"$A/admin"
+}
+# rmq_altered: the password that rabbitmqctl got on its standard input, if it did.
+rmq_altered() { grep -v '^LOGIN ' "$A/asked" | sort -u; }
+ctl="rabbitmqctl --quiet --timeout 30"
+# rmq_delivered WHAT COMMAND...: the job gave the user a new password with these commands of rabbitmqctl, no tag
+# and every right in the virtual host, tried the password through the Service, and wrote it, with the rest, into the Secret.
+rmq_delivered() {
+  local what="$1" password
+  shift
+  password="$(rmq_altered)"
+  grep -qxE '[0-9a-f]{64}' <<<"$password" || fail "$what: the password of an attachment to a rabbitmq is not 32 random bytes in hexadecimal, the same for each command"
+  jq -e --arg password "$password" '. == {stringData: {host: "rabbitmq.a2p-rmq-orders.svc", port: "5672", username: "att_demo", password: $password,
+    vhost: "/", url: "amqp://att_demo:\($password)@rabbitmq.a2p-rmq-orders.svc:5672/%2F", rotation: "3"}}' "$A/patch" >/dev/null ||
+    fail "$what: the Secret does not get host, port, username, password, vhost, url and rotation, with the password that the service has"
+  # The password is the standard input of each command that sets it, then of the login.
+  [ "$(cat "$A/asked")" = "$(for _ in "$@"; do echo "$password"; done; echo "LOGIN $password")" ] &&
+    [ "$(grep '^rabbitmqctl ' "$A/calls")" = "$(for command in "$@"; do echo "$ctl $command att_demo"; done
+      printf '%s\n' "$ctl set_user_tags att_demo" "$ctl set_permissions --vhost / att_demo .* .* .*")" ] ||
+    fail "$what: the job does not give the password on standard input, take the tags off the user, give it the virtual host, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked" "$A/calls")"
+  grep -qx "erl -noshell -pa $A/rabbitmq/plugins/amqp_client-1/ebin -eval PROGRAM -extra att_demo rabbitmq.a2p-rmq-orders.svc 5672" "$A/calls" ||
+    fail "$what: the login is not tried through the Service, with the client of the image"
+  nowhere "$password"
+  echo "$password"
+}
+# rmq_untouched WHY: no call of rabbitmqctl, and nothing written.
+rmq_untouched() {
+  [ ! -e "$A/patch" ] && ! grep -q '^rabbitmqctl ' "$A/calls" || fail "$1, and the job altered the user or the Secret all the same"
+}
+
+# A Secret without data: rabbitmqctl ends with 67 for a user that does not exist, which is then made.
+secret
+rmq_answers ok 67 OK OK OK
+rmq_job deliver || fail "the first delivery to a rabbitmq failed: $(cat "$A/out")"
+first="$(rmq_delivered "a first delivery to a rabbitmq" change_password add_user)"
+grep -q '^kubectl -n a2p-rmq-orders exec -i rabbitmq-0 -c rabbitmq -- sh -c SCRIPT rabbitmq.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod rabbitmq-0 of the service"
+# Another rotation: the user exists, and gets the password. The error of before repeated it: not in the log of the job.
+secret 2 "$old"
+rmq_answers ok OK OK OK
+rmq_job deliver || fail "a rotation of a rabbitmq failed: $(cat "$A/out")"
+[ "$(rmq_delivered "a rotation of a rabbitmq" change_password)" != "$first" ] || fail "two deliveries to a rabbitmq make the same password"
+# The rotation of the file, and a password that works: nothing.
+secret 3 "$old"
+rmq_answers ok
+rmq_job deliver || fail "a synchronization of a rabbitmq at the same rotation failed: $(cat "$A/out")"
+rmq_untouched "the Secret has the rotation and a password that the rabbitmq accepts"
+[ "$(cat "$A/asked")" = "LOGIN $old" ] || fail "the job does not try the password of the Secret on the rabbitmq"
+nowhere "$old"
+# The same, and the broker refuses the password or the virtual host: the user was deleted by hand, or lost its rights.
+rmq_answers refused 67 OK OK OK
+echo ok >"$A/login.next"
+rmq_job deliver || fail "a delivery after a rabbitmq refused the password failed: $(cat "$A/out")"
+[ "$(head -1 "$A/asked")" = "LOGIN $old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
+[ "$(rmq_delivered "a password that a rabbitmq refuses" change_password add_user)" != "$old" ] || fail "the job delivered the password that the rabbitmq refuses"
+nowhere "$old"
+# The same, and the broker does not say: Erlang fails, or the client gets no answer. A password that works is not replaced.
+for answer in "" "no answer"; do
+  rmq_answers "$answer" OK OK OK
+  if rmq_job deliver; then fail "the job succeeded although the rabbitmq did not say whether the password works"; fi
+  rmq_untouched "the rabbitmq answered '$answer' to the login"
+  grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
+  nowhere "$old"
+done
+# rabbitmqctl fails with an error that repeats the password: the log names the step, and has no password. A user is
+# made only when the broker said that it has none; one without its rights is not delivered.
+secret
+for answer in "69" "67 70" "OK 70" "OK OK 70"; do
+  # shellcheck disable=SC2086 # one answer per word
+  rmq_answers ok $answer
+  if rmq_job deliver; then fail "the job succeeded although rabbitmqctl ended with $answer"; fi
+  [ ! -e "$A/patch" ] || fail "the job wrote a password into the Secret although rabbitmqctl ended with $answer"
+  grep -qE "the alteration of the user att_demo failed|the user att_demo did not get its rights" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+  [ "$answer" != 69 ] || ! grep -q add_user "$A/calls" || fail "the job makes a user although the rabbitmq did not say that it has none"
+  nowhere "$(rmq_altered)"
+done
+# The new password is refused through the Service: nothing is written.
+rmq_answers refused OK OK OK
+if rmq_job deliver; then fail "the job succeeded although the rabbitmq refuses the new password"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that does not work on the rabbitmq into the Secret"
+nowhere "$(rmq_altered)"
+
+# The end: the user is deleted, then its connections are closed, so that none is opened in between; then the broker
+# has neither. rabbitmqctl succeeds for a user that does not exist: one never made, or already dropped, is dropped.
+ended="$(printf '%s\n' "kubectl -n a2p-rmq-orders exec -i rabbitmq-0 -c rabbitmq -- sh -c SCRIPT rabbitmq.sh drop att_demo" "$ctl delete_user att_demo" \
+  "$ctl close_all_user_connections att_demo the attachment is released" "$ctl list_users --no-table-headers" "$ctl list_connections user --no-table-headers")"
+for lists in "NONE NONE" 'att_other\t[] att_other\natt_demo-2' 'att_demo-2\t[] att_demo\natt_other NONE'; do
+  # shellcheck disable=SC2086 # one answer per word
+  rmq_answers ok OK OK $lists
+  rmq_job end || fail "the end of an attachment to a rabbitmq failed, the broker having answered '$lists': $(cat "$A/out")"
+  [ "$(head -5 "$A/calls")" = "$ended" ] && [ "$(sed 1,5d "$A/calls" | sort -u)" = "$(grep -q 'att_demo\\n' <<<"$lists" && echo "$ctl list_connections user --no-table-headers")" ] ||
+    fail "the end does not delete the user att_demo, close its connections, and look until the rabbitmq has neither: $(cat "$A/calls")"
+  nowhere
+done
+# A user that stays, a connection that does not close, a command that fails, no answer: the user is not counted as dropped.
+for answer in "70" "OK 70" "OK OK" 'OK OK att_demo\t[] NONE' "OK OK NONE" "OK OK NONE att_demo att_demo att_demo att_demo att_demo att_demo att_demo att_demo att_demo att_demo NONE"; do
+  # shellcheck disable=SC2086 # one answer per word
+  rmq_answers ok $answer
+  if rmq_job end; then fail "the end of an attachment succeeded although the rabbitmq answered '$answer'"; fi
+  grep -q "the user att_demo could not be dropped" "$A/out" || fail "the log of the job does not say that the user stays: $(cat "$A/out")"
+  nowhere
+done
+# What the job asks of the file of a kind without the pod: the address that a pod of the agent uses, and what else the Secret has.
+[ "$(printf %s "$old" | sh platform/attachment/files/rabbitmq.sh url att_demo rabbitmq.a2p-rmq-orders.svc)" = "amqp://att_demo:$old@rabbitmq.a2p-rmq-orders.svc:5672/%2F" ] ||
+  fail "the url of a rabbitmq is not amqp://USER:PASSWORD@HOST:5672/%2F"
+[ "$(sh platform/attachment/files/rabbitmq.sh port)/$(sh platform/attachment/files/rabbitmq.sh more)" = '5672/,"vhost":"/"' ] ||
+  fail "the Secret of an attachment to a rabbitmq does not get the port 5672 and the virtual host /"
+# A name is a part of an address and a line of a list: one with another character is no name of an attachment, nor
+# is a user that no attachment made. A password that the job did not make is no part of an address. Nothing is asked.
+: >"$A/calls"
+for user in 'att_x"y' "att_x'y" 'att_x:y' 'att_x@y' 'att_x y' guest; do
+  if printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/rabbitmq.sh alter "$user" >/dev/null 2>&1 ||
+    PATH="$A/bin:$PATH" sh platform/attachment/files/rabbitmq.sh drop "$user" >/dev/null 2>&1 || [ -s "$A/calls" ]; then
+    fail "the commands of a rabbitmq take $user for the user of an attachment"
+  fi
+done
+[ "$(printf 'x@elsewhere' | PATH="$A/bin:$PATH" sh platform/attachment/files/rabbitmq.sh login att_demo rabbitmq.a2p-rmq-orders.svc)" = refused ] && [ ! -s "$A/calls" ] ||
+  fail "the commands of a rabbitmq try a password that the job did not make"
+
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 # Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
@@ -785,11 +1057,11 @@ forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
 made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
 [ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -xE 'a2p-(caches|groups|redis|postgresql|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+if grep -xE 'a2p-(caches|groups|redis|postgresql|rabbitmq|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
 grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
   fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
-if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-attachments; then
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-rabbitmq platform/a2p-attachments; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
 # up and down, with stand-ins for the cluster and the other scripts.
@@ -883,8 +1155,9 @@ done
 [[ "$(grep ' delete ' "$tmp/calls" | tail -1)" == *"delete namespace a2p-database "* ]] || fail "down does not remove the database's namespace last"
 # The job that ends an attachment drops a user in its service: the attachments go first, and get three minutes.
 [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-redis ")" ] &&
-  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-postgresql ")" ] ||
-  fail "down does not give the attachments three minutes to end before it removes a redis or a postgresql"
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-postgresql ")" ] &&
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-rabbitmq ")" ] ||
+  fail "down does not give the attachments three minutes to end before it removes a redis, a postgresql or a rabbitmq"
 if called "patch application.argoproj.io/"; then fail "down took the finalizers off an Application although the attachments ended"; fi
 # Those that are left go without their job, by name, and nothing else does.
 reset

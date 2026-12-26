@@ -2,7 +2,7 @@
 # Application, take what is gone for drift, and try again until the namespace can be made; the Application then ends
 # and leaves it behind, with a Redis that belongs to nobody (Argo CD 3.6.7, autoSync in controller/appcontroller.go).
 # A redis (platform/redis/) and a postgresql (platform/postgresql/) are removed in the same way, and kept removed by
-# the same policy.
+# the same policy. A rabbitmq (platform/rabbitmq/) too.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -24,7 +24,7 @@ spec:
     - name: of-a-cache-or-a-service
       expression: >-
         object.metadata.name.startsWith('a2p-cache-') || object.metadata.name.startsWith('a2p-redis-') ||
-        object.metadata.name.startsWith('a2p-pg-')
+        object.metadata.name.startsWith('a2p-pg-') || object.metadata.name.startsWith('a2p-rmq-')
   validations:
     # Asked for each Application, and all must agree.
     - expression: params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)
