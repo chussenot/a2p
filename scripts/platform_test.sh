@@ -176,7 +176,7 @@ for memory in "16 56" "256 416"; do
   jq -e --arg maxmemory "${asked}mb" '
     map(select(.kind == "Deployment"))[0].spec as $d | $d.template.spec as $p | $p.containers[0] as $c |
     $d.replicas == 1 and $d.progressDeadlineSeconds == 60 and
-    $p.automountServiceAccountToken == false and $p.shareProcessNamespace and
+    $p.automountServiceAccountToken == false and
     $p.securityContext == {runAsNonRoot: true, runAsUser: 999, seccompProfile: {type: "RuntimeDefault"}} and
     $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
     $c.args == ["--save", "", "--appendonly", "no", "--maxmemory", $maxmemory, "--maxmemory-policy", "allkeys-lru"] and
@@ -207,7 +207,7 @@ for plan in "small 64 512 128" "medium 256 2048 416"; do
     (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
     # The rights of the jobs of the attachments name the pod redis-0.
     $s.metadata.name == "redis" and $s.spec.replicas == 1 and $s.spec.serviceName == "redis" and
-    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.automountServiceAccountToken == false and $p.shareProcessNamespace and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
     $p.securityContext == {runAsNonRoot: true, runAsUser: 999, fsGroup: 1000, seccompProfile: {type: "RuntimeDefault"}} and
     $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
     $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
