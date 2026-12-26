@@ -16,7 +16,9 @@
 #                               never guessed: tools, servers, GitLab and Kubernetes away
 #   scripts/e2e.sh attribution  who asked, who allowed it, who decided and what became of it, for two
 #                               agents, from the records alone, after a restart and a restore
-#   scripts/e2e.sh all          all of the above, in four runs: about 90 minutes
+#   scripts/e2e.sh redis        a redis and what attaches a namespace to it: the credential is made, rotated
+#                               and ended in the cluster, where the server never reads it. Two agents
+#   scripts/e2e.sh all          all of the above, in five runs: about 2 hours
 #   scripts/e2e.sh rebuild      deletes the cluster with GitLab and all it has, and makes it
 #                               again; then takes GitLab's volume away. Alone
 #
@@ -33,18 +35,18 @@
 # Capacity exists. Needs scripts/platform.sh up; tests what is committed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -gt 0 ] || usage
 # Some scenarios end by revoking bob or by losing the database, so not all can follow another one.
 if [ "$*" = all ]; then
-  for scenarios in "terraform crossplane argocd agents" "gitops attribution" recovery observe; do
+  for scenarios in "terraform crossplane argocd agents" "gitops attribution" recovery observe redis; do
     # shellcheck disable=SC2086 # several words
     scripts/e2e.sh $scenarios
   done
   exit
 fi
 [ "$*" = rebuild ] || for scenario in "$@"; do
-  case "$scenario" in terraform | crossplane | argocd | gitops | agents | recovery | observe | attribution) ;; *) usage ;; esac
+  case "$scenario" in terraform | crossplane | argocd | gitops | agents | recovery | observe | attribution | redis) ;; *) usage ;; esac
 done
 
 if [ -n "$(git status --porcelain -- cmd internal go.mod scripts terraform platform templates .gitlab-ci.yml)" ]; then
