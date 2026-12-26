@@ -61,9 +61,9 @@ stays, under the name the command prints. Remove it when you no longer need it:
 scripts/database.sh drop a2p_before_TIME
 ```
 
-**A restore also brings back rights.** A token or an agent revoked after the backup works again, and a limit lowered since is
-the former one. Before you start the server, compare `a2p agent list` and
-[`a2p agent inspect`](manage-agents.md#see-who-they-are) with what you changed, and do it again.
+**A restore also brings back rights.** A token, an agent or a [reader](manage-readers.md) revoked after the backup works again, and a limit lowered since is
+the former one. Before you start the server, compare `a2p agent list`,
+[`a2p agent inspect`](manage-agents.md#see-who-they-are) and `a2p reader list` with what you changed, and do it again.
 
 A restore does not touch GitLab or the cluster. Requests made after the backup are still there as
 merge requests and files, but their records are not: [take them over](#after-a-restore).

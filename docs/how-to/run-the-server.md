@@ -159,26 +159,36 @@ server's log.
 - **Something else was wrong** in any other kind, for example a name that GitLab
   already has or a pod that cannot start: once it is right, Crossplane and Kubernetes go on by
   themselves. An `attachment` does not: [repair it](#repair-a-degraded-attachment).
-- **Argo CD could not apply** a `gitlab-group`, a `cache` or a `redis`: it tries again for about 20 minutes,
-  and for about 5 for what a cache or a redis installs. After that it waits for a new commit. To make it try
+- **Argo CD could not apply** a `gitlab-group`, a `cache` or a [service](../reference/capacity-api.md#services): it tries again for about
+  20 minutes, and for about 5 for what a cache or a service installs. After that it waits for a new commit. To make it try
   the same commit again:
 
   ```bash
-  app=a2p-groups        # or a2p-caches or a2p-redis, or a2p-cache-NAME or a2p-redis-NAME for what one installs
+  app=a2p-groups        # or a2p-caches or a2p-KIND, or a2p-cache-NAME or an Application below for what one installs
   kubectl --context kind-a2p -n argocd patch application "$app" --type merge \
     --patch '{"operation":{"sync":{"prune":true}}}'
   ```
 
-A `redis` whose pod does not start stays `reconciling`, without end: look at the pod, `kubectl -n a2p-redis-NAME describe pod redis-0`.
+A service whose pod does not start stays `reconciling`, without end: look at the pod, for example
+`kubectl -n a2p-redis-NAME describe pod redis-0`. Its pod is always `KIND-0`:
+
+| Kind | Its Application and its namespace |
+|---|---|
+| `redis` | `a2p-redis-NAME` |
+| `postgresql` | `a2p-pg-NAME` |
+| `mysql` | `a2p-mysql-NAME` |
+| `rabbitmq` | `a2p-rmq-NAME` |
+| `kafka` | `a2p-kafka-NAME` |
 
 ## Repair a degraded attachment
 
 An [attachment](../reference/capacity-api.md#attachment) is `degraded` when its credential was not delivered. First define, for
-the attachment `orders-team-a` of the redis `orders` to the namespace `team-a`, with the alias `cache`:
+the attachment `orders-team-a` of the redis `orders` to the namespace `team-a`, with the alias `orders`:
 
 ```bash
 k() { kubectl --context kind-a2p "$@"; }
-name=orders-team-a alias=cache namespace=a2p-ns-team-a service=a2p-redis-orders
+name=orders-team-a alias=orders namespace=a2p-ns-team-a
+kind=redis service=a2p-redis-orders        # the kind of the service, and its namespace, as in the table above
 ```
 
 The condition `Available` says which case it is:
@@ -201,12 +211,12 @@ Do the same when an attachment is `ready` and its credential is refused, because
 ## End an attachment that cannot be removed
 
 A released attachment is gone only when a job has dropped its user in the service. While that fails, it stays `releasing`, and its service and its
-namespace are `in_use`. Other attachments are not held up. Define `k` and the four names [as above](#repair-a-degraded-attachment), and look:
+namespace are `in_use`. Other attachments are not held up. Define `k` and the five names [as above](#repair-a-degraded-attachment), and look:
 
 ```bash
 k -n argocd get application "a2p-att-$name" -o jsonpath='{.metadata.deletionTimestamp}{"\n"}{.status.conditions}{"\n"}'
 k get namespace "$service" -o jsonpath='{.metadata.annotations}{"\n"}'      # whose it is
-k -n "$service" get pod redis-0
+k -n "$service" get pod "$kind-0"
 k -n "$service" logs "job/a2p-att-0end-$name"
 ```
 
@@ -222,11 +232,11 @@ k -n "$service" logs "job/a2p-att-0end-$name"
    k -n "$namespace" delete secret,role,rolebinding "a2p-att-$alias" --ignore-not-found
    ```
 
-2. If the redis still answers and is not another agent's, drop the user. It prints `OK`, then `1`, or `0` when there was no such user, then `OK`:
+2. If the service still answers and is not another agent's, drop the user, from a checkout of this repository, with the commands that the job
+   runs. It prints nothing when the user is gone, also when there was none, and otherwise says what failed:
 
    ```bash
-   k -n "$service" exec redis-0 -- sh -c \
-     '{ echo "AUTH a2p_admin $(cat /run/a2p/admin-password)"; echo "ACL DELUSER $1"; echo "ACL SAVE"; } | redis-cli' sh "att_$name"
+   k -n "$service" exec "$kind-0" -- sh -c "$(cat "platform/attachment/files/$kind.sh")" "$kind.sh" drop "att_$name"
    ```
 
    If it does not, the user stays on its volume: do this step when that service ever comes back.
@@ -286,3 +296,6 @@ kubectl --context kind-a2p -n a2p-database delete pod a2p-database-0
 
 **An agent's token** can request, change and release what that agent may, but nothing is
 applied until you merge. [Replace it](manage-agents.md#replace-a-token), without an overlap.
+
+**A reader's token** shows the Capacities of every agent, with their owners, parameters and addresses, and no credential. It can write nothing.
+[Replace it](manage-readers.md#replace-the-token), without an overlap.
