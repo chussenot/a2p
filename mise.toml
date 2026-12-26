@@ -121,9 +121,9 @@ description = "go vet, then golangci-lint (.golangci.yml)"
 run = ["go vet ./...", "golangci-lint run ./..."]
 
 [tasks."lint-scripts"]
-description = "shellcheck scripts/, .claude/hooks/ and the commit-msg hook, at warning severity, then the self-tests of the hooks and scripts, and of the pins kept in several files"
+description = "shellcheck scripts/, the scripts of the charts, .claude/hooks/ and the commit-msg hook, at warning severity, then the self-tests of the hooks and scripts, and of the pins kept in several files"
 run = [
-  "shellcheck --severity=warning scripts/*.sh .claude/hooks/*.sh .beads/hooks/commit-msg",
+  "shellcheck --severity=warning scripts/*.sh platform/*/files/*.sh .claude/hooks/*.sh .beads/hooks/commit-msg",
   "scripts/commit-msg_test.sh",
   "scripts/release-notes_test.sh",
   "scripts/agent-diagnosis_test.sh",
