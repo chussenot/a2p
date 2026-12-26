@@ -88,17 +88,18 @@ jq -e '
     . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name)) and
   all(.[] | select(.kind | test("RoleBinding$")) | .subjects[]; [.kind, .namespace, .name] == ["ServiceAccount", "a2p", "server"])
 ' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
-# What is being removed is not made again: a cache, and a redis, a postgresql or a rabbitmq, whose namespace has the name of its Application.
+# What is being removed is not made again: a cache, and a redis, a postgresql, a mysql or a rabbitmq, whose namespace has the name of its Application.
 jq -e '
   map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-cache-removed"))[0].spec as $p |
   $p.matchConstraints.resourceRules == [{apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["namespaces"]}] and
   ($p.matchConditions | map(.expression)) ==
     ["object.metadata.name.startsWith(\u0027a2p-cache-\u0027) || object.metadata.name.startsWith(\u0027a2p-redis-\u0027) || " +
-      "object.metadata.name.startsWith(\u0027a2p-pg-\u0027) || object.metadata.name.startsWith(\u0027a2p-rmq-\u0027)"] and
+      "object.metadata.name.startsWith(\u0027a2p-pg-\u0027) || object.metadata.name.startsWith(\u0027a2p-mysql-\u0027) || " +
+      "object.metadata.name.startsWith(\u0027a2p-rmq-\u0027)"] and
   ($p.validations | map(.expression)) == ["params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)"] and
   (map(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "a2p-cache-removed"))[0].spec |
     .policyName == "a2p-cache-removed" and .validationActions == ["Deny"] and .paramRef.namespace == "argocd")
-' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis, of a postgresql and of a rabbitmq that are being removed"
+' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis, of a postgresql, of a mysql and of a rabbitmq that are being removed"
 # An object of an attachment is made only in a namespace of its owner: by a policy that is closed, so
 # its condition must hold for an object without annotations, and whose text names no agent.
 jq -e '
@@ -133,7 +134,8 @@ jq -e '
   fail "platform/a2p/attachments.yaml does not keep the objects of an attachment with its owner, or lets a removed attachment be made again"
 
 # What agents requested is of one kind per directory, and nothing else is beside it.
-for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-rabbitmq/Application a2p-attachments/Application; do
+for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-mysql/Application a2p-rabbitmq/Application \
+  a2p-attachments/Application; do
   while read -r file; do
     [ "$file" = "platform/${requests%/*}/README.md" ] || [ "$(jq -r .kind "$file" 2>/dev/null)" = "${requests#*/}" ] ||
       fail "$file is not a ${requests#*/} of an agent"
@@ -451,6 +453,103 @@ chmod +x "$R/bin/od"
 if PATH="$R/bin:$PATH" rmq_start 384 || grep -q started "$R/out" || [ -e "$R/volume/.erlang.cookie" ]; then
   fail "a rabbitmq starts although its cookie could not be made"
 fi
+
+# A mysql, with each plan: the memory is the limit of the pod, a quarter of it the InnoDB buffer pool, and the
+# connections are those of the plan, as MySQL lets its administrator in once more. Its image is pinned on its own.
+mysql_image="$(awk '$1 == "image:" {print $2}' platform/mysql/values.yaml)"
+grep -qxE 'public\.ecr\.aws/docker/library/mysql:[0-9]+\.[0-9]+\.[0-9]+' <<<"$mysql_image" ||
+  fail "the image of platform/mysql/values.yaml is not public.ecr.aws/docker/library/mysql:MAJOR.MINOR.PATCH"
+[ "$(grep -cxF "$mysql_image" <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list the image of a mysql once"
+for plan in "small 512 2048 30 128 16 64" "medium 1536 8192 100 384 48 192"; do
+  read -r plan memory storage connections pool log temporary <<<"$plan"
+  mysql="$(helm template a2p-mysql-demo platform/mysql --set "name=demo,owner=alice,plan=$plan,memoryMiB=$memory,storageMiB=$storage,maxConnections=$connections")" ||
+    fail "platform/mysql does not render"
+  [ "$(grep -c '^  name: a2p-mysql-demo$' <<<"$mysql")/$(grep -c '^  namespace: a2p-mysql-demo$' <<<"$mysql")" = 1/2 ] ||
+    fail "a mysql is not all in the namespace a2p-mysql-NAME"
+  grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$mysql" || fail "the namespace of a mysql does not name its owner"
+  # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
+  jq -e --arg image "$mysql_image" --arg limit "${memory}Mi" --arg storage "${storage}Mi" --arg pool "--innodb-buffer-pool-size=${pool}M" \
+    --arg log "--innodb-log-buffer-size=${log}M" --arg temporary "--temptable-max-ram=${temporary}M" \
+    --arg connections "--max-connections=$connections" --rawfile start platform/mysql/files/start.sh '
+    map(select(.kind == "StatefulSet"))[0] as $s | $s.spec.template.spec as $p | $p.containers[0] as $c |
+    (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
+    # The rights of the jobs of the attachments name the pod mysql-0 and its container.
+    $s.metadata.name == "mysql" and $s.spec.replicas == 1 and $s.spec.serviceName == "mysql" and
+    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.securityContext == {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999, seccompProfile: {type: "RuntimeDefault"}} and
+    $c.name == "mysql" and $c.image == $image and $c.imagePullPolicy == "IfNotPresent" and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
+    # No performance schema, no binary log, and no port 33060.
+    $c.command[3:] == ["start.sh", "/var/lib/mysql/data", "mysqld", "--datadir=/var/lib/mysql/data", "--tmpdir=/var/lib/mysql",
+      $pool, $log, $temporary, $connections, "--performance-schema=OFF", "--disable-log-bin", "--mysqlx=OFF"] and
+    # No password in the environment, and no other port than that of the Service.
+    ($c | has("args") | not) and (($c.env // []) | length) == 0 and (($c.envFrom // []) | length) == 0 and $c.ports == [{containerPort: 3306}] and
+    # It asks whether MySQL greets on its network port, as nobody: no probe has a password.
+    $c.readinessProbe == {exec: {command: ["mysqladmin", "--host=127.0.0.1", "--protocol=tcp", "--user=probe", "--connect-timeout=3", "ping"]},
+      timeoutSeconds: 5} and ($c | has("livenessProbe") | not) and
+    $c.resources == {requests: {cpu: "10m", memory: $limit}, limits: {memory: $limit}} and
+    $c.volumeMounts == [{name: "data", mountPath: "/var/lib/mysql"}, {name: "socket", mountPath: "/var/run/mysqld"}] and
+    $p.volumes == [{name: "socket", emptyDir: {medium: "Memory", sizeLimit: "1Mi"}}] and
+    ($s.spec.volumeClaimTemplates | map([.metadata.name, .spec.accessModes, .spec.resources])) ==
+      [["data", ["ReadWriteOnce"], {requests: {storage: $storage}}]] and
+    (map(select(.kind == "Service"))[0] | .metadata.name == "mysql" and
+      (.spec | .ports == [{port: 3306}] and (has("type") | not) and .selector == $s.spec.selector.matchLabels))
+  ' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$mysql" | jq -s .)" >/dev/null ||
+    fail "a mysql of the plan $plan does not run as platform/mysql promises: one pod mysql-0, no rights, a volume, the settings of the plan, port 3306"
+done
+mysql_values=name=demo,owner=alice,memoryMiB=512,storageMiB=2048,maxConnections=30
+for missing in name owner memoryMiB storageMiB maxConnections; do
+  if helm template a2p-mysql-demo platform/mysql --set "$(tr , '\n' <<<"$mysql_values" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then
+    fail "a mysql renders without $missing"
+  fi
+done
+
+# The start of a mysql, with a stand-in for mysqld: $M/sql is what it reads when it makes the data.
+M="$tmp/mysql"
+mkdir -p "$M/bin" "$M/volume"
+cat >"$M/bin/mysqld" <<'SH'
+#!/bin/sh
+echo "mysqld $*" >>"$M/calls"
+cat >"$M/sql"
+for argument in "$@"; do
+  case "$argument" in --datadir=*) mkdir -p "${argument#--datadir=}" && touch "${argument#--datadir=}/ibdata1" ;; esac
+done
+# As mysqld does, it says on its standard error what it made, or why it could not.
+[ ! -e "$M/fail-mysqld" ] || { echo "the data directory is unusable" >&2; exit 1; }
+for argument in "$@"; do
+  case "$argument" in --datadir=*) touch "${argument#--datadir=}/mysql.ibd" ;; esac
+done
+echo "root@localhost is created with an empty password" >&2
+SH
+chmod +x "$M/bin/mysqld"
+export M
+# mysql_start: runs it. What it calls is in $M/calls, what it prints in $M/out.
+mysql_start() {
+  : >"$M/calls"
+  PATH="$M/bin:$PATH" sh platform/mysql/files/start.sh "$M/volume/data" echo started >"$M/out" 2>&1
+}
+mysql_start || fail "the first start of a mysql failed: $(cat "$M/out")"
+[ "$(cat "$M/out")" = started ] || fail "the start of a mysql prints more than what it runs: a log has it"
+# Without the network, with the administrator that MySQL makes for its socket, and nothing in the file system of the container.
+[ "$(cat "$M/calls")" = "mysqld --initialize-insecure --datadir=$M/volume/data.new --tmpdir=$M/volume --init-file=/dev/stdin" ] ||
+  fail "the first start of a mysql does not make its data beside where it will be, without listening: $(cat "$M/calls")"
+[ "$(cat "$M/sql")" = "CREATE DATABASE app;" ] || fail "a mysql does not get the database app, or gets more: $(cat "$M/sql")"
+[ -e "$M/volume/data/mysql.ibd" ] && [ ! -e "$M/volume/data.new" ] || fail "the first start of a mysql does not leave its data where the next one looks"
+# Again, as after a pod was replaced: the data is kept.
+touch "$M/volume/data/kept"
+mysql_start && [ "$(cat "$M/out")" = started ] || fail "the second start of a mysql failed: $(cat "$M/out")"
+[ ! -s "$M/calls" ] && [ -e "$M/volume/data/kept" ] || fail "the second start of a mysql makes its data again"
+# A first start that stopped half-way served nobody: what it left is not taken for the data, and the log says why.
+rm -rf "$M/volume/data"
+mkdir "$M/volume/data.new"
+touch "$M/volume/data.new/left" "$M/fail-mysqld"
+if mysql_start || grep -q started "$M/out" || [ -e "$M/volume/data" ]; then fail "a mysql starts although its data could not be made"; fi
+[ "$(cat "$M/out")" = "the data directory is unusable" ] || fail "the log of a mysql whose data could not be made does not say why: $(cat "$M/out")"
+rm "$M/fail-mysqld"
+mysql_start || fail "the start of a mysql after one that stopped half-way failed: $(cat "$M/out")"
+[ -e "$M/volume/data/mysql.ibd" ] && [ ! -e "$M/volume/data/left" ] || fail "a mysql takes what a first start left half-way for its data"
+
 # An attachment, with the values that each file of platform/a2p-attachments/ gives.
 values=name=demo,owner=alice,serviceKind=redis,service=orders,serviceNamespace=a2p-redis-orders,namespace=team,alias=cache,rotation=3
 attachment="$(helm template a2p-att-demo platform/attachment --set "$values")" || fail "platform/attachment does not render"
@@ -561,8 +660,8 @@ done
 echo "kubectl$shown" >>"$A/calls"
 case "$shown" in
   *" get secret "*) [ ! -e "$A/unreadable" ] || exit 1; case "$shown" in *.rotation*) cat "$A/delivered" ;; *) cat "$A/password" ;; esac ;;
-  # Here, where redis-cli is the stand-in above, and psql, rabbitmqctl and erl those below.
-  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "* | *" exec -i rabbitmq-0 -c rabbitmq -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
+  # Here, where redis-cli is the stand-in above, and psql, mysql, rabbitmqctl and erl those below.
+  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "* | *" exec -i mysql-0 -c mysql -- "* | *" exec -i rabbitmq-0 -c rabbitmq -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
   *" patch secret "*) cat >"$A/patch" ;;
 esac
 SH
@@ -626,7 +725,8 @@ job deliver || fail "the first delivery failed: $(cat "$A/out")"
 first="$(delivered "a first delivery")"
 grep -q '^kubectl -n a2p-redis-orders exec -i redis-0 -c redis -- sh -c SCRIPT redis.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod redis-0 of the service"
 job deliver || fail "a second delivery failed: $(cat "$A/out")"
-[ "$(delivered "a second delivery")" != "$first" ] || fail "two deliveries make the same password"
+again="$(delivered "a second delivery")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries make the same password"
 # Another rotation than the file's: a new password, without a question to the service.
 secret 2 "$old"
 job deliver || fail "a rotation failed: $(cat "$A/out")"
@@ -643,7 +743,8 @@ answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK
 echo OK >"$A/login.next"
 job deliver || fail "a delivery after the service refused the password failed: $(cat "$A/out")"
 [ "$(head -1 "$A/asked")" = "AUTH att_demo $old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
-[ "$(delivered "a password that the service refuses")" != "$old" ] || fail "the job delivered the password that the service refuses"
+again="$(delivered "a password that the service refuses")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$old" ] || fail "the job delivered the password that the service refuses"
 nowhere "$old"
 # The same, and the service does not say: no answer, or no connection left. A password that works is not replaced.
 for answer in "" "ERR max number of clients reached"; do
@@ -787,7 +888,8 @@ grep -q '^kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c S
 secret 2 "$old"
 answers OK ERR OK OK
 pg_job deliver || fail "a rotation of a postgresql failed: $(cat "$A/out")"
-[ "$(pg_delivered "a rotation of a postgresql" "$create" "$alter")" != "$first" ] || fail "two deliveries to a postgresql make the same password"
+again="$(pg_delivered "a rotation of a postgresql" "$create" "$alter")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries to a postgresql make the same password"
 # The rotation of the file, and a password that works: nothing.
 secret 3 "$old"
 answers OK
@@ -801,7 +903,8 @@ for answer in "$wrong" 'FATAL:  role "att_demo" is not permitted to log in'; do
   echo OK >"$A/login.next"
   pg_job deliver || fail "a delivery after a postgresql answered '$answer' failed: $(cat "$A/out")"
   [ "$(head -1 "$A/asked")" = "$old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
-  [ "$(pg_delivered "a password that a postgresql refuses" "$create")" != "$old" ] || fail "the job delivered the password that the postgresql refuses"
+  again="$(pg_delivered "a password that a postgresql refuses" "$create")" # not in the test: a delivery that fails must stop here
+  [ "$again" != "$old" ] || fail "the job delivered the password that the postgresql refuses"
   nowhere "$old"
 done
 # The same, and PostgreSQL does not say: no answer, or no connection left. A password that works is not replaced.
@@ -1051,6 +1154,201 @@ done
 [ "$(printf 'x@elsewhere' | PATH="$A/bin:$PATH" sh platform/attachment/files/rabbitmq.sh login att_demo rabbitmq.a2p-rmq-orders.svc)" = refused ] && [ ! -s "$A/calls" ] ||
   fail "the commands of a rabbitmq try a password that the job did not make"
 
+# An attachment to a mysql: the same objects, with rights on the pod mysql-0 and the commands of that kind.
+mysql_values=name=demo,owner=alice,serviceKind=mysql,service=orders,serviceNamespace=a2p-mysql-orders,namespace=team,alias=db,rotation=3
+attachment="$(helm template a2p-att-demo platform/attachment --set "$mysql_values")" || fail "platform/attachment does not render for a mysql"
+jq -e --rawfile commands platform/attachment/files/mysql.sh '
+  [{apiGroups: [""], resources: ["pods"], resourceNames: ["mysql-0"], verbs: ["get"]},
+    {apiGroups: [""], resources: ["pods/exec"], resourceNames: ["mysql-0"], verbs: ["create"]}] as $reach |
+  (map(select(.kind == "Role" and .metadata.namespace == "a2p-mysql-orders") | .rules)) == [$reach, $reach] and
+  map(select(.kind == "Secret"))[0].metadata.annotations["a2p.chussenot.github.io/service"] == "mysql.orders" and
+  (map(select(.kind == "Job")) | sort_by(.metadata.name) | map(.spec.template.spec.containers[0].command[4:])) == [
+    ["deliver", $commands, "mysql", "demo", "a2p-mysql-orders", "team", "db", "3"], ["end", $commands, "mysql", "demo", "a2p-mysql-orders"]]
+' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$attachment" | jq -s .)" >/dev/null ||
+  fail "an attachment to a mysql does not reach the pod mysql-0 alone, with the commands of platform/attachment/files/mysql.sh"
+
+# The two scripts for a mysql, with the stand-in for kubectl above and one for the mysql client. $A/login is what
+# MySQL answers to a login of the attachment's user, and $A/admin has a line for each call of the administrator.
+cat >"$A/bin/mysql" <<'SH'
+#!/bin/sh
+# With its environment: a password must not be there either.
+echo "mysql $* $(env | grep '^MYSQL' | sort | tr '\n' ' ')" >>"$A/calls"
+asked="$(cat)"
+printf '%s\n' "$asked" >>"$A/asked"
+case " $* " in
+  *" --host="*)
+    said="$(cat "$A/login")"
+    # $A/login.next is what it says from the second login on.
+    [ ! -e "$A/login.next" ] || mv -f "$A/login.next" "$A/login"
+    # As the client does without a terminal, it asks for the password on its standard error.
+    printf 'Enter password: ' >&2
+    [ "$said" != OK ] || { echo 1; exit 0; }
+    echo "$said" >&2
+    exit 1
+    ;;
+esac
+said="$(head -1 "$A/admin")"
+sed -i 1d "$A/admin"
+case "$said" in
+  "") exit 1 ;;
+  OK) ;;
+  # As the client does, an error of syntax shows the statement that failed.
+  ERR)
+    printf "ERROR 1064 (42000) at line 2: You have an error in your SQL syntax near '%s'\n" "$asked" >&2
+    exit 1
+    ;;
+  *) echo "$said" | tr , '\n' ;;
+esac
+SH
+# The end waits a second for a connection to close: not here.
+printf '#!/bin/sh\necho "sleep $*" >>"$A/calls"\n' >"$A/bin/sleep"
+chmod +x "$A/bin/mysql" "$A/bin/sleep"
+# mysql_job ACTION: with the values of the chart above. What it prints is in $A/out.
+mysql_job() {
+  rm -f "$A/patch"
+  : >"$A/calls"
+  : >"$A/asked"
+  PATH="$A/bin:$PATH" sh platform/attachment/files/job.sh "$1" "$(cat platform/attachment/files/mysql.sh)" mysql demo a2p-mysql-orders team db 3 >"$A/out" 2>&1
+}
+administrator="mysql --user=root --batch --skip-column-names --connect-timeout=10"
+# mysql_altered: the password that the administrator gave the user, if it did.
+mysql_altered() { sed -nE "s/^(CREATE USER 'att_demo'@'%' IDENTIFIED BY '([0-9a-f]*)'|ALTER USER 'att_demo'@'%' IDENTIFIED BY '([0-9a-f]*)' ACCOUNT UNLOCK);\$/\\2\\3/p" "$A/asked" | sort -u; }
+# mysql_delivered WHAT STATEMENT...: the job gave the user a new password with these statements, tried it through
+# the Service, and wrote it, with the rest, into the Secret.
+mysql_delivered() {
+  local what="$1" password
+  shift
+  password="$(mysql_altered)"
+  grep -qxE '[0-9a-f]{64}' <<<"$password" || fail "$what: the password of an attachment to a mysql is not 32 random bytes in hexadecimal, the same in each statement"
+  jq -e --arg password "$password" '. == {stringData: {host: "mysql.a2p-mysql-orders.svc", port: "3306", username: "att_demo", password: $password,
+    database: "app", url: "mysql://att_demo:\($password)@mysql.a2p-mysql-orders.svc:3306/app", rotation: "3"}}' "$A/patch" >/dev/null ||
+    fail "$what: the Secret does not get host, port, username, password, database, url and rotation, with the password that the service has"
+  # Each statement with the password comes after what keeps it out of the general log of MySQL; then the rights
+  # of the user, on app and nowhere else; then the login, whose standard input is the password.
+  [ "$(cat "$A/asked")" = "$(for statement in "$@"; do printf '%s\n' "SET SESSION sql_log_off = 1;" "${statement//PASSWORD/\'$password\'}"; done
+    printf '%s\n' "GRANT ALL PRIVILEGES ON \`app\`.* TO 'att_demo'@'%';" "$password")" ] ||
+    fail "$what: the job does not give the password without a trace in the log of MySQL, give the user its rights on app, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
+  grep -qx 'mysql --user=att_demo --password --host=mysql.a2p-mysql-orders.svc --port=3306 --protocol=tcp --connect-timeout=10 --batch --skip-column-names --execute=SELECT 1 app ' "$A/calls" ||
+    fail "$what: the login is not tried through the Service, in the database app, with a password that the client asks for"
+  [ "$(grep '^mysql --user=root' "$A/calls" | sort -u)" = "$administrator " ] || fail "$what: the administrator does not come through the socket, without a password: $(cat "$A/calls")"
+  nowhere "$password"
+  echo "$password"
+}
+# mysql_untouched WHY: no statement of the administrator, and nothing written.
+mysql_untouched() {
+  [ ! -e "$A/patch" ] && ! grep -qE 'USER|GRANT' "$A/asked" || fail "$1, and the job altered the user or the Secret all the same"
+}
+create="CREATE USER 'att_demo'@'%' IDENTIFIED BY PASSWORD;"
+alter="ALTER USER 'att_demo'@'%' IDENTIFIED BY PASSWORD ACCOUNT UNLOCK;"
+wrong="ERROR 1045 (28000): Access denied for user 'att_demo'@'10.244.0.9' (using password: YES)"
+
+# A Secret without data: the user is made.
+secret
+answers OK OK OK
+mysql_job deliver || fail "the first delivery to a mysql failed: $(cat "$A/out")"
+first="$(mysql_delivered "a first delivery to a mysql" "$create")"
+grep -q '^kubectl -n a2p-mysql-orders exec -i mysql-0 -c mysql -- sh -c SCRIPT mysql.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod mysql-0 of the service"
+# Another rotation: the creation fails for a user that exists, here with an error that repeats the statement, and the
+# user gets the password. Neither is in the log of the job.
+secret 2 "$old"
+answers OK ERR OK OK
+mysql_job deliver || fail "a rotation of a mysql failed: $(cat "$A/out")"
+again="$(mysql_delivered "a rotation of a mysql" "$create" "$alter")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries to a mysql make the same password"
+# The rotation of the file, and a password that works: nothing.
+secret 3 "$old"
+answers OK
+mysql_job deliver || fail "a synchronization of a mysql at the same rotation failed: $(cat "$A/out")"
+mysql_untouched "the Secret has the rotation and a password that works"
+[ "$(cat "$A/asked")" = "$old" ] || fail "the job does not try the password of the Secret on the standard input of the mysql client"
+nowhere "$old"
+# The same, and MySQL refuses the password: the user was dropped by hand, a release stopped half-way, or the
+# service was made again and has no user for another host than its own.
+for answer in "$wrong" "ERROR 3118 (HY000): Access denied for user 'att_demo'@'10.244.0.9'. Account is locked." \
+  "ERROR 1130 (HY000): Host '10.244.0.9' is not allowed to connect to this MySQL server"; do
+  answers "$answer" OK OK
+  echo OK >"$A/login.next"
+  mysql_job deliver || fail "a delivery after a mysql answered '$answer' failed: $(cat "$A/out")"
+  [ "$(head -1 "$A/asked")" = "$old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
+  again="$(mysql_delivered "a password that a mysql refuses" "$create")" # not in the test: a delivery that fails must stop here
+  [ "$again" != "$old" ] || fail "the job delivered the password that the mysql refuses"
+  nowhere "$old"
+done
+# The same, and MySQL does not say: no answer, or no connection left. A password that works is not replaced.
+for answer in "ERROR 2003 (HY000): Can't connect to MySQL server on 'mysql.a2p-mysql-orders.svc:3306' (111)" "ERROR 1040 (HY000): Too many connections" \
+  "ERROR 2005 (HY000): Unknown MySQL server host 'mysql.a2p-mysql-orders.svc' (-2)" "ERROR 2013 (HY000): Lost connection to MySQL server at 'reading initial communication packet', system error: 110"; do
+  answers "$answer" OK OK
+  if mysql_job deliver; then fail "the job succeeded although the mysql did not say whether the password works"; fi
+  mysql_untouched "the mysql answered '$answer' to the login"
+  grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
+done
+# MySQL refuses both statements that set the password: the log names the step, and has no password.
+secret
+answers OK ERR ERR
+if mysql_job deliver; then fail "the job succeeded although the mysql refused the new password"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that the mysql refused into the Secret"
+grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+grep -qxE '[0-9a-f]{64}' <<<"$(mysql_altered)" || fail "the stand-in of the mysql client was not asked for a password"
+nowhere "$(mysql_altered)"
+# The user gets no right: nothing is written.
+answers OK OK ERR
+if mysql_job deliver; then fail "the job succeeded although the user got no right on app"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote the password of a user without rights into the Secret"
+nowhere "$(mysql_altered)"
+# The new password is refused through the Service: nothing is written.
+answers "$wrong" OK OK
+if mysql_job deliver; then fail "the job succeeded although the new password is refused"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
+nowhere "$(mysql_altered)"
+
+# The end: no new connection, then the open ones are closed, as a session outlives its account, then the user is dropped.
+lock="ALTER USER IF EXISTS 'att_demo'@'%' ACCOUNT LOCK;"
+open="SELECT id FROM information_schema.processlist WHERE user = 'att_demo';"
+drop="DROP USER IF EXISTS 'att_demo'@'%';"
+answers OK OK 41,42 OK OK OK
+mysql_job end || fail "the end of an attachment to a mysql failed: $(cat "$A/out")"
+[ "$(cat "$A/asked")" = "$(printf '%s\n' "$lock" "$open" "KILL 41;" "KILL 42;" "$open" "$drop")" ] ||
+  fail "the end does not lock the user att_demo, close its connections and drop it: $(cat "$A/asked")"
+[ "$(cat "$A/calls")" = "$(printf '%s\n' "kubectl -n a2p-mysql-orders exec -i mysql-0 -c mysql -- sh -c SCRIPT mysql.sh drop att_demo" \
+  "$administrator " "$administrator " "$administrator --force " "sleep 1" "$administrator " "$administrator ")" ] ||
+  fail "the end does more than one command in the pod of the service, as its administrator and through its socket: $(cat "$A/calls")"
+nowhere
+# A user that does not exist is dropped, with the same statements: MySQL refuses none of them. A connection
+# that ended before it could be closed is no failure.
+answers OK OK OK OK
+mysql_job end || fail "the end of an attachment to a mysql failed for a user that does not exist: $(cat "$A/out")"
+[ "$(cat "$A/asked")" = "$(printf '%s\n' "$lock" "$open" "$drop")" ] || fail "the end of a user that the mysql does not have asks for more than its removal: $(cat "$A/asked")"
+answers OK OK 41 ERR OK OK
+mysql_job end || fail "the end of an attachment to a mysql failed for a connection that ended by itself: $(cat "$A/out")"
+# A connection that stays, a statement that fails, no answer: the user is not counted as dropped.
+stays="OK$(printf ' 41 OK%.0s' 1 2 3 4 5 6 7 8 9 10) 41"
+for answer in "$stays" "ERR" "OK ERR" "OK 41 OK ERR" "OK OK ERR" ""; do
+  # shellcheck disable=SC2086 # one answer per word
+  answers OK $answer
+  if mysql_job end; then fail "the end of an attachment succeeded although the mysql answered '$answer'"; fi
+  [ "$answer" = "OK OK ERR" ] || ! grep -q 'DROP' "$A/asked" || fail "the end dropped the user although the mysql answered '$answer'"
+  nowhere
+done
+# shellcheck disable=SC2086 # one answer per word
+answers OK $stays
+if mysql_job end || ! grep -q "a connection of the user att_demo did not close" "$A/out"; then fail "the end does not say that a connection of the user stayed"; fi
+# What the job asks of the file of a kind without the pod: the address that a pod of the agent uses, and what else the Secret has.
+[ "$(printf %s "$old" | sh platform/attachment/files/mysql.sh url att_demo mysql.a2p-mysql-orders.svc)" = "mysql://att_demo:$old@mysql.a2p-mysql-orders.svc:3306/app" ] ||
+  fail "the url of a mysql is not mysql://USER:PASSWORD@HOST:3306/app"
+[ "$(sh platform/attachment/files/mysql.sh port)/$(sh platform/attachment/files/mysql.sh more)" = '3306/,"database":"app"' ] ||
+  fail "the Secret of an attachment to a mysql does not get the port 3306 and the database app"
+# A name is written into a statement: one with a quote is no name of an attachment, nor is an account of the
+# service's own, nor one longer than MySQL's 32 characters, which att_ and a name of 28 make. Nothing is asked.
+: >"$A/calls"
+for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x y' 'att_x`y' root mysql.sys "att_$(printf 'a%.0s' {1..29})"; do
+  if printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh alter "$user" >/dev/null 2>&1 ||
+    PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh drop "$user" >/dev/null 2>&1 || [ -s "$A/calls" ]; then
+    fail "the commands of a mysql write the user $user into a statement"
+  fi
+done
+answers OK OK OK
+printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh alter "att_$(printf 'a%.0s' {1..28})" || fail "the commands of a mysql refuse the user of an attachment of 28 characters"
+
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 # Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
@@ -1058,11 +1356,11 @@ forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
 made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
 [ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -xE 'a2p-(caches|groups|redis|postgresql|rabbitmq|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+if grep -xE 'a2p-(caches|groups|redis|postgresql|mysql|rabbitmq|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
 grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
   fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
-if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-rabbitmq platform/a2p-attachments; then
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-mysql platform/a2p-rabbitmq platform/a2p-attachments; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
 # up and down, with stand-ins for the cluster and the other scripts.
@@ -1157,8 +1455,9 @@ done
 # The job that ends an attachment drops a user in its service: the attachments go first, and get three minutes.
 [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-redis ")" ] &&
   [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-postgresql ")" ] &&
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-mysql ")" ] &&
   [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-rabbitmq ")" ] ||
-  fail "down does not give the attachments three minutes to end before it removes a redis, a postgresql or a rabbitmq"
+  fail "down does not give the attachments three minutes to end before it removes a redis, a postgresql, a mysql or a rabbitmq"
 if called "patch application.argoproj.io/"; then fail "down took the finalizers off an Application although the attachments ended"; fi
 # Those that are left go without their job, by name, and nothing else does.
 reset

@@ -34,7 +34,8 @@ In order, `up`:
    ([`platform/a2p-groups/`](../../platform/a2p-groups/)), `a2p-caches`
    ([`platform/a2p-caches/`](../../platform/a2p-caches/)), `a2p-redis`
    ([`platform/a2p-redis/`](../../platform/a2p-redis/)), `a2p-postgresql`
-   ([`platform/a2p-postgresql/`](../../platform/a2p-postgresql/)), `a2p-rabbitmq`
+   ([`platform/a2p-postgresql/`](../../platform/a2p-postgresql/)), `a2p-mysql`
+   ([`platform/a2p-mysql/`](../../platform/a2p-mysql/)), `a2p-rabbitmq`
    ([`platform/a2p-rabbitmq/`](../../platform/a2p-rabbitmq/)) and `a2p-attachments`
    ([`platform/a2p-attachments/`](../../platform/a2p-attachments/)).
 
@@ -323,7 +324,7 @@ scripts/platform.sh down      # saves GitLab's main and the database, then remov
 The namespaces labelled `app.kubernetes.io/managed-by=terraform` go first, with everything
 in them: no pipeline destroys them. Then the attachments agents requested go, each with a job that drops its
 user in its service; after three minutes, `down` names those that are left and removes them without that job, as their
-services go next. Then the rabbitmq, the postgresql, the redis and the caches agents requested, the runner and the
+services go next. Then the rabbitmq, the mysql, the postgresql, the redis and the caches agents requested, the runner and the
 groups go, while the provider and GitLab still answer. An `up --no-wait` still at work in the background is stopped.
 
 Removing everything took 2 min 36 s, and the next `up` 7 min 23 s while other checks ran
