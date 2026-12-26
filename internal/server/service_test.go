@@ -48,6 +48,23 @@ var services = []serviceCase{{
 	host: "mysql.a2p-mysql-x.svc", port: 3306,
 	keys: []any{"host", "port", "username", "password", "database", "url", "rotation"},
 	loss: "Merging destroys the mysql, its database, its volume and its accounts: nothing of them can be restored",
+}, {
+	kind:   "rabbitmq",
+	small:  []string{`"memoryMiB":384`, `"storageMiB":1024`},
+	medium: []string{`"memoryMiB":1024`, `"storageMiB":4096`},
+	sizes: []string{
+		"small has 384 MiB of memory and 1024 MiB of storage", "medium has 1024 MiB of memory and 4096 MiB of storage",
+		"No plan has backups or a second pod",
+	},
+	limits: []string{
+		"very pod of the cluster can reach its port", "a2p does not encrypt the connection", "the password is the only protection",
+		"one pod with one volume and no backup", "a full volume stops the service until an operator enlarges or empties it",
+		"shows as reconciling until it starts or the rabbitmq is released",
+		"It stops accepting messages when it uses 40 percent of the memory of its plan",
+	},
+	host: "rabbitmq.a2p-rmq-x.svc", port: 5672,
+	keys: []any{"host", "port", "username", "password", "vhost", "url", "rotation"},
+	loss: "Merging destroys the rabbitmq, its queues, its messages, its volume and its users: nothing of them can be restored",
 }}
 
 // serviceCase is what the specification of a service states of it.
