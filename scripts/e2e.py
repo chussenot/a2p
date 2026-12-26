@@ -2061,7 +2061,8 @@ def attachments(stage, pods):
     def written(number):
         """The one file of a merge request, as its branch has it."""
         merge_request = stage.api("GET", f"{project}/merge_requests/{number}")
-        (changed,) = stage.api("GET", f"{project}/merge_requests/{number}/diffs")
+        # GitLab computes the diff after it has made the merge request: an empty one is not ready, and two files are an error.
+        (changed,) = until(f"merge request {number} has its diff", bool, lambda: stage.api("GET", f"{project}/merge_requests/{number}/diffs"), 60)[-1]
         path, branch = (urllib.parse.quote(part, safe="") for part in (changed["new_path"], merge_request["source_branch"]))
         return changed["new_path"], json.loads(stage.api.status("GET", f"{project}/repository/files/{path}/raw?ref={branch}")[1])
 
