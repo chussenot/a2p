@@ -1,0 +1,11 @@
+# The namespace is a2p-redis-<name>. Each Application of platform/a2p-redis/ gives these five.
+name: null
+owner: null
+# The name of the plan the two numbers below come from. The chart uses the numbers only.
+plan: null
+# The most Redis keeps: when it is full, it refuses writes, and evicts nothing.
+memoryMiB: null
+# The size asked for the volume. The storage class of the kind cluster does not enforce it.
+storageMiB: null
+# Argo CD's own, which the node already has: scripts/platform_test.sh compares them.
+image: public.ecr.aws/docker/library/redis:8.10.1-alpine

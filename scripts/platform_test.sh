@@ -88,9 +88,19 @@ jq -e '
     . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name)) and
   all(.[] | select(.kind | test("RoleBinding$")) | .subjects[]; [.kind, .namespace, .name] == ["ServiceAccount", "a2p", "server"])
 ' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
+# What is being removed is not made again: a cache, and a redis, whose namespace has the name of its Application.
+jq -e '
+  map(select(.kind == "ValidatingAdmissionPolicy"))[0].spec as $p |
+  $p.matchConstraints.resourceRules == [{apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["namespaces"]}] and
+  ($p.matchConditions | map(.expression)) ==
+    ["object.metadata.name.startsWith(\u0027a2p-cache-\u0027) || object.metadata.name.startsWith(\u0027a2p-redis-\u0027)"] and
+  ($p.validations | map(.expression)) == ["params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)"] and
+  (map(select(.kind == "ValidatingAdmissionPolicyBinding"))[0].spec |
+    .policyName == "a2p-cache-removed" and .validationActions == ["Deny"] and .paramRef.namespace == "argocd")
+' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache and of a redis that are being removed"
 
 # What agents requested is of one kind per directory, and nothing else is beside it.
-for requests in a2p-groups/Group a2p-caches/Application; do
+for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application; do
   while read -r file; do
     [ "$file" = "platform/${requests%/*}/README.md" ] || [ "$(jq -r .kind "$file" 2>/dev/null)" = "${requests#*/}" ] ||
       fail "$file is not a ${requests#*/} of an agent"
@@ -142,11 +152,11 @@ forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
 made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
 [ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -xE 'a2p-(caches|groups)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+if grep -xE 'a2p-(caches|groups|redis)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
 grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
   fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
-if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches; then
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
 # up and down, with stand-ins for the cluster and the other scripts.

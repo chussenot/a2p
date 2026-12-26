@@ -19,7 +19,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 3. The kind redis (a2p-3gl.3)
 
 - [ ] 3.1 Render and read `platform/a2p-redis/<name>.json`; its `connection`; its observation; the text of its release; the five limits in its description; through the server, with `redis`: `values` in `GET /kinds`, a plan that the policy does not allow, a change of `plan`, and an agent whose profile declares `2026-12-24` only while it has a `redis`: lists, operations and a replay hide it
-- [ ] 3.2 The chart `platform/redis`, the Application `a2p-redis`, the cache's admission policy extended to `a2p-redis-*`; a StatefulSet of one pod, whose name the rights of the jobs use, with a volume claim; probes that open the port; `a2p-redis` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
+- [x] 3.2 The chart `platform/redis`, the Application `a2p-redis`, the cache's admission policy extended to `a2p-redis-*`; a StatefulSet of one pod, whose name the rights of the jobs use, with a volume claim; probes that open the port; `a2p-redis` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
 - [ ] 3.3 Tests of the chart in `scripts/platform_test.sh`: pinned image, no privilege; of the start script: the lines of `default` and `a2p_admin` are replaced wherever they are, those of the attachments stay, digests only
 - Proof: `mise run check`
 
