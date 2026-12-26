@@ -879,6 +879,201 @@ for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x y' app_owner postgres; do
   fi
 done
 
+# An attachment to a mysql: the same objects, with rights on the pod mysql-0 and the commands of that kind.
+mysql_values=name=demo,owner=alice,serviceKind=mysql,service=orders,serviceNamespace=a2p-mysql-orders,namespace=team,alias=db,rotation=3
+attachment="$(helm template a2p-att-demo platform/attachment --set "$mysql_values")" || fail "platform/attachment does not render for a mysql"
+jq -e --rawfile commands platform/attachment/files/mysql.sh '
+  [{apiGroups: [""], resources: ["pods"], resourceNames: ["mysql-0"], verbs: ["get"]},
+    {apiGroups: [""], resources: ["pods/exec"], resourceNames: ["mysql-0"], verbs: ["create"]}] as $reach |
+  (map(select(.kind == "Role" and .metadata.namespace == "a2p-mysql-orders") | .rules)) == [$reach, $reach] and
+  map(select(.kind == "Secret"))[0].metadata.annotations["a2p.chussenot.github.io/service"] == "mysql.orders" and
+  (map(select(.kind == "Job")) | sort_by(.metadata.name) | map(.spec.template.spec.containers[0].command[4:])) == [
+    ["deliver", $commands, "mysql", "demo", "a2p-mysql-orders", "team", "db", "3"], ["end", $commands, "mysql", "demo", "a2p-mysql-orders"]]
+' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$attachment" | jq -s .)" >/dev/null ||
+  fail "an attachment to a mysql does not reach the pod mysql-0 alone, with the commands of platform/attachment/files/mysql.sh"
+
+# The two scripts for a mysql, with the stand-in for kubectl above and one for the mysql client. $A/login is what
+# MySQL answers to a login of the attachment's user, and $A/admin has a line for each call of the administrator.
+cat >"$A/bin/mysql" <<'SH'
+#!/bin/sh
+# With its environment: a password must not be there either.
+echo "mysql $* $(env | grep '^MYSQL' | sort | tr '\n' ' ')" >>"$A/calls"
+asked="$(cat)"
+printf '%s\n' "$asked" >>"$A/asked"
+case " $* " in
+  *" --host="*)
+    said="$(cat "$A/login")"
+    # $A/login.next is what it says from the second login on.
+    [ ! -e "$A/login.next" ] || mv -f "$A/login.next" "$A/login"
+    # As the client does without a terminal, it asks for the password on its standard error.
+    printf 'Enter password: ' >&2
+    [ "$said" != OK ] || { echo 1; exit 0; }
+    echo "$said" >&2
+    exit 1
+    ;;
+esac
+said="$(head -1 "$A/admin")"
+sed -i 1d "$A/admin"
+case "$said" in
+  "") exit 1 ;;
+  OK) ;;
+  # As the client does, an error of syntax shows the statement that failed.
+  ERR)
+    printf "ERROR 1064 (42000) at line 2: You have an error in your SQL syntax near '%s'\n" "$asked" >&2
+    exit 1
+    ;;
+  *) echo "$said" | tr , '\n' ;;
+esac
+SH
+# The end waits a second for a connection to close: not here.
+printf '#!/bin/sh\necho "sleep $*" >>"$A/calls"\n' >"$A/bin/sleep"
+chmod +x "$A/bin/mysql" "$A/bin/sleep"
+# mysql_job ACTION: with the values of the chart above. What it prints is in $A/out.
+mysql_job() {
+  rm -f "$A/patch"
+  : >"$A/calls"
+  : >"$A/asked"
+  PATH="$A/bin:$PATH" sh platform/attachment/files/job.sh "$1" "$(cat platform/attachment/files/mysql.sh)" mysql demo a2p-mysql-orders team db 3 >"$A/out" 2>&1
+}
+administrator="mysql --user=root --batch --skip-column-names --connect-timeout=10"
+# mysql_altered: the password that the administrator gave the user, if it did.
+mysql_altered() { sed -nE "s/^(CREATE USER 'att_demo'@'%' IDENTIFIED BY '([0-9a-f]*)'|ALTER USER 'att_demo'@'%' IDENTIFIED BY '([0-9a-f]*)' ACCOUNT UNLOCK);\$/\\2\\3/p" "$A/asked" | sort -u; }
+# mysql_delivered WHAT STATEMENT...: the job gave the user a new password with these statements, tried it through
+# the Service, and wrote it, with the rest, into the Secret.
+mysql_delivered() {
+  local what="$1" password
+  shift
+  password="$(mysql_altered)"
+  grep -qxE '[0-9a-f]{64}' <<<"$password" || fail "$what: the password of an attachment to a mysql is not 32 random bytes in hexadecimal, the same in each statement"
+  jq -e --arg password "$password" '. == {stringData: {host: "mysql.a2p-mysql-orders.svc", port: "3306", username: "att_demo", password: $password,
+    database: "app", url: "mysql://att_demo:\($password)@mysql.a2p-mysql-orders.svc:3306/app", rotation: "3"}}' "$A/patch" >/dev/null ||
+    fail "$what: the Secret does not get host, port, username, password, database, url and rotation, with the password that the service has"
+  # Each statement with the password comes after what keeps it out of the general log of MySQL; then the rights
+  # of the user, on app and nowhere else; then the login, whose standard input is the password.
+  [ "$(cat "$A/asked")" = "$(for statement in "$@"; do printf '%s\n' "SET SESSION sql_log_off = 1;" "${statement//PASSWORD/\'$password\'}"; done
+    printf '%s\n' "GRANT ALL PRIVILEGES ON \`app\`.* TO 'att_demo'@'%';" "$password")" ] ||
+    fail "$what: the job does not give the password without a trace in the log of MySQL, give the user its rights on app, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
+  grep -qx 'mysql --user=att_demo --password --host=mysql.a2p-mysql-orders.svc --port=3306 --protocol=tcp --connect-timeout=10 --batch --skip-column-names --execute=SELECT 1 app ' "$A/calls" ||
+    fail "$what: the login is not tried through the Service, in the database app, with a password that the client asks for"
+  [ "$(grep '^mysql --user=root' "$A/calls" | sort -u)" = "$administrator " ] || fail "$what: the administrator does not come through the socket, without a password: $(cat "$A/calls")"
+  nowhere "$password"
+  echo "$password"
+}
+# mysql_untouched WHY: no statement of the administrator, and nothing written.
+mysql_untouched() {
+  [ ! -e "$A/patch" ] && ! grep -qE 'USER|GRANT' "$A/asked" || fail "$1, and the job altered the user or the Secret all the same"
+}
+create="CREATE USER 'att_demo'@'%' IDENTIFIED BY PASSWORD;"
+alter="ALTER USER 'att_demo'@'%' IDENTIFIED BY PASSWORD ACCOUNT UNLOCK;"
+wrong="ERROR 1045 (28000): Access denied for user 'att_demo'@'10.244.0.9' (using password: YES)"
+
+# A Secret without data: the user is made.
+secret
+answers OK OK OK
+mysql_job deliver || fail "the first delivery to a mysql failed: $(cat "$A/out")"
+first="$(mysql_delivered "a first delivery to a mysql" "$create")"
+grep -q '^kubectl -n a2p-mysql-orders exec -i mysql-0 -c mysql -- sh -c SCRIPT mysql.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod mysql-0 of the service"
+# Another rotation: the creation fails for a user that exists, here with an error that repeats the statement, and the
+# user gets the password. Neither is in the log of the job.
+secret 2 "$old"
+answers OK ERR OK OK
+mysql_job deliver || fail "a rotation of a mysql failed: $(cat "$A/out")"
+again="$(mysql_delivered "a rotation of a mysql" "$create" "$alter")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries to a mysql make the same password"
+# The rotation of the file, and a password that works: nothing.
+secret 3 "$old"
+answers OK
+mysql_job deliver || fail "a synchronization of a mysql at the same rotation failed: $(cat "$A/out")"
+mysql_untouched "the Secret has the rotation and a password that works"
+[ "$(cat "$A/asked")" = "$old" ] || fail "the job does not try the password of the Secret on the standard input of the mysql client"
+nowhere "$old"
+# The same, and MySQL refuses the password: the user was dropped by hand, a release stopped half-way, or the
+# service was made again and has no user for another host than its own.
+for answer in "$wrong" "ERROR 3118 (HY000): Access denied for user 'att_demo'@'10.244.0.9'. Account is locked." \
+  "ERROR 1130 (HY000): Host '10.244.0.9' is not allowed to connect to this MySQL server"; do
+  answers "$answer" OK OK
+  echo OK >"$A/login.next"
+  mysql_job deliver || fail "a delivery after a mysql answered '$answer' failed: $(cat "$A/out")"
+  [ "$(head -1 "$A/asked")" = "$old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
+  again="$(mysql_delivered "a password that a mysql refuses" "$create")" # not in the test: a delivery that fails must stop here
+  [ "$again" != "$old" ] || fail "the job delivered the password that the mysql refuses"
+  nowhere "$old"
+done
+# The same, and MySQL does not say: no answer, or no connection left. A password that works is not replaced.
+for answer in "ERROR 2003 (HY000): Can't connect to MySQL server on 'mysql.a2p-mysql-orders.svc:3306' (111)" "ERROR 1040 (HY000): Too many connections" \
+  "ERROR 2005 (HY000): Unknown MySQL server host 'mysql.a2p-mysql-orders.svc' (-2)" "ERROR 2013 (HY000): Lost connection to MySQL server at 'reading initial communication packet', system error: 110"; do
+  answers "$answer" OK OK
+  if mysql_job deliver; then fail "the job succeeded although the mysql did not say whether the password works"; fi
+  mysql_untouched "the mysql answered '$answer' to the login"
+  grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
+done
+# MySQL refuses both statements that set the password: the log names the step, and has no password.
+secret
+answers OK ERR ERR
+if mysql_job deliver; then fail "the job succeeded although the mysql refused the new password"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that the mysql refused into the Secret"
+grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+grep -qxE '[0-9a-f]{64}' <<<"$(mysql_altered)" || fail "the stand-in of the mysql client was not asked for a password"
+nowhere "$(mysql_altered)"
+# The user gets no right: nothing is written.
+answers OK OK ERR
+if mysql_job deliver; then fail "the job succeeded although the user got no right on app"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote the password of a user without rights into the Secret"
+nowhere "$(mysql_altered)"
+# The new password is refused through the Service: nothing is written.
+answers "$wrong" OK OK
+if mysql_job deliver; then fail "the job succeeded although the new password is refused"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
+nowhere "$(mysql_altered)"
+
+# The end: no new connection, then the open ones are closed, as a session outlives its account, then the user is dropped.
+lock="ALTER USER IF EXISTS 'att_demo'@'%' ACCOUNT LOCK;"
+open="SELECT id FROM information_schema.processlist WHERE user = 'att_demo';"
+drop="DROP USER IF EXISTS 'att_demo'@'%';"
+answers OK OK 41,42 OK OK OK
+mysql_job end || fail "the end of an attachment to a mysql failed: $(cat "$A/out")"
+[ "$(cat "$A/asked")" = "$(printf '%s\n' "$lock" "$open" "KILL 41;" "KILL 42;" "$open" "$drop")" ] ||
+  fail "the end does not lock the user att_demo, close its connections and drop it: $(cat "$A/asked")"
+[ "$(cat "$A/calls")" = "$(printf '%s\n' "kubectl -n a2p-mysql-orders exec -i mysql-0 -c mysql -- sh -c SCRIPT mysql.sh drop att_demo" \
+  "$administrator " "$administrator " "$administrator --force " "sleep 1" "$administrator " "$administrator ")" ] ||
+  fail "the end does more than one command in the pod of the service, as its administrator and through its socket: $(cat "$A/calls")"
+nowhere
+# A user that does not exist is dropped, with the same statements: MySQL refuses none of them. A connection
+# that ended before it could be closed is no failure.
+answers OK OK OK OK
+mysql_job end || fail "the end of an attachment to a mysql failed for a user that does not exist: $(cat "$A/out")"
+[ "$(cat "$A/asked")" = "$(printf '%s\n' "$lock" "$open" "$drop")" ] || fail "the end of a user that the mysql does not have asks for more than its removal: $(cat "$A/asked")"
+answers OK OK 41 ERR OK OK
+mysql_job end || fail "the end of an attachment to a mysql failed for a connection that ended by itself: $(cat "$A/out")"
+# A connection that stays, a statement that fails, no answer: the user is not counted as dropped.
+stays="OK$(printf ' 41 OK%.0s' 1 2 3 4 5 6 7 8 9 10) 41"
+for answer in "$stays" "ERR" "OK ERR" "OK 41 OK ERR" "OK OK ERR" ""; do
+  # shellcheck disable=SC2086 # one answer per word
+  answers OK $answer
+  if mysql_job end; then fail "the end of an attachment succeeded although the mysql answered '$answer'"; fi
+  [ "$answer" = "OK OK ERR" ] || ! grep -q 'DROP' "$A/asked" || fail "the end dropped the user although the mysql answered '$answer'"
+  nowhere
+done
+# shellcheck disable=SC2086 # one answer per word
+answers OK $stays
+if mysql_job end || ! grep -q "a connection of the user att_demo did not close" "$A/out"; then fail "the end does not say that a connection of the user stayed"; fi
+# What the job asks of the file of a kind without the pod: the address that a pod of the agent uses, and what else the Secret has.
+[ "$(printf %s "$old" | sh platform/attachment/files/mysql.sh url att_demo mysql.a2p-mysql-orders.svc)" = "mysql://att_demo:$old@mysql.a2p-mysql-orders.svc:3306/app" ] ||
+  fail "the url of a mysql is not mysql://USER:PASSWORD@HOST:3306/app"
+[ "$(sh platform/attachment/files/mysql.sh port)/$(sh platform/attachment/files/mysql.sh more)" = '3306/,"database":"app"' ] ||
+  fail "the Secret of an attachment to a mysql does not get the port 3306 and the database app"
+# A name is written into a statement: one with a quote is no name of an attachment, nor is an account of the
+# service's own, nor one longer than MySQL's 32 characters, which att_ and a name of 28 make. Nothing is asked.
+: >"$A/calls"
+for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x y' 'att_x`y' root mysql.sys "att_$(printf 'a%.0s' {1..29})"; do
+  if printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh alter "$user" >/dev/null 2>&1 ||
+    PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh drop "$user" >/dev/null 2>&1 || [ -s "$A/calls" ]; then
+    fail "the commands of a mysql write the user $user into a statement"
+  fi
+done
+answers OK OK OK
+printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh alter "att_$(printf 'a%.0s' {1..28})" || fail "the commands of a mysql refuse the user of an attachment of 28 characters"
+
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 # Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
