@@ -293,5 +293,9 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 	if change := describeChange(o); change != nil {
 		body["change"] = change
 	}
+	// A reference, whatever the phase. It came with 2026-12-25.
+	if connection := k.Connection(name, parameters); connection != nil && r.call.version >= ucp.Version20261225 {
+		body["connection"] = connection
+	}
 	return answer{status: http.StatusOK, body: map[string]any{"capacity": body}}, nil
 }
