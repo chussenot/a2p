@@ -473,8 +473,8 @@ done
 echo "kubectl$shown" >>"$A/calls"
 case "$shown" in
   *" get secret "*) [ ! -e "$A/unreadable" ] || exit 1; case "$shown" in *.rotation*) cat "$A/delivered" ;; *) cat "$A/password" ;; esac ;;
-  # Here, where redis-cli is the stand-in above.
-  *" exec -i redis-0 -c redis -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
+  # Here, where redis-cli is the stand-in above, and psql the one below.
+  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
   *" patch secret "*) cat >"$A/patch" ;;
 esac
 SH
@@ -605,6 +605,178 @@ done
 # The address that a pod of the agent uses.
 [ "$(printf %s "$old" | sh platform/attachment/files/redis.sh url att_demo redis.a2p-redis-orders.svc)" = "redis://att_demo:$old@redis.a2p-redis-orders.svc:6379" ] ||
   fail "the url of a redis is not redis://USER:PASSWORD@HOST:6379"
+
+# An attachment to a postgresql: the same objects, with rights on the pod postgresql-0 and the commands of that kind.
+pg_values=name=demo,owner=alice,serviceKind=postgresql,service=orders,serviceNamespace=a2p-pg-orders,namespace=team,alias=db,rotation=3
+attachment="$(helm template a2p-att-demo platform/attachment --set "$pg_values")" || fail "platform/attachment does not render for a postgresql"
+jq -e --rawfile commands platform/attachment/files/postgresql.sh '
+  [{apiGroups: [""], resources: ["pods"], resourceNames: ["postgresql-0"], verbs: ["get"]},
+    {apiGroups: [""], resources: ["pods/exec"], resourceNames: ["postgresql-0"], verbs: ["create"]}] as $reach |
+  (map(select(.kind == "Role" and .metadata.namespace == "a2p-pg-orders") | .rules)) == [$reach, $reach] and
+  map(select(.kind == "Secret"))[0].metadata.annotations["a2p.chussenot.github.io/service"] == "postgresql.orders" and
+  (map(select(.kind == "Job")) | sort_by(.metadata.name) | map(.spec.template.spec.containers[0].command[4:])) == [
+    ["deliver", $commands, "postgresql", "demo", "a2p-pg-orders", "team", "db", "3"], ["end", $commands, "postgresql", "demo", "a2p-pg-orders"]]
+' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$attachment" | jq -s .)" >/dev/null ||
+  fail "an attachment to a postgresql does not reach the pod postgresql-0 alone, with the commands of platform/attachment/files/postgresql.sh"
+
+# The two scripts for a postgresql, with the stand-in for kubectl above and one for psql. $A/login is what
+# PostgreSQL answers to a login of the attachment's user, and $A/admin has a line for each call of the superuser.
+cat >"$A/bin/psql" <<'SH'
+#!/bin/sh
+# With its environment: a password must not be there either.
+echo "psql $* $(env | grep '^PG' | sort | tr '\n' ' ')" >>"$A/calls"
+asked="$(cat)"
+printf '%s\n' "$asked" >>"$A/asked"
+case " $* " in
+  *" --host="*)
+    said="$(cat "$A/login")"
+    # $A/login.next is what it says from the second login on.
+    [ ! -e "$A/login.next" ] || mv -f "$A/login.next" "$A/login"
+    [ "$said" != OK ] || { echo 1; exit 0; }
+    echo "psql: error: connection to server at \"postgresql.a2p-pg-orders.svc\", port 5432 failed: $said" >&2
+    exit 2
+    ;;
+esac
+said="$(head -1 "$A/admin")"
+sed -i 1d "$A/admin"
+case "$said" in
+  "") exit 2 ;;
+  OK) ;;
+  # As psql does, an error shows the line of the statement that failed.
+  ERR)
+    printf 'ERROR:  it failed\nLINE 1: %s\n' "$asked" >&2
+    exit 3
+    ;;
+  *) echo "$said" ;;
+esac
+SH
+chmod +x "$A/bin/psql"
+# pg_job ACTION: with the values of the chart above. What it prints is in $A/out.
+pg_job() {
+  rm -f "$A/patch"
+  : >"$A/calls"
+  : >"$A/asked"
+  PATH="$A/bin:$PATH" sh platform/attachment/files/job.sh "$1" "$(cat platform/attachment/files/postgresql.sh)" postgresql demo a2p-pg-orders team db 3 >"$A/out" 2>&1
+}
+# pg_altered: the password that the superuser gave the user, if it did.
+pg_altered() { sed -nE "s/^(CREATE ROLE \"att_demo\" LOGIN PASSWORD '([0-9a-f]*)' IN ROLE app_owner|ALTER ROLE \"att_demo\" LOGIN PASSWORD '([0-9a-f]*)');\$/\\2\\3/p" "$A/asked" | sort -u; }
+# pg_delivered WHAT STATEMENT...: the job gave the user a new password with these statements, tried it through
+# the Service, and wrote it, with the rest, into the Secret.
+pg_delivered() {
+  local what="$1" password quiet="SET log_statement = 'none'; SET log_min_error_statement = 'panic'; SET log_min_duration_statement = -1;"
+  shift
+  password="$(pg_altered)"
+  grep -qxE '[0-9a-f]{64}' <<<"$password" || fail "$what: the password of an attachment to a postgresql is not 32 random bytes in hexadecimal, the same in each statement"
+  jq -e --arg password "$password" '. == {stringData: {host: "postgresql.a2p-pg-orders.svc", port: "5432", username: "att_demo", password: $password,
+    database: "app", url: "postgresql://att_demo:\($password)@postgresql.a2p-pg-orders.svc:5432/app", rotation: "3"}}' "$A/patch" >/dev/null ||
+    fail "$what: the Secret does not get host, port, username, password, database, url and rotation, with the password that the service has"
+  # Each statement with the password comes after what keeps it and its failure out of the log of PostgreSQL;
+  # then the session and the group of the user; then the login, whose standard input is the password.
+  [ "$(cat "$A/asked")" = "$(for statement in "$@"; do printf '%s\n' "$quiet" "${statement//PASSWORD/PASSWORD \'$password\'}"; done
+    printf '%s\n' "SET client_min_messages = warning;" 'ALTER ROLE "att_demo" SET role = app_owner;' 'GRANT app_owner TO "att_demo";' "$password")" ] ||
+    fail "$what: the job does not give the password without a trace in the log of PostgreSQL, make the user a member of app_owner, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
+  grep -qx 'psql --quiet --no-psqlrc --no-align --tuples-only --host=postgresql.a2p-pg-orders.svc --port=5432 --username=att_demo --dbname=app --command=SELECT 1 PGCONNECT_TIMEOUT=10 ' "$A/calls" ||
+    fail "$what: the login is not tried through the Service, in the database app"
+  nowhere "$password"
+  echo "$password"
+}
+# pg_untouched WHY: no statement of the superuser, and nothing written.
+pg_untouched() {
+  [ ! -e "$A/patch" ] && ! grep -qE 'ROLE|GRANT' "$A/asked" || fail "$1, and the job altered the user or the Secret all the same"
+}
+create='CREATE ROLE "att_demo" LOGIN PASSWORD IN ROLE app_owner;'
+alter='ALTER ROLE "att_demo" LOGIN PASSWORD;'
+wrong='FATAL:  password authentication failed for user "att_demo"'
+
+# A Secret without data: the user is made.
+secret
+answers OK OK OK
+pg_job deliver || fail "the first delivery to a postgresql failed: $(cat "$A/out")"
+first="$(pg_delivered "a first delivery to a postgresql" "$create")"
+grep -q '^kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c SCRIPT postgresql.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod postgresql-0 of the service"
+# Another rotation: the creation fails for a user that exists, with an error that repeats the statement, and the
+# user gets the password. Neither is in the log of the job.
+secret 2 "$old"
+answers OK ERR OK OK
+pg_job deliver || fail "a rotation of a postgresql failed: $(cat "$A/out")"
+[ "$(pg_delivered "a rotation of a postgresql" "$create" "$alter")" != "$first" ] || fail "two deliveries to a postgresql make the same password"
+# The rotation of the file, and a password that works: nothing.
+secret 3 "$old"
+answers OK
+pg_job deliver || fail "a synchronization of a postgresql at the same rotation failed: $(cat "$A/out")"
+pg_untouched "the Secret has the rotation and a password that works"
+[ "$(cat "$A/asked")" = "$old" ] || fail "the job does not try the password of the Secret on the standard input of psql"
+nowhere "$old"
+# The same, and PostgreSQL refuses the password: the user was dropped by hand, or a release stopped half-way.
+for answer in "$wrong" 'FATAL:  role "att_demo" is not permitted to log in'; do
+  answers "$answer" OK OK
+  echo OK >"$A/login.next"
+  pg_job deliver || fail "a delivery after a postgresql answered '$answer' failed: $(cat "$A/out")"
+  [ "$(head -1 "$A/asked")" = "$old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
+  [ "$(pg_delivered "a password that a postgresql refuses" "$create")" != "$old" ] || fail "the job delivered the password that the postgresql refuses"
+  nowhere "$old"
+done
+# The same, and PostgreSQL does not say: no answer, or no connection left. A password that works is not replaced.
+for answer in "Connection refused" "FATAL:  sorry, too many clients already" "FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute"; do
+  answers "$answer" OK OK
+  if pg_job deliver; then fail "the job succeeded although the postgresql did not say whether the password works"; fi
+  pg_untouched "the postgresql answered '$answer' to the login"
+  grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
+done
+# PostgreSQL refuses both statements that set the password: the log names the step, and has no password.
+secret
+answers OK ERR ERR
+if pg_job deliver; then fail "the job succeeded although the postgresql refused the new password"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that the postgresql refused into the Secret"
+grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+grep -qxE '[0-9a-f]{64}' <<<"$(pg_altered)" || fail "the stand-in of psql was not asked for a password"
+nowhere "$(pg_altered)"
+# The new password is refused through the Service: nothing is written.
+answers "$wrong" OK OK
+if pg_job deliver; then fail "the job succeeded although the new password is refused"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
+nowhere "$(pg_altered)"
+
+# The end: no new connection, none left, then what the user owns goes to app_owner, what was granted to it is
+# revoked, and it is dropped.
+answers OK 1 0 OK
+pg_job end || fail "the end of an attachment to a postgresql failed: $(cat "$A/out")"
+[ "$(cat "$A/asked")" = "$(printf '%s\n' "SELECT count(*) FROM pg_roles WHERE rolname = 'att_demo';" \
+  'ALTER ROLE "att_demo" NOLOGIN;' "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = 'att_demo' \\g /dev/null" \
+  "SELECT count(*) FROM pg_stat_activity WHERE usename = 'att_demo';" \
+  'REASSIGN OWNED BY "att_demo" TO app_owner;' 'DROP OWNED BY "att_demo";' 'DROP ROLE "att_demo";')" ] ||
+  fail "the end does not forbid the user att_demo to log in, close its connections, keep what it owns and drop it: $(cat "$A/asked")"
+[ "$(grep -c . "$A/calls")" = 4 ] && [ "$(head -1 "$A/calls")" = "kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c SCRIPT postgresql.sh drop att_demo" ] &&
+  [ "$(sed 1d "$A/calls" | sort -u)" = "psql --quiet --no-psqlrc --no-align --tuples-only --set=ON_ERROR_STOP=1 --username=postgres --dbname=app PGCONNECT_TIMEOUT=10 PGOPTIONS=-c statement_timeout=30s " ] ||
+  fail "the end does more than one command in the pod of the service, as its superuser and through its socket: $(cat "$A/calls")"
+nowhere
+# A user that does not exist is dropped: PostgreSQL would refuse to drop it.
+answers OK 0
+pg_job end || fail "the end of an attachment to a postgresql failed for a user that does not exist: $(cat "$A/out")"
+[ "$(cat "$A/asked")" = "SELECT count(*) FROM pg_roles WHERE rolname = 'att_demo';" ] || fail "the end drops a user that the postgresql does not have"
+# A connection that stays, a statement that fails, no answer: the user is not counted as dropped.
+for answer in "1 1" "1 0 ERR" "1 ERR" "ERR" "" "2"; do
+  # shellcheck disable=SC2086 # one answer per word
+  answers OK $answer
+  if pg_job end; then fail "the end of an attachment succeeded although the postgresql answered '$answer'"; fi
+  [ "$answer" = "1 0 ERR" ] || ! grep -q 'DROP' "$A/asked" || fail "the end dropped the user although the postgresql answered '$answer'"
+  nowhere
+done
+# What the job asks of the file of a kind without the pod: the address that a pod of the agent uses, and what else the Secret has.
+[ "$(printf %s "$old" | sh platform/attachment/files/postgresql.sh url att_demo postgresql.a2p-pg-orders.svc)" = "postgresql://att_demo:$old@postgresql.a2p-pg-orders.svc:5432/app" ] ||
+  fail "the url of a postgresql is not postgresql://USER:PASSWORD@HOST:5432/app"
+[ "$(sh platform/attachment/files/postgresql.sh port)/$(sh platform/attachment/files/postgresql.sh more)" = '5432/,"database":"app"' ] ||
+  fail "the Secret of an attachment to a postgresql does not get the port 5432 and the database app"
+[ -z "$(sh platform/attachment/files/redis.sh more)" ] || fail "the Secret of an attachment to a redis gets more than host, port, username, password, url and rotation"
+# A name is written into a statement: one with a quote is no name of an attachment, nor is a role of the
+# service's own, whose end would be that of the data. Nothing is asked.
+: >"$A/calls"
+for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x y' app_owner postgres; do
+  if printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/postgresql.sh alter "$user" >/dev/null 2>&1 ||
+    PATH="$A/bin:$PATH" sh platform/attachment/files/postgresql.sh drop "$user" >/dev/null 2>&1 || [ -s "$A/calls" ]; then
+    fail "the commands of a postgresql write the user $user into a statement"
+  fi
+done
 
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
