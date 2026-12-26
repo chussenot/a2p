@@ -2145,6 +2145,11 @@ def attachments(stage, pods):
         until(f"a token of {account}", lambda code: code == 0, make, 60)
         return made[-1]
 
+    def deletion(application):
+        """What Argo CD says of a deletion that it could not end."""
+        status = (get("application", application, "argocd") or {"status": {}})["status"]
+        return [c["message"] for c in status.get("conditions", []) if c["type"] == "DeletionError"]
+
     def released(*theirs):
         """Releases Capacities, each of an agent, once the registry does not hold it in use any more, and follows them to their end."""
         for agent, identity in theirs:
@@ -2427,7 +2432,7 @@ def attachments(stage, pods):
     found = [admitted(space, {ATTACHMENT: "e2e-none", OWNER: ids["alice"]}), admitted(space, {ATTACHMENT: "default", OWNER: ids["alice"], "argocd.argoproj.io/hook": "PostDelete"})]
     check("one of another attachment is admitted, and so is what the job that ends it needs", found == ["admitted", "admitted"], found)
     job_said(f"attachment default: the user {user} could not be dropped", job="a2p-att-0end-default", limit=240)
-    until("Argo CD has the error", bool, lambda: "DeletionError" in [c["type"] for c in (get("application", "a2p-att-default", "argocd") or {"status": {}})["status"].get("conditions", [])], 120)
+    until("Argo CD has the error", bool, lambda: bool(deletion("a2p-att-default")), 120)
     answer = stage.capacity(x)
     check("the attachment is releasing, and Argo CD's own error stays in Argo CD", answer["phase"] == "releasing" and "PostDelete" not in json.dumps(answer), answer)
     end = token("a2p-att-0end-default")
@@ -2441,6 +2446,7 @@ def attachments(stage, pods):
     check("its Secret, its Roles, its ServiceAccounts and its jobs are gone", left("default") == [] and get("application", "a2p-att-default", "argocd") is None, left("default"))
     check("the last password is refused: in the pod that had it, and typed", "WRONGPASS" in pod("PING") and "WRONGPASS" in login(last["password"], "PING"))
     until("the connection that the pod held is closed", lambda code: code is not None, held.poll, 60)
+    say("ok  the connection that the pod held is closed")
     found = admin("e2e-orders", "CLIENT", "LIST")
     check("the redis has no connection of that user, no such user, and its key", f"user={user} " not in found and "user=a2p_admin " in found
           and not re.search(rf"^user {user} ", admin("e2e-orders", "ACL", "LIST"), re.M) and admin("e2e-orders", "GET", "k") == "v")
@@ -2473,6 +2479,10 @@ def attachments(stage, pods):
     application = get("application", "a2p-att-e2e-lost", "argocd") or {"metadata": {}}
     found = stage.capacity(y)["phase"], bool(application["metadata"].get("deletionTimestamp")), refused("alice", "POST", f"/capacities/{a}/release")[0]
     check(f"after {time.monotonic() - since:.0f} s, alice's is still releasing, its Application is still there, and its namespace is in use", found == ("releasing", True, "in_use"), found)
+    # Argo CD first ends the retries of the repair that it began when the redis went: sixteen minutes at most.
+    error = until("Argo CD has tried to end it", bool, lambda: deletion("a2p-att-e2e-lost"), 1080, 10)[-1][0]
+    found = stage.capacity(y)["phase"], refused("alice", "POST", f"/capacities/{a}/release")[0]
+    check(f"after {time.monotonic() - since:.0f} s Argo CD cannot make the job that ends it, and it stays releasing: {error[:160]}", found == ("releasing", "in_use"), found)
     say(f"    the operator finds this left of it: {left('e2e-lost')}")
     kubectl("delete", "secret,role,rolebinding", "a2p-att-lost", "-n", space, "--ignore-not-found")
     kubectl("patch", "application", "a2p-att-e2e-lost", "-n", "argocd", "--type=merge", "--patch", '{"metadata":{"finalizers":null}}')
