@@ -45,9 +45,10 @@ case "$action" in
     port="$(sh -c "$commands" "$kind.sh" port)"
     url="$(printf %s "$password" | sh -c "$commands" "$kind.sh" url "$user" "$host")"
     # What a kind has besides: nothing for a redis, the database for a postgresql.
-    more="$(sh -c "$commands" "$kind.sh" more)"
-    printf '{"stringData":{"host":"%s","port":"%s","username":"%s","password":"%s","url":"%s","rotation":"%s"%s}}' \
-      "$host" "$port" "$user" "$password" "$url" "$rotation" "$more" |
+    more="$(sh -c "$commands" "$kind.sh" more "$user" "$host")"
+    # A kafka has no url: a Secret without one has no such key.
+    printf '{"stringData":{"host":"%s","port":"%s","username":"%s","password":"%s",%s"rotation":"%s"%s}}' \
+      "$host" "$port" "$user" "$password" "${url:+"\"url\":\"$url\","}" "$rotation" "$more" |
       kubectl -n "$namespace" patch secret "$secret" --type merge --patch-file /dev/stdin >/dev/null ||
       fail "the Secret $namespace/$secret could not be written"
     echo "attachment $name: the rotation $rotation is delivered to the Secret $namespace/$secret"

@@ -1,8 +1,8 @@
 # A cache that is being removed is not made again. Argo CD's self-healing can begin while it deletes an
 # Application, take what is gone for drift, and try again until the namespace can be made; the Application then ends
 # and leaves it behind, with a Redis that belongs to nobody (Argo CD 3.6.7, autoSync in controller/appcontroller.go).
-# A redis (platform/redis/), a postgresql (platform/postgresql/), a mysql (platform/mysql/) and a rabbitmq
-# (platform/rabbitmq/) are removed in the same way, and kept removed by the same policy.
+# A redis (platform/redis/), a postgresql (platform/postgresql/), a mysql (platform/mysql/), a rabbitmq
+# (platform/rabbitmq/) and a kafka (platform/kafka/) are removed in the same way, and kept removed by the same policy.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -25,7 +25,7 @@ spec:
       expression: >-
         object.metadata.name.startsWith('a2p-cache-') || object.metadata.name.startsWith('a2p-redis-') ||
         object.metadata.name.startsWith('a2p-pg-') || object.metadata.name.startsWith('a2p-mysql-') ||
-        object.metadata.name.startsWith('a2p-rmq-')
+        object.metadata.name.startsWith('a2p-rmq-') || object.metadata.name.startsWith('a2p-kafka-')
   validations:
     # Asked for each Application, and all must agree.
     - expression: params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)
