@@ -3446,7 +3446,9 @@ def attached(stage, pods, of):
     check(f"so is another plan for the {kind}", refused("alice", "PUT", f"/capacities/{orders}", {"parameters": {"plan": "medium"}}) == ("invalid_parameters", "$.parameters.plan"))
     check(f"the attachment and its rotation have changed neither the Application of the {kind} nor its pod", the_service() == unchanged)
     replaced("e2e-orders")
-    check(f"the pod of the {kind} is deleted: its successor serves the delivered credential and has the key", pod(*of.READ) == "v")
+    # The nodes learn a moment after it is ready that the Service leads to the successor: what was seen meanwhile is in the log.
+    seen = until(f"the {kind} answers after its pod was replaced", lambda said: said == "v", lambda: pod(*of.READ), 15, 1)
+    check(f"the pod of the {kind} is deleted: its successor serves the delivered credential and has the key (it said: {seen})", pod(*of.READ) == "v")
     of.on_volume("e2e-orders", user, [second["password"], *administrators[-1:]], delivered + administrators)
     stage.reaches(b, "ready", agent="bob")
     stage.reaches(other, "ready", agent="bob")
