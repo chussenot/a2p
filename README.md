@@ -11,7 +11,8 @@ audience: everyone
 `a2p serve` is an HTTP server through which software agents discover, request, inspect, change
 and release [Capacity](docs/explanation/providing-resources.md). It provisions nothing itself: each
 request becomes a merge request in GitLab, which a person accepts, and an existing mechanism does
-the rest: Terraform for a namespace, Crossplane for a GitLab group, Argo CD for a cache, a redis or the credential of one.
+the rest: Terraform for a namespace, Crossplane for a GitLab group, Argo CD for a cache, for a
+redis, postgresql, mysql, rabbitmq or kafka, and for the credential of one.
 
 A2P is the control plane in front of these tools. It knows each agent by an id that never changes, and what it may ask
 for; it records every request before GitLab hears of it, follows it until the resource works, and

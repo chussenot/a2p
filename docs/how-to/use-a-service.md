@@ -1,19 +1,20 @@
 ---
 title: Use a service from a pod
-description: For the author of an agent. Request a redis, attach it to a namespace, use it from a pod, replace its password and release everything in the right order, with curl and kubectl.
+description: For the author of an agent. Request a data service, attach it to a namespace, use it from a pod, replace its password and release everything in the right order, with curl and kubectl.
 audience: users
 ---
 
 # Use a service from a pod
 
-For the author of an agent. The service here is a `redis`. Its limits, such as who can reach its port and what is kept:
-[`redis`](../reference/capacity-api.md#redis) and [`attachment`](../reference/capacity-api.md#attachment).
+For the author of an agent. The service here is a `redis`. For another kind, put its name in the place of `redis` in the commands: only the
+[pod that uses it](#use-it-from-a-pod) differs. The limits of each kind, such as who can reach its port and what is kept, are in
+[Services](../reference/capacity-api.md#services).
 
 ## Before you start
 
 - [Request a Capacity](request-capacity.md) works for you, and `a2p` and `call` are defined as there.
 - Your profile declares the version `2026-12-25` of the capability. To an older one, these kinds do not exist.
-- `call "$a2p/v1/kinds"` shows `redis` and `attachment`. If not, ask the owner of the platform to
+- `call "$a2p/v1/kinds"` shows the kind of the service and `attachment`. If not, ask the owner of the platform to
   [allow them](manage-agents.md#change-what-an-agent-may-request).
 - You have the namespace `team-a`, `ready`, and may start pods in `a2p-ns-team-a`. a2p gives no access to Kubernetes: ask the owner.
 
@@ -29,10 +30,10 @@ until it is `ready`: an attachment to a service that is not merged is refused, a
 
 ```bash
 call "$a2p/v1/capacities" --header "Idempotency-Key: $(openssl rand -hex 16)" --data \
-  '{"kind":"attachment","name":"orders-team-a","parameters":{"service":"redis.orders","namespace":"team-a","alias":"cache","rotation":1}}'
+  '{"kind":"attachment","name":"orders-team-a","parameters":{"service":"redis.orders","namespace":"team-a","alias":"orders","rotation":1}}'
 ```
 
-Once `attachment.orders-team-a` is `ready`, the Secret `a2p-att-cache` is in the namespace `a2p-ns-team-a`. This tells you
+Once `attachment.orders-team-a` is `ready`, the Secret `a2p-att-orders` is in the namespace `a2p-ns-team-a`. This tells you
 where it is, not what it has:
 
 ```bash
@@ -41,14 +42,28 @@ call "$a2p/v1/capacities/attachment.orders-team-a" | jq .capacity.connection
 
 ## Use it from a pod
 
-`envFrom` makes a variable of each key of the Secret: `host`, `port`, `username`, `password`, `url` and `rotation`.
+Save the manifest of your service, below, as `client.yaml`, and start it:
+
+```bash
+kubectl apply -f client.yaml
+kubectl -n a2p-ns-team-a wait pod/client --for=condition=Ready --timeout=120s
+```
+
+Then run the command under that manifest.
+
+- `envFrom` makes a variable of each key of the Secret. Those of each kind: [`attachment`](../reference/capacity-api.md#attachment).
+- `IMAGE` is any image with a client of the service that the cluster has. The kind cluster of this repository downloads nothing: there, take
+  the one that the service runs, `image:` in `platform/KIND/values.yaml`.
+- The requests and the limits of all your pods must fit what you requested for the namespace. A container that states none counts
+  with 50m, and 64Mi requested and 128Mi as its limit.
+- `url` has the password: do not log it.
+
+### `redis`
 
 ```yaml
 apiVersion: v1
 kind: Pod
-metadata:
-  name: client
-  namespace: a2p-ns-team-a
+metadata: {name: client, namespace: a2p-ns-team-a}
 spec:
   automountServiceAccountToken: false
   containers:
@@ -57,26 +72,47 @@ spec:
       imagePullPolicy: IfNotPresent
       command: [sleep, infinity]
       envFrom:
-        - secretRef:
-            name: a2p-att-cache
+        - secretRef: {name: a2p-att-orders}
       resources:
         requests: {cpu: 10m, memory: 32Mi}
         limits: {memory: 32Mi}
 ```
 
-- `IMAGE` is any image with a Redis client that the cluster has. The kind cluster of this repository downloads nothing: there, take the one that
-  the service runs, `image:` in [`platform/redis/values.yaml`](../../platform/redis/values.yaml).
-- The requests and the limits of all your pods must fit what you requested for the namespace. A container that states none counts
-  with 50m, and 64Mi requested and 128Mi as its limit.
-
 ```bash
-kubectl apply -f client.yaml
-kubectl -n a2p-ns-team-a wait pod/client --for=condition=Ready --timeout=120s
 kubectl -n a2p-ns-team-a exec client -- sh -c \
   'REDISCLI_AUTH="$password" redis-cli -h "$host" -p "$port" --user "$username" SET greeting hello'
 ```
 
-It answers `OK`. A program that takes an address can use `url`, which has the password: do not log it.
+It answers `OK`.
+
+### `postgresql`
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: a2p-ns-team-a}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: client
+      image: IMAGE
+      imagePullPolicy: IfNotPresent
+      command: [sleep, infinity]
+      envFrom:
+        - secretRef: {name: a2p-att-orders}
+      resources:
+        requests: {cpu: 10m, memory: 64Mi}
+        limits: {memory: 64Mi}
+```
+
+```bash
+kubectl -n a2p-ns-team-a exec client -- sh -c \
+  'PGPASSWORD="$password" psql --host="$host" --port="$port" --username="$username" --dbname="$database" \
+    --command="CREATE TABLE greeting (word text)" --command="INSERT INTO greeting VALUES ('"'hello'"')" --command="TABLE greeting"'
+```
+
+It prints the row `hello`. A pool of connections must fit the [number of the plan](../reference/capacity-api.md#postgresql), which all the
+attachments of the service share.
 
 ## Replace the password
 
@@ -84,7 +120,7 @@ Do it when somebody may have read the Secret, or when the attachment is `degrade
 
 ```bash
 call --request PUT "$a2p/v1/capacities/attachment.orders-team-a" --header "Idempotency-Key: $(openssl rand -hex 16)" \
-  --data '{"parameters":{"service":"redis.orders","namespace":"team-a","alias":"cache","rotation":2}}'
+  --data '{"parameters":{"service":"redis.orders","namespace":"team-a","alias":"orders","rotation":2}}'
 ```
 
 After the merge, the former password is refused at once, the connections opened with it are closed, and logins fail for some seconds. When the attachment is `ready` again, start again each pod

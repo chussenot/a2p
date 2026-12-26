@@ -100,30 +100,49 @@ write it: keep no secret in it. It is reachable inside the cluster only, keeps n
 and evicts the least recently used keys when it is full. A change of its memory empties it and
 interrupts it for some seconds.
 
-Argo CD applies a `gitlab-group`, a `cache`, a `redis`, a `postgresql`, a `mysql`, a `rabbitmq`, a `kafka` or an `attachment` from GitLab's `main`, which it reads every 30 seconds. Until it
+Argo CD applies every kind but `namespace` from GitLab's `main`, which it reads every 30 seconds. Until it
 has read a merge, the phase is `provisioning`, or `releasing` for a release, with the reason
 `awaiting_execution`.
 
 After `released`, GitLab keeps a group, renamed, until the date of its own removal; the name can be
 requested again at once.
 
-### `redis`
+### Services
 
-The `connection` of an inspected `redis` is its address: `{"host": "redis.a2p-redis-orders.svc", "port": 6379}`. Only the
-users of its [attachments](#attachment) can log in; Redis's own user `default` is off.
+The kinds `redis`, `postgresql`, `mysql`, `rabbitmq` and `kafka` are services: their `attachable` is `true`. The `connection` of an
+inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "port": 6379}`. Only the users of its
+[attachments](#attachment) can log in. What is said here holds for each of them:
 
 | Property | Value |
 |---|---|
+| Availability | One pod with one volume. No plan has a second pod, or a backup |
+| Network | **Every pod of the cluster can reach the port**: a NetworkPolicy has no effect on this cluster. a2p does not encrypt the connection. The password is the only protection |
+| Storage | The volume keeps the data and the users when the pod is replaced. The size of the plan is what is asked of the cluster's storage class. **The one of the kind cluster does not enforce it**: there, a service can fill the node's disk, which stops every service |
+| A full volume | It stops a `postgresql`, a `mysql`, a `rabbitmq` or a `kafka` until an operator enlarges or empties it |
+| A pod that does not start, or stops | The phase stays `reconciling`, not `degraded`, until the pod starts or the service is released |
+| A rotation while every connection is in use | Of a `postgresql` or a `mysql`, when other attachments use them all: the new password cannot be tried, so the attachment is `reconciling`, then `degraded`, and the former password is refused. Free a connection, then request another rotation |
+| Version | The tag of `image:` in `platform/<kind>/values.yaml` |
+
+### `redis`
+
+| Property | Value |
+|---|---|
+| Users | Those of the attachments. Redis's own user `default` is off |
 | Commands | All but those that administer, such as `ACL`, `CONFIG`, `SHUTDOWN` and `MONITOR`, which get `NOPERM`. `DEBUG` is refused too |
 | Memory | That of the plan is for the data. When it is full, writes are refused and nothing is evicted |
-| Storage | One volume, which keeps the keys and the users when the pod is replaced. The size of the plan is what is asked of the cluster's storage class. **The one of the kind cluster does not enforce it**: there, a service can fill the node's disk, which stops every service |
-| Availability | One pod. No plan has a second one, or a backup |
-| Network | **Every pod of the cluster can reach the port**: a NetworkPolicy has no effect on this cluster. a2p does not encrypt the connection. The password is the only protection |
-| A pod that does not start | The phase stays `reconciling`, not `degraded`, until the pod starts or the `redis` is released |
+
+### `postgresql`
+
+| Property | Value |
+|---|---|
+| Database | `app`, the only one that the user of an attachment can connect to |
+| User | It acts as the role `app_owner`, which owns `app`. So every attachment has the same rights there, and what one creates stays when it is released. It cannot make a role. The superuser `postgres` can connect from inside the pod only |
+| Connections | Those of the plan, for all the attachments together: 30 or 100. `SHOW max_connections` answers 3 more, which PostgreSQL keeps for its superuser |
+| Memory | That of the plan is the limit of the pod. A quarter of it is the shared buffers |
 
 ### `attachment`
 
-An `attachment` gives the pods of one `namespace` of an agent a user and a password of one of its services
+An `attachment` gives the pods of one `namespace` of an agent a user and a password of one of its [services](#services)
 ([why it is a Capacity](../explanation/decisions/0014-services-and-attachments.md)). Several can name one service, each with its own user.
 
 Its `connection` is a reference to the Secret that has the credential, never the credential, which a2p cannot read:
@@ -137,11 +156,17 @@ Its `connection` is a reference to the Secret that has the credential, never the
 | `host`, `port` | The address of the service inside the cluster |
 | `username` | `att_<name>`, with the name of the attachment |
 | `password` | 64 hexadecimal digits, made in the cluster |
-| `url` | The address with the user and the password, for a `redis` as `redis://<username>:<password>@<host>:6379`, for a `mysql` as `mysql://<username>:<password>@<host>:3306/app`, for a `rabbitmq` as `amqp://<username>:<password>@<host>:5672/%2F`. Not for a `kafka` |
 | `rotation` | The rotation that this password was made for |
-| `database` | For a `postgresql` or a `mysql` only: `app` |
-| `vhost` | For a `rabbitmq` only: `/` |
-| `bootstrap`, `mechanism`, `protocol` | For a `kafka` only: `<host>:9092`, `SCRAM-SHA-512` and `SASL_PLAINTEXT` |
+
+The other keys depend on the kind of the service. `url` is the address with the user and the password:
+
+| Service | `url` | Besides |
+|---|---|---|
+| `redis` | `redis://<username>:<password>@<host>:6379` | |
+| `postgresql` | `postgresql://<username>:<password>@<host>:5432/app` | `database`: `app` |
+| `mysql` | `mysql://<username>:<password>@<host>:3306/app` | `database`: `app` |
+| `rabbitmq` | `amqp://<username>:<password>@<host>:5672/%2F` | `vhost`: `/` |
+| `kafka` | None: the Secret has no such key | `bootstrap`: `<host>:9092`, `mechanism`: `SCRAM-SHA-512`, `protocol`: `SASL_PLAINTEXT` |
 
 The name of an attachment to a `mysql` has at most 28 characters: a longer one is `invalid_parameters` at `$.name`.
 
