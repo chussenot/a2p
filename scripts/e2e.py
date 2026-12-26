@@ -2774,7 +2774,9 @@ def catalog(stage):
         return sql("SELECT json_build_array((SELECT count(*) FROM event WHERE category IN ('administration', 'intent')), (SELECT count(*) FROM request), (SELECT count(*) FROM capacity))")
 
     def audit(type_):
-        return [json.loads(line) for line in stage.a2p("--type", type_, "--json", command="audit").splitlines()]
+        """Those of this reader: another scenario of the run can have made one."""
+        events = [json.loads(line) for line in stage.a2p("--type", type_, "--json", command="audit").splitlines()]
+        return [event for event in events if event["data"]["reader_id"] == record["id"]]
 
     say("--- a reader")
     first = stage.a2p("create", "--name", "backstage", "--description", "the end-to-end test", command="reader")
@@ -2924,6 +2926,137 @@ def catalog(stage):
     wrong = nonconforming("catalog/v1/catalog.json", [["error" if "code" in answer else f"{next(iter(answer))}_answer", answer] for answer in answers])
     check(f"the {len(answers)} different answers of the catalog are valid against its schema", not wrong, wrong[:2000])
     check("which refuses a member that it does not name", nonconforming("catalog/v1/catalog.json", [["capacities_answer", {"capacities": [], "ucp": {}}]]))
+    stage.declares("alice", VERSIONS[0])
+
+
+@contextlib.contextmanager
+def portal(stage, token, component):
+    """Backstage's test application (backstage/), which reads the catalog of the server with this token. Gives its log."""
+    log, own, address = stage.dir / "backstage.log", stage.dir / "backstage.yaml", "http://localhost:7007"
+    # JSON is YAML.
+    own.write_text(json.dumps({"catalog": {"locations": [{"type": "file", "target": str(component)}]},
+                               "a2p": {"schedule": {"frequency": {"seconds": REFRESH}, "timeout": {"seconds": 10}}}}))
+
+    def ready():
+        assert process.poll() is None, log.read_text()[-2000:]
+        try:
+            return request("GET", f"{address}/.backstage/health/v1/readiness", {})[0]
+        except OSError:
+            return "no answer"
+    with socket.socket() as free:
+        check("nothing else is at the port of the application", free.connect_ex(("127.0.0.1", 7007)) != 0)
+    with log.open("w") as output:
+        process = subprocess.Popen(["mise", "exec", "--", "yarn", "start", "--config", "../../app-config.yaml", "--config", str(own)], cwd="backstage", stdout=output,
+                                   stderr=output, start_new_session=True, env=os.environ | {"A2P_URL": stage.url, "A2P_READER_TOKEN_FILE": str(token), "NODE_EXTRA_CA_CERTS": str(stage.dir / "tls.crt")})
+    try:
+        until("the application is ready", lambda status: status == 200, ready, 120)
+        yield log
+    finally:
+        # Yarn and Node start several others.
+        os.killpg(process.pid, signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(20)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+
+REFRESH = 30  # how many seconds are between two readings of the catalog by Backstage
+
+
+def backstage(stage):
+    """What Backstage shows of the Capacities, in a browser, with the token of a reader."""
+    a, service, x = "namespace.e2e-a", "redis.e2e-orders", "attachment.e2e-orders"
+    screenshot = Path("dist/e2e-backstage.png").absolute()
+    component, token, texts = stage.dir / "component.yaml", stage.dir / "reader.token", []
+    alice = json.loads(stage.a2p("inspect", "alice", "--json"))["id"]
+
+    def yarn(*command, **environment):
+        return run("mise", "exec", "--", "yarn", "--cwd", "backstage", *command, env=os.environ | environment)
+
+    def entities():
+        """What the catalog of Backstage has of a2p, by kind and name, as a guest reads it."""
+        identity = json.loads(request("GET", "http://localhost:7007/api/auth/guest/refresh", {})[1])["backstageIdentity"]["token"]
+        status, text, _ = request("GET", "http://localhost:7007/api/catalog/entities", {"Authorization": f"Bearer {identity}"})
+        assert status == 200, text
+        texts.append(text)
+        return {f"{e['kind']} {e['metadata']['name']}": e for e in json.loads(text)
+                if e["metadata"]["annotations"].get("backstage.io/managed-by-location") == f"url:{stage.url}/catalog/v1/capacities"}
+
+    def said(entity, name):
+        return entity["metadata"]["annotations"].get(f"a2p.chussenot.github.io/{name}")
+
+    def looked(what):
+        """What the card shows, which backstage/e2e/capacity.spec.ts checks."""
+        yarn("playwright", "test", "e2e/capacity.spec.ts", "--grep", what, "--trace", "off", "--reporter", "line", "--output", str(stage.dir / "playwright"),
+             E2E_COMPONENT="e2e", E2E_NAMESPACE=a, E2E_ATTACHMENT=x, E2E_SERVICE=service, E2E_SECRET="a2p-att-cache", E2E_SCREENSHOT=str(screenshot))
+
+    def age():
+        """The seconds since the latest observation that Backstage has."""
+        return time.time() - max(datetime.fromisoformat(said(e, "observed-at")).timestamp() for key, e in entities().items() if key.startswith("Resource "))
+
+    say("--- the test application")
+    run("mise", "run", "backstage-install")
+    try:
+        run("mise", "exec", "--", "node", "-e", "require('@playwright/test').chromium.launch().then(browser => browser.close())", cwd="backstage")
+    except RuntimeError as error:
+        raise AssertionError(f"no Chromium starts, which this installs: mise exec -- yarn --cwd backstage playwright install chromium\n{error}") from None
+    yarn("build")
+    component.write_text(json.dumps({"apiVersion": "backstage.io/v1alpha1", "kind": "Component", "spec": {"type": "service", "lifecycle": "production", "owner": "guests"},
+                                     "metadata": {"name": "e2e", "annotations": {"a2p.chussenot.github.io/namespace": "e2e-a"}}}))
+    token.touch(0o600)
+    token.write_text(stage.a2p("create", "--name", "e2e-portal", "--description", "the end-to-end test", command="reader"))
+    stage.former.append(token.read_text())  # to be looked for
+
+    say("--- a namespace, a redis and an attachment")
+    stage.declares("alice", VERSIONS[1], kinds={"namespace": {}, "redis": {}, "attachment": {}})
+    for wanted in ({a: {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, service: {"plan": "small"}},
+                   {x: {"service": service, "namespace": "e2e-a", "alias": "cache", "rotation": 1}}):
+        numbers = [stage.submit("alice", "POST", "/capacities", {"kind": i.split(".")[0], "name": i.split(".")[1], "parameters": parameters}) for i, parameters in wanted.items()]
+        for number in numbers:
+            stage.owner.merge(number)
+        for identity in wanted:
+            stage.reaches(identity, "ready")
+
+    with portal(stage, token, component) as log:
+        wanted = {f"Group {alice}", *(f"Resource {i}" for i in (a, service, x))}
+        until("Backstage has a Resource for each, and a Group for their agent", lambda found: found == wanted, lambda: set(entities()), 2 * REFRESH)
+        found = entities()
+        check("the Group has the name of the agent, and each Resource is owned by it", found[f"Group {alice}"]["spec"]["profile"]["displayName"] == "alice" and all(
+            e["spec"]["owner"] == f"group:a2p/{alice}" for key, e in found.items() if key.startswith("Resource ")), found)
+        depends = {key: {r["targetRef"] for r in e.get("relations", []) if r["type"] == "dependsOn"} for key, e in found.items()}
+        check("the attachment depends on the two others, and they on nothing", depends == {key: set() for key in wanted} | {f"Resource {x}": {f"resource:default/{service}", f"resource:default/{a}"}}, depends)
+        looked("fresh")
+        check(f"in a browser, the card of a Component shows its namespace, the attachment and the redis, all ready: {screenshot}", screenshot.stat().st_size)
+
+        say("--- the server is away")
+        before = {key: e["metadata"]["annotations"] for key, e in entities().items()}
+        check("the server stops with 0", stage.stop() == 0)
+        until("Backstage says that it could not read", bool, lambda: "The entities of a2p stay as they were" in log.read_text(), 2 * REFRESH + 10)
+        until("the last observation is older than three minutes", lambda old: old == "older", lambda: "older" if age() > 185 else "not yet", 240, 10)
+        found = {key: e["metadata"]["annotations"] for key, e in entities().items()}
+        check("Backstage still has them all, as it read them last", set(found) == set(before) and {said({"metadata": {"annotations": n}}, "phase") for n in found.values()} == {"ready", None}, found)
+        looked("stale")
+        say("ok  and the card shows the three as stale")
+        stage.start()
+        until("they are observed again, and Backstage has it", lambda seen: seen == "fresh", lambda: "fresh" if age() < 90 else "old", 60 + 2 * REFRESH)
+
+        say("--- release")
+        for identity in (x, service):
+            released(stage, ("alice", identity))
+            start = time.monotonic()
+            until(f"Backstage has no {identity}", lambda there: not there, lambda: f"Resource {identity}" in entities(), 2 * REFRESH)
+            say(f"ok  the Resource {identity} is gone within two refreshes, after {time.monotonic() - start:.0f} s")
+        check("the namespace is still there", set(entities()) == wanted - {f"Resource {x}", f"Resource {service}"})
+    released(stage, ("alice", a))
+    stage.a2p("revoke", "e2e-portal", command="reader")
+
+    say("--- the token")
+    files = run("git", "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
+    files = [path for path in map(Path, [*files, *Path("backstage/packages/app/dist").rglob("*")]) if path.is_file()]
+    value = token.read_text().removeprefix("a2pr_").encode()
+    found = [str(path) for path in files if value in path.read_bytes()]
+    check(f"the token of the reader is in none of {len(files)} files of the repository and of the built application", not found, found)
+    check("nor in the log of Backstage, nor in an entity", value not in log.read_bytes() and not [1 for text in texts if value.decode() in text])
     stage.declares("alice", VERSIONS[0])
 
 
@@ -3530,7 +3663,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage}
 
 
 def main():
