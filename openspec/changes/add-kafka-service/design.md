@@ -31,10 +31,25 @@ With a heap of 192 MB the broker ran out of memory at its start; with 384 MB it 
 Segments are 64 MiB instead of Kafka's 1 GiB, so that the retention of seven days can remove something on a volume of 2 GiB; no
 size bounds a topic, since the number of topics is the agent's.
 
+## What the chart showed
+
+333 MiB resident at rest and 607 MiB of 768 under six producers without a limit, four consumers, 200 partitions, every compression and the jobs of four
+attachments, with the lock below. The commands of Kafka open a port for JMX, on every address and with a random number, unless `KAFKA_JMX_OPTS` is
+set: it is set to a blank. The program's directory cannot be written: the settings and what Java unpacks go to a directory in memory. The image declares
+`/var/lib/kafka/data` as a volume, so the claim is mounted there and nowhere above. A pod that was killed, unlike one that was stopped, is ready again
+after about 13 seconds, when the controller has let its former registration go. While the broker starts, its port is closed: a login never gets a
+refusal because the users are not read yet. A full volume ends the broker.
+
 ## Attachment
 
 The chart `attachment` gets one file of commands for `kafka`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. Each can be run
-again, and the last counts a user that does not exist as dropped. The password SHALL reach the pod on standard input, be written to a file in memory that is removed at once, and the output of the tool that reads it SHALL be discarded: on a refusal, that tool prints the password.
+again, and the last counts a user that does not exist as dropped. The password SHALL reach the pod on standard input, and the tool too: the tools of Kafka read their file of settings from `/dev/stdin`, so no file has it. The output of the tool that reads it SHALL be discarded: on a refusal, that tool prints the password.
+
+The login asks about a group that nobody made: `Group not found` proves the password and the rules, and an answer about authentication or
+authorization is a refusal, also when the service has no user at all.
+
+Each tool is a Java of about 95 MiB in the pod. One job at a time has one there, behind a lock that it waits for 30 seconds: four jobs at once, on a
+broker under load, ended the container for lack of memory. A job that does not get the lock fails, and Argo CD tries again. Whoever runs a tool in the pod by hand, the proof included, runs one at a time.
 
 The Secret has the keys `host`, `port`, `bootstrap`, `username`, `password`, `mechanism`, `protocol` and `rotation`.
 

@@ -79,7 +79,7 @@ An attachment that names a `kafka` SHALL deliver the SCRAM user `att_<name>` of 
 - **THEN** it has no key `url`: `bootstrap` is `<host>:9092`, `mechanism` is `SCRAM-SHA-512` and `protocol` is `SASL_PLAINTEXT`
 
 ### Requirement: The password of a kafka is not shown
-The password SHALL reach the pod on standard input, be written to a file in memory that is removed at once, and the output of the tool that reads it SHALL be discarded: on a refusal, that tool prints the password. This file is the one exception to the rule of `capacity-attachment` that a password travels on standard input only: it is inside the pod of the service, readable by the broker's user alone, and gone at the next start of the pod at the latest.
+The password SHALL reach the pod, and the tool of Kafka that reads it, on standard input, as `capacity-attachment` says of every kind, and be written to no file. The output of that tool SHALL be discarded: on a refusal, it prints the password.
 
 #### Scenario: Failure with the password
 - **WHEN** the tool that sets a password fails
