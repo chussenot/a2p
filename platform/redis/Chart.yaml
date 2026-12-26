@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-redis
+description: A Redis for one agent, with a volume and a password, in one pod.
+version: 0.1.0

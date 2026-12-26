@@ -1,4 +1,4 @@
-# The read-only identity of `a2p serve`, and what keeps a removed cache removed, from platform/a2p/.
+# The read-only identity of `a2p serve`, and what keeps a removed cache or redis removed, from platform/a2p/.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
