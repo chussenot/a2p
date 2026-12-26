@@ -7,8 +7,8 @@ Epic: a2p-3gl. The first bead implements the requirement; the others prove it on
 | agent-access | Credentials of services stay in the cluster | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | agent-access | A policy lists the values an agent may use | a2p-3gl.2, a2p-3gl.6, a2p-3gl.8 |
 | capacity-api | A kind belongs to a version | a2p-3gl.1, a2p-3gl.6, a2p-3gl.8 |
-| capacity-api | Connection of a Capacity | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
-| capacity-api | A connection is a reference | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
+| capacity-api | Connection of a Capacity | a2p-3gl.3, a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
+| capacity-api | A connection is a reference | a2p-3gl.3, a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-api | What a kind says in 2026-12-25 | a2p-3gl.2, a2p-3gl.6, a2p-3gl.8 |
 | capacity-api | A refusal that the negotiated version cannot name | a2p-3gl.1, a2p-3gl.6, a2p-3gl.8 |
 | capacity-api | Operations | a2p-3gl.1, a2p-3gl.6, a2p-3gl.8 |
