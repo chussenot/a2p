@@ -144,7 +144,7 @@ missing_requests() {
   # Not inside a test: a call that failed is not "none".
   crds="$(k get crd -o name)"
   if [[ "$crds" == *"/applications.argoproj.io"* ]]; then
-    live+=$'\n'"$(k -n argocd get applications.argoproj.io -o name | sed -n 's,.*/a2p-cache-,platform/a2p-caches/,p; s,.*/a2p-redis-,platform/a2p-redis/,p')"
+    live+=$'\n'"$(k -n argocd get applications.argoproj.io -o name | sed -n 's,.*/a2p-cache-,platform/a2p-caches/,p; s,.*/a2p-redis-,platform/a2p-redis/,p; s,^[^/]*/a2p-att-,platform/a2p-attachments/,p')"
   fi
   if [[ "$crds" == *"/groups.groups.gitlab.m.crossplane.io"* ]]; then
     live+=$'\n'"$(k -n a2p-groups get groups.groups.gitlab.m.crossplane.io -o name | sed -n 's,.*/a2p-group-,platform/a2p-groups/,p')"

@@ -19,6 +19,7 @@
 #                                this checkout, or of DIRECTORY, needs
 #   scripts/platform.sh down     save GitLab's main and the database a2p, then remove everything,
 #                                and what Terraform made, from the cluster; the cluster stays.
+#                                It names each attachment that did not end within three minutes
 #                                It stops when it cannot save, unless given --no-backup
 #
 # Argo CD reads the cluster's own GitLab, not GitHub: a pod has no outbound network in a cloud
@@ -40,7 +41,8 @@ k() { kubectl --context "kind-$name" "$@"; }
 registry_image=ghcr.io/distribution/distribution:3.1.5
 # The Applications that hold what agents requested. `up` does not wait for them: a request
 # that fails is not the platform's failure. `down` removes them while the platform still runs.
-requested=(a2p-redis a2p-caches a2p-groups)
+# The attachments first: each ends with a job inside its service.
+requested=(a2p-attachments a2p-redis a2p-caches a2p-groups)
 
 # The Applications of platform/apps/ that `up` waits for.
 waited() {
@@ -77,6 +79,30 @@ load_terraform_image() {
     --file "$platform/terraform-image/Dockerfile" "$context" >/dev/null
   rm -rf "$context"
   "$here/kind.sh" load "$image"
+}
+
+# The image of the jobs of an attachment, which platform/attachment/values.yaml names: alpine and
+# the kubectl of this machine, as a build cannot download one either. Its tag has their versions
+# (scripts/platform_test.sh), so an image that Docker or the node has is the right one. load()
+# copies it into the node with the others.
+build_attach_image() {
+  local image version context kubectl
+  # A commit from before the attachments has none.
+  [ -e "$platform/attachment/values.yaml" ] || return 0
+  image="$(awk '$1 == "image:" {print $2}' "$platform/attachment/values.yaml")"
+  if docker image inspect "$image" >/dev/null 2>&1 || docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1; then return; fi
+  version="${image##*:}"
+  # Not mise's shim, which is a script.
+  kubectl="$(mise which kubectl 2>/dev/null || command -v kubectl)"
+  if [ "$("$kubectl" version --client -o json | jq -r .clientVersion.gitVersion)" != "v${version##*-}" ]; then
+    echo "$image cannot be built: the kubectl of this machine, $kubectl, has another version" >&2
+    return 1
+  fi
+  context="$(mktemp -d)"
+  install -m 755 "$kubectl" "$context/kubectl"
+  docker build --quiet --build-arg "ALPINE_VERSION=${version%%-*}" --tag "$image" \
+    --file "$platform/attach-image/Dockerfile" "$context" >/dev/null
+  rm -rf "$context"
 }
 
 # Serve every Crossplane package the manifests name from a registry on this machine, at
@@ -131,6 +157,7 @@ YAML
 load() {
   # Only the images the node lacks: these tags never change, and a load takes seconds.
   local image needed missing=()
+  build_attach_image
   needed="$(images | sort -u)" # not in the loop: it would hide a failure
   for image in $needed; do
     docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1 || missing+=("$image")
@@ -175,6 +202,21 @@ prepare_database() {
 repairing() {
   k -n argocd get statefulset argocd-application-controller --ignore-not-found \
     -o jsonpath='{.metadata.annotations}' | jq -r --arg key "$stopped" '.[$key] // empty'
+}
+
+# For `down`: removes the Application a2p-attachments, whose children each end with a job that drops a
+# user in a service. One whose service does not answer would never end: after three minutes those
+# that are left go without their job, and are named, as the services go next with their users.
+end_attachments() {
+  local left app
+  if k -n argocd delete application a2p-attachments --ignore-not-found --timeout=180s; then return; fi
+  left="$(k -n argocd get applications -o name)"
+  for app in $left; do
+    [[ "$app" == */a2p-att-* ]] || continue
+    echo "the attachment ${app##*/a2p-att-} did not end: it is removed without the job that drops its user" >&2
+    k -n argocd patch "$app" --type merge --patch '{"metadata":{"finalizers":null}}' >/dev/null
+  done
+  k -n argocd delete application a2p-attachments --ignore-not-found --timeout=120s
 }
 
 source="$(awk '$1 == "repoURL:" {print $2}' "$platform/root.yaml")"
@@ -316,6 +358,7 @@ case "${1:-}" in
       k delete namespaces --selector app.kubernetes.io/managed-by=terraform --timeout=120s
       # Then, one after the other, what needs the provider and GitLab to answer.
       for app in "${requested[@]}" gitlab-runner gitlab-groups gitlab-provider; do
+        if [ "$app" = a2p-attachments ]; then end_attachments; continue; fi
         k -n argocd delete application "$app" --ignore-not-found --timeout=180s
       done
       k -n argocd delete applications --all --timeout=120s
@@ -332,7 +375,7 @@ case "${1:-}" in
   images) images | sort -u ;; # what `up` would load: for scripts/platform_test.sh
   waited) waited ;;           # what `up` waits for: for scripts/platform_test.sh
   *)
-    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
