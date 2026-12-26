@@ -103,17 +103,19 @@ merged_in() {
 # An empty GitLab is not filled with a commit that lacks what lives in the cluster.
 echo namespace/a2p-ns-team >"$tmp/live/namespaces"
 # With the parents, which are no request: a2p-redis has the prefix of a redis but for its hyphen, and
-# a2p-attachments that of an attachment. A redis can have the name of an attachment's Application.
+# a2p-attachments that of an attachment. A redis can have the name of an attachment's Application, or
+# that of a postgresql's, and a postgresql that of an attachment's.
 printf 'application.argoproj.io/%s\n' a2p-caches a2p-cache-hot a2p-redis a2p-redis-orders a2p-redis-a2p-att-x \
-  a2p-attachments a2p-att-orders-team >"$tmp/live/applications"
+  a2p-redis-a2p-pg-y a2p-postgresql a2p-pg-ledger a2p-pg-a2p-att-z a2p-attachments a2p-att-orders-team >"$tmp/live/applications"
 echo group.groups.gitlab.m.crossplane.io/a2p-group-crew >"$tmp/live/groups"
 if run push; then fail "an empty GitLab was filled without the files of what lives"; fi
 for file in terraform/platform/capacity/team.json platform/a2p-caches/hot.json platform/a2p-redis/orders.json platform/a2p-redis/a2p-att-x.json \
+  platform/a2p-redis/a2p-pg-y.json platform/a2p-postgresql/ledger.json platform/a2p-postgresql/a2p-att-z.json \
   platform/a2p-attachments/orders-team.json platform/a2p-groups/crew.json; do
   grep -qx "$file" "$tmp/out" || fail "the refusal does not name $file: $(cat "$tmp/out")"
 done
-if grep -E '^platform/a2p-(caches|redis|attachments)/?\.json$' "$tmp/out"; then fail "the refusal takes a parent Application for a request"; fi
-if grep -x 'platform/a2p-attachments/x.json' "$tmp/out"; then fail "the refusal takes a redis for an attachment"; fi
+if grep -E '^platform/a2p-(caches|redis|postgresql|attachments)/?\.json$' "$tmp/out"; then fail "the refusal takes a parent Application for a request"; fi
+if grep -xE 'platform/a2p-attachments/[xz]\.json|platform/a2p-postgresql/y\.json' "$tmp/out"; then fail "the refusal takes a redis or a postgresql for an attachment, or a redis for a postgresql"; fi
 # The cache alone from here on: it is the one that GitLab's main gets below.
 echo application.argoproj.io/a2p-cache-hot >"$tmp/live/applications"
 if ours; then fail "a refused push filled GitLab"; fi

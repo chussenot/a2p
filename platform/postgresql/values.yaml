@@ -1,0 +1,15 @@
+# The namespace is a2p-pg-<name>. Each Application of platform/a2p-postgresql/ gives these six.
+name: null
+owner: null
+# The name of the plan the three numbers below come from. The chart uses the numbers only.
+plan: null
+# The limit of the pod. A quarter of it is PostgreSQL's shared buffers.
+memoryMiB: null
+# The size asked for the volume. The storage class of the kind cluster does not enforce it.
+storageMiB: null
+# The most connections at a time, the three that PostgreSQL keeps for its superuser included.
+maxConnections: null
+# A pin of its own, today that of a2p's database (platform/a2p-database/), which the node already has:
+# a bump of that one must not move the data of the agents. Another major version does not start on
+# the data of this one.
+image: postgres:18.7-alpine

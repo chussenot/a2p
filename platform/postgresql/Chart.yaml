@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-postgresql
+description: A PostgreSQL for one agent, with a volume and one database, in one pod.
+version: 0.1.0
