@@ -27,7 +27,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Documentation (a2p-wqh.5)
 
-- [ ] 5.1 How to add the module and the plugin to a Backstage, with the reader's token; reference of the entities and annotations; what the test application is not; `docs-curator`
+- [x] 5.1 How to add the module and the plugin to a Backstage, with the reader's token; reference of the entities and annotations; what the test application is not; `docs-curator`
 - Proof: `mise run check-docs && mise run docs-build`
 
 ## 6. Review and archive (a2p-wqh.6)
