@@ -40,7 +40,7 @@ k() { kubectl --context "kind-$name" "$@"; }
 registry_image=ghcr.io/distribution/distribution:3.1.5
 # The Applications that hold what agents requested. `up` does not wait for them: a request
 # that fails is not the platform's failure. `down` removes them while the platform still runs.
-requested=(a2p-caches a2p-groups)
+requested=(a2p-redis a2p-caches a2p-groups)
 
 # The Applications of platform/apps/ that `up` waits for.
 waited() {
