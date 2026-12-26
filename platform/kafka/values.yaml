@@ -1,0 +1,12 @@
+# The namespace is a2p-kafka-<name>. Each Application of platform/a2p-kafka/ gives these five.
+name: null
+owner: null
+# The name of the plan the two numbers below come from. The chart uses the numbers only.
+plan: null
+# The limit of the pod. Half of it is the heap of the broker.
+memoryMiB: null
+# The size asked for the volume. The storage class of the kind cluster does not enforce it.
+storageMiB: null
+# A pin of its own, which scripts/platform.sh loads on the node. Its tools are what the jobs of the
+# attachments administer and log in with (platform/attachment/files/kafka.sh).
+image: apache/kafka:4.4.0

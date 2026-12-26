@@ -1,0 +1,107 @@
+{{- $namespace := printf "a2p-kafka-%s" (required "name is required" .Values.name) }}
+{{- $memory := int (required "memoryMiB is required" .Values.memoryMiB) }}
+{{- /* The image declares it as a volume of its own, which would hide one mounted above it. */}}
+{{- $volume := "/var/lib/kafka/data" }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $namespace }}
+  annotations:
+    a2p.chussenot.github.io/owner: {{ required "owner is required" .Values.owner | quote }}
+---
+# No NetworkPolicy, on purpose: it has no effect on this cluster. Every pod can reach the port, and
+# the password is the only protection.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  # Its pod is kafka-0, whatever replaces it: the rights of the attachments' jobs name it.
+  name: kafka
+  namespace: {{ $namespace }}
+spec:
+  serviceName: kafka
+  # Stated, although it is the default: Argo CD puts back only what the chart says.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kafka
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kafka
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # appuser in this image: a job of an attachment runs its commands as it.
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kafka
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            # In the pod's own description, so that a change of the script starts the pod again.
+            - |
+              {{- .Files.Get "files/start.sh" | nindent 14 }}
+            - start.sh
+            - /tmp
+            # Not the root of the volume: Kafka refuses a directory there that is not its own.
+            - {{ $volume }}/log
+            - {{ $memory | quote }}
+            - kafka.{{ $namespace }}.svc
+            - kafka-server-start.sh
+          ports:
+            - containerPort: 9092
+          # It opens the port and says nothing: the broker listens once it has read its users, and a probe
+          # that spoke Kafka would need a password, and a Java. No liveness probe: it would kill a long
+          # recovery of the topics, and the broker ends when it breaks.
+          readinessProbe:
+            tcpSocket:
+              port: 9092
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: {{ $memory }}Mi
+            limits:
+              memory: {{ $memory }}Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: data, mountPath: {{ $volume }}}
+            - {name: memory, mountPath: /tmp}
+      volumes:
+        # The settings, the lock of the jobs, and the compression libraries that Java unpacks.
+        - name: memory
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ int (required "storageMiB is required" .Values.storageMiB) }}Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: {{ $namespace }}
+spec:
+  selector:
+    app.kubernetes.io/name: kafka
+  ports:
+    - port: 9092
