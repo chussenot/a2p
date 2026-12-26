@@ -420,7 +420,7 @@ func TestNoParameters(t *testing.T) {
 }
 
 // laterPlans is the table of plans of the tests' own kind.
-var laterPlans = []Plan{{"tiny", 16, 64}, {"large", 512, 4096}}
+var laterPlans = []Plan{{Name: "tiny", MemoryMiB: 16, StorageMiB: 64}, {Name: "large", MemoryMiB: 512, StorageMiB: 4096}}
 
 // later is a kind of the tests' own, which a later version of the capability introduced, with
 // more to check than a redis has. It has plans, a number, and can be attached. Its file is
@@ -492,6 +492,70 @@ func TestPlanParameter(t *testing.T) {
 	}
 	if p := planParameter(laterPlans); p.Minimum != 4 || p.Maximum != 5 || !strings.Contains(p.Description, "tiny has 16 MiB of memory and 64 MiB of storage") {
 		t.Errorf("the plans of the tests: %+v", p)
+	}
+}
+
+// What every service has in common is made once, from the literal of the kind, its port and its
+// plans: where its file is, what the file states, how it is read back, where the service
+// listens, and what the Secret of an attachment to it has. A plan can limit the connections.
+func TestService(t *testing.T) {
+	plans := []Plan{{Name: "tiny", MemoryMiB: 16, StorageMiB: 64, MaxConnections: 5}, {Name: "large", MemoryMiB: 512, StorageMiB: 4096, MaxConnections: 50}}
+	k := service(Kind{Name: "queue", Prefix: "q", Description: "A kind of the tests.", Attachable: true, secretKeys: []string{"host", "vhost"}}, 5672, plans)
+	t.Cleanup(Add(k))
+	if k.Since != "2026-12-25" || k.Provisioner != "argocd" || k.Executes != "argocd" || k.Provides != "argocd" ||
+		!reflect.DeepEqual(k.Parameters, []Parameter{planParameter(plans)}) || k.Path("orders") != "platform/a2p-queue/orders.json" {
+		t.Fatalf("a service: %+v", k)
+	}
+	if said := k.Parameters[0].Description; !strings.Contains(said, "tiny has 16 MiB of memory, 64 MiB of storage and 5 connections, large has 512 MiB of memory, 4096 MiB of storage and 50 connections. No plan has") {
+		t.Errorf("the plans of a kind that limits the connections: %s", said)
+	}
+	p := Parameters{"plan": "large"}
+	content, err := k.Render("orders", "alice", p)
+	want := `{
+		"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+		"metadata": {"name": "a2p-q-orders", "namespace": "argocd", "annotations": {"a2p.chussenot.github.io/owner": "alice"},
+			"finalizers": ["resources-finalizer.argocd.argoproj.io"]},
+		"spec": {
+			"project": "default",
+			"source": {"repoURL": "http://gitlab.gitlab.svc/root/a2p.git", "targetRevision": "main", "path": "platform/queue",
+				"helm": {"valuesObject": {"name": "orders", "owner": "alice", "plan": "large", "memoryMiB": 512, "storageMiB": 4096, "maxConnections": 50}}},
+			"destination": {"server": "https://kubernetes.default.svc"},
+			"syncPolicy": {"automated": {"prune": true, "selfHeal": true}}}}`
+	if err != nil || !sameJSON(content, []byte(want)) {
+		t.Errorf("the file of a service: %v\n%s", err, content)
+	}
+	if owner, got, err := k.Parse("orders", content); err != nil || owner != "alice" || !reflect.DeepEqual(got, p) {
+		t.Errorf("read back: %q, %v, %v", owner, got, err)
+	}
+	for name, edit := range map[string][2]string{
+		"the connections of another plan": {`"maxConnections": 50`, `"maxConnections": 5`},
+		"no connections":                  {`,` + "\n" + `          "maxConnections": 50`, ``},
+	} {
+		changed := strings.Replace(string(content), edit[0], edit[1], 1)
+		if _, _, err := k.Parse("orders", []byte(changed)); err == nil || changed == string(content) {
+			t.Errorf("a file with %s was read:\n%s", name, changed)
+		}
+	}
+	if got, _ := json.Marshal(k.Connection("orders", p)); string(got) != `{"host":"queue.a2p-q-orders.svc","port":5672}` {
+		t.Errorf("where a service listens: %s", got)
+	}
+	// The Secret of an attachment has the keys of the kind of its service, and a kind without keys has none to name.
+	to := func(service string) string {
+		got, _ := json.Marshal(Attachment.Connection("x", Parameters{"service": service, "namespace": "team-a", "alias": "cache", "rotation": 1}))
+		return string(got)
+	}
+	if got := to("queue.orders"); got != `{"secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-cache","keys":["host","vhost"]}}` {
+		t.Errorf("the connection of an attachment to a service with keys of its own: %s", got)
+	}
+	for _, service := range []string{"cache.orders", "nosuchkind.orders", "orders"} {
+		if got := to(service); got != "null" {
+			t.Errorf("the connection of an attachment to %s: %s", service, got)
+		}
+	}
+	// What an answer has is a copy: changing it changes nothing of the kind.
+	Attachment.Connection("x", Parameters{"service": "queue.orders", "namespace": "team-a", "alias": "cache"}).(Credential).Secret.Keys[0] = "other"
+	if k.secretKeys[0] != "host" {
+		t.Error("the keys of the kind were changed through a connection")
 	}
 }
 

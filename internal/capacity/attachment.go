@@ -1,6 +1,9 @@
 package capacity
 
-import "regexp"
+import (
+	"regexp"
+	"slices"
+)
 
 var aliasPattern = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$`)
 
@@ -151,13 +154,12 @@ var Attachment = &Kind{
 	connection: func(_ string, p Parameters) any {
 		ns, _ := p["namespace"].(string)
 		alias, _ := p["alias"].(string)
-		if ns == "" || alias == "" {
+		id, _ := p["service"].(string)
+		service, _ := ParseID(id)
+		if ns == "" || alias == "" || service == nil || service.secretKeys == nil {
 			return nil
 		}
-		// shortcut: the keys of a redis, the only kind that can be attached; a kind with other keys gets its own list here.
-		return Credential{SecretReference{
-			Namespace: namespace.ResourceName(ns), Name: "a2p-att-" + alias,
-			Keys: []string{"host", "port", "username", "password", "url", "rotation"},
-		}}
+		// The keys are those the chart of an attachment writes for the kind of the service.
+		return Credential{SecretReference{Namespace: namespace.ResourceName(ns), Name: "a2p-att-" + alias, Keys: slices.Clone(service.secretKeys)}}
 	},
 }
