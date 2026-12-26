@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Checks what the server says against the published schemas: the real answers that the
-# tests named TestSamples of any package write into $A2P_SAMPLES, one file each, named
-# <schema>__<name>.json. <schema> is a $def of docs/ucp/2026-12-24/capacity.json, or
-# `profile` or `ucp-error`, which are UCP's own schemas. Also checks those files
-# themselves, the authority of the addresses in the profile, and that a broken sample is
-# refused. No schema is fetched: every $ref is resolved from the files of the repository.
+# Checks what the server says against the published schemas, once per version of the
+# capability: the real answers that the tests named TestSamples of any package write into
+# $A2P_SAMPLES/<version>/, one file each, named <schema>__<name>.json. <schema> is a $def of
+# docs/ucp/<version>/capacity.json, or `profile` or `ucp-error`, which are UCP's own schemas.
+# Also checks those files themselves, the authority of the addresses in the profile, and
+# that a broken sample is refused. No schema is fetched: every $ref is resolved from the
+# files of the repository.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# There must be a sample of each. Add a $def here with the first answer that has it.
+# There must be a sample of each, in every version. Add a $def here with the first answer that has it.
 samples=(profile ucp-error ucp_success ucp_error outcome error
   create_request change_request release_request kinds_answer capacities_answer capacity_answer receipt_answer history_answer)
 
@@ -33,20 +34,35 @@ from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
 OFFICIAL = Path("internal/ucp/testdata/ucp-v2026-08-25")
-OURS = Path("docs/ucp/2026-12-24")
+PUBLISHED = Path("docs/ucp")
 UCP = "https://ucp.dev/schemas/"
-BASE = "https://chussenot.github.io/a2p/ucp/2026-12-24/"
+VERSIONS = sorted(path.name for path in PUBLISHED.iterdir() if path.is_dir())
 
 
 def load(path):
     return json.loads(path.read_text())
 
 
+def base(version):
+    return f"https://chussenot.github.io/a2p/ucp/{version}/"
+
+
+# The files of every version: the profile declares them all, whatever version a sample is of.
 schemas = {s["$id"]: s for s in map(load, OFFICIAL.rglob("*.json"))}
-schemas[BASE + "capacity.json"] = capacity = load(OURS / "capacity.json")
-documents = schemas | {BASE + "rest.openapi.json": load(OURS / "rest.openapi.json")}
+schemas |= {base(v) + "capacity.json": load(PUBLISHED / v / "capacity.json") for v in VERSIONS}
+documents = schemas | {base(v) + "rest.openapi.json": load(PUBLISHED / v / "rest.openapi.json") for v in VERSIONS}
 # A registry without `retrieve`: a $ref to anything else is an error, not a request.
 registry = Registry().with_resources((uri, DRAFT202012.create_resource(d)) for uri, d in documents.items())
+# The version whose samples are checked.
+BASE = capacity = None
+
+
+def use(version):
+    global BASE, capacity
+    BASE = base(version)
+    capacity = schemas[BASE + "capacity.json"]
+    if capacity["$id"] != BASE + "capacity.json" or capacity["version"] != version:
+        yield f"capacity.json is in the directory of {version}, and says it is {capacity['$id']}, version {capacity['version']}"
 
 
 def errors(document, ref):
@@ -86,12 +102,16 @@ def check_files():
     for uri, document in documents.items():
         for ref in refs(document):
             registry.resolver(uri).lookup(ref)
-    for name, definition in capacity["$defs"].items():
-        for example in definition.get("examples", []):
-            if found := errors(example, f"{BASE}capacity.json#/$defs/{name}"):
-                yield f"capacity.json: the example of {name}: {found}"
-    openapi = OURS / "rest.openapi.json"
-    validate_openapi(load(openapi), base_uri=openapi.resolve().as_uri())
+    for version in VERSIONS:
+        yield from use(version)
+        for name, definition in capacity["$defs"].items():
+            for example in definition.get("examples", []):
+                if found := errors(example, f"{BASE}capacity.json#/$defs/{name}"):
+                    yield f"{version}/capacity.json: the example of {name}: {found}"
+        openapi = PUBLISHED / version / "rest.openapi.json"
+        if load(openapi)["info"]["version"] != version:
+            yield f"{openapi} is of another version"
+        validate_openapi(load(openapi), base_uri=openapi.resolve().as_uri())
 
     # The examples of the specification, so that a check that accepts anything fails.
     for name, url, want in [
@@ -149,19 +169,28 @@ def check_refusals(samples):
     yield from broken("ucp-error__incompatible", lambda d: d["messages"][0].pop("severity"))
     yield from broken("outcome__incompatible", lambda d: d["messages"][0].update(severity="recoverable"))
     yield from broken("ucp_success__negotiated", lambda d: d.update(capabilities={}))
+    # An envelope of another version: each version is checked against its own files.
+    yield from broken("ucp_success__negotiated", lambda d: d["capabilities"][capacity["name"]][0].update(version="2000-01-01"))
     yield from broken("error__header", lambda d: d.update(status=400))
 
 
 directory, wanted = Path(sys.argv[1]), sys.argv[2:]
-samples = {path.stem: load(path) for path in sorted(directory.glob("*.json"))}
 problems = list(check_files())
-problems += [f"no sample of {schema}" for schema in wanted if not any(n.startswith(schema + "__") for n in samples)]
-problems += [f"{name}: {problem}" for name, document in samples.items() for problem in check_sample(name, document)]
-problems = problems or list(check_refusals(samples))
+if (found := sorted(path.name for path in directory.iterdir())) != VERSIONS:
+    problems.append(f"the samples are of the versions {found}, and docs/ucp has {VERSIONS}")
+counts = []
+for version in VERSIONS:
+    samples = {path.stem: load(path) for path in sorted((directory / version).glob("*.json"))}
+    counts.append(f"{len(samples)} samples of {version}")
+    found = list(use(version))
+    found += [f"no sample of {schema}" for schema in wanted if not any(n.startswith(schema + "__") for n in samples)]
+    found += [f"{name}: {problem}" for name, document in samples.items() for problem in check_sample(name, document)]
+    found = found or list(check_refusals(samples))
+    problems += [f"{version}: {problem}" for problem in found]
 for problem in problems:
     print("ucp_test:", problem, file=sys.stderr)
 if problems:
     sys.exit(1)
-print(f"ucp_test: ok, {len(samples)} samples")
+print("ucp_test: ok,", ", ".join(counts))
 PY
 uvx --quiet --with "$JSONSCHEMA" --with "$OPENAPI_SPEC_VALIDATOR" python -I "$tmp/check.py" "$tmp/samples" "${samples[@]}"

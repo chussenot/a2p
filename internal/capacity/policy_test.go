@@ -25,3 +25,29 @@ func TestParsePolicy(t *testing.T) {
 		}
 	}
 }
+
+// A policy lists the values an agent may use. One that cannot be set is refused: an empty
+// list, a value that the kind does not list, a list for a parameter without listed values.
+func TestPolicyValues(t *testing.T) {
+	addLater(t)
+	p, err := ParsePolicy([]byte(`{"kinds": {"later": {"values": {"plan": ["tiny"]}, "max": {"size": 5}}, "namespace": {}}}`))
+	if err != nil || len(p.Kinds["later"].Values["plan"]) != 1 || p.Kinds["later"].Values["plan"][0] != "tiny" || p.Kinds["namespace"].Values != nil {
+		t.Errorf("policy = %+v, %v", p, err)
+	}
+	for content, want := range map[string]string{
+		`{"kinds": {"later": {"values": {"plan": []}}}}`:                       "plan",
+		`{"kinds": {"later": {"values": {"plan": null}}}}`:                     "plan",
+		`{"kinds": {"later": {"values": {"plan": ["tiny", "huge"]}}}}`:         "huge",
+		`{"kinds": {"later": {"values": {"size": ["1"]}}}}`:                    "size",
+		`{"kinds": {"later": {"values": {"plans": ["tiny"]}}}}`:                "plans",
+		`{"kinds": {"later": {"Values": {"plan": ["tiny"]}}}}`:                 "Values",
+		`{"kinds": {"later": {"values": {"plan": "tiny"}}}}`:                   "plan",
+		`{"kinds": {"later": {"max": {"plan": 5}}}}`:                           "plan",
+		`{"kinds": {"namespace": {"values": {"cpu_millicores": ["1000"]}}}}`:   "cpu_millicores",
+		`{"kinds": {"gitlab-group": {"values": {"description": ["a team"]}}}}`: "description",
+	} {
+		if _, err := ParsePolicy([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", content, err, want)
+		}
+	}
+}

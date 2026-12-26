@@ -1,0 +1,766 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Capacity",
+    "version": "2026-12-25",
+    "description": "The REST binding of the service io.github.chussenot.platform. The address of the endpoint is in the profile of the server, at /.well-known/ucp."
+  },
+  "servers": [
+    {
+      "url": "{endpoint}",
+      "description": "The endpoint that the profile declares",
+      "variables": {
+        "endpoint": {
+          "default": "https://127.0.0.1:8443/v1"
+        }
+      }
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/kinds": {
+      "get": {
+        "operationId": "list_kinds",
+        "summary": "List the kinds the agent may request",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ucp_agent"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The kinds, or a business outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "capacity.json#/$defs/kinds_answer"
+                    },
+                    {
+                      "$ref": "capacity.json#/$defs/outcome"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "422": {
+            "$ref": "#/components/responses/profile_refused"
+          },
+          "424": {
+            "$ref": "#/components/responses/profile_unreachable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal_error"
+          },
+          "502": {
+            "$ref": "#/components/responses/upstream_refused"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/capacities": {
+      "get": {
+        "operationId": "list_capacities",
+        "summary": "List the agent's Capacities",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ucp_agent"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Capacities, or a business outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "capacity.json#/$defs/capacities_answer"
+                    },
+                    {
+                      "$ref": "capacity.json#/$defs/outcome"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "422": {
+            "$ref": "#/components/responses/profile_refused"
+          },
+          "424": {
+            "$ref": "#/components/responses/profile_unreachable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal_error"
+          },
+          "502": {
+            "$ref": "#/components/responses/upstream_refused"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_capacity",
+        "summary": "Request a Capacity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ucp_agent"
+          },
+          {
+            "$ref": "#/components/parameters/idempotency_key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "capacity.json#/$defs/create_request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A business outcome. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "capacity.json#/$defs/outcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A merge request was submitted. Nothing is provisioned yet.",
+            "headers": {
+              "Location": {
+                "description": "The address of the Capacity.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "capacity.json#/$defs/receipt_answer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/idempotency_key_reused"
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "422": {
+            "$ref": "#/components/responses/profile_refused"
+          },
+          "424": {
+            "$ref": "#/components/responses/profile_unreachable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal_error"
+          },
+          "502": {
+            "$ref": "#/components/responses/upstream_refused"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/capacities/{id}": {
+      "get": {
+        "operationId": "get_capacity",
+        "summary": "Inspect a Capacity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ucp_agent"
+          },
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Capacity, or a business outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "capacity.json#/$defs/capacity_answer"
+                    },
+                    {
+                      "$ref": "capacity.json#/$defs/outcome"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "422": {
+            "$ref": "#/components/responses/profile_refused"
+          },
+          "424": {
+            "$ref": "#/components/responses/profile_unreachable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal_error"
+          },
+          "502": {
+            "$ref": "#/components/responses/upstream_refused"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      },
+      "put": {
+        "operationId": "change_capacity",
+        "summary": "Change the parameters of a Capacity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ucp_agent"
+          },
+          {
+            "$ref": "#/components/parameters/idempotency_key"
+          },
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "capacity.json#/$defs/change_request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A business outcome. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "capacity.json#/$defs/outcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A merge request was submitted. Nothing is provisioned yet.",
+            "headers": {
+              "Location": {
+                "description": "The address of the Capacity.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "capacity.json#/$defs/receipt_answer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/idempotency_key_reused"
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "422": {
+            "$ref": "#/components/responses/profile_refused"
+          },
+          "424": {
+            "$ref": "#/components/responses/profile_unreachable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal_error"
+          },
+          "502": {
+            "$ref": "#/components/responses/upstream_refused"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/capacities/{id}/history": {
+      "get": {
+        "operationId": "get_history",
+        "summary": "Read the history of a Capacity",
+        "description": "The calling agent's own requests and their events, also of a Capacity that ended.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ucp_agent"
+          },
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many events.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The next of the page before.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The history, or a business outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "capacity.json#/$defs/history_answer"
+                    },
+                    {
+                      "$ref": "capacity.json#/$defs/outcome"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "422": {
+            "$ref": "#/components/responses/profile_refused"
+          },
+          "424": {
+            "$ref": "#/components/responses/profile_unreachable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal_error"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/capacities/{id}/release": {
+      "post": {
+        "operationId": "release_capacity",
+        "summary": "Release a Capacity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ucp_agent"
+          },
+          {
+            "$ref": "#/components/parameters/idempotency_key"
+          },
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "capacity.json#/$defs/release_request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A business outcome. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "capacity.json#/$defs/outcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A merge request was submitted. Nothing is provisioned yet.",
+            "headers": {
+              "Location": {
+                "description": "The address of the Capacity.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "capacity.json#/$defs/receipt_answer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/idempotency_key_reused"
+          },
+          "413": {
+            "$ref": "#/components/responses/body_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "422": {
+            "$ref": "#/components/responses/profile_refused"
+          },
+          "424": {
+            "$ref": "#/components/responses/profile_unreachable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal_error"
+          },
+          "502": {
+            "$ref": "#/components/responses/upstream_refused"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The token of the agent."
+      }
+    },
+    "parameters": {
+      "ucp_agent": {
+        "name": "UCP-Agent",
+        "in": "header",
+        "required": true,
+        "description": "The address of the agent's UCP profile, as a dictionary of RFC 8941.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "profile=\"https://agent.example/profile.json\""
+      },
+      "idempotency_key": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Repeating a request with the same key writes nothing more.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[ -~]{22,255}$"
+        }
+      },
+      "id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "capacity.json#/$defs/id"
+        }
+      }
+    },
+    "responses": {
+      "invalid_request": {
+        "description": "invalid_request or invalid_profile_url.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "unauthorized": {
+        "description": "unauthorized.",
+        "headers": {
+          "WWW-Authenticate": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "forbidden": {
+        "description": "forbidden: the kind, or the profile of another agent.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "not_found": {
+        "description": "not_found: no such path.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "method_not_allowed": {
+        "description": "method_not_allowed.",
+        "headers": {
+          "Allow": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "idempotency_key_reused": {
+        "description": "idempotency_key_reused.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "body_too_large": {
+        "description": "body_too_large.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "unsupported_media_type": {
+        "description": "unsupported_media_type.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "profile_refused": {
+        "description": "profile_malformed or version_unsupported.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "profile_unreachable": {
+        "description": "profile_unreachable.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "internal_error": {
+        "description": "internal_error.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "upstream_refused": {
+        "description": "upstream_refused.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      },
+      "unavailable": {
+        "description": "upstream_unavailable, or outcome_unknown: retry with the same Idempotency-Key.",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "capacity.json#/$defs/error"
+            }
+          }
+        }
+      }
+    }
+  }
+}

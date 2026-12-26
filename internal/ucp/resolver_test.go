@@ -74,6 +74,10 @@ func wantError(t *testing.T, err error, status int, code string) {
 
 const (
 	capacity = `"io.github.chussenot.platform.capacity":[{"version":"2026-12-24","spec":"https://a.example/","schema":"https://a.example/s"}]`
+	// both declares the two versions the server has, the later one first, and one it does not have.
+	both = `"io.github.chussenot.platform.capacity":[{"version":"2026-12-25","spec":"https://a.example/","schema":"https://a.example/s"},` +
+		`{"version":"2027-06-01","spec":"https://a.example/","schema":"https://a.example/s"},` +
+		`{"version":"2026-12-24","spec":"https://a.example/","schema":"https://a.example/s"}]`
 	checkout = `"dev.ucp.shopping.checkout":[{"version":"2026-08-25","spec":"https://a.example/","schema":"https://a.example/s"}]`
 )
 
@@ -101,17 +105,19 @@ func TestNegotiate(t *testing.T) {
 	}
 	tests := []struct {
 		name, body string
-		status     int // 0: no error; 200: incompatible
-		code       string
+		status     int    // 0: no error; 200: incompatible
+		code       string // of an error, or the version that is negotiated
 	}{
-		{"common capability", platformProfile(capacity), 0, ""},
-		{"among others", platformProfile(checkout + "," + capacity), 0, ""},
-		{"several versions", platformProfile(strings.Replace(capacity, "[", `[{"version":"2027-01-01","spec":"s","schema":"s"},`, 1)), 0, ""},
-		{"rest service", service(`"version":"2026-08-25","transport":"rest","spec":"s","schema":"s"`), 0, ""},
-		{"a2a service without schema", service(`"version":"2026-08-25","transport":"a2a","spec":"s"`), 0, ""},
+		{"common capability", platformProfile(capacity), 0, "2026-12-24"},
+		{"among others", platformProfile(checkout + "," + capacity), 0, "2026-12-24"},
+		{"several versions", platformProfile(strings.Replace(capacity, "[", `[{"version":"2027-01-01","spec":"s","schema":"s"},`, 1)), 0, "2026-12-24"},
+		{"rest service", service(`"version":"2026-08-25","transport":"rest","spec":"s","schema":"s"`), 0, "2026-12-24"},
+		{"a2a service without schema", service(`"version":"2026-08-25","transport":"a2a","spec":"s"`), 0, "2026-12-24"},
+		{"the later version only", platformProfile(strings.Replace(capacity, "2026-12-24", "2026-12-25", 1)), 0, "2026-12-25"},
+		{"both versions, the latest that the server has", platformProfile(both), 0, "2026-12-25"},
 
 		{"only a checkout", platformProfile(checkout), 200, ""},
-		{"another version of the capability", platformProfile(strings.Replace(capacity, "2026-12-24", "2026-12-25", 1)), 200, ""},
+		{"a version the server does not have", platformProfile(strings.Replace(capacity, "2026-12-24", "2027-06-01", 1)), 200, ""},
 		{"no capabilities", `{"ucp":{"version":"2026-08-25","services":{},"payment_handlers":{}}}`, 200, ""},
 
 		{"older protocol", strings.Replace(platformProfile(capacity), "2026-08-25", "2026-04-08", 1), 422, "version_unsupported"},
@@ -139,15 +145,15 @@ func TestNegotiate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r, url, _ := agent(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tt.body)) })
-			err := r.Negotiate(t.Context(), url)
+			version, err := r.Negotiate(t.Context(), url)
 			switch tt.status {
 			case 0:
-				if err != nil {
-					t.Errorf("error %v, want none", err)
+				if err != nil || version != tt.code {
+					t.Errorf("version %q, error %v, want %s", version, err, tt.code)
 				}
 			case 200:
-				if !errors.Is(err, ErrIncompatible) {
-					t.Errorf("error %v, want ErrIncompatible", err)
+				if !errors.Is(err, ErrIncompatible) || version != "" {
+					t.Errorf("version %q, error %v, want ErrIncompatible", version, err)
 				}
 			default:
 				wantError(t, err, tt.status, tt.code)
@@ -156,7 +162,7 @@ func TestNegotiate(t *testing.T) {
 	}
 
 	// The message names both versions.
-	err := negotiate([]byte(`{"ucp":{"version":"2026-04-08"}}`))
+	_, err := negotiate([]byte(`{"ucp":{"version":"2026-04-08"}}`))
 	if !strings.Contains(err.Error(), "2026-04-08") || !strings.Contains(err.Error(), Version) {
 		t.Errorf("version_unsupported does not name the versions: %v", err)
 	}
@@ -195,7 +201,8 @@ func TestProfileUnreachable(t *testing.T) {
 			if tt.name == "silent" {
 				r.client.Timeout = time.Second // enough for the handshake on a busy machine
 			}
-			wantError(t, r.Negotiate(t.Context(), url), http.StatusFailedDependency, "profile_unreachable")
+			_, err := r.Negotiate(t.Context(), url)
+			wantError(t, err, http.StatusFailedDependency, "profile_unreachable")
 			if hits.Load() != 1 {
 				t.Errorf("%d requests, want 1", hits.Load())
 			}
@@ -205,17 +212,20 @@ func TestProfileUnreachable(t *testing.T) {
 	t.Run("host down", func(t *testing.T) {
 		server := httptest.NewTLSServer(http.NotFoundHandler())
 		server.Close()
-		wantError(t, NewResolver(true).Negotiate(t.Context(), server.URL), http.StatusFailedDependency, "profile_unreachable")
+		_, err := NewResolver(true).Negotiate(t.Context(), server.URL)
+		wantError(t, err, http.StatusFailedDependency, "profile_unreachable")
 	})
 	t.Run("certificate not trusted", func(t *testing.T) {
 		_, url, hits := agent(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(good)) })
-		wantError(t, NewResolver(true).Negotiate(t.Context(), url), http.StatusFailedDependency, "profile_unreachable")
+		_, err := NewResolver(true).Negotiate(t.Context(), url)
+		wantError(t, err, http.StatusFailedDependency, "profile_unreachable")
 		if hits.Load() != 0 {
 			t.Error("the profile was requested")
 		}
 	})
 	t.Run("host does not resolve", func(t *testing.T) {
-		wantError(t, NewResolver(true).Negotiate(t.Context(), "https://agent.invalid/"), http.StatusBadRequest, "invalid_profile_url")
+		_, err := NewResolver(true).Negotiate(t.Context(), "https://agent.invalid/")
+		wantError(t, err, http.StatusBadRequest, "invalid_profile_url")
 	})
 }
 
@@ -225,19 +235,19 @@ func TestSpecialUseAddress(t *testing.T) {
 	strict.client.Transport.(*http.Transport).TLSClientConfig = r.client.Transport.(*http.Transport).TLSClientConfig
 	port := url[strings.LastIndex(url, ":"):]
 	for _, address := range []string{url, "https://localhost" + port, "https://[::ffff:127.0.0.1]" + port} {
-		err := strict.Negotiate(t.Context(), address)
+		_, err := strict.Negotiate(t.Context(), address)
 		wantError(t, err, http.StatusFailedDependency, "profile_unreachable")
 	}
 	if hits.Load() != 0 {
 		t.Errorf("%d requests to loopback, want none", hits.Load())
 	}
-	if err := r.Negotiate(t.Context(), url); err != nil {
+	if _, err := r.Negotiate(t.Context(), url); err != nil {
 		t.Errorf("loopback allowed: %v", err)
 	}
 
 	// Refused before the connection, even by a server on loopback.
 	for _, address := range []string{"https://169.254.169.254/", "https://10.0.0.1/"} {
-		err := r.Negotiate(t.Context(), address)
+		_, err := r.Negotiate(t.Context(), address)
 		wantError(t, err, http.StatusFailedDependency, "profile_unreachable")
 		if err == nil || !strings.Contains(err.Error(), "special-use") {
 			t.Errorf("%s: %v, want a refusal of the address", address, err)
@@ -290,7 +300,7 @@ func TestProfileCache(t *testing.T) {
 				want int32
 			}{{0, 1}, {tt.want - time.Second, 1}, {tt.want, 2}} {
 				r.now = func() time.Time { return start.Add(step.at) }
-				if err := r.Negotiate(t.Context(), url); (err == nil) != (tt.status == 200) {
+				if _, err := r.Negotiate(t.Context(), url); (err == nil) != (tt.status == 200) {
 					t.Fatal(err)
 				}
 				if hits.Load() != step.want {
@@ -312,13 +322,47 @@ func TestConcurrentRequestsFetchOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			if err := r.Negotiate(gone, url); err != nil {
-				t.Error(err)
+			if version, err := r.Negotiate(gone, url); err != nil || version != "2026-12-24" {
+				t.Error(version, err)
 			}
 		})
 	}
 	wg.Wait()
 	if hits.Load() != 1 {
 		t.Errorf("%d fetches, want 1", hits.Load())
+	}
+}
+
+// A profile that gains a version is answered in the former one for as long as it is cached,
+// an hour at most, while a server that reads it now negotiates the later one.
+func TestProfileChangedAMomentAgo(t *testing.T) {
+	var body atomic.Pointer[string]
+	former, later := platformProfile(capacity), platformProfile(both)
+	body.Store(&former)
+	cached, url, _ := agent(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=86400")
+		_, _ = w.Write([]byte(*body.Load()))
+	})
+	other := NewResolver(true)
+	other.client.Transport = cached.client.Transport
+	start := time.Now()
+	negotiated := func(r *Resolver, after time.Duration) string {
+		t.Helper()
+		r.now = func() time.Time { return start.Add(after) }
+		version, err := r.Negotiate(t.Context(), url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return version
+	}
+	if got := negotiated(cached, 0); got != "2026-12-24" {
+		t.Fatalf("negotiated %s", got)
+	}
+	body.Store(&later)
+	if a, b := negotiated(cached, time.Hour-time.Second), negotiated(other, time.Hour-time.Second); a != "2026-12-24" || b != "2026-12-25" {
+		t.Errorf("the server that cached it negotiated %s and the other %s", a, b)
+	}
+	if got := negotiated(cached, time.Hour); got != "2026-12-25" {
+		t.Errorf("after an hour: %s", got)
 	}
 }

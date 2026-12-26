@@ -74,7 +74,7 @@ func (s *Server) history(ctx context.Context, r request) (answer, error) {
 		}
 		before = n
 	}
-	k, name := capacity.ParseID(r.PathValue("id"))
+	k, name := r.parseID(r.PathValue("id"))
 	if k == nil {
 		return answer{}, errNotFound
 	}

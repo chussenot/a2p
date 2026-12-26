@@ -1,0 +1,237 @@
+package server
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/ucp"
+)
+
+const (
+	laterX      = capacities + "/later.x"
+	createLater = `{"kind":"later","name":"x","parameters":{"plan":"tiny","size":1}}`
+	changeLater = `{"parameters":{"plan":"tiny","size":2}}`
+	bothKinds   = `{"kinds":{"namespace":{},"later":{}}}`
+)
+
+// addLater puts a kind of the tests' own in the table until the test ends: one that came with
+// 2026-12-25, as a2p has none yet. It can be attached, and has a plan with listed values, which
+// cannot be changed, and a size. It is requested, written and observed like a namespace, whose
+// directory it shares. Not for a test that runs beside others.
+func addLater(t *testing.T) *capacity.Kind {
+	t.Helper()
+	k := *capacity.Lookup("namespace")
+	k.Name, k.Prefix, k.Since, k.Attachable = "later", "later", ucp.Version20261225, true
+	k.Parameters = []capacity.Parameter{
+		{Name: "plan", Type: "string", Required: true, Minimum: 4, Maximum: 5, Values: []string{"tiny", "large"}, Immutable: true, Description: "Its plan."},
+		{Name: "size", Type: "integer", Required: true, Minimum: 1, Maximum: 9, Description: "Its size."},
+	}
+	remove := capacity.Add(&k)
+	observers[k.Name] = observers["namespace"]
+	t.Cleanup(func() {
+		remove()
+		delete(observers, k.Name)
+	})
+	return &k
+}
+
+// versionOf is the version of the capability that the envelope of an answer names.
+func versionOf(a reply) any {
+	envelope, _ := a.body["ucp"].(map[string]any)
+	capabilities, _ := envelope["capabilities"].(map[string]any)
+	entries, _ := capabilities[ucp.CapabilityName].([]any)
+	if len(entries) != 1 {
+		return nil
+	}
+	return entries[0].(map[string]any)["version"]
+}
+
+// finds is what an agent sees: the kinds it may request and the ids of its Capacities.
+func (w *world) finds(agent string) (kinds, ids []string) {
+	w.t.Helper()
+	a := w.get(agent, "/v1/kinds")
+	w.want(a, 200, "")
+	for _, k := range a.body["kinds"].([]any) {
+		kinds = append(kinds, k.(map[string]any)["kind"].(string))
+	}
+	a = w.get(agent, capacities)
+	w.want(a, 200, "")
+	for _, c := range a.body["capacities"].([]any) {
+		ids = append(ids, c.(map[string]any)["id"].(string))
+	}
+	slices.Sort(ids)
+	return kinds, ids
+}
+
+func TestEveryKindHasAVersion(t *testing.T) {
+	for _, k := range capacity.Kinds() {
+		if !slices.Contains(ucp.Versions, k.Since) {
+			t.Errorf("%s came with %q, which is no version of the capability", k.Name, k.Since)
+		}
+	}
+}
+
+// The envelope names the version that was negotiated with the profile as this server last read
+// it, and a replay gets its receipt in the envelope of the version negotiated now.
+func TestNegotiatedVersion(t *testing.T) {
+	w := newWorld(t)
+	first := w.create("alice", 1)
+	w.want(first, 202, "")
+	missing := capacities + "/namespace.none"
+	if a, b := versionOf(first), versionOf(w.get("alice", missing)); a != "2026-12-24" || b != "2026-12-24" {
+		t.Fatalf("a profile that declares 2026-12-24 only is answered in %v, and refused in %v", a, b)
+	}
+
+	// The profile gains the later version. A server that reads it now negotiates it; one that
+	// has it cached does not, for an hour at most.
+	declare(t, "2026-12-24", "2026-12-25")
+	cached := w.server
+	w.server = w.start()
+	replayed := w.create("alice", 1)
+	w.want(replayed, 202, "")
+	if versionOf(replayed) != "2026-12-25" || !reflect.DeepEqual(replayed.body["receipt"], first.body["receipt"]) {
+		t.Errorf("replayed under the later version: %s\nfirst: %s", replayed.raw, first.raw)
+	}
+	w.once()
+	refused := w.get("alice", missing)
+	w.want(refused, 200, "not_found")
+	if versionOf(refused) != "2026-12-25" {
+		t.Errorf("an outcome under both versions: %s", refused.raw)
+	}
+	if a := send(cached, requestOf("alice", http.MethodGet, teamA, "", "")); versionOf(a) != "2026-12-24" {
+		t.Errorf("the server that cached the former profile: %s", a.raw)
+	}
+
+	declare(t, "2026-12-25")
+	w.server = w.start()
+	if a := w.get("alice", teamA); a.status != 200 || versionOf(a) != "2026-12-25" {
+		t.Errorf("a profile that declares the later version only: %s", a.raw)
+	}
+
+	declare(t, "2027-06-01")
+	w.server = w.start()
+	a := w.get("alice", teamA)
+	w.want(a, 200, "capabilities_incompatible")
+	content := a.message()["content"].(string)
+	if versionOf(a) != nil || !strings.Contains(content, "2026-12-24") || !strings.Contains(content, "2026-12-25") {
+		t.Errorf("a version the server does not have: %s", a.raw)
+	}
+}
+
+// To an agent whose profile has a former version, a kind that came later does not exist: it is
+// in no list, and an operation that names it is answered like one that names an unknown kind,
+// a replay included. Nothing is lost: the agent sees it again with a profile of the later version.
+func TestLaterKindHidden(t *testing.T) {
+	addLater(t)
+	declare(t, "2026-12-24", "2026-12-25")
+	w := newWorld(t)
+	w.policy("alice", bothKinds)
+	accepted := w.send("alice", http.MethodPost, capacities, createLater, 1)
+	w.want(accepted, 202, "")
+	w.want(w.create("alice", 2), 202, "")
+	all := func() {
+		t.Helper()
+		kinds, ids := w.finds("alice")
+		if !reflect.DeepEqual(kinds, []string{"namespace", "later"}) || !reflect.DeepEqual(ids, []string{"later.x", "namespace.team-a"}) {
+			t.Fatalf("with the later version, alice sees the kinds %v and the Capacities %v", kinds, ids)
+		}
+	}
+	all()
+	w.want(w.get("alice", laterX), 200, "")
+	writes := w.writes()
+
+	declare(t, "2026-12-24")
+	w.server = w.start()
+	if kinds, ids := w.finds("alice"); !reflect.DeepEqual(kinds, []string{"namespace"}) || !reflect.DeepEqual(ids, []string{"namespace.team-a"}) {
+		t.Errorf("with the former version, alice sees the kinds %v and the Capacities %v", kinds, ids)
+	}
+	for _, tt := range []struct {
+		name, method, path, body string
+		key, status              int
+		code                     string
+	}{
+		{"request", http.MethodPost, capacities, createLater, 3, 403, "forbidden"},
+		{"replay of the accepted request", http.MethodPost, capacities, createLater, 1, 403, "forbidden"},
+		{"inspect", http.MethodGet, laterX, "", 0, 200, "not_found"},
+		{"history", http.MethodGet, laterX + "/history", "", 0, 200, "not_found"},
+		{"change", http.MethodPut, laterX, changeLater, 4, 403, "forbidden"},
+		{"release", http.MethodPost, laterX + "/release", "", 5, 403, "forbidden"},
+	} {
+		ask := func(kind string) reply {
+			k := ""
+			if tt.key != 0 {
+				k = key(tt.key)
+			}
+			return send(w.server, requestOf("alice", tt.method, strings.Replace(tt.path, "later", kind, 1), strings.Replace(tt.body, "later", kind, 1), k))
+		}
+		hidden, unknown := ask("later"), ask("nosuchkind")
+		w.want(hidden, tt.status, tt.code)
+		if hidden.raw != unknown.raw || strings.Contains(hidden.raw, "later") {
+			t.Errorf("%s: a kind of a later version is answered\n%sand a kind that does not exist\n%s", tt.name, hidden.raw, unknown.raw)
+		}
+		if tt.code == "not_found" && versionOf(hidden) != "2026-12-24" {
+			t.Errorf("%s: %s", tt.name, hidden.raw)
+		}
+	}
+	w.wantWrites(writes)
+
+	declare(t, "2026-12-24", "2026-12-25")
+	w.server = w.start()
+	all()
+	replayed := w.send("alice", http.MethodPost, capacities, createLater, 1)
+	w.want(replayed, 202, "")
+	if !reflect.DeepEqual(replayed.body["receipt"], accepted.body["receipt"]) {
+		t.Errorf("replayed once the kind is seen again: %s", replayed.raw)
+	}
+	w.wantWrites(writes)
+}
+
+// refusedInUse is the answer to a refusal that only 2026-12-25 has a code for. Nothing raises
+// it yet: the answer is made by the function that makes every refusal.
+func refusedInUse(version string, logs *logBuffer, former string) reply {
+	refusal := refuse("in_use", "These attachments name it: attachment.orders-team-a. Release them first.")
+	refusal.former = former
+	recorder := httptest.NewRecorder()
+	(&Server{}).fail(recorder, &call{version: version, log: slog.New(slog.NewJSONHandler(logs, nil))}, refusal)
+	a := reply{status: recorder.Code, header: recorder.Header(), raw: recorder.Body.String()}
+	_ = json.Unmarshal(recorder.Body.Bytes(), &a.body)
+	return a
+}
+
+const namedByAttachments = "Attachments name this Capacity: release them first. A profile that declares 2026-12-25 sees them."
+
+// A refusal whose code the negotiated version does not have is 403 forbidden: its content says
+// why and names no Capacity of a later kind, and the log has the code.
+func TestRefusalTheVersionCannotName(t *testing.T) {
+	w := &world{t: t}
+	logs := &logBuffer{}
+	former := refusedInUse("2026-12-24", logs, namedByAttachments)
+	w.want(former, 403, "forbidden")
+	if former.body["content"] != namedByAttachments || strings.Contains(former.raw, "attachment.") || former.body["ucp"] != nil {
+		t.Errorf("for a former version: %s", former.raw)
+	}
+	lines := logs.lines(t, "refused without a code of the negotiated version")
+	if len(lines) != 1 || lines[0]["code"] != "in_use" || lines[0]["version"] != "2026-12-24" {
+		t.Errorf("the log: %v", lines)
+	}
+
+	later := refusedInUse("2026-12-25", logs, namedByAttachments)
+	w.want(later, 200, "in_use")
+	if later.message()["severity"] != "recoverable" || versionOf(later) != "2026-12-25" || !strings.Contains(later.raw, "attachment.orders-team-a") {
+		t.Errorf("for the version that has the code: %s", later.raw)
+	}
+	if len(logs.lines(t, "refused without a code of the negotiated version")) != 1 {
+		t.Error("a refusal that the version can name is logged as one it cannot")
+	}
+
+	if a := refusedInUse("2026-12-24", logs, ""); a.status != 403 || a.body["content"] == "" || strings.Contains(a.raw, "attachment.") {
+		t.Errorf("without a text for former versions: %s", a.raw)
+	}
+}
