@@ -186,6 +186,53 @@ EOF
 
 It prints `hello`.
 
+### `kafka`
+
+The tools of Kafka read the login from a file, which this pod writes when it starts:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: a2p-ns-team-a}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: client
+      image: IMAGE
+      imagePullPolicy: IfNotPresent
+      command:
+        - sh
+        - -c
+        - |
+          umask 077
+          cat >/tmp/client.properties <<EOF
+          security.protocol=$protocol
+          sasl.mechanism=$mechanism
+          sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="$username" password="$password";
+          EOF
+          exec sleep infinity
+      env:
+        - {name: KAFKA_HEAP_OPTS, value: -Xmx64m}
+      envFrom:
+        - secretRef: {name: a2p-att-orders}
+      resources:
+        requests: {cpu: 10m, memory: 256Mi}
+        limits: {memory: 256Mi}
+```
+
+Create the topic first: a message does not.
+
+```bash
+kubectl -n a2p-ns-team-a exec client -- sh -c '
+  cd /opt/kafka/bin
+  set -- --bootstrap-server "$bootstrap" --command-config /tmp/client.properties
+  ./kafka-topics.sh "$@" --create --topic greetings
+  echo hello | ./kafka-console-producer.sh "$@" --topic greetings
+  ./kafka-console-consumer.sh "$@" --topic greetings --from-beginning --max-messages 1'
+```
+
+Among other lines, it prints `hello`. In a program, give `bootstrap`, `protocol`, `mechanism`, `username` and `password` to its Kafka client: there is no `url`.
+
 ## Replace the password
 
 Do it when somebody may have read the Secret, or when the attachment is `degraded`. Send every parameter, with a greater `rotation`:
@@ -195,7 +242,7 @@ call --request PUT "$a2p/v1/capacities/attachment.orders-team-a" --header "Idemp
   --data '{"parameters":{"service":"redis.orders","namespace":"team-a","alias":"orders","rotation":2}}'
 ```
 
-After the merge, the former password is refused at once, the connections opened with it are closed, and logins fail for some seconds. When the attachment is `ready` again, start again each pod
+After the merge, the former password is refused at once, the connections opened with it are closed (by a `kafka` [within a minute](../reference/capacity-api.md#kafka)), and logins fail for some seconds. When the attachment is `ready` again, start again each pod
 that read the Secret at its start, as the one above did:
 
 ```bash

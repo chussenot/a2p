@@ -163,6 +163,19 @@ inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "p
 | When the pod is replaced | Durable queues stay, with their persistent messages. Other messages are lost |
 | After the release of an attachment | The queues and their messages stay |
 
+### `kafka`
+
+| Property | Value |
+|---|---|
+| Login | `SCRAM-SHA-512` over `SASL_PLAINTEXT`, and no other |
+| User | It may do everything with every topic, group and transactional id, and nothing with the broker itself or with other users |
+| Topics | A first message does not create one: create it before. Each has one copy, as there is one broker: a replication factor above 1 is refused |
+| Messages | Kept for seven days, whatever their size, in segments of 64 MiB. A topic can have a retention of its own: give it one when seven days can fill the volume |
+| Connections | The broker serves one for 30 seconds at most after its last authentication, and closes one that asks nothing for 30 seconds. A client authenticates again by itself, or connects again |
+| After a rotation | Kafka closes no connection on demand. One that was opened with the former password is served for 30 seconds at most, and none is left after a minute. A login with the former password is refused at once |
+| After the release of an attachment | A connection that is still open is refused every topic and group. When an attachment of the same name is made again within 30 seconds, that connection has its rights back, for what is left of its 30 seconds. The topics and their messages stay |
+| Memory | That of the plan is the limit of the pod. Half of it is the heap of the broker |
+
 ### `attachment`
 
 An `attachment` gives the pods of one `namespace` of an agent a user and a password of one of its [services](#services)
@@ -204,7 +217,7 @@ acceptance of its creation until its end was observed, a release of its service 
 namespace is `in_use`.
 
 **Rotation.** A change with a greater `rotation` makes another password for the same user. The service refuses the former one at once,
-and closes what it had opened. The Secret has the new one some seconds later. The data of the service stays. A lower `rotation` is `invalid_parameters` at
+and closes what it had opened, but for a `kafka`, which serves it for [30 seconds at most](#kafka). The Secret has the new one some seconds later. The data of the service stays. A lower `rotation` is `invalid_parameters` at
 `$.parameters.rotation`, the same one is `no_change`.
 
 **Phases.** Once its Application is as `main` says, the phase and the message of the condition `Available` are the first of these that applies:
@@ -223,7 +236,7 @@ and closes what it had opened. The Secret has the new one some seconds later. Th
 `ready` does not say that the Secret still has that credential: the server does not notice a Secret whose data was changed
 by hand, or a user that was dropped in the service. A greater `rotation` delivers another password.
 
-**Release.** The phase is `releasing` until the user was dropped in the service and its connections were closed. The Secret goes first.
+**Release.** The phase is `releasing` until the user was dropped in the service and its connections were closed, which a `kafka` does [a minute later at most](#kafka). The Secret goes first.
 Until `released`, someone who kept the password can still use it: usually for less than a minute, and for 16 minutes at most when
 it is released while Argo CD still tries to deliver it, if the service answers.
 While the service does not answer, Argo CD tries again without end, and what the attachment names stays `in_use`. When the
