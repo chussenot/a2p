@@ -30,11 +30,14 @@ In order, `up`:
 4. gives Argo CD a token that can only read that project;
 5. applies [`platform/root.yaml`](../../platform/root.yaml), from which Argo CD installs the rest;
 6. gives Crossplane's provider its token, and waits until every Application is synced and healthy,
-   except the five that hold what agents requested: `a2p-groups`
+   except the eight that hold what agents requested: `a2p-groups`
    ([`platform/a2p-groups/`](../../platform/a2p-groups/)), `a2p-caches`
    ([`platform/a2p-caches/`](../../platform/a2p-caches/)), `a2p-redis`
    ([`platform/a2p-redis/`](../../platform/a2p-redis/)), `a2p-postgresql`
-   ([`platform/a2p-postgresql/`](../../platform/a2p-postgresql/)) and `a2p-attachments`
+   ([`platform/a2p-postgresql/`](../../platform/a2p-postgresql/)), `a2p-mysql`
+   ([`platform/a2p-mysql/`](../../platform/a2p-mysql/)), `a2p-rabbitmq`
+   ([`platform/a2p-rabbitmq/`](../../platform/a2p-rabbitmq/)), `a2p-kafka`
+   ([`platform/a2p-kafka/`](../../platform/a2p-kafka/)) and `a2p-attachments`
    ([`platform/a2p-attachments/`](../../platform/a2p-attachments/)).
 
 GitLab takes about 3 minutes for its first start, after 70 seconds to pull and load its image in a
@@ -299,6 +302,9 @@ resources with `scripts/gitlab.sh push --accept-removal`. Users, merge requests 
 - **PostgreSQL.** See [Bump PostgreSQL](run-the-database.md#bump-postgresql). The postgresql of agents have a
   tag of their own, `image:` in `platform/postgresql/values.yaml`: a minor version replaces their pods, and a
   major one does not start on their data.
+- **The mysql, the rabbitmq and the kafka of agents.** Change the tag of `image:` in `platform/mysql/values.yaml`,
+  `platform/rabbitmq/values.yaml` or `platform/kafka/values.yaml`. It replaces their pods, and the new version must be able
+  to start on the data of the former.
 - **Terraform and its provider.** See
   [Provide resources with Terraform](provide-resources-with-terraform.md#bump-terraform).
 - **The registry.** Change `registry_image` in `scripts/platform.sh`, and remove the
@@ -322,7 +328,7 @@ scripts/platform.sh down      # saves GitLab's main and the database, then remov
 The namespaces labelled `app.kubernetes.io/managed-by=terraform` go first, with everything
 in them: no pipeline destroys them. Then the attachments agents requested go, each with a job that drops its
 user in its service; after three minutes, `down` names those that are left and removes them without that job, as their
-services go next. Then the postgresql, the redis and the caches agents requested, the runner and the
+services go next. Then the kafka, the rabbitmq, the mysql, the postgresql, the redis and the caches agents requested, the runner and the
 groups go, while the provider and GitLab still answer. An `up --no-wait` still at work in the background is stopped.
 
 Removing everything took 2 min 36 s, and the next `up` 7 min 23 s while other checks ran

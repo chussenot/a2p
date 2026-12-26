@@ -1,0 +1,12 @@
+# The namespace is a2p-rmq-<name>. Each Application of platform/a2p-rabbitmq/ gives these five.
+name: null
+owner: null
+# The name of the plan the two numbers below come from. The chart uses the numbers only.
+plan: null
+# The limit of the pod. At 40 percent of it, RabbitMQ stops accepting messages.
+memoryMiB: null
+# The size asked for the volume. The storage class of the kind cluster does not enforce it.
+storageMiB: null
+# A pin of its own, which scripts/platform.sh loads on the node. Its client is what a job of an
+# attachment logs in with (platform/attachment/files/rabbitmq.sh).
+image: rabbitmq:4.4.2-alpine

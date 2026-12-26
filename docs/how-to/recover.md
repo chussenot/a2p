@@ -29,10 +29,11 @@ Take both together, in this order, regularly, and keep them elsewhere: what was 
 | The server | Start it again. It finishes what it had begun |
 | Its GitLab or Kubernetes token | [`scripts/a2p.sh setup`](run-the-server.md#rotate-the-tokens) |
 | An agent's token | [`a2p agent rotate-token`](manage-agents.md#replace-a-token) |
+| A reader's token, as Backstage's | [`a2p reader rotate-token`](manage-readers.md#replace-the-token) |
 | Argo CD's or Crossplane's token | [Renew it](run-platform.md#renew-the-tokens) |
 | An administrator's password | [`scripts/database.sh admin`](run-the-database.md#add-an-administrator-or-replace-a-lost-password) |
 | The database, or its records | [Restore it](run-the-database.md#back-up-and-restore), then [take over from GitLab](run-the-database.md#after-a-restore) what is newer |
-| The database, without a backup | `scripts/database.sh setup`, then the same import. Owners come back, policies, tokens and the history do not |
+| The database, without a backup | `scripts/database.sh setup`, then the same import. Owners come back; policies, tokens, [readers](manage-readers.md) and the history do not |
 | GitLab, and its volume is there | [Start it, or repair it](run-platform.md#when-something-is-wrong) |
 | GitLab's volume | [Fill the new one from the backup](run-platform.md#save-and-restore-gitlabs-main), then [tell a2p](run-the-database.md#after-gitlab-was-made-again) |
 | The service of an attachment, for good | [End the attachment by hand](run-the-server.md#end-an-attachment-that-cannot-be-removed) once its release is merged |

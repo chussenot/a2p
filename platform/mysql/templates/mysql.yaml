@@ -1,0 +1,120 @@
+{{- $namespace := printf "a2p-mysql-%s" (required "name is required" .Values.name) }}
+{{- $memory := int (required "memoryMiB is required" .Values.memoryMiB) }}
+{{- $volume := "/var/lib/mysql" }}
+{{- $data := printf "%s/data" $volume }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $namespace }}
+  annotations:
+    a2p.chussenot.github.io/owner: {{ required "owner is required" .Values.owner | quote }}
+---
+# No NetworkPolicy, on purpose: it has no effect on this cluster. Every pod can reach the port, and
+# the password is the only protection.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  # Its pod is mysql-0, whatever replaces it: the rights of the attachments' jobs name it.
+  name: mysql
+  namespace: {{ $namespace }}
+spec:
+  serviceName: mysql
+  # Stated, although it is the default: Argo CD puts back only what the chart says.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mysql
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mysql
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # mysql in this image: a job of an attachment runs its commands as it.
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mysql
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            # In the pod's own description, so that a change of the script starts the pod again.
+            - |
+              {{- .Files.Get "files/start.sh" | nindent 14 }}
+            - start.sh
+            - {{ $data }}
+            - mysqld
+            - --datadir={{ $data }}
+            # The file system of the container cannot be written.
+            - --tmpdir={{ $volume }}
+            - --innodb-buffer-pool-size={{ div $memory 4 }}M
+            # MySQL's own numbers are for a machine, whatever the memory of the pod: 64 MiB of it for the
+            # log, and 1 GiB for the temporary tables of the queries, which 30 connections of a load
+            # test took until the pod was killed.
+            - --innodb-log-buffer-size={{ div $memory 32 }}M
+            - --temptable-max-ram={{ div $memory 8 }}M
+            # MySQL lets its administrator in once more when they are all taken.
+            - --max-connections={{ int (required "maxConnections is required" .Values.maxConnections) }}
+            - --performance-schema=OFF
+            # Nothing reads a binary log here, and it would fill the volume.
+            - --disable-log-bin
+            # An event runs as the user that made it, and one that sets its password would undo each rotation.
+            - --password-require-current=ON
+            # Without it, the pod listens on 33060 too.
+            - --mysqlx=OFF
+          ports:
+            - containerPort: 3306
+          # Over TCP, and until MySQL greets: it listens before it has recovered its data. As a user that
+          # nobody is, and without a password: MySQL refuses it, which is an answer, and logs nothing.
+          # No liveness probe: it would kill a long recovery, and MySQL ends when it breaks.
+          readinessProbe:
+            exec:
+              command: [mysqladmin, --host=127.0.0.1, --protocol=tcp, --user=probe, --connect-timeout=3, ping]
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: {{ $memory }}Mi
+            limits:
+              memory: {{ $memory }}Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: data, mountPath: {{ $volume }}}
+            - {name: socket, mountPath: /var/run/mysqld}
+      volumes:
+        - name: socket
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ int (required "storageMiB is required" .Values.storageMiB) }}Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: {{ $namespace }}
+spec:
+  selector:
+    app.kubernetes.io/name: mysql
+  ports:
+    - port: 3306

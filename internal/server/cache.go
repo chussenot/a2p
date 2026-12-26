@@ -48,6 +48,11 @@ type cacheApplication struct {
 				Sync struct {
 					// Resources are those of an operation that synchronizes some only, as a repair.
 					Resources []any `json:"resources"`
+					// These two, which an operator can ask for, run no job either.
+					DryRun       bool `json:"dryRun"`
+					SyncStrategy struct {
+						Apply any `json:"apply"`
+					} `json:"syncStrategy"`
 				} `json:"sync"`
 			} `json:"operation"`
 			SyncResult struct {

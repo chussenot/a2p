@@ -31,6 +31,57 @@ var services = []serviceCase{{
 	host: "postgresql.a2p-pg-x.svc", port: 5432,
 	keys: []any{"host", "port", "username", "password", "database", "url", "rotation"},
 	loss: "Merging destroys the postgresql, its database, its volume and its roles: nothing of them can be restored",
+}, {
+	kind:   "mysql",
+	small:  []string{`"memoryMiB":512`, `"storageMiB":2048`, `"maxConnections":30`},
+	medium: []string{`"memoryMiB":1536`, `"storageMiB":8192`, `"maxConnections":100`},
+	sizes: []string{
+		"small has 512 MiB of memory, 2048 MiB of storage and 30 connections", "medium has 1536 MiB of memory, 8192 MiB of storage and 100 connections",
+		"No plan has backups or a second pod",
+	},
+	limits: []string{
+		"very pod of the cluster can reach its port", "a2p does not encrypt the connection", "the password is the only protection",
+		"one pod with one volume and no backup", "a full volume stops the service until an operator enlarges or empties it",
+		"shows as reconciling until it starts or the mysql is released", "The name of an attachment to it has 28 characters at most",
+		"fails after the release of that attachment until it is made again", "must ask for the server's public key",
+	},
+	host: "mysql.a2p-mysql-x.svc", port: 3306,
+	keys: []any{"host", "port", "username", "password", "database", "url", "rotation"},
+	loss: "Merging destroys the mysql, its database, its volume and its accounts: nothing of them can be restored",
+}, {
+	kind:   "rabbitmq",
+	small:  []string{`"memoryMiB":384`, `"storageMiB":1024`},
+	medium: []string{`"memoryMiB":1024`, `"storageMiB":4096`},
+	sizes: []string{
+		"small has 384 MiB of memory and 1024 MiB of storage", "medium has 1024 MiB of memory and 4096 MiB of storage",
+		"No plan has backups or a second pod",
+	},
+	limits: []string{
+		"very pod of the cluster can reach its port", "a2p does not encrypt the connection", "the password is the only protection",
+		"one pod with one volume and no backup", "a full volume stops the service until an operator enlarges or empties it",
+		"shows as reconciling until it starts or the rabbitmq is released",
+		"It stops accepting messages when it uses 40 percent of the memory of its plan",
+	},
+	host: "rabbitmq.a2p-rmq-x.svc", port: 5672,
+	keys: []any{"host", "port", "username", "password", "vhost", "url", "rotation"},
+	loss: "Merging destroys the rabbitmq, its queues, its messages, its volume and its users: nothing of them can be restored",
+}, {
+	kind:   "kafka",
+	small:  []string{`"memoryMiB":768`, `"storageMiB":2048`},
+	medium: []string{`"memoryMiB":2048`, `"storageMiB":8192`},
+	sizes: []string{
+		"small has 768 MiB of memory and 2048 MiB of storage", "medium has 2048 MiB of memory and 8192 MiB of storage",
+		"No plan has backups or a second pod",
+	},
+	limits: []string{
+		"very pod of the cluster can reach its port", "a2p does not encrypt the connection", "the password is the only protection",
+		"one pod with one volume and no backup", "a full volume stops the service until an operator enlarges or empties it",
+		"shows as reconciling until it starts or the kafka is released",
+		"Messages are kept seven days, whatever their size", "segments of 64 MiB",
+	},
+	host: "kafka.a2p-kafka-x.svc", port: 9092,
+	keys: []any{"host", "port", "bootstrap", "username", "password", "mechanism", "protocol", "rotation"},
+	loss: "Merging destroys the kafka, its topics, its messages, its volume and its users: nothing of them can be restored",
 }}
 
 // serviceCase is what the specification of a service states of it.
@@ -478,4 +529,18 @@ func TestServiceAttachment(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A mysql limits the name of its attachments to 28 characters (capacity-mysql, "Attachment to
+// a mysql"): a longer one is refused with the parameters, and nothing is written.
+func TestNameOfAnAttachmentToAMysql(t *testing.T) {
+	w := newAttachedWorld(t, "mysql")
+	long := strings.Repeat("a", 29)
+	refused := w.send("alice", http.MethodPost, capacities, attach(long, "mysql.orders", "team-a", "db"), 1)
+	w.want(refused, 200, "invalid_parameters")
+	if m := refused.message(); m["path"] != "$.name" || !strings.Contains(m["content"].(string), "28") {
+		t.Errorf("a name of 29 characters: %s", refused.raw)
+	}
+	w.wantWrites(0)
+	w.want(w.send("alice", http.MethodPost, capacities, attach(long[1:], "mysql.orders", "team-a", "db"), 2), 202, "")
 }

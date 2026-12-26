@@ -1,0 +1,15 @@
+# The namespace is a2p-mysql-<name>. Each Application of platform/a2p-mysql/ gives these six.
+name: null
+owner: null
+# The name of the plan the three numbers below come from. The chart uses the numbers only.
+plan: null
+# The limit of the pod. A quarter of it is the InnoDB buffer pool, an eighth the most that the
+# temporary tables of all the queries keep in memory, and a thirty-second the buffer of the log.
+memoryMiB: null
+# The size asked for the volume. The storage class of the kind cluster does not enforce it.
+storageMiB: null
+# The most connections of the agents at a time. MySQL keeps one more for its administrator, which
+# the jobs of the attachments use.
+maxConnections: null
+# A pin of its own. Another version must be able to start on the data of this one.
+image: public.ecr.aws/docker/library/mysql:9.7.4

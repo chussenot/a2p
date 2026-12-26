@@ -46,8 +46,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 7. Documentation (a2p-3gl.7)
 
-- [ ] 7.1 Reference of the API and of the two kinds; that the storage class of this cluster does not enforce the size of a volume; how to use a service from a pod, rotate and release; what an operator does with an attachment that cannot be removed
-- [ ] 7.2 `docs-curator`
+- [x] 7.1 Reference of the API and of the two kinds; that the storage class of this cluster does not enforce the size of a volume; how to use a service from a pod, rotate and release; what an operator does with an attachment that cannot be removed
+- [x] 7.2 `docs-curator`
 - Proof: `mise run check-docs && mise run docs-build`
 
 ## 8. Review and archive (a2p-3gl.8)

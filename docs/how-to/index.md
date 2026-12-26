@@ -16,6 +16,7 @@ audience: contributors
 - [Run the database](run-the-database.md)
 - [Run the server](run-the-server.md)
 - [Manage agents](manage-agents.md)
+- [Manage readers](manage-readers.md)
 - [Request a Capacity](request-capacity.md)
 - [Use a service from a pod](use-a-service.md)
 - [Read the history of a Capacity](read-the-history.md)

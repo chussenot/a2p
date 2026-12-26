@@ -89,6 +89,17 @@ An attachment that names a `mysql` SHALL deliver the account `att_<name>` of the
 - **WHEN** the Secret of an attachment to a `mysql` is read
 - **THEN** its `url` is `mysql://<username>:<password>@<host>:3306/app`
 
+### Requirement: An event of a mysql ends with its account
+An event that a user made SHALL NOT be able to change the password of that user, nor keep a rotation or a release from ending. The release SHALL drop the account first, which ends its events, and then close its connections.
+
+#### Scenario: Event that sets a password
+- **WHEN** the user of an attachment made an event that runs `SET PASSWORD = 'known'` each second, and the rotation changes
+- **THEN** the password of the Secret works, and `known` is refused
+
+#### Scenario: Event that is always running
+- **WHEN** an event of the user is running at each moment, and the attachment is rotated, then released
+- **THEN** both end, and no event of that user runs any more
+
 ### Requirement: The password of a mysql is not shown
 The statement that has the password SHALL reach the `mysql` client on standard input, never as an argument.
 

@@ -4,20 +4,20 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. The kind kafka (a2p-83h.1)
 
-- [ ] 1.1 The kind, its plans, its file, its `connection`, its observation and the text of its release
-- [ ] 1.2 Tests of rendering, reading and of each scenario that needs no cluster
+- [x] 1.1 The kind, its plans, its file, its `connection`, its observation and the text of its release
+- [x] 1.2 Tests of rendering, reading and of each scenario that needs no cluster
 - Proof: `mise run test`
 
 ## 2. The chart (a2p-83h.2)
 
-- [ ] 2.1 The image on the node, pinned; the chart `platform/kafka`; the Application `a2p-kafka`; the admission policy for `a2p-kafka-*`; `a2p-kafka` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
-- [ ] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
+- [x] 2.1 The image on the node, pinned; the chart `platform/kafka`; the Application `a2p-kafka`; the admission policy for `a2p-kafka-*`; `a2p-kafka` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
+- [x] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
 - Proof: `mise run check`
 
 ## 3. Attachment to a kafka (a2p-83h.3)
 
-- [ ] 3.1 The commands for `kafka` in the chart `attachment`: make or alter, verify, drop and close; no password in an argument or an output
-- [ ] 3.2 The kind is attachable; the keys of its Secret in `connection`
+- [x] 3.1 The commands for `kafka` in the chart `attachment`: make or alter, verify, drop and close; no password in an argument or an output
+- [x] 3.2 The kind is attachable; the keys of its Secret in `connection`
 - Proof: `mise run check`
 
 ## 4. Proof on the cluster (a2p-83h.4)
@@ -28,8 +28,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Documentation (a2p-83h.5)
 
-- [ ] 5.1 Reference of the kind; the how-to names it, with the manifest of a pod that uses it
-- [ ] 5.2 `docs-curator`
+- [x] 5.1 Reference of the kind; the how-to names it, with the manifest of a pod that uses it
+- [x] 5.2 `docs-curator`
 - Proof: `mise run check-docs && mise run docs-build`
 
 ## 6. Review and archive (a2p-83h.6)

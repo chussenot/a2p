@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-mysql
+description: A MySQL for one agent, with a volume and one database, in one pod.
+version: 0.1.0

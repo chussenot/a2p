@@ -335,13 +335,16 @@ func (a *Acceptance) attachments(ctx context.Context, tx pgx.Tx) error {
 
 // attachmentsWith returns the names of the living attachments of an agent that were requested
 // with these parameters among theirs. The first request that the registry has of one decides:
-// its creation, or after an import what main had; a change cannot change what these name.
+// its creation, or after an import what main had; a change cannot change what these name. One
+// whose requests have none, as an import records it when GitLab lost its creation, can name
+// anything: it counts. The one being created has no request yet, and does not.
 func attachmentsWith(ctx context.Context, db querier, agentID string, with capacity.Parameters) ([]string, error) {
 	found, err := collect[struct{ Name string }](ctx, db, `
 		SELECT c.name FROM capacity c
 		 WHERE c.kind = $1 AND c.agent_id = $2 AND c.ended_at IS NULL
-		   AND (SELECT r.parameters FROM request r WHERE r.capacity_uid = c.uid AND r.parameters IS NOT NULL
-		         ORDER BY r.created_at LIMIT 1) @> $3::jsonb
+		   AND EXISTS (SELECT FROM request r WHERE r.capacity_uid = c.uid)
+		   AND coalesce((SELECT r.parameters FROM request r WHERE r.capacity_uid = c.uid AND r.parameters IS NOT NULL
+		                  ORDER BY r.created_at LIMIT 1) @> $3::jsonb, true)
 		 ORDER BY c.name`, capacity.Attachment.Name, agentID, with)
 	names := make([]string, len(found))
 	for i := range found {

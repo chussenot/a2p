@@ -171,7 +171,7 @@
           "format": "date-time"
         },
         "on_main": {
-          "description": "Whether its file is on main. False while the creation is open, and once a release was merged.",
+          "description": "Whether its file was on main when it was last observed, as observed_at says. False until the first observation after its creation was merged.",
           "type": "boolean"
         },
         "connection": { "$ref": "#/$defs/connection" },

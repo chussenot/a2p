@@ -29,8 +29,8 @@ administer() {
   [ -n "$replies" ] || fail "the service does not answer"
   for step in "the administrator's login" "$@"; do
     case "${replies%%"$line"*}" in
-      OK | [0-9]) ;;
-      *) fail "$step failed" ;;
+      OK) ;;
+      "" | *[!0-9]*) fail "$step failed" ;; # else a number, of what was dropped or closed
     esac
     case "$replies" in *"$line"*) replies="${replies#*"$line"}" ;; *) replies="" ;; esac
   done
@@ -54,8 +54,10 @@ case "$action" in
     password="$(cat)"
     hex "$password" || fail "no password was given"
     # Every command but those that administer, as ACL, CONFIG, SHUTDOWN, DEBUG and MONITOR.
-    printf 'ACL SETUSER %s reset on ~* &* +@all -@admin >%s\nACL SAVE\n' "$user" "$password" |
-      administer "the alteration of the user $user" "ACL SAVE"
+    # The connections last: Redis keeps those of a user that gets another password, and one whose
+    # alteration was refused still needs its own.
+    printf 'ACL SETUSER %s reset on ~* &* +@all -@admin >%s\nACL SAVE\nCLIENT KILL USER %s\n' "$user" "$password" "$user" |
+      administer "the alteration of the user $user" "ACL SAVE" "the end of the connections of the user $user"
     ;;
   drop)
     # Without ACL SAVE the next start of the pod would have the user again.

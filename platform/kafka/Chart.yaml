@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-kafka
+description: A Kafka for one agent, one broker that is its own controller, with a volume, in one pod.
+version: 0.1.0

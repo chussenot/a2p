@@ -104,18 +104,33 @@ merged_in() {
 echo namespace/a2p-ns-team >"$tmp/live/namespaces"
 # With the parents, which are no request: a2p-redis has the prefix of a redis but for its hyphen, and
 # a2p-attachments that of an attachment. A redis can have the name of an attachment's Application, or
-# that of a postgresql's, and a postgresql that of an attachment's.
+# that of a postgresql's, and a postgresql that of an attachment's. A mysql, a rabbitmq and a kafka
+# likewise, and each of the others that of a mysql's, a rabbitmq's or a kafka's.
 printf 'application.argoproj.io/%s\n' a2p-caches a2p-cache-hot a2p-redis a2p-redis-orders a2p-redis-a2p-att-x \
-  a2p-redis-a2p-pg-y a2p-postgresql a2p-pg-ledger a2p-pg-a2p-att-z a2p-attachments a2p-att-orders-team >"$tmp/live/applications"
+  a2p-redis-a2p-pg-y a2p-postgresql a2p-pg-ledger a2p-pg-a2p-att-z a2p-rabbitmq a2p-rmq-jobs a2p-rmq-a2p-att-r \
+  a2p-rmq-a2p-pg-p a2p-redis-a2p-rmq-q a2p-pg-a2p-rmq-o \
+  a2p-mysql a2p-mysql-shop a2p-mysql-a2p-att-w a2p-mysql-a2p-pg-v a2p-redis-a2p-mysql-u a2p-pg-a2p-mysql-t a2p-cache-a2p-mysql-s \
+  a2p-kafka a2p-kafka-events a2p-kafka-a2p-att-n a2p-kafka-a2p-pg-m a2p-kafka-a2p-rmq-l a2p-kafka-a2p-mysql-k \
+  a2p-redis-a2p-kafka-j a2p-pg-a2p-kafka-i a2p-mysql-a2p-kafka-h a2p-rmq-a2p-kafka-g a2p-cache-a2p-kafka-f \
+  a2p-attachments a2p-att-orders-team a2p-att-a2p-kafka-e >"$tmp/live/applications"
 echo group.groups.gitlab.m.crossplane.io/a2p-group-crew >"$tmp/live/groups"
 if run push; then fail "an empty GitLab was filled without the files of what lives"; fi
 for file in terraform/platform/capacity/team.json platform/a2p-caches/hot.json platform/a2p-redis/orders.json platform/a2p-redis/a2p-att-x.json \
   platform/a2p-redis/a2p-pg-y.json platform/a2p-postgresql/ledger.json platform/a2p-postgresql/a2p-att-z.json \
-  platform/a2p-attachments/orders-team.json platform/a2p-groups/crew.json; do
+  platform/a2p-mysql/shop.json platform/a2p-mysql/a2p-att-w.json platform/a2p-mysql/a2p-pg-v.json platform/a2p-redis/a2p-mysql-u.json \
+  platform/a2p-postgresql/a2p-mysql-t.json platform/a2p-caches/a2p-mysql-s.json \
+  platform/a2p-rabbitmq/jobs.json platform/a2p-rabbitmq/a2p-att-r.json platform/a2p-rabbitmq/a2p-pg-p.json platform/a2p-redis/a2p-rmq-q.json \
+  platform/a2p-postgresql/a2p-rmq-o.json \
+  platform/a2p-kafka/events.json platform/a2p-kafka/a2p-att-n.json platform/a2p-kafka/a2p-pg-m.json platform/a2p-kafka/a2p-rmq-l.json \
+  platform/a2p-kafka/a2p-mysql-k.json platform/a2p-redis/a2p-kafka-j.json platform/a2p-postgresql/a2p-kafka-i.json \
+  platform/a2p-mysql/a2p-kafka-h.json platform/a2p-rabbitmq/a2p-kafka-g.json platform/a2p-caches/a2p-kafka-f.json \
+  platform/a2p-attachments/a2p-kafka-e.json platform/a2p-attachments/orders-team.json platform/a2p-groups/crew.json; do
   grep -qx "$file" "$tmp/out" || fail "the refusal does not name $file: $(cat "$tmp/out")"
 done
-if grep -E '^platform/a2p-(caches|redis|postgresql|attachments)/?\.json$' "$tmp/out"; then fail "the refusal takes a parent Application for a request"; fi
-if grep -xE 'platform/a2p-attachments/[xz]\.json|platform/a2p-postgresql/y\.json' "$tmp/out"; then fail "the refusal takes a redis or a postgresql for an attachment, or a redis for a postgresql"; fi
+if grep -E '^platform/a2p-(caches|redis|postgresql|mysql|rabbitmq|kafka|attachments)/?\.json$' "$tmp/out"; then fail "the refusal takes a parent Application for a request"; fi
+if grep -xE 'platform/a2p-attachments/[xzrwn]\.json|platform/a2p-postgresql/[ypvm]\.json|platform/a2p-rabbitmq/[qol]\.json|platform/a2p-mysql/[utsk]\.json|platform/a2p-kafka/[jihgfe]\.json' "$tmp/out"; then
+  fail "the refusal takes a redis, a postgresql, a mysql, a rabbitmq or a kafka for an attachment, or one service for another"
+fi
 # The cache alone from here on: it is the one that GitLab's main gets below.
 echo application.argoproj.io/a2p-cache-hot >"$tmp/live/applications"
 if ours; then fail "a refused push filled GitLab"; fi

@@ -88,17 +88,18 @@ jq -e '
     . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name)) and
   all(.[] | select(.kind | test("RoleBinding$")) | .subjects[]; [.kind, .namespace, .name] == ["ServiceAccount", "a2p", "server"])
 ' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
-# What is being removed is not made again: a cache, and a redis or a postgresql, whose namespace has the name of its Application.
+# What is being removed is not made again: a cache, and a redis, a postgresql, a mysql, a rabbitmq or a kafka, whose namespace has the name of its Application.
 jq -e '
   map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-cache-removed"))[0].spec as $p |
   $p.matchConstraints.resourceRules == [{apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["namespaces"]}] and
   ($p.matchConditions | map(.expression)) ==
     ["object.metadata.name.startsWith(\u0027a2p-cache-\u0027) || object.metadata.name.startsWith(\u0027a2p-redis-\u0027) || " +
-      "object.metadata.name.startsWith(\u0027a2p-pg-\u0027)"] and
+      "object.metadata.name.startsWith(\u0027a2p-pg-\u0027) || object.metadata.name.startsWith(\u0027a2p-mysql-\u0027) || " +
+      "object.metadata.name.startsWith(\u0027a2p-rmq-\u0027) || object.metadata.name.startsWith(\u0027a2p-kafka-\u0027)"] and
   ($p.validations | map(.expression)) == ["params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)"] and
   (map(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "a2p-cache-removed"))[0].spec |
     .policyName == "a2p-cache-removed" and .validationActions == ["Deny"] and .paramRef.namespace == "argocd")
-' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis and of a postgresql that are being removed"
+' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis, of a postgresql, of a mysql, of a rabbitmq and of a kafka that are being removed"
 # An object of an attachment is made only in a namespace of its owner: by a policy that is closed, so
 # its condition must hold for an object without annotations, and whose text names no agent.
 jq -e '
@@ -128,12 +129,20 @@ jq -e '
       "!(\u0027argocd.argoproj.io/hook\u0027 in object.metadata.annotations)"] and
     ($r.validations | map(.expression)) == ["params.metadata.name != \u0027a2p-att-\u0027 + " +
       "object.metadata.annotations[\u0027a2p.chussenot.github.io/attachment\u0027] || !has(params.metadata.deletionTimestamp)"]) and
-  binding("a2p-attachment-removed").paramRef == {namespace: "argocd", selector: {}, parameterNotFoundAction: "Allow"}
+  binding("a2p-attachment-removed").paramRef == {namespace: "argocd", selector: {}, parameterNotFoundAction: "Allow"} and
+  # No synchronization begins during the deletion; one that goes on is not touched, nor is the removal of a finalizer.
+  (map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-attachment-ending"))[0].spec as $e |
+    $e.failurePolicy == "Ignore" and
+    $e.matchConstraints.resourceRules == [{apiGroups: ["argoproj.io"], apiVersions: ["v1alpha1"], operations: ["UPDATE"], resources: ["applications"]}] and
+    ($e.matchConditions | map(.expression)) == ["object.metadata.name.startsWith(\u0027a2p-att-\u0027)"] and
+    ($e.validations | map(.expression)) == ["!has(object.metadata.deletionTimestamp) || !has(object.operation) || has(oldObject.operation)"]) and
+  (binding("a2p-attachment-ending") | has("paramRef") | not)
 ' <<<"$rights" >/dev/null ||
   fail "platform/a2p/attachments.yaml does not keep the objects of an attachment with its owner, or lets a removed attachment be made again"
 
 # What agents requested is of one kind per directory, and nothing else is beside it.
-for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-attachments/Application; do
+for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-mysql/Application a2p-rabbitmq/Application a2p-kafka/Application \
+  a2p-attachments/Application; do
   while read -r file; do
     [ "$file" = "platform/${requests%/*}/README.md" ] || [ "$(jq -r .kind "$file" 2>/dev/null)" = "${requests#*/}" ] ||
       fail "$file is not a ${requests#*/} of an agent"
@@ -343,8 +352,9 @@ if grep -rqFf "$P/superuser" "$P/calls" "$P/out" "$P/volume"; then fail "the sup
   "psql --quiet --no-psqlrc --set=ON_ERROR_STOP=1 --username=postgres --dbname=postgres" \
   "pg_ctl --pgdata=$P/volume/data.new --mode=fast --wait --silent stop")" ] ||
   fail "the first start of a postgresql does not prepare it on its socket only, with a superuser that needs its password from the network: $(cat "$P/calls")"
-[ "$(cat "$P/sql")" = "$(printf '%s\n' "CREATE ROLE app_owner NOLOGIN;" "CREATE DATABASE app OWNER app_owner;" "REVOKE ALL ON DATABASE app, postgres, template1 FROM PUBLIC;")" ] ||
-  fail "a postgresql does not get the database app of a role that cannot log in, or leaves a right to PUBLIC"
+[ "$(cat "$P/sql")" = "$(printf '%s\n' "CREATE ROLE app_owner NOLOGIN;" "CREATE DATABASE app;" "REVOKE ALL ON DATABASE app, postgres, template1 FROM PUBLIC;" \
+  "GRANT CONNECT, CREATE, TEMPORARY ON DATABASE app TO app_owner;" "\\connect app" "ALTER SCHEMA public OWNER TO app_owner;")" ] ||
+  fail "a postgresql does not get the database app, with a role that cannot log in and does not own it, or leaves a right to PUBLIC"
 [ -e "$P/volume/data/PG_VERSION" ] && [ ! -e "$P/volume/data.new" ] || fail "the first start of a postgresql does not leave its data where the next one looks"
 hba "after its first start"
 # Again, as after a pod was replaced: the data is kept, and who may connect is written again.
@@ -362,6 +372,301 @@ if pg_start || grep -q started "$P/out" || [ -e "$P/volume/data" ]; then fail "a
 rm "$P/fail-psql"
 pg_start || fail "the start of a postgresql after one that stopped half-way failed: $(cat "$P/out")"
 [ -e "$P/volume/data/PG_VERSION" ] && [ ! -e "$P/volume/data/left" ] || fail "a postgresql takes what a first start left half-way for its data"
+
+# A rabbitmq, with each plan: the memory is the limit of the pod, and what the broker takes 40 percent of.
+# Its image is pinned whole: a job of an attachment logs in with the client that it has.
+rmq_image="$(awk '$1 == "image:" {print $2}' platform/rabbitmq/values.yaml)"
+grep -qxE 'rabbitmq:[0-9]+\.[0-9]+\.[0-9]+-alpine' <<<"$rmq_image" || fail "the image of platform/rabbitmq/values.yaml is not rabbitmq:MAJOR.MINOR.PATCH-alpine"
+[ "$(grep -cxF "$rmq_image" <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list the image of a rabbitmq once"
+for plan in "small 384 1024" "medium 1024 4096"; do
+  read -r plan memory storage <<<"$plan"
+  rabbitmq="$(helm template a2p-rmq-demo platform/rabbitmq --set "name=demo,owner=alice,plan=$plan,memoryMiB=$memory,storageMiB=$storage")" ||
+    fail "platform/rabbitmq does not render"
+  [ "$(grep -c '^  name: a2p-rmq-demo$' <<<"$rabbitmq")/$(grep -c '^  namespace: a2p-rmq-demo$' <<<"$rabbitmq")" = 1/2 ] ||
+    fail "a rabbitmq is not all in the namespace a2p-rmq-NAME"
+  grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$rabbitmq" || fail "the namespace of a rabbitmq does not name its owner"
+  # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
+  jq -e --arg image "$rmq_image" --arg memory "$memory" --arg limit "${memory}Mi" --arg storage "${storage}Mi" \
+    --rawfile start platform/rabbitmq/files/start.sh '
+    map(select(.kind == "StatefulSet"))[0] as $s | $s.spec.template.spec as $p | $p.containers[0] as $c |
+    (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
+    # The rights of the jobs of the attachments name the pod rabbitmq-0 and its container.
+    $s.metadata.name == "rabbitmq" and $s.spec.replicas == 1 and $s.spec.serviceName == "rabbitmq" and
+    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.securityContext == {runAsNonRoot: true, runAsUser: 100, runAsGroup: 101, fsGroup: 101, seccompProfile: {type: "RuntimeDefault"}} and
+    $c.name == "rabbitmq" and $c.image == $image and $c.imagePullPolicy == "IfNotPresent" and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
+    # The memory of the plan is what the start gives the broker.
+    $c.command[3:] == ["start.sh", "/etc/rabbitmq", $memory, "rabbitmq-server"] and
+    # No password in the environment: a node that is named after no address of the cluster, and the
+    # ports of Erlang, those of rabbitmqctl too, on the address of the pod itself.
+    ($c | has("args") | not) and (($c.envFrom // []) | length) == 0 and
+    $c.env == [{name: "RABBITMQ_NODENAME", value: "rabbit@localhost"}, {name: "ERL_EPMD_ADDRESS", value: "127.0.0.1"},
+      {name: "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS", value: "-kernel inet_dist_use_interface {127,0,0,1}"},
+      {name: "RABBITMQ_CTL_ERL_ARGS", value: "-kernel inet_dist_use_interface {127,0,0,1}"}] and
+    # No other port than that of the Service, which the probe opens without a word: no probe has a password.
+    $c.ports == [{containerPort: 5672}] and
+    $c.readinessProbe == {tcpSocket: {port: 5672}, timeoutSeconds: 5} and ($c | has("livenessProbe") | not) and
+    $c.resources == {requests: {cpu: "10m", memory: $limit}, limits: {memory: $limit}} and
+    # The home directory, where the cookie is, is the volume; the configuration is made again at each start.
+    $c.volumeMounts == [{name: "data", mountPath: "/var/lib/rabbitmq"}, {name: "configuration", mountPath: "/etc/rabbitmq"}] and
+    $p.volumes == [{name: "configuration", emptyDir: {medium: "Memory", sizeLimit: "1Mi"}}] and
+    ($s.spec.volumeClaimTemplates | map([.metadata.name, .spec.accessModes, .spec.resources])) ==
+      [["data", ["ReadWriteOnce"], {requests: {storage: $storage}}]] and
+    (map(select(.kind == "Service"))[0] | .metadata.name == "rabbitmq" and
+      (.spec | .ports == [{port: 5672}] and (has("type") | not) and .selector == $s.spec.selector.matchLabels))
+  ' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$rabbitmq" | jq -s .)" >/dev/null ||
+    fail "a rabbitmq of the plan $plan does not run as platform/rabbitmq promises: one pod rabbitmq-0, no rights, a volume, the memory of the plan, port 5672 alone"
+done
+rmq_values=name=demo,owner=alice,memoryMiB=384,storageMiB=1024
+for missing in name owner memoryMiB storageMiB; do
+  if helm template a2p-rmq-demo platform/rabbitmq --set "$(tr , '\n' <<<"$rmq_values" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then
+    fail "a rabbitmq renders without $missing"
+  fi
+done
+
+# The start of a rabbitmq. Its home directory is the volume, and $R/configuration what the broker reads.
+R="$tmp/rabbitmq"
+mkdir -p "$R/volume" "$R/configuration" "$R/bin"
+# rmq_start MEMORY: runs it. What it prints is in $R/out.
+rmq_start() { HOME="$R/volume" sh platform/rabbitmq/files/start.sh "$R/configuration" "$1" echo started >"$R/out" 2>&1; }
+# rmq_settings MEMORY: the broker has the virtual host / and no user, so no guest; one that is ever made comes
+# from the pod only, and nobody logs in without a name; no plugin, so no management interface and no metrics;
+# 40 percent of the memory of the plan.
+rmq_settings() {
+  [ "$(cat "$R/configuration/rabbitmq.conf")" = "$(printf '%s\n' "listeners.tcp.default = 5672" "loopback_users.guest = true" "anonymous_login_user = none" \
+    "definitions.import_backend = local_filesystem" "definitions.local.path = $R/configuration/definitions.json" \
+    "vm_memory_high_watermark.relative = 0.4" "total_memory_available_override_value = ${1}MiB" "log.console = true" "log.file = false")" ] &&
+    jq -e '. == {vhosts: [{name: "/"}]}' "$R/configuration/definitions.json" >/dev/null && [ "$(cat "$R/configuration/enabled_plugins")" = "[]." ] ||
+    fail "a rabbitmq of $1 MiB does not start with the virtual host / alone, no user, no plugin, and a watermark of 40 percent of its memory: $(cat "$R/configuration/rabbitmq.conf")"
+}
+rmq_start 384 || fail "the first start of a rabbitmq failed: $(cat "$R/out")"
+[ "$(cat "$R/out")" = started ] || fail "the start of a rabbitmq prints more than what it runs: a log has it"
+rmq_settings 384
+cookie="$(cat "$R/volume/.erlang.cookie")"
+grep -qxE '[0-9a-f]{64}' <<<"$cookie" && [ "$(stat -c %a "$R/volume/.erlang.cookie")" = 400 ] ||
+  fail "the first start of a rabbitmq does not make a cookie of 32 random bytes that only its user reads"
+if grep -rqF -- "$cookie" "$R/out" "$R/configuration"; then fail "the cookie of a rabbitmq is in a log or beside the volume"; fi
+[ "$(find "$R/volume" -type f | wc -l)" = 1 ] || fail "the start of a rabbitmq leaves more than the cookie on the volume"
+# Again, as after a pod was replaced, with another plan: the cookie is kept, and the settings are written again.
+rm -f "$R/configuration"/*
+rmq_start 1024 && [ "$(cat "$R/out")" = started ] || fail "the second start of a rabbitmq failed: $(cat "$R/out")"
+[ "$(cat "$R/volume/.erlang.cookie")" = "$cookie" ] || fail "the second start of a rabbitmq makes another cookie"
+rmq_settings 1024
+# No random bytes: no cookie that anyone could guess, and no broker.
+rm -f "$R/volume/.erlang.cookie"
+printf '#!/bin/sh\n' >"$R/bin/od"
+chmod +x "$R/bin/od"
+if PATH="$R/bin:$PATH" rmq_start 384 || grep -q started "$R/out" || [ -e "$R/volume/.erlang.cookie" ]; then
+  fail "a rabbitmq starts although its cookie could not be made"
+fi
+
+# A kafka, with each plan: the memory is the limit of the pod, and half of it the heap of the broker.
+# Its tools administer it and log in for the jobs of the attachments, so its image is the one with them.
+kafka_image="$(awk '$1 == "image:" {print $2}' platform/kafka/values.yaml)"
+grep -qxE 'apache/kafka:[0-9]+\.[0-9]+\.[0-9]+' <<<"$kafka_image" || fail "the image of platform/kafka/values.yaml is not apache/kafka:MAJOR.MINOR.PATCH"
+[ "$(grep -cxF "$kafka_image" <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list the image of a kafka once"
+for plan in "small 768 2048" "medium 2048 8192"; do
+  read -r plan memory storage <<<"$plan"
+  kafka="$(helm template a2p-kafka-demo platform/kafka --set "name=demo,owner=alice,plan=$plan,memoryMiB=$memory,storageMiB=$storage")" ||
+    fail "platform/kafka does not render"
+  [ "$(grep -c '^  name: a2p-kafka-demo$' <<<"$kafka")/$(grep -c '^  namespace: a2p-kafka-demo$' <<<"$kafka")" = 1/2 ] ||
+    fail "a kafka is not all in the namespace a2p-kafka-NAME"
+  grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$kafka" || fail "the namespace of a kafka does not name its owner"
+  # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
+  jq -e --arg image "$kafka_image" --arg memory "$memory" --arg limit "${memory}Mi" --arg storage "${storage}Mi" \
+    --rawfile start platform/kafka/files/start.sh '
+    map(select(.kind == "StatefulSet"))[0] as $s | $s.spec.template.spec as $p | $p.containers[0] as $c |
+    (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
+    # The rights of the jobs of the attachments name the pod kafka-0 and its container.
+    $s.metadata.name == "kafka" and $s.spec.replicas == 1 and $s.spec.serviceName == "kafka" and
+    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.securityContext == {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: "RuntimeDefault"}} and
+    $c.name == "kafka" and $c.image == $image and $c.imagePullPolicy == "IfNotPresent" and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
+    # The clients are sent to the name of the Service, whatever they asked first.
+    $c.command[3:] == ["start.sh", "/tmp", "/var/lib/kafka/data/log", $memory, "kafka.a2p-kafka-demo.svc", "kafka-server-start.sh"] and
+    # No password in the environment, and no other port than that of the Service.
+    ($c | has("args") | not) and (($c.env // []) | length) == 0 and (($c.envFrom // []) | length) == 0 and $c.ports == [{containerPort: 9092}] and
+    # It opens the port only: a probe that spoke Kafka would need a password.
+    $c.readinessProbe == {tcpSocket: {port: 9092}, timeoutSeconds: 5} and ($c | has("livenessProbe") | not) and
+    $c.resources == {requests: {cpu: "10m", memory: $limit}, limits: {memory: $limit}} and
+    # The image declares this directory as a volume: a claim mounted above it would stay empty.
+    $c.volumeMounts == [{name: "data", mountPath: "/var/lib/kafka/data"}, {name: "memory", mountPath: "/tmp"}] and
+    $p.volumes == [{name: "memory", emptyDir: {medium: "Memory", sizeLimit: "16Mi"}}] and
+    ($s.spec.volumeClaimTemplates | map([.metadata.name, .spec.accessModes, .spec.resources])) ==
+      [["data", ["ReadWriteOnce"], {requests: {storage: $storage}}]] and
+    (map(select(.kind == "Service"))[0] | .metadata.name == "kafka" and
+      (.spec | .ports == [{port: 9092}] and (has("type") | not) and .selector == $s.spec.selector.matchLabels))
+  ' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$kafka" | jq -s .)" >/dev/null ||
+    fail "a kafka of the plan $plan does not run as platform/kafka promises: one pod kafka-0, no rights, a volume, the memory of the plan, port 9092 alone"
+done
+kafka_values=name=demo,owner=alice,memoryMiB=768,storageMiB=2048
+for missing in name owner memoryMiB storageMiB; do
+  if helm template a2p-kafka-demo platform/kafka --set "$(tr , '\n' <<<"$kafka_values" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then
+    fail "a kafka renders without $missing"
+  fi
+done
+
+# The start of a kafka, with stand-ins for the tool that makes its data and for the broker. $K/calls has what they
+# are called with and the environment that decides their heap, their ports and their files.
+K="$tmp/kafka"
+mkdir -p "$K/volume" "$K/memory" "$K/bin"
+cat >"$K/bin/kafka-storage.sh" <<'SH'
+#!/bin/sh
+echo "format $* heap=$KAFKA_HEAP_OPTS jmx=[$KAFKA_JMX_OPTS]" >>"$K/calls"
+echo "Formatting metadata directory"
+[ ! -e "$K/fail-format" ] || exit 1
+mkdir "$K/volume/log" && touch "$K/volume/log/meta.properties"
+SH
+cat >"$K/bin/kafka-server-start.sh" <<'SH'
+#!/bin/sh
+echo "broker $* heap=$KAFKA_HEAP_OPTS jmx=[$KAFKA_JMX_OPTS] log=$KAFKA_LOG4J_OPTS directory=$LOG_DIR extra=$EXTRA_ARGS options=$KAFKA_OPTS" >>"$K/calls"
+echo started
+SH
+chmod +x "$K/bin/"*
+export K
+# kafka_start MEMORY: runs it. What it prints is in $K/out.
+kafka_start() {
+  : >"$K/calls"
+  PATH="$K/bin:$PATH" sh platform/kafka/files/start.sh "$K/memory" "$K/volume/log" "$1" kafka.a2p-kafka-demo.svc kafka-server-start.sh >"$K/out" 2>&1
+}
+# kafka_settings MEMORY: nobody without a password on the listener of the Service; the two others, the controller's
+# included, on the address of the pod itself, and only there the administrator; nothing allowed without a rule; no
+# topic made by a message; one copy of everything; segments of 64 MiB for seven days; a connection of a former
+# credential gone within a minute.
+kafka_settings() {
+  [ "$(cat "$K/memory/server.properties")" = "$(printf '%s\n' "process.roles=broker,controller" "node.id=1" "controller.quorum.voters=1@127.0.0.1:9093" \
+    "listeners=SERVICE://:9092,LOCAL://127.0.0.1:9091,CONTROLLER://127.0.0.1:9093" \
+    "advertised.listeners=SERVICE://kafka.a2p-kafka-demo.svc:9092,LOCAL://127.0.0.1:9091" \
+    "listener.security.protocol.map=SERVICE:SASL_PLAINTEXT,LOCAL:PLAINTEXT,CONTROLLER:PLAINTEXT" \
+    "controller.listener.names=CONTROLLER" "inter.broker.listener.name=LOCAL" "sasl.enabled.mechanisms=SCRAM-SHA-512" \
+    "listener.name.service.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;" \
+    "connections.max.reauth.ms=30000" "connections.max.idle.ms=30000" \
+    "authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer" "allow.everyone.if.no.acl.found=false" "super.users=User:ANONYMOUS" \
+    "log.dirs=$K/volume/log" "log.segment.bytes=67108864" "log.retention.hours=168" "auto.create.topics.enable=false" \
+    "offsets.topic.replication.factor=1" "transaction.state.log.replication.factor=1" "transaction.state.log.min.isr=1" \
+    "share.coordinator.state.topic.replication.factor=1" "share.coordinator.state.topic.min.isr=1")" ] ||
+    fail "a kafka does not start with the settings of platform/kafka: $(cat "$K/memory/server.properties")"
+  # A blank for JMX: Kafka opens a port on every address when it is empty. Nothing is written beside the program.
+  [ "$(tail -1 "$K/calls")" = "broker $K/memory/server.properties heap=-Xms$(($1 / 2))m -Xmx$(($1 / 2))m jmx=[ ] log=-Dlog4j2.configurationFile=$K/memory/log4j2.properties directory=$K/memory extra=-name kafkaServer options=-XX:+ExitOnOutOfMemoryError" ] ||
+    fail "a kafka of $1 MiB does not run with half of it as its heap, no port for JMX, its log on its output, and an end when its memory does: $(cat "$K/calls")"
+  if grep -E 'type=(File|Rolling)' "$K/memory/log4j2.properties"; then fail "a kafka writes its log into a file"; fi
+}
+kafka_start 768 || fail "the first start of a kafka failed: $(cat "$K/out")"
+[ "$(cat "$K/out")" = started ] || fail "the start of a kafka prints more than what it runs: $(cat "$K/out")"
+kafka_settings 768
+grep -qxE "format format --cluster-id [A-Za-z0-9]{22} --config $K/memory/server.properties heap=-Xmx128m jmx=\[ \]" "$K/calls" ||
+  fail "the first start of a kafka does not make its data with an identifier of its own: $(cat "$K/calls")"
+# Again, as after a pod was replaced: the data stays, and what a killed container left in memory goes.
+touch "$K/memory/libzstd-left.so"
+kafka_start 2048 && [ "$(cat "$K/out")" = started ] || fail "the second start of a kafka failed: $(cat "$K/out")"
+kafka_settings 2048
+if grep -q '^format' "$K/calls"; then fail "the second start of a kafka makes its data again"; fi
+[ ! -e "$K/memory/libzstd-left.so" ] || fail "what a killed kafka left in the memory of its pod stays there"
+# Data that could not be made: no broker, and the log says why.
+rm -r "$K/volume/log"
+touch "$K/fail-format"
+if kafka_start 768 || grep -q '^broker' "$K/calls"; then fail "a kafka starts although its data could not be made"; fi
+grep -q "Formatting metadata directory" "$K/out" || fail "the log of a kafka does not say why its data could not be made"
+
+# A mysql, with each plan: the memory is the limit of the pod, a quarter of it the InnoDB buffer pool, and the
+# connections are those of the plan, as MySQL lets its administrator in once more. Its image is pinned on its own.
+mysql_image="$(awk '$1 == "image:" {print $2}' platform/mysql/values.yaml)"
+grep -qxE 'public\.ecr\.aws/docker/library/mysql:[0-9]+\.[0-9]+\.[0-9]+' <<<"$mysql_image" ||
+  fail "the image of platform/mysql/values.yaml is not public.ecr.aws/docker/library/mysql:MAJOR.MINOR.PATCH"
+[ "$(grep -cxF "$mysql_image" <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list the image of a mysql once"
+for plan in "small 512 2048 30 128 16 64" "medium 1536 8192 100 384 48 192"; do
+  read -r plan memory storage connections pool log temporary <<<"$plan"
+  mysql="$(helm template a2p-mysql-demo platform/mysql --set "name=demo,owner=alice,plan=$plan,memoryMiB=$memory,storageMiB=$storage,maxConnections=$connections")" ||
+    fail "platform/mysql does not render"
+  [ "$(grep -c '^  name: a2p-mysql-demo$' <<<"$mysql")/$(grep -c '^  namespace: a2p-mysql-demo$' <<<"$mysql")" = 1/2 ] ||
+    fail "a mysql is not all in the namespace a2p-mysql-NAME"
+  grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$mysql" || fail "the namespace of a mysql does not name its owner"
+  # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
+  jq -e --arg image "$mysql_image" --arg limit "${memory}Mi" --arg storage "${storage}Mi" --arg pool "--innodb-buffer-pool-size=${pool}M" \
+    --arg log "--innodb-log-buffer-size=${log}M" --arg temporary "--temptable-max-ram=${temporary}M" \
+    --arg connections "--max-connections=$connections" --rawfile start platform/mysql/files/start.sh '
+    map(select(.kind == "StatefulSet"))[0] as $s | $s.spec.template.spec as $p | $p.containers[0] as $c |
+    (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
+    # The rights of the jobs of the attachments name the pod mysql-0 and its container.
+    $s.metadata.name == "mysql" and $s.spec.replicas == 1 and $s.spec.serviceName == "mysql" and
+    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.securityContext == {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999, seccompProfile: {type: "RuntimeDefault"}} and
+    $c.name == "mysql" and $c.image == $image and $c.imagePullPolicy == "IfNotPresent" and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
+    # No performance schema, no binary log, and no port 33060.
+    $c.command[3:] == ["start.sh", "/var/lib/mysql/data", "mysqld", "--datadir=/var/lib/mysql/data", "--tmpdir=/var/lib/mysql",
+      $pool, $log, $temporary, $connections, "--performance-schema=OFF", "--disable-log-bin", "--password-require-current=ON", "--mysqlx=OFF"] and
+    # No password in the environment, and no other port than that of the Service.
+    ($c | has("args") | not) and (($c.env // []) | length) == 0 and (($c.envFrom // []) | length) == 0 and $c.ports == [{containerPort: 3306}] and
+    # It asks whether MySQL greets on its network port, as nobody: no probe has a password.
+    $c.readinessProbe == {exec: {command: ["mysqladmin", "--host=127.0.0.1", "--protocol=tcp", "--user=probe", "--connect-timeout=3", "ping"]},
+      timeoutSeconds: 5} and ($c | has("livenessProbe") | not) and
+    $c.resources == {requests: {cpu: "10m", memory: $limit}, limits: {memory: $limit}} and
+    $c.volumeMounts == [{name: "data", mountPath: "/var/lib/mysql"}, {name: "socket", mountPath: "/var/run/mysqld"}] and
+    $p.volumes == [{name: "socket", emptyDir: {medium: "Memory", sizeLimit: "1Mi"}}] and
+    ($s.spec.volumeClaimTemplates | map([.metadata.name, .spec.accessModes, .spec.resources])) ==
+      [["data", ["ReadWriteOnce"], {requests: {storage: $storage}}]] and
+    (map(select(.kind == "Service"))[0] | .metadata.name == "mysql" and
+      (.spec | .ports == [{port: 3306}] and (has("type") | not) and .selector == $s.spec.selector.matchLabels))
+  ' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$mysql" | jq -s .)" >/dev/null ||
+    fail "a mysql of the plan $plan does not run as platform/mysql promises: one pod mysql-0, no rights, a volume, the settings of the plan, port 3306"
+done
+mysql_values=name=demo,owner=alice,memoryMiB=512,storageMiB=2048,maxConnections=30
+for missing in name owner memoryMiB storageMiB maxConnections; do
+  if helm template a2p-mysql-demo platform/mysql --set "$(tr , '\n' <<<"$mysql_values" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then
+    fail "a mysql renders without $missing"
+  fi
+done
+
+# The start of a mysql, with a stand-in for mysqld: $M/sql is what it reads when it makes the data.
+M="$tmp/mysql"
+mkdir -p "$M/bin" "$M/volume"
+cat >"$M/bin/mysqld" <<'SH'
+#!/bin/sh
+echo "mysqld $*" >>"$M/calls"
+cat >"$M/sql"
+for argument in "$@"; do
+  case "$argument" in --datadir=*) mkdir -p "${argument#--datadir=}" && touch "${argument#--datadir=}/ibdata1" ;; esac
+done
+# As mysqld does, it says on its standard error what it made, or why it could not.
+[ ! -e "$M/fail-mysqld" ] || { echo "the data directory is unusable" >&2; exit 1; }
+for argument in "$@"; do
+  case "$argument" in --datadir=*) touch "${argument#--datadir=}/mysql.ibd" ;; esac
+done
+echo "root@localhost is created with an empty password" >&2
+SH
+chmod +x "$M/bin/mysqld"
+export M
+# mysql_start: runs it. What it calls is in $M/calls, what it prints in $M/out.
+mysql_start() {
+  : >"$M/calls"
+  PATH="$M/bin:$PATH" sh platform/mysql/files/start.sh "$M/volume/data" echo started >"$M/out" 2>&1
+}
+mysql_start || fail "the first start of a mysql failed: $(cat "$M/out")"
+[ "$(cat "$M/out")" = started ] || fail "the start of a mysql prints more than what it runs: a log has it"
+# Without the network, with the administrator that MySQL makes for its socket, and nothing in the file system of the container.
+[ "$(cat "$M/calls")" = "mysqld --initialize-insecure --datadir=$M/volume/data.new --tmpdir=$M/volume --init-file=/dev/stdin" ] ||
+  fail "the first start of a mysql does not make its data beside where it will be, without listening: $(cat "$M/calls")"
+[ "$(cat "$M/sql")" = "CREATE DATABASE app;" ] || fail "a mysql does not get the database app, or gets more: $(cat "$M/sql")"
+[ -e "$M/volume/data/mysql.ibd" ] && [ ! -e "$M/volume/data.new" ] || fail "the first start of a mysql does not leave its data where the next one looks"
+# Again, as after a pod was replaced: the data is kept.
+touch "$M/volume/data/kept"
+mysql_start && [ "$(cat "$M/out")" = started ] || fail "the second start of a mysql failed: $(cat "$M/out")"
+[ ! -s "$M/calls" ] && [ -e "$M/volume/data/kept" ] || fail "the second start of a mysql makes its data again"
+# A first start that stopped half-way served nobody: what it left is not taken for the data, and the log says why.
+rm -rf "$M/volume/data"
+mkdir "$M/volume/data.new"
+touch "$M/volume/data.new/left" "$M/fail-mysqld"
+if mysql_start || grep -q started "$M/out" || [ -e "$M/volume/data" ]; then fail "a mysql starts although its data could not be made"; fi
+[ "$(cat "$M/out")" = "the data directory is unusable" ] || fail "the log of a mysql whose data could not be made does not say why: $(cat "$M/out")"
+rm "$M/fail-mysqld"
+mysql_start || fail "the start of a mysql after one that stopped half-way failed: $(cat "$M/out")"
+[ -e "$M/volume/data/mysql.ibd" ] && [ ! -e "$M/volume/data/left" ] || fail "a mysql takes what a first start left half-way for its data"
 
 # An attachment, with the values that each file of platform/a2p-attachments/ gives.
 values=name=demo,owner=alice,serviceKind=redis,service=orders,serviceNamespace=a2p-redis-orders,namespace=team,alias=cache,rotation=3
@@ -473,8 +778,8 @@ done
 echo "kubectl$shown" >>"$A/calls"
 case "$shown" in
   *" get secret "*) [ ! -e "$A/unreadable" ] || exit 1; case "$shown" in *.rotation*) cat "$A/delivered" ;; *) cat "$A/password" ;; esac ;;
-  # Here, where redis-cli is the stand-in above, and psql the one below.
-  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
+  # Here, where redis-cli is the stand-in above, and psql, mysql, rabbitmqctl, erl and the tools of Kafka those below.
+  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "* | *" exec -i mysql-0 -c mysql -- "* | *" exec -i rabbitmq-0 -c rabbitmq -- "* | *" exec -i kafka-0 -c kafka -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
   *" patch secret "*) cat >"$A/patch" ;;
 esac
 SH
@@ -517,9 +822,9 @@ delivered() {
   jq -e --arg password "$password" '. == {stringData: {host: "redis.a2p-redis-orders.svc", port: "6379", username: "att_demo", password: $password,
     url: "redis://att_demo:\($password)@redis.a2p-redis-orders.svc:6379", rotation: "3"}}' "$A/patch" >/dev/null ||
     fail "$1: the Secret does not get host, port, username, password, url and rotation, with the password that the service has"
-  # Kept by the service, then tried through the Service, then written.
-  [ "$(grep -c . "$A/asked")" = 4 ] && [ "$(tail -3 "$A/asked")" = "$(printf '%s\n' "ACL SETUSER att_demo reset on ~* &* +@all -@admin >$password" "ACL SAVE" "AUTH att_demo $password")" ] ||
-    fail "$1: the job does not alter the user, keep it with ACL SAVE, then log in with the new password"
+  # Made and kept by the service, the former connections closed, then tried through the Service, then written.
+  [ "$(grep -c . "$A/asked")" = 5 ] && [ "$(tail -4 "$A/asked")" = "$(printf '%s\n' "ACL SETUSER att_demo reset on ~* &* +@all -@admin >$password" "ACL SAVE" "CLIENT KILL USER att_demo" "AUTH att_demo $password")" ] ||
+    fail "$1: the job does not alter the user, keep it with ACL SAVE, close its connections, then log in with the new password"
   grep -qx 'redis-cli -h redis.a2p-redis-orders.svc -p 6379' "$A/calls" || fail "$1: the login is not tried through the Service"
   grep -qx 'kubectl -n a2p-ns-team patch secret a2p-att-cache --type merge --patch-file /dev/stdin' "$A/calls" || fail "$1: the Secret is not written from standard input"
   nowhere "$password"
@@ -533,14 +838,16 @@ old="$(digest 5)"
 
 # A Secret without data: the first delivery, and after someone emptied it.
 secret
-answers OK OK OK OK
+answers OK OK OK OK 0
 job deliver || fail "the first delivery failed: $(cat "$A/out")"
 first="$(delivered "a first delivery")"
 grep -q '^kubectl -n a2p-redis-orders exec -i redis-0 -c redis -- sh -c SCRIPT redis.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod redis-0 of the service"
 job deliver || fail "a second delivery failed: $(cat "$A/out")"
-[ "$(delivered "a second delivery")" != "$first" ] || fail "two deliveries make the same password"
+again="$(delivered "a second delivery")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries make the same password"
 # Another rotation than the file's: a new password, without a question to the service.
 secret 2 "$old"
+answers OK OK OK OK 12
 job deliver || fail "a rotation failed: $(cat "$A/out")"
 delivered "a rotation" >/dev/null
 # The rotation of the file, and a password that works: nothing, as after a change of the chart.
@@ -550,16 +857,17 @@ untouched "the Secret has the rotation and a password that works"
 [ "$(cat "$A/asked")" = "AUTH att_demo $old" ] || fail "the job does not try the password of the Secret"
 nowhere "$old"
 # The same, and the service refuses the password: made again without its users, or the user dropped by hand.
-answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK
+answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK 0
 # The second login, with the new password, is accepted.
 echo OK >"$A/login.next"
 job deliver || fail "a delivery after the service refused the password failed: $(cat "$A/out")"
 [ "$(head -1 "$A/asked")" = "AUTH att_demo $old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
-[ "$(delivered "a password that the service refuses")" != "$old" ] || fail "the job delivered the password that the service refuses"
+again="$(delivered "a password that the service refuses")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$old" ] || fail "the job delivered the password that the service refuses"
 nowhere "$old"
 # The same, and the service does not say: no answer, or no connection left. A password that works is not replaced.
 for answer in "" "ERR max number of clients reached"; do
-  answers "$answer" OK OK OK
+  answers "$answer" OK OK OK 1
   if job deliver; then fail "the job succeeded although the service did not say whether the password works"; fi
   untouched "the service answered '$answer' to the login"
   grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
@@ -567,22 +875,28 @@ done
 # A Secret that cannot be read is not one without data.
 secret 3 "$old"
 touch "$A/unreadable"
-answers OK OK OK OK
+answers OK OK OK OK 12
 if job deliver; then fail "the job succeeded although the Secret could not be read"; fi
 untouched "the Secret could not be read"
 # The service refuses the command that sets the password, with an error that repeats it: the log names the step, and has no password.
 secret
-answers OK OK "ERR Error in ACL SETUSER modifier '>PASSWORD': Syntax error" NOAUTH
+answers OK OK "ERR Error in ACL SETUSER modifier '>PASSWORD': Syntax error" NOAUTH NOAUTH
 if job deliver; then fail "the job succeeded although the service refused the new password"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote a password that the service refused into the Secret"
 grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+# Its credential still works: nothing may have ended before the alteration.
+[ "$(sed -n 2p "$A/asked" | cut -d' ' -f1-2)" = "ACL SETUSER" ] || fail "the job does something to the user before the alteration, which the service can refuse"
 nowhere "$(altered)"
 # The removal that the service did not keep would be undone by its next start.
-answers OK OK OK "ERR There was an error trying to save the ACLs"
+answers OK OK OK "ERR There was an error trying to save the ACLs" 1
 if job deliver; then fail "the job succeeded although the service did not keep the user"; fi
 [ ! -e "$A/patch" ] && grep -q "ACL SAVE failed" "$A/out" || fail "the job delivered a user that the service did not keep"
+# Connections of the former password that stay open: nothing is written, and Argo CD tries again.
+answers OK OK OK OK "ERR No such user"
+if job deliver; then fail "the job succeeded although the connections of the user were not closed"; fi
+[ ! -e "$A/patch" ] && grep -q "the end of the connections of the user att_demo failed" "$A/out" || fail "the job delivered a password while the former one had connections"
 # The new password is refused through the Service: nothing is written.
-answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK
+answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK 1
 if job deliver; then fail "the job succeeded although the new password is refused"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
 nowhere "$(altered)"
@@ -660,6 +974,9 @@ pg_job() {
 }
 # pg_altered: the password that the superuser gave the user, if it did.
 pg_altered() { sed -nE "s/^(CREATE ROLE \"att_demo\" LOGIN PASSWORD '([0-9a-f]*)' IN ROLE app_owner|ALTER ROLE \"att_demo\" LOGIN PASSWORD '([0-9a-f]*)');\$/\\2\\3/p" "$A/asked" | sort -u; }
+# What closes the connections of the user, and looks that none is left.
+pg_closed=("SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = 'att_demo' \\g /dev/null"
+  "SELECT count(*) FROM pg_stat_activity WHERE usename = 'att_demo';")
 # pg_delivered WHAT STATEMENT...: the job gave the user a new password with these statements, tried it through
 # the Service, and wrote it, with the rest, into the Secret.
 pg_delivered() {
@@ -671,10 +988,10 @@ pg_delivered() {
     database: "app", url: "postgresql://att_demo:\($password)@postgresql.a2p-pg-orders.svc:5432/app", rotation: "3"}}' "$A/patch" >/dev/null ||
     fail "$what: the Secret does not get host, port, username, password, database, url and rotation, with the password that the service has"
   # Each statement with the password comes after what keeps it and its failure out of the log of PostgreSQL;
-  # then the session and the group of the user; then the login, whose standard input is the password.
+  # then the session and the group of the user; then its connections, which outlive a password; then the login, whose standard input is the password.
   [ "$(cat "$A/asked")" = "$(for statement in "$@"; do printf '%s\n' "$quiet" "${statement//PASSWORD/PASSWORD \'$password\'}"; done
-    printf '%s\n' "SET client_min_messages = warning;" 'ALTER ROLE "att_demo" SET role = app_owner;' 'GRANT app_owner TO "att_demo";' "$password")" ] ||
-    fail "$what: the job does not give the password without a trace in the log of PostgreSQL, make the user a member of app_owner, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
+    printf '%s\n' "SET client_min_messages = warning;" 'ALTER ROLE "att_demo" SET role = app_owner;' 'GRANT app_owner TO "att_demo";' "${pg_closed[@]}" "$password")" ] ||
+    fail "$what: the job does not give the password without a trace in the log of PostgreSQL, make the user a member of app_owner, close its connections, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
   grep -qx 'psql --quiet --no-psqlrc --no-align --tuples-only --host=postgresql.a2p-pg-orders.svc --port=5432 --username=att_demo --dbname=app --command=SELECT 1 PGCONNECT_TIMEOUT=10 ' "$A/calls" ||
     fail "$what: the login is not tried through the Service, in the database app"
   nowhere "$password"
@@ -690,16 +1007,17 @@ wrong='FATAL:  password authentication failed for user "att_demo"'
 
 # A Secret without data: the user is made.
 secret
-answers OK OK OK
+answers OK OK OK 0
 pg_job deliver || fail "the first delivery to a postgresql failed: $(cat "$A/out")"
 first="$(pg_delivered "a first delivery to a postgresql" "$create")"
 grep -q '^kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c SCRIPT postgresql.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod postgresql-0 of the service"
 # Another rotation: the creation fails for a user that exists, with an error that repeats the statement, and the
 # user gets the password. Neither is in the log of the job.
 secret 2 "$old"
-answers OK ERR OK OK
+answers OK ERR OK OK 0
 pg_job deliver || fail "a rotation of a postgresql failed: $(cat "$A/out")"
-[ "$(pg_delivered "a rotation of a postgresql" "$create" "$alter")" != "$first" ] || fail "two deliveries to a postgresql make the same password"
+again="$(pg_delivered "a rotation of a postgresql" "$create" "$alter")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries to a postgresql make the same password"
 # The rotation of the file, and a password that works: nothing.
 secret 3 "$old"
 answers OK
@@ -709,16 +1027,17 @@ pg_untouched "the Secret has the rotation and a password that works"
 nowhere "$old"
 # The same, and PostgreSQL refuses the password: the user was dropped by hand, or a release stopped half-way.
 for answer in "$wrong" 'FATAL:  role "att_demo" is not permitted to log in'; do
-  answers "$answer" OK OK
+  answers "$answer" OK OK 0
   echo OK >"$A/login.next"
   pg_job deliver || fail "a delivery after a postgresql answered '$answer' failed: $(cat "$A/out")"
   [ "$(head -1 "$A/asked")" = "$old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
-  [ "$(pg_delivered "a password that a postgresql refuses" "$create")" != "$old" ] || fail "the job delivered the password that the postgresql refuses"
+  again="$(pg_delivered "a password that a postgresql refuses" "$create")" # not in the test: a delivery that fails must stop here
+  [ "$again" != "$old" ] || fail "the job delivered the password that the postgresql refuses"
   nowhere "$old"
 done
 # The same, and PostgreSQL does not say: no answer, or no connection left. A password that works is not replaced.
 for answer in "Connection refused" "FATAL:  sorry, too many clients already" "FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute"; do
-  answers "$answer" OK OK
+  answers "$answer" OK OK 0
   if pg_job deliver; then fail "the job succeeded although the postgresql did not say whether the password works"; fi
   pg_untouched "the postgresql answered '$answer' to the login"
   grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
@@ -731,23 +1050,30 @@ if pg_job deliver; then fail "the job succeeded although the postgresql refused 
 grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
 grep -qxE '[0-9a-f]{64}' <<<"$(pg_altered)" || fail "the stand-in of psql was not asked for a password"
 nowhere "$(pg_altered)"
+# A connection opened with the former password stays: the new one is not delivered.
+for answer in "OK OK 1" "OK OK ERR"; do
+  # shellcheck disable=SC2086 # one answer per word
+  answers OK $answer
+  if pg_job deliver; then fail "the job succeeded although a connection of the former password stayed"; fi
+  [ ! -e "$A/patch" ] || fail "the job wrote a password into the Secret although a connection of the former one stayed"
+  nowhere "$(pg_altered)"
+done
 # The new password is refused through the Service: nothing is written.
-answers "$wrong" OK OK
+answers "$wrong" OK OK 0
 if pg_job deliver; then fail "the job succeeded although the new password is refused"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
 nowhere "$(pg_altered)"
 
 # The end: no new connection, none left, then what the user owns goes to app_owner, what was granted to it is
 # revoked, and it is dropped.
-answers OK 1 0 OK
+answers OK 1 OK 0 OK
 pg_job end || fail "the end of an attachment to a postgresql failed: $(cat "$A/out")"
 [ "$(cat "$A/asked")" = "$(printf '%s\n' "SELECT count(*) FROM pg_roles WHERE rolname = 'att_demo';" \
-  'ALTER ROLE "att_demo" NOLOGIN;' "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = 'att_demo' \\g /dev/null" \
-  "SELECT count(*) FROM pg_stat_activity WHERE usename = 'att_demo';" \
+  'ALTER ROLE "att_demo" NOLOGIN;' "${pg_closed[@]}" \
   'REASSIGN OWNED BY "att_demo" TO app_owner;' 'DROP OWNED BY "att_demo";' 'DROP ROLE "att_demo";')" ] ||
   fail "the end does not forbid the user att_demo to log in, close its connections, keep what it owns and drop it: $(cat "$A/asked")"
-[ "$(grep -c . "$A/calls")" = 4 ] && [ "$(head -1 "$A/calls")" = "kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c SCRIPT postgresql.sh drop att_demo" ] &&
-  [ "$(sed 1d "$A/calls" | sort -u)" = "psql --quiet --no-psqlrc --no-align --tuples-only --set=ON_ERROR_STOP=1 --username=postgres --dbname=app PGCONNECT_TIMEOUT=10 PGOPTIONS=-c statement_timeout=30s " ] ||
+[ "$(grep -c . "$A/calls")" = 5 ] && [ "$(head -1 "$A/calls")" = "kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c SCRIPT postgresql.sh drop att_demo" ] &&
+  [ "$(sed 1d "$A/calls" | sort -u)" = "psql --quiet --no-psqlrc --no-align --tuples-only --set=ON_ERROR_STOP=1 --username=postgres --dbname=app PGCONNECT_TIMEOUT=10 PGOPTIONS=-c statement_timeout=30s -c search_path=pg_catalog " ] ||
   fail "the end does more than one command in the pod of the service, as its superuser and through its socket: $(cat "$A/calls")"
 nowhere
 # A user that does not exist is dropped: PostgreSQL would refuse to drop it.
@@ -755,11 +1081,11 @@ answers OK 0
 pg_job end || fail "the end of an attachment to a postgresql failed for a user that does not exist: $(cat "$A/out")"
 [ "$(cat "$A/asked")" = "SELECT count(*) FROM pg_roles WHERE rolname = 'att_demo';" ] || fail "the end drops a user that the postgresql does not have"
 # A connection that stays, a statement that fails, no answer: the user is not counted as dropped.
-for answer in "1 1" "1 0 ERR" "1 ERR" "ERR" "" "2"; do
+for answer in "1 OK 1" "1 OK 0 ERR" "1 OK ERR" "1 ERR" "ERR" "" "2"; do
   # shellcheck disable=SC2086 # one answer per word
   answers OK $answer
   if pg_job end; then fail "the end of an attachment succeeded although the postgresql answered '$answer'"; fi
-  [ "$answer" = "1 0 ERR" ] || ! grep -q 'DROP' "$A/asked" || fail "the end dropped the user although the postgresql answered '$answer'"
+  [ "$answer" = "1 OK 0 ERR" ] || ! grep -q 'DROP' "$A/asked" || fail "the end dropped the user although the postgresql answered '$answer'"
   nowhere
 done
 # What the job asks of the file of a kind without the pod: the address that a pod of the agent uses, and what else the Secret has.
@@ -778,6 +1104,592 @@ for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x y' app_owner postgres; do
   fi
 done
 
+# An attachment to a rabbitmq: the same objects, with rights on the pod rabbitmq-0 and the commands of that kind.
+rmq_values=name=demo,owner=alice,serviceKind=rabbitmq,service=orders,serviceNamespace=a2p-rmq-orders,namespace=team,alias=queue,rotation=3
+attachment="$(helm template a2p-att-demo platform/attachment --set "$rmq_values")" || fail "platform/attachment does not render for a rabbitmq"
+jq -e --rawfile commands platform/attachment/files/rabbitmq.sh '
+  [{apiGroups: [""], resources: ["pods"], resourceNames: ["rabbitmq-0"], verbs: ["get"]},
+    {apiGroups: [""], resources: ["pods/exec"], resourceNames: ["rabbitmq-0"], verbs: ["create"]}] as $reach |
+  (map(select(.kind == "Role" and .metadata.namespace == "a2p-rmq-orders") | .rules)) == [$reach, $reach] and
+  map(select(.kind == "Secret"))[0].metadata.annotations["a2p.chussenot.github.io/service"] == "rabbitmq.orders" and
+  (map(select(.kind == "Job")) | sort_by(.metadata.name) | map(.spec.template.spec.containers[0].command[4:])) == [
+    ["deliver", $commands, "rabbitmq", "demo", "a2p-rmq-orders", "team", "queue", "3"], ["end", $commands, "rabbitmq", "demo", "a2p-rmq-orders"]]
+' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$attachment" | jq -s .)" >/dev/null ||
+  fail "an attachment to a rabbitmq does not reach the pod rabbitmq-0 alone, with the commands of platform/attachment/files/rabbitmq.sh"
+
+# The two scripts for a rabbitmq, with the stand-in for kubectl above, one for rabbitmqctl and one for Erlang, whose
+# client logs in. $A/login is what the broker answers to a login of the attachment's user, and $A/admin has a line
+# for each call of rabbitmqctl: OK, the number it ends with, NONE for a list without a line, or the lines of a list.
+cat >"$A/bin/rabbitmqctl" <<'SH'
+#!/bin/sh
+echo "rabbitmqctl $*" >>"$A/calls"
+asked="$(cat)"
+[ -z "$asked" ] || printf '%s\n' "$asked" >>"$A/asked"
+said="$(head -1 "$A/admin")"
+sed -i 1d "$A/admin"
+case "$said" in
+  "") echo "Error: unable to perform an operation on node 'rabbit@localhost'" >&2; exit 69 ;;
+  OK | NONE) ;;
+  # An error that repeats what the command was given.
+  [0-9]*) echo "Error: $* $asked" >&2; exit "$said" ;;
+  *) printf '%b\n' "$said" ;;
+esac
+SH
+cat >"$A/bin/erl" <<'SH'
+#!/bin/sh
+# The program is an argument of several lines: not kept.
+shown=""
+for argument in "$@"; do
+  case "$argument" in *"
+"*) argument=PROGRAM ;; esac
+  shown="$shown $argument"
+done
+echo "erl$shown" >>"$A/calls"
+password="$(cat)"
+printf 'LOGIN %s\n' "$password" >>"$A/asked"
+said="$(cat "$A/login")"
+# $A/login.next is what it says from the second login on.
+[ ! -e "$A/login.next" ] || mv -f "$A/login.next" "$A/login"
+# A failure of Erlang that shows what it read.
+[ -n "$said" ] || { echo "erl: crash with $password" >&2; exit 1; }
+echo "$said"
+SH
+# A connection that is closing is looked at again after a second: not waited for here.
+printf '#!/bin/sh\n' >"$A/bin/sleep"
+chmod +x "$A/bin/rabbitmqctl" "$A/bin/erl" "$A/bin/sleep"
+# Where the image has the client.
+mkdir -p "$A/rabbitmq/plugins/amqp_client-1/ebin"
+# rmq_job ACTION: with the values of the chart above. What it prints is in $A/out.
+rmq_job() {
+  rm -f "$A/patch"
+  : >"$A/calls"
+  : >"$A/asked"
+  PATH="$A/bin:$PATH" RABBITMQ_HOME="$A/rabbitmq" sh platform/attachment/files/job.sh "$1" "$(cat platform/attachment/files/rabbitmq.sh)" rabbitmq demo a2p-rmq-orders team queue 3 >"$A/out" 2>&1
+}
+# rmq_answers LOGIN ADMIN...: what the broker says to a login of the user, and to each call of rabbitmqctl.
+rmq_answers() {
+  rm -f "$A/login.next"
+  echo "$1" >"$A/login"
+  shift
+  printf '%s\n' "$@" >"$A/admin"
+}
+# rmq_altered: the password that rabbitmqctl got on its standard input, if it did.
+rmq_altered() { grep -v '^LOGIN ' "$A/asked" | sort -u; }
+ctl="rabbitmqctl --quiet --timeout 30"
+# What closes the connections of the user, and looks that none is left.
+rmq_closed=("$ctl close_all_user_connections att_demo the credential was replaced or ended" "$ctl list_connections user --no-table-headers")
+# rmq_delivered WHAT COMMAND...: the job gave the user a new password with these commands of rabbitmqctl, no tag
+# and every right in the virtual host, tried the password through the Service, and wrote it, with the rest, into the Secret.
+rmq_delivered() {
+  local what="$1" password
+  shift
+  password="$(rmq_altered)"
+  grep -qxE '[0-9a-f]{64}' <<<"$password" || fail "$what: the password of an attachment to a rabbitmq is not 32 random bytes in hexadecimal, the same for each command"
+  jq -e --arg password "$password" '. == {stringData: {host: "rabbitmq.a2p-rmq-orders.svc", port: "5672", username: "att_demo", password: $password,
+    vhost: "/", url: "amqp://att_demo:\($password)@rabbitmq.a2p-rmq-orders.svc:5672/%2F", rotation: "3"}}' "$A/patch" >/dev/null ||
+    fail "$what: the Secret does not get host, port, username, password, vhost, url and rotation, with the password that the service has"
+  # The password is the standard input of each command that sets it, then of the login.
+  [ "$(cat "$A/asked")" = "$(for _ in "$@"; do echo "$password"; done; echo "LOGIN $password")" ] &&
+    [ "$(grep '^rabbitmqctl ' "$A/calls")" = "$(for command in "$@"; do echo "$ctl $command att_demo"; done
+      printf '%s\n' "$ctl set_user_tags att_demo" "$ctl set_permissions --vhost / att_demo .* .* .*" "${rmq_closed[@]}")" ] ||
+    fail "$what: the job does not give the password on standard input, take the tags off the user, give it the virtual host, close its connections, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked" "$A/calls")"
+  grep -qx "erl -noshell -pa $A/rabbitmq/plugins/amqp_client-1/ebin -eval PROGRAM -extra att_demo rabbitmq.a2p-rmq-orders.svc 5672" "$A/calls" ||
+    fail "$what: the login is not tried through the Service, with the client of the image"
+  nowhere "$password"
+  echo "$password"
+}
+# rmq_untouched WHY: no call of rabbitmqctl, and nothing written.
+rmq_untouched() {
+  [ ! -e "$A/patch" ] && ! grep -q '^rabbitmqctl ' "$A/calls" || fail "$1, and the job altered the user or the Secret all the same"
+}
+
+# A Secret without data: rabbitmqctl ends with 67 for a user that does not exist, which is then made.
+secret
+rmq_answers ok 67 OK OK OK OK NONE
+rmq_job deliver || fail "the first delivery to a rabbitmq failed: $(cat "$A/out")"
+first="$(rmq_delivered "a first delivery to a rabbitmq" change_password add_user)"
+grep -q '^kubectl -n a2p-rmq-orders exec -i rabbitmq-0 -c rabbitmq -- sh -c SCRIPT rabbitmq.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod rabbitmq-0 of the service"
+# Another rotation: the user exists, and gets the password. The error of before repeated it: not in the log of the job.
+secret 2 "$old"
+rmq_answers ok OK OK OK OK NONE
+rmq_job deliver || fail "a rotation of a rabbitmq failed: $(cat "$A/out")"
+[ "$(rmq_delivered "a rotation of a rabbitmq" change_password)" != "$first" ] || fail "two deliveries to a rabbitmq make the same password"
+# The rotation of the file, and a password that works: nothing.
+secret 3 "$old"
+rmq_answers ok
+rmq_job deliver || fail "a synchronization of a rabbitmq at the same rotation failed: $(cat "$A/out")"
+rmq_untouched "the Secret has the rotation and a password that the rabbitmq accepts"
+[ "$(cat "$A/asked")" = "LOGIN $old" ] || fail "the job does not try the password of the Secret on the rabbitmq"
+nowhere "$old"
+# The same, and the broker refuses the password or the virtual host: the user was deleted by hand, or lost its rights.
+rmq_answers refused 67 OK OK OK OK NONE
+echo ok >"$A/login.next"
+rmq_job deliver || fail "a delivery after a rabbitmq refused the password failed: $(cat "$A/out")"
+[ "$(head -1 "$A/asked")" = "LOGIN $old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
+[ "$(rmq_delivered "a password that a rabbitmq refuses" change_password add_user)" != "$old" ] || fail "the job delivered the password that the rabbitmq refuses"
+nowhere "$old"
+# The same, and the broker does not say: Erlang fails, or the client gets no answer. A password that works is not replaced.
+for answer in "" "no answer"; do
+  rmq_answers "$answer" OK OK OK OK NONE
+  if rmq_job deliver; then fail "the job succeeded although the rabbitmq did not say whether the password works"; fi
+  rmq_untouched "the rabbitmq answered '$answer' to the login"
+  grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
+  nowhere "$old"
+done
+# rabbitmqctl fails with an error that repeats the password: the log names the step, and has no password. A user is
+# made only when the broker said that it has none; one without its rights, or with a connection of the former password, is not delivered.
+secret
+stays="$(printf 'att_demo %.0s' 1 2 3 4 5 6 7 8 9 10)"
+for answer in "69" "67 70" "OK 70" "OK OK 70" "OK OK OK 70" "OK OK OK OK 70" "OK OK OK OK $stays NONE"; do
+  # shellcheck disable=SC2086 # one answer per word
+  rmq_answers ok $answer
+  if rmq_job deliver; then fail "the job succeeded although rabbitmqctl ended with $answer"; fi
+  [ ! -e "$A/patch" ] || fail "the job wrote a password into the Secret although rabbitmqctl ended with $answer"
+  grep -qE "the alteration of the user att_demo failed|the user att_demo did not get its rights|connection" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+  [ "$answer" != 69 ] || ! grep -q add_user "$A/calls" || fail "the job makes a user although the rabbitmq did not say that it has none"
+  nowhere "$(rmq_altered)"
+done
+# The new password is refused through the Service: nothing is written.
+rmq_answers refused OK OK OK OK NONE
+if rmq_job deliver; then fail "the job succeeded although the rabbitmq refuses the new password"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that does not work on the rabbitmq into the Secret"
+nowhere "$(rmq_altered)"
+
+# The end: the user is deleted and the broker has it no more, then its connections are closed, so that none is opened
+# in between, until none is left. rabbitmqctl succeeds for a user that does not exist: one never made, or already dropped, is dropped.
+ended="$(printf '%s\n' "kubectl -n a2p-rmq-orders exec -i rabbitmq-0 -c rabbitmq -- sh -c SCRIPT rabbitmq.sh drop att_demo" "$ctl delete_user att_demo" \
+  "$ctl list_users --no-table-headers" "${rmq_closed[@]}")"
+for lists in "NONE OK NONE" 'att_other\t[] OK att_other\natt_demo-2' 'att_demo-2\t[] OK att_demo\natt_other NONE'; do
+  # shellcheck disable=SC2086 # one answer per word
+  rmq_answers ok OK $lists
+  rmq_job end || fail "the end of an attachment to a rabbitmq failed, the broker having answered '$lists': $(cat "$A/out")"
+  [ "$(head -5 "$A/calls")" = "$ended" ] && [ "$(sed 1,5d "$A/calls" | sort -u)" = "$(grep -q 'att_demo\\n' <<<"$lists" && echo "$ctl list_connections user --no-table-headers")" ] ||
+    fail "the end does not delete the user att_demo, look that the rabbitmq has it no more, and close its connections: $(cat "$A/calls")"
+  nowhere
+done
+# A user that stays, a connection that does not close, a command that fails, no answer: the user is not counted as dropped.
+for answer in "70" "OK 70" "OK" 'OK att_demo\t[] OK NONE' "OK NONE" "OK NONE 70" "OK NONE OK" "OK NONE OK $stays NONE"; do
+  # shellcheck disable=SC2086 # one answer per word
+  rmq_answers ok $answer
+  if rmq_job end; then fail "the end of an attachment succeeded although the rabbitmq answered '$answer'"; fi
+  grep -q "the user att_demo could not be dropped" "$A/out" || fail "the log of the job does not say that the user stays: $(cat "$A/out")"
+  nowhere
+done
+# What the job asks of the file of a kind without the pod: the address that a pod of the agent uses, and what else the Secret has.
+[ "$(printf %s "$old" | sh platform/attachment/files/rabbitmq.sh url att_demo rabbitmq.a2p-rmq-orders.svc)" = "amqp://att_demo:$old@rabbitmq.a2p-rmq-orders.svc:5672/%2F" ] ||
+  fail "the url of a rabbitmq is not amqp://USER:PASSWORD@HOST:5672/%2F"
+[ "$(sh platform/attachment/files/rabbitmq.sh port)/$(sh platform/attachment/files/rabbitmq.sh more)" = '5672/,"vhost":"/"' ] ||
+  fail "the Secret of an attachment to a rabbitmq does not get the port 5672 and the virtual host /"
+# A name is a part of an address and a line of a list: one with another character is no name of an attachment, nor
+# is a user that no attachment made. A password that the job did not make is no part of an address. Nothing is asked.
+: >"$A/calls"
+for user in 'att_x"y' "att_x'y" 'att_x:y' 'att_x@y' 'att_x y' guest; do
+  if printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/rabbitmq.sh alter "$user" >/dev/null 2>&1 ||
+    PATH="$A/bin:$PATH" sh platform/attachment/files/rabbitmq.sh drop "$user" >/dev/null 2>&1 || [ -s "$A/calls" ]; then
+    fail "the commands of a rabbitmq take $user for the user of an attachment"
+  fi
+done
+[ "$(printf 'x@elsewhere' | PATH="$A/bin:$PATH" sh platform/attachment/files/rabbitmq.sh login att_demo rabbitmq.a2p-rmq-orders.svc)" = refused ] && [ ! -s "$A/calls" ] ||
+  fail "the commands of a rabbitmq try a password that the job did not make"
+
+# An attachment to a mysql: the same objects, with rights on the pod mysql-0 and the commands of that kind.
+mysql_values=name=demo,owner=alice,serviceKind=mysql,service=orders,serviceNamespace=a2p-mysql-orders,namespace=team,alias=db,rotation=3
+attachment="$(helm template a2p-att-demo platform/attachment --set "$mysql_values")" || fail "platform/attachment does not render for a mysql"
+jq -e --rawfile commands platform/attachment/files/mysql.sh '
+  [{apiGroups: [""], resources: ["pods"], resourceNames: ["mysql-0"], verbs: ["get"]},
+    {apiGroups: [""], resources: ["pods/exec"], resourceNames: ["mysql-0"], verbs: ["create"]}] as $reach |
+  (map(select(.kind == "Role" and .metadata.namespace == "a2p-mysql-orders") | .rules)) == [$reach, $reach] and
+  map(select(.kind == "Secret"))[0].metadata.annotations["a2p.chussenot.github.io/service"] == "mysql.orders" and
+  (map(select(.kind == "Job")) | sort_by(.metadata.name) | map(.spec.template.spec.containers[0].command[4:])) == [
+    ["deliver", $commands, "mysql", "demo", "a2p-mysql-orders", "team", "db", "3"], ["end", $commands, "mysql", "demo", "a2p-mysql-orders"]]
+' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$attachment" | jq -s .)" >/dev/null ||
+  fail "an attachment to a mysql does not reach the pod mysql-0 alone, with the commands of platform/attachment/files/mysql.sh"
+
+# The two scripts for a mysql, with the stand-in for kubectl above and one for the mysql client. $A/login is what
+# MySQL answers to a login of the attachment's user, and $A/admin has a line for each call of the administrator.
+cat >"$A/bin/mysql" <<'SH'
+#!/bin/sh
+# With its environment: a password must not be there either.
+echo "mysql $* $(env | grep '^MYSQL' | sort | tr '\n' ' ')" >>"$A/calls"
+asked="$(cat)"
+printf '%s\n' "$asked" >>"$A/asked"
+case " $* " in
+  *" --host="*)
+    said="$(cat "$A/login")"
+    # $A/login.next is what it says from the second login on.
+    [ ! -e "$A/login.next" ] || mv -f "$A/login.next" "$A/login"
+    # As the client does without a terminal, it asks for the password on its standard error.
+    printf 'Enter password: ' >&2
+    [ "$said" != OK ] || { echo 1; exit 0; }
+    echo "$said" >&2
+    exit 1
+    ;;
+esac
+said="$(head -1 "$A/admin")"
+sed -i 1d "$A/admin"
+case "$said" in
+  "") exit 1 ;;
+  OK) ;;
+  # As the client does, an error of syntax shows the statement that failed.
+  ERR)
+    printf "ERROR 1064 (42000) at line 2: You have an error in your SQL syntax near '%s'\n" "$asked" >&2
+    exit 1
+    ;;
+  *) echo "$said" | tr , '\n' ;;
+esac
+SH
+# The end waits a second for a connection to close: not here.
+printf '#!/bin/sh\necho "sleep $*" >>"$A/calls"\n' >"$A/bin/sleep"
+chmod +x "$A/bin/mysql" "$A/bin/sleep"
+# mysql_job ACTION: with the values of the chart above. What it prints is in $A/out.
+mysql_job() {
+  rm -f "$A/patch"
+  : >"$A/calls"
+  : >"$A/asked"
+  PATH="$A/bin:$PATH" sh platform/attachment/files/job.sh "$1" "$(cat platform/attachment/files/mysql.sh)" mysql demo a2p-mysql-orders team db 3 >"$A/out" 2>&1
+}
+administrator="mysql --user=root --batch --skip-column-names --connect-timeout=10"
+# mysql_altered: the password that the administrator gave the user, if it did.
+mysql_altered() { sed -nE "s/^(CREATE USER 'att_demo'@'%' IDENTIFIED BY '([0-9a-f]*)'|ALTER USER 'att_demo'@'%' IDENTIFIED BY '([0-9a-f]*)' ACCOUNT UNLOCK);\$/\\2\\3/p" "$A/asked" | sort -u; }
+# mysql_delivered WHAT STATEMENT...: the job gave the user a new password with these statements, tried it through
+# the Service, and wrote it, with the rest, into the Secret.
+mysql_delivered() {
+  local what="$1" password
+  shift
+  password="$(mysql_altered)"
+  grep -qxE '[0-9a-f]{64}' <<<"$password" || fail "$what: the password of an attachment to a mysql is not 32 random bytes in hexadecimal, the same in each statement"
+  jq -e --arg password "$password" '. == {stringData: {host: "mysql.a2p-mysql-orders.svc", port: "3306", username: "att_demo", password: $password,
+    database: "app", url: "mysql://att_demo:\($password)@mysql.a2p-mysql-orders.svc:3306/app", rotation: "3"}}' "$A/patch" >/dev/null ||
+    fail "$what: the Secret does not get host, port, username, password, database, url and rotation, with the password that the service has"
+  # Each statement with the password comes after what keeps it out of the general log of MySQL; then the rights
+  # of the user, on app and nowhere else; then its connections, which outlive a password; then the login, whose standard input is the password.
+  [ "$(cat "$A/asked")" = "$(for statement in "$@"; do printf '%s\n' "SET SESSION sql_log_off = 1;" "${statement//PASSWORD/\'$password\'}"; done
+    printf '%s\n' "GRANT ALL PRIVILEGES ON \`app\`.* TO 'att_demo'@'%';" "$open" "$password")" ] ||
+    fail "$what: the job does not give the password without a trace in the log of MySQL, give the user its rights on app, look for its connections, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
+  grep -qx 'mysql --user=att_demo --password --host=mysql.a2p-mysql-orders.svc --port=3306 --protocol=tcp --connect-timeout=10 --batch --skip-column-names --execute=SELECT 1 ' "$A/calls" ||
+    fail "$what: the login is not tried through the Service, without a database, with a password that the client asks for"
+  [ "$(grep '^mysql --user=root' "$A/calls" | sort -u)" = "$administrator " ] || fail "$what: the administrator does not come through the socket, without a password: $(cat "$A/calls")"
+  nowhere "$password"
+  echo "$password"
+}
+# mysql_untouched WHY: no statement of the administrator, and nothing written.
+mysql_untouched() {
+  [ ! -e "$A/patch" ] && ! grep -qE 'USER|GRANT' "$A/asked" || fail "$1, and the job altered the user or the Secret all the same"
+}
+create="CREATE USER 'att_demo'@'%' IDENTIFIED BY PASSWORD;"
+alter="ALTER USER 'att_demo'@'%' IDENTIFIED BY PASSWORD ACCOUNT UNLOCK;"
+open="SELECT id FROM information_schema.processlist WHERE user = 'att_demo' AND host <> '%';"
+wrong="ERROR 1045 (28000): Access denied for user 'att_demo'@'10.244.0.9' (using password: YES)"
+
+# A Secret without data: the user is made.
+secret
+answers OK OK OK OK
+mysql_job deliver || fail "the first delivery to a mysql failed: $(cat "$A/out")"
+first="$(mysql_delivered "a first delivery to a mysql" "$create")"
+grep -q '^kubectl -n a2p-mysql-orders exec -i mysql-0 -c mysql -- sh -c SCRIPT mysql.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod mysql-0 of the service"
+# Another rotation: the creation fails for a user that exists, here with an error that repeats the statement, and the
+# user gets the password. Neither is in the log of the job.
+secret 2 "$old"
+answers OK ERR OK OK OK
+mysql_job deliver || fail "a rotation of a mysql failed: $(cat "$A/out")"
+again="$(mysql_delivered "a rotation of a mysql" "$create" "$alter")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries to a mysql make the same password"
+# The rotation of the file, and a password that works: nothing.
+secret 3 "$old"
+answers OK
+mysql_job deliver || fail "a synchronization of a mysql at the same rotation failed: $(cat "$A/out")"
+mysql_untouched "the Secret has the rotation and a password that works"
+[ "$(cat "$A/asked")" = "$old" ] || fail "the job does not try the password of the Secret on the standard input of the mysql client"
+nowhere "$old"
+# The same, and MySQL refuses the password: the user was dropped by hand, a release stopped half-way, or the
+# service was made again and has no user for another host than its own.
+for answer in "$wrong" "ERROR 3118 (HY000): Access denied for user 'att_demo'@'10.244.0.9'. Account is locked." \
+  "ERROR 1130 (HY000): Host '10.244.0.9' is not allowed to connect to this MySQL server"; do
+  answers "$answer" OK OK OK
+  echo OK >"$A/login.next"
+  mysql_job deliver || fail "a delivery after a mysql answered '$answer' failed: $(cat "$A/out")"
+  [ "$(head -1 "$A/asked")" = "$old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
+  again="$(mysql_delivered "a password that a mysql refuses" "$create")" # not in the test: a delivery that fails must stop here
+  [ "$again" != "$old" ] || fail "the job delivered the password that the mysql refuses"
+  nowhere "$old"
+done
+# The same, and MySQL does not say: no answer, or no connection left. A password that works is not replaced.
+for answer in "ERROR 2003 (HY000): Can't connect to MySQL server on 'mysql.a2p-mysql-orders.svc:3306' (111)" "ERROR 1040 (HY000): Too many connections" \
+  "ERROR 2005 (HY000): Unknown MySQL server host 'mysql.a2p-mysql-orders.svc' (-2)" "ERROR 2013 (HY000): Lost connection to MySQL server at 'reading initial communication packet', system error: 110"; do
+  answers "$answer" OK OK OK
+  if mysql_job deliver; then fail "the job succeeded although the mysql did not say whether the password works"; fi
+  mysql_untouched "the mysql answered '$answer' to the login"
+  grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
+done
+# MySQL refuses both statements that set the password: the log names the step, and has no password.
+secret
+answers OK ERR ERR
+if mysql_job deliver; then fail "the job succeeded although the mysql refused the new password"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that the mysql refused into the Secret"
+grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+grep -qxE '[0-9a-f]{64}' <<<"$(mysql_altered)" || fail "the stand-in of the mysql client was not asked for a password"
+nowhere "$(mysql_altered)"
+# The user gets no right: nothing is written.
+answers OK OK ERR
+if mysql_job deliver; then fail "the job succeeded although the user got no right on app"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote the password of a user without rights into the Secret"
+nowhere "$(mysql_altered)"
+# The connections opened with the former password are closed before the new one is delivered, and it is not delivered
+# when one stays.
+answers OK OK OK 41,42 OK OK
+mysql_job deliver || fail "a delivery to a mysql failed for a user with connections: $(cat "$A/out")"
+[ "$(grep -v '^[0-9a-f]*$' "$A/asked" | tail -4)" = "$(printf '%s\n' "$open" "KILL 41;" "KILL 42;" "$open")" ] || fail "a delivery does not close the connections of the user att_demo"
+rm -f "$A/patch"
+stays="$(printf '41 OK %.0s' 1 2 3 4 5 6 7 8 9 10) 41"
+for answer in "OK OK ERR" "OK OK $stays"; do
+  # shellcheck disable=SC2086 # one answer per word
+  answers OK $answer
+  if mysql_job deliver; then fail "the job succeeded although a connection of the former password stayed"; fi
+  [ ! -e "$A/patch" ] || fail "the job wrote a password into the Secret although a connection of the former one stayed"
+  nowhere "$(mysql_altered)"
+done
+# The new password is refused through the Service: nothing is written.
+answers "$wrong" OK OK OK
+if mysql_job deliver; then fail "the job succeeded although the new password is refused"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
+nowhere "$(mysql_altered)"
+
+# The end: the user is dropped, with its events, then the open connections are closed, as a session outlives its account.
+drop="DROP USER IF EXISTS 'att_demo'@'%';"
+answers OK OK 41,42 OK OK
+mysql_job end || fail "the end of an attachment to a mysql failed: $(cat "$A/out")"
+[ "$(cat "$A/asked")" = "$(printf '%s\n' "$drop" "$open" "KILL 41;" "KILL 42;" "$open")" ] ||
+  fail "the end does not drop the user att_demo and close its connections: $(cat "$A/asked")"
+[ "$(cat "$A/calls")" = "$(printf '%s\n' "kubectl -n a2p-mysql-orders exec -i mysql-0 -c mysql -- sh -c SCRIPT mysql.sh drop att_demo" \
+  "$administrator " "$administrator " "$administrator --force " "sleep 1" "$administrator ")" ] ||
+  fail "the end does more than one command in the pod of the service, as its administrator and through its socket: $(cat "$A/calls")"
+nowhere
+# A user that does not exist is dropped, with the same statements: MySQL refuses none of them. A connection
+# that ended before it could be closed is no failure.
+answers OK OK OK
+mysql_job end || fail "the end of an attachment to a mysql failed for a user that does not exist: $(cat "$A/out")"
+[ "$(cat "$A/asked")" = "$(printf '%s\n' "$drop" "$open")" ] || fail "the end of a user that the mysql does not have asks for more than its removal: $(cat "$A/asked")"
+answers OK OK 41 ERR OK
+mysql_job end || fail "the end of an attachment to a mysql failed for a connection that ended by itself: $(cat "$A/out")"
+# A connection that stays, a statement that fails, no answer: the job fails, and Argo CD runs it again.
+stays="OK$(printf ' 41 OK%.0s' 1 2 3 4 5 6 7 8 9 10) 41"
+for answer in "$stays" "ERR" "OK ERR" "OK 41 OK ERR" ""; do
+  # shellcheck disable=SC2086 # one answer per word
+  answers OK $answer
+  if mysql_job end; then fail "the end of an attachment succeeded although the mysql answered '$answer'"; fi
+  nowhere
+done
+# shellcheck disable=SC2086 # one answer per word
+answers OK $stays
+if mysql_job end || ! grep -q "a connection of the user att_demo did not close" "$A/out"; then fail "the end does not say that a connection of the user stayed"; fi
+# What the job asks of the file of a kind without the pod: the address that a pod of the agent uses, and what else the Secret has.
+[ "$(printf %s "$old" | sh platform/attachment/files/mysql.sh url att_demo mysql.a2p-mysql-orders.svc)" = "mysql://att_demo:$old@mysql.a2p-mysql-orders.svc:3306/app" ] ||
+  fail "the url of a mysql is not mysql://USER:PASSWORD@HOST:3306/app"
+[ "$(sh platform/attachment/files/mysql.sh port)/$(sh platform/attachment/files/mysql.sh more)" = '3306/,"database":"app"' ] ||
+  fail "the Secret of an attachment to a mysql does not get the port 3306 and the database app"
+# A name is written into a statement: one with a quote is no name of an attachment, nor is an account of the
+# service's own, nor one longer than MySQL's 32 characters, which att_ and a name of 28 make. Nothing is asked.
+: >"$A/calls"
+for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x y' 'att_x`y' root mysql.sys "att_$(printf 'a%.0s' {1..29})"; do
+  if printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh alter "$user" >/dev/null 2>&1 ||
+    PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh drop "$user" >/dev/null 2>&1 || [ -s "$A/calls" ]; then
+    fail "the commands of a mysql write the user $user into a statement"
+  fi
+done
+answers OK OK OK OK
+printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh alter "att_$(printf 'a%.0s' {1..28})" || fail "the commands of a mysql refuse the user of an attachment of 28 characters"
+
+# An attachment to a kafka: the same objects, with rights on the pod kafka-0 and the commands of that kind.
+kafka_values=name=demo,owner=alice,serviceKind=kafka,service=orders,serviceNamespace=a2p-kafka-orders,namespace=team,alias=events,rotation=3
+attachment="$(helm template a2p-att-demo platform/attachment --set "$kafka_values")" || fail "platform/attachment does not render for a kafka"
+jq -e --rawfile commands platform/attachment/files/kafka.sh '
+  [{apiGroups: [""], resources: ["pods"], resourceNames: ["kafka-0"], verbs: ["get"]},
+    {apiGroups: [""], resources: ["pods/exec"], resourceNames: ["kafka-0"], verbs: ["create"]}] as $reach |
+  (map(select(.kind == "Role" and .metadata.namespace == "a2p-kafka-orders") | .rules)) == [$reach, $reach] and
+  map(select(.kind == "Secret"))[0].metadata.annotations["a2p.chussenot.github.io/service"] == "kafka.orders" and
+  (map(select(.kind == "Job")) | sort_by(.metadata.name) | map(.spec.template.spec.containers[0].command[4:])) == [
+    ["deliver", $commands, "kafka", "demo", "a2p-kafka-orders", "team", "events", "3"], ["end", $commands, "kafka", "demo", "a2p-kafka-orders"]]
+' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$attachment" | jq -s .)" >/dev/null ||
+  fail "an attachment to a kafka does not reach the pod kafka-0 alone, with the commands of platform/attachment/files/kafka.sh"
+
+# The two scripts for a kafka, with the stand-in for kubectl above and one for each tool of Kafka. $A/login is what the
+# broker answers to a login of the attachment's user, and $A/admin has a line for each call of the two other tools:
+# OK, FAIL, or what the tool prints.
+cat >"$A/bin/kafka-configs.sh" <<'SH'
+#!/bin/sh
+echo "${0##*/} $*" >>"$A/calls"
+cat /dev/fd/3 >>"$A/patience"
+asked=""
+case " $* " in *" --add-config-file /dev/stdin "*) asked="$(cat /dev/stdin)" ;; esac
+[ -z "$asked" ] || printf '%s\n' "$asked" >>"$A/asked"
+said="$(head -1 "$A/admin")"
+sed -i 1d "$A/admin"
+case "$said" in
+  OK) ;;
+  # As Kafka does, an error has the setting that it refused.
+  "" | FAIL) echo "Invalid credential property $asked"; echo "Error while executing config command $asked" >&2; exit 1 ;;
+  *) echo "$said" ;;
+esac
+SH
+cp "$A/bin/kafka-configs.sh" "$A/bin/kafka-acls.sh"
+cat >"$A/bin/kafka-consumer-groups.sh" <<'SH'
+#!/bin/sh
+echo "${0##*/} $*" >>"$A/calls"
+settings="$(cat /dev/stdin)"
+printf 'LOGIN %s\n' "$(printf '%s\n' "$settings" | sed -n 's/.* password="\([^"]*\)";$/\1/p')" >>"$A/asked"
+printf '%s\n' "$settings" >"$A/settings"
+said="$(cat "$A/login")"
+# $A/login.next is what it says from the second login on.
+[ ! -e "$A/login.next" ] || mv -f "$A/login.next" "$A/login"
+# As Kafka does: its answer is in what it prints, and it ends with 0 whatever happened. The settings are for the test.
+echo "Error: Executing consumer group command failed due to org.apache.kafka.common.errors.$said $settings" >&2
+SH
+chmod +x "$A/bin/"*
+export LOCK="$A/lock"
+# kafka_job ACTION: with the values of the chart above. What it prints is in $A/out.
+kafka_job() {
+  rm -f "$A/patch" "$A/settings"
+  : >"$A/calls"
+  : >"$A/asked"
+  : >"$A/patience"
+  PATH="$A/bin:$PATH" sh platform/attachment/files/job.sh "$1" "$(cat platform/attachment/files/kafka.sh)" kafka demo a2p-kafka-orders team events 3 >"$A/out" 2>&1
+}
+# kafka_answers LOGIN ADMIN...: what the broker says to a login of the user, and to each call of the two other tools.
+kafka_answers() {
+  rm -f "$A/login.next"
+  echo "$1" >"$A/login"
+  shift
+  printf '%s\n' "$@" >"$A/admin"
+}
+accepted="GroupIdNotFoundException: Group a2p-login not found."
+refused="SaslAuthenticationException: Authentication failed during authentication due to invalid credentials with SASL mechanism SCRAM-SHA-512"
+# kafka_altered: the password that the administrator gave the user, if it did.
+kafka_altered() { sed -n 's/^SCRAM-SHA-512=password=//p' "$A/asked"; }
+local_tool="--bootstrap-server 127.0.0.1:9091 --command-config /dev/fd/3"
+of_user="--allow-principal User:att_demo --operation All --topic * --group * --transactional-id *"
+credential="--entity-type users --entity-name att_demo"
+# kafka_delivered WHAT: the job gave the user a new password and its rules, tried the password through the Service, and
+# wrote it, with the rest, into the Secret, which has no url.
+kafka_delivered() {
+  local password
+  password="$(kafka_altered)"
+  grep -qxE '[0-9a-f]{64}' <<<"$password" || fail "$1: the password of an attachment to a kafka is not 32 random bytes in hexadecimal"
+  jq -e --arg password "$password" '. == {stringData: {host: "kafka.a2p-kafka-orders.svc", port: "9092", bootstrap: "kafka.a2p-kafka-orders.svc:9092",
+    username: "att_demo", password: $password, mechanism: "SCRAM-SHA-512", protocol: "SASL_PLAINTEXT", rotation: "3"}}' "$A/patch" >/dev/null ||
+    fail "$1: the Secret does not get host, port, bootstrap, username, password, mechanism, protocol and rotation alone, with the password that the service has"
+  [ "$(cat "$A/asked")" = "SCRAM-SHA-512=password=$password"$'\n'"LOGIN $password" ] &&
+    [ "$(grep '^kafka-' "$A/calls" | tail -3)" = "$(printf '%s\n' "kafka-configs.sh $local_tool --alter $credential --add-config-file /dev/stdin" \
+      "kafka-acls.sh $local_tool --add $of_user" \
+      "kafka-consumer-groups.sh --bootstrap-server kafka.a2p-kafka-orders.svc:9092 --command-config /dev/stdin --describe --group a2p-login")" ] ||
+    fail "$1: the job does not give the password on standard input, then the rules, then log in through the Service: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked" "$A/calls")"
+  [ "$(cat "$A/settings")" = "$(printf '%s\n' default.api.timeout.ms=20000 request.timeout.ms=10000 security.protocol=SASL_PLAINTEXT sasl.mechanism=SCRAM-SHA-512 \
+    "sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=\"att_demo\" password=\"$password\";")" ] &&
+    [ "$(sort -u "$A/patience")" = "$(printf '%s\n' default.api.timeout.ms=20000 request.timeout.ms=10000)" ] ||
+    fail "$1: a tool does not get its settings, or waits longer than 20 seconds for a kafka that does not answer"
+  nowhere "$password"
+  echo "$password"
+}
+# kafka_untouched WHY: no call of the tools that administer, and nothing written.
+kafka_untouched() {
+  [ ! -e "$A/patch" ] && ! grep -qE '^kafka-(configs|acls)' "$A/calls" || fail "$1, and the job altered the user or the Secret all the same"
+}
+
+# A Secret without data, then another rotation.
+secret
+kafka_answers "$accepted" OK OK
+kafka_job deliver || fail "the first delivery to a kafka failed: $(cat "$A/out")"
+first="$(kafka_delivered "a first delivery to a kafka")"
+grep -q '^kubectl -n a2p-kafka-orders exec -i kafka-0 -c kafka -- sh -c SCRIPT kafka.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod kafka-0 of the service"
+secret 2 "$old"
+kafka_answers "$accepted" OK OK
+kafka_job deliver || fail "a rotation of a kafka failed: $(cat "$A/out")"
+again="$(kafka_delivered "a rotation of a kafka")" # not in the test: a delivery that fails must stop here
+[ "$again" != "$first" ] || fail "two deliveries to a kafka make the same password"
+# The rotation of the file, and a password that works: nothing.
+secret 3 "$old"
+kafka_answers "$accepted"
+kafka_job deliver || fail "a synchronization of a kafka at the same rotation failed: $(cat "$A/out")"
+kafka_untouched "the Secret has the rotation and a password that the kafka accepts"
+[ "$(cat "$A/asked")" = "LOGIN $old" ] || fail "the job does not try the password of the Secret on the kafka"
+nowhere "$old"
+# The same, and the broker refuses the password, or allows the user nothing: the user or its rules were deleted by hand.
+for answer in "$refused" "GroupAuthorizationException: FindCoordinator request for groupId failed due to authorization failure"; do
+  kafka_answers "$answer" OK OK
+  echo "$accepted" >"$A/login.next"
+  kafka_job deliver || fail "a delivery after a kafka refused the user failed: $(cat "$A/out")"
+  [ "$(head -1 "$A/asked")" = "LOGIN $old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
+  again="$(kafka_delivered "a password that a kafka refuses")"
+  [ "$again" != "$old" ] || fail "the job delivered the password that the kafka refuses"
+  nowhere "$old"
+done
+# The same, and the broker does not say: no answer in time, or another error. A password that works is not replaced.
+for answer in "" "TimeoutException: Timed out waiting for a node assignment." "CoordinatorLoadInProgressException: The coordinator is loading."; do
+  kafka_answers "$answer" OK OK
+  if kafka_job deliver; then fail "the job succeeded although the kafka did not say whether the password works"; fi
+  kafka_untouched "the kafka answered '$answer' to the login"
+  grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
+  nowhere "$old"
+done
+# A tool fails with an error that repeats the password: the log names the step, and has no password.
+secret
+for answer in "FAIL" "OK FAIL"; do
+  # shellcheck disable=SC2086 # one answer per word
+  kafka_answers "$accepted" $answer
+  if kafka_job deliver; then fail "the job succeeded although the tools of Kafka answered $answer"; fi
+  [ ! -e "$A/patch" ] || fail "the job wrote a password into the Secret although the tools of Kafka answered $answer"
+  grep -qE "the alteration of the user att_demo failed|the user att_demo did not get its rules" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+  nowhere "$(kafka_altered)"
+done
+# The new password is refused through the Service: nothing is written.
+kafka_answers "$refused" OK OK
+if kafka_job deliver; then fail "the job succeeded although the kafka refuses the new password"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that does not work on the kafka into the Secret"
+nowhere "$(kafka_altered)"
+
+# The end: the rules first, without which an open connection can do nothing, then the credential. The removal of
+# a credential that does not exist fails, and the user then has none to show: it is dropped.
+ended="$(printf '%s\n' "kafka-acls.sh $local_tool --remove --force $of_user" "kafka-configs.sh $local_tool --alter $credential --delete-config SCRAM-SHA-512")"
+shown="kafka-configs.sh $local_tool --describe $credential"
+kafka_answers "$accepted" OK OK
+kafka_job end || fail "the end of an attachment to a kafka failed: $(cat "$A/out")"
+[ "$(sed 1d "$A/calls")" = "$ended" ] || fail "the end does not remove the rules of the user att_demo, then its credential: $(cat "$A/calls")"
+nowhere
+kafka_answers "$accepted" OK FAIL OK
+kafka_job end || fail "the end of an attachment whose user the kafka does not have failed: $(cat "$A/out")"
+[ "$(sed 1d "$A/calls")" = "$ended"$'\n'"$shown" ] || fail "the end does not ask whether the user att_demo is left when its removal failed: $(cat "$A/calls")"
+# A tool that fails, a credential that stays, no answer: the user is not counted as dropped.
+for answer in "FAIL" "OK FAIL FAIL" "OK FAIL SCRAM"; do
+  # shellcheck disable=SC2086 # one answer per word
+  kafka_answers "$accepted" $answer
+  if kafka_job end; then fail "the end of an attachment succeeded although the tools of Kafka answered $answer"; fi
+  grep -q "the user att_demo could not be dropped" "$A/out" || fail "the log of the job does not say that the user stays: $(cat "$A/out")"
+done
+# One job at a time has a tool in the pod, whose memory has no place for more: another one waits, then fails, and nothing is touched.
+secret 3 "$old"
+kafka_answers "$accepted" OK OK
+exec 8>"$LOCK"
+flock -n 8 || fail "a job of a kafka that ended keeps the lock"
+for action in deliver end; do
+  if kafka_job "$action" 8>&-; then fail "two jobs run the tools of Kafka in the pod at the same time: $action"; fi
+  if grep -q '^kafka-' "$A/calls"; then fail "a job of a kafka runs a tool while another one has the lock: $action"; fi
+  grep -q "the jobs of other attachments kept the service busy" "$A/out" || fail "the log of a job does not say that another one kept the kafka busy: $(cat "$A/out")"
+done
+exec 8>&-
+# What the job asks of the file of a kind without the pod: no address with a password.
+[ -z "$(printf %s "$old" | sh platform/attachment/files/kafka.sh url att_demo kafka.a2p-kafka-orders.svc)" ] || fail "a kafka has a url"
+[ "$(sh platform/attachment/files/kafka.sh port)" = 9092 ] || fail "the Secret of an attachment to a kafka does not get the port 9092"
+# A name is a part of a setting: one with another character is no name of an attachment, nor is a user that no
+# attachment made. A password that the job did not make is no part of a setting. Nothing is asked.
+: >"$A/calls"
+for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x=y' 'att_x y' 'att_*' ANONYMOUS; do
+  if printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/kafka.sh alter "$user" >/dev/null 2>&1 ||
+    PATH="$A/bin:$PATH" sh platform/attachment/files/kafka.sh drop "$user" >/dev/null 2>&1 || [ -s "$A/calls" ]; then
+    fail "the commands of a kafka take $user for the user of an attachment"
+  fi
+done
+[ "$(printf 'x" y="z' | PATH="$A/bin:$PATH" sh platform/attachment/files/kafka.sh login att_demo kafka.a2p-kafka-orders.svc)" = refused ] && [ ! -s "$A/calls" ] ||
+  fail "the commands of a kafka try a password that the job did not make"
+
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 # Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
@@ -785,11 +1697,11 @@ forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
 made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
 [ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -xE 'a2p-(caches|groups|redis|postgresql|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+if grep -xE 'a2p-(caches|groups|redis|postgresql|mysql|rabbitmq|kafka|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
 grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
   fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
-if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-attachments; then
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-mysql platform/a2p-rabbitmq platform/a2p-kafka platform/a2p-attachments; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
 # up and down, with stand-ins for the cluster and the other scripts.
@@ -883,8 +1795,11 @@ done
 [[ "$(grep ' delete ' "$tmp/calls" | tail -1)" == *"delete namespace a2p-database "* ]] || fail "down does not remove the database's namespace last"
 # The job that ends an attachment drops a user in its service: the attachments go first, and get three minutes.
 [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-redis ")" ] &&
-  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-postgresql ")" ] ||
-  fail "down does not give the attachments three minutes to end before it removes a redis or a postgresql"
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-postgresql ")" ] &&
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-mysql ")" ] &&
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-rabbitmq ")" ] &&
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-kafka ")" ] ||
+  fail "down does not give the attachments three minutes to end before it removes a redis, a postgresql, a mysql, a rabbitmq or a kafka"
 if called "patch application.argoproj.io/"; then fail "down took the finalizers off an Application although the attachments ended"; fi
 # Those that are left go without their job, by name, and nothing else does.
 reset

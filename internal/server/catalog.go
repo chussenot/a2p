@@ -28,7 +28,11 @@ const catalogPrefix = "/catalog/v1"
 type catalog struct {
 	database      *pgxpool.Pool
 	databaseLimit time.Duration // for the database to answer
+	turns         chan struct{} // one for each call that may use the database at once
 }
+
+// catalogTurns leaves most connections of the pool to the agents, whatever readers ask.
+const catalogTurns = 2
 
 // routes adds the two operations: GET only. Every other method is refused by methods, before
 // the token is looked at, and every other path by the mux.
@@ -55,10 +59,22 @@ func (c *catalog) read(f func(context.Context, pgx.Tx, url.Values) (any, error))
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), c.databaseLimit)
 		defer cancel()
+		select {
+		case c.turns <- struct{}{}:
+			defer func() { <-c.turns }()
+		case <-ctx.Done():
+			called.log.Warn("catalog", "error", "too many calls of readers at once")
+			writeCatalogError(w, errCatalogUnavailable)
+			return
+		}
 		var body any
-		err := store.AsReader(ctx, c.database, token, func(reader *store.Reader, tx pgx.Tx) (err error) {
+		err := store.AsReader(ctx, c.database, token, func(reader *store.Reader, tx pgx.Tx) error {
 			called.reader = reader.Name
-			body, err = f(ctx, tx, r.URL.Query())
+			query, err := url.ParseQuery(r.URL.RawQuery)
+			if err != nil {
+				return invalidRequest("The query is not well formed.")
+			}
+			body, err = f(ctx, tx, query)
 			return err
 		})
 		refused, answered := errors.AsType[*pgconn.PgError](err)
@@ -189,6 +205,9 @@ func catalogEntryOf(o *store.Observed) (catalogEntry, bool) {
 		MergeRequest: o.Latest().MergeRequestURL,
 	}
 	e.Phase, e.Reason = phaseOf(o)
+	if e.Phase == "released" { // though a request of it is still open
+		return catalogEntry{}, false
+	}
 	if e.Parameters == nil { // always an object
 		e.Parameters = capacity.Parameters{}
 	}

@@ -30,11 +30,12 @@ func attachmentResources(ctx context.Context, s *Server, log *slog.Logger, t *ta
 // ran none. Only a whole operation that succeeded for the desired source is the evidence.
 func (a cacheApplication) delivered(desired any) (capacity.Health, string) {
 	operation := a.Status.OperationState
+	sync := operation.Operation.Sync
 	said := "Argo CD: " + operation.Message
 	switch {
 	case operation.Phase == "Running" || operation.Phase == "Terminating": // its retries included
 		return capacity.Pending, said
-	case len(operation.Operation.Sync.Resources) > 0: // whether it succeeded or failed
+	case len(sync.Resources) > 0 || sync.DryRun || sync.SyncStrategy.Apply != nil: // whether it succeeded or failed
 		return capacity.Broken, attachmentRepaired
 	case operation.Phase == "Failed" || operation.Phase == "Error":
 		return capacity.Broken, said

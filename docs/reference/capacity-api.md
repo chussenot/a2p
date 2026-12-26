@@ -39,7 +39,7 @@ version, and the answer is valid against the files of that version, which never 
 | Version | Came with it |
 |---|---|
 | `2026-12-24` | The operations, the outcomes and the kinds `namespace`, `gitlab-group` and `cache` |
-| `2026-12-25` | The kinds `redis`, `postgresql` and `attachment`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
+| `2026-12-25` | The kinds `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka` and `attachment`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
 
 A kind belongs to the version that came with it. To an agent whose profile declares a former
 version only, a later kind does not exist: it is not in the kinds, its Capacities are not in the
@@ -59,8 +59,9 @@ request included. A refusal that the negotiated version has no code for is answe
 | `POST /capacities/{id}/release` | Releases one. The body is empty or `{}` | 202 `receipt` |
 
 The id is `<kind>.<name>`. A name has 1 to 40 lower-case letters, digits and hyphens, starts with
-a letter and does not end with a hyphen. Only the agent that requested a Capacity sees it, and it still sees how its last one of that name ended when the
-name is another agent's by now.
+a letter and does not end with a hyphen. Of the agents, only the one that requested a Capacity sees it, and it still sees how its last one of that name ended
+when the name is another agent's by now. An administrator sees every one from the [command line](cli.md#a2p-capacity-and-a2p-audit), and a reader in the
+[catalog](catalog.md).
 
 A receipt means that a merge request exists, and nothing more: read the Capacity to follow it.
 
@@ -90,6 +91,9 @@ It has nothing of another agent that had the same name, and does not say who dec
 | `cache` | Argo CD | `memory_mib` 16 to 256 | The Redis `cache.a2p-cache-<name>.svc:6379` and everything it holds |
 | `redis` | Argo CD | `plan`, which a change cannot change: `small` (64 MiB of memory, 512 MiB of storage) or `medium` (256 MiB, 2048 MiB) | The Redis `redis.a2p-redis-<name>.svc:6379`, its keys, its volume and its users: nothing of them can be restored |
 | `postgresql` | Argo CD | `plan`, which a change cannot change: `small` (256 MiB of memory, 1024 MiB of storage, 30 connections) or `medium` (1024 MiB, 4096 MiB, 100) | The PostgreSQL `postgresql.a2p-pg-<name>.svc:5432`, its database `app`, its volume and its roles: nothing of them can be restored |
+| `mysql` | Argo CD | `plan`, which a change cannot change: `small` (512 MiB of memory, 2048 MiB of storage, 30 connections) or `medium` (1536 MiB, 8192 MiB, 100) | The MySQL `mysql.a2p-mysql-<name>.svc:3306`, its database `app`, its volume and its accounts: nothing of them can be restored |
+| `rabbitmq` | Argo CD | `plan`, which a change cannot change: `small` (384 MiB of memory, 1024 MiB of storage) or `medium` (1024 MiB, 4096 MiB) | The RabbitMQ `rabbitmq.a2p-rmq-<name>.svc:5672`, its queues, its messages, its volume and its users: nothing of them can be restored |
+| `kafka` | Argo CD | `plan`, which a change cannot change: `small` (768 MiB of memory, 2048 MiB of storage) or `medium` (2048 MiB, 8192 MiB) | The Kafka `kafka.a2p-kafka-<name>.svc:9092`, its topics, its messages, its volume and its users: nothing of them can be restored |
 | `attachment` | Argo CD | `service`, the id of one of the agent's Capacities of a kind that is `attachable`, as `redis.orders`; `namespace`, the name of one of its `namespace` Capacities; `alias`, 1 to 20 lower-case letters, digits and hyphens; `rotation` 1 to 1000000, which only goes up. A change cannot change the three first | The user `att_<name>` of the service and its password, in the Secret `a2p-att-<alias>` of the namespace `a2p-ns-<namespace>`. The data of the service stays |
 
 **A `cache` has no password and no network restriction.** Every pod of the cluster can read and
@@ -97,30 +101,87 @@ write it: keep no secret in it. It is reachable inside the cluster only, keeps n
 and evicts the least recently used keys when it is full. A change of its memory empties it and
 interrupts it for some seconds.
 
-Argo CD applies a `gitlab-group`, a `cache`, a `redis`, a `postgresql` or an `attachment` from GitLab's `main`, which it reads every 30 seconds. Until it
+Argo CD applies every kind but `namespace` from GitLab's `main`, which it reads every 30 seconds. Until it
 has read a merge, the phase is `provisioning`, or `releasing` for a release, with the reason
 `awaiting_execution`.
 
 After `released`, GitLab keeps a group, renamed, until the date of its own removal; the name can be
 requested again at once.
 
-### `redis`
+### Services
 
-The `connection` of an inspected `redis` is its address: `{"host": "redis.a2p-redis-orders.svc", "port": 6379}`. Only the
-users of its [attachments](#attachment) can log in; Redis's own user `default` is off.
+The kinds `redis`, `postgresql`, `mysql`, `rabbitmq` and `kafka` are services: their `attachable` is `true`. The `connection` of an
+inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "port": 6379}`. Only the users of its
+[attachments](#attachment) can log in. What is said here holds for each of them:
 
 | Property | Value |
 |---|---|
+| Availability | One pod with one volume. No plan has a second pod, or a backup |
+| Network | **Every pod of the cluster can reach the port**: a NetworkPolicy has no effect on this cluster. a2p does not encrypt the connection. The password is the only protection |
+| Storage | The volume keeps the data and the users when the pod is replaced. The size of the plan is what is asked of the cluster's storage class. **The one of the kind cluster does not enforce it**: there, a service can fill the node's disk, which stops every service |
+| A full volume | It stops a `postgresql`, a `mysql`, a `rabbitmq` or a `kafka` until an operator enlarges or empties it |
+| A pod that does not start, or stops | The phase stays `reconciling`, not `degraded`, until the pod starts or the service is released |
+| A rotation while every connection is in use | Of a `postgresql` or a `mysql`, when other attachments use them all: the new password cannot be tried, so the attachment is `reconciling`, then `degraded`, and the former password is refused. Free a connection, then request another rotation |
+| Version | The tag of `image:` in `platform/<kind>/values.yaml` |
+
+### `redis`
+
+| Property | Value |
+|---|---|
+| Users | Those of the attachments. Redis's own user `default` is off |
 | Commands | All but those that administer, such as `ACL`, `CONFIG`, `SHUTDOWN` and `MONITOR`, which get `NOPERM`. `DEBUG` is refused too |
 | Memory | That of the plan is for the data. When it is full, writes are refused and nothing is evicted |
-| Storage | One volume, which keeps the keys and the users when the pod is replaced. The size of the plan is what is asked of the cluster's storage class. **The one of the kind cluster does not enforce it**: there, a service can fill the node's disk, which stops every service |
-| Availability | One pod. No plan has a second one, or a backup |
-| Network | **Every pod of the cluster can reach the port**: a NetworkPolicy has no effect on this cluster. a2p does not encrypt the connection. The password is the only protection |
-| A pod that does not start | The phase stays `reconciling`, not `degraded`, until the pod starts or the `redis` is released |
+
+### `postgresql`
+
+| Property | Value |
+|---|---|
+| Database | `app`, the only one that the user of an attachment can connect to |
+| User | It acts as the role `app_owner`, which can create everything in `app` but not change the database itself. So every attachment has the same rights there, and what one creates stays when it is released: also a trigger or a function, which then runs with the rights of whoever uses the table. It cannot make a role. The superuser `postgres` can connect from inside the pod only |
+| Connections | Those of the plan, for all the attachments together: 30 or 100. `SHOW max_connections` answers 3 more, which PostgreSQL keeps for its superuser |
+| Memory | That of the plan is the limit of the pod. A quarter of it is the shared buffers |
+
+### `mysql`
+
+| Property | Value |
+|---|---|
+| Database | `app`. The user of an attachment has every right in it and none elsewhere: it cannot make an account |
+| Administrator | `root`, which can connect from inside the pod only |
+| Connections | Those of the plan, for all the attachments together: 30 or 100 |
+| After the release of an attachment | Its tables stay and work. A view, a routine, a trigger or an event that it made fails until it is made again through another attachment, and such a trigger fails the writes to its table: MySQL runs them as the user that made them |
+| TLS | MySQL offers it with a certificate that it made itself. a2p gives no way to verify it, so it does not prove whom the client talks to. A client that refuses TLS must ask for the server's public key: `mysql --ssl-mode=DISABLED --get-server-public-key` |
+| Own password | A user that changes it must give the former one (`REPLACE`). The next rotation makes another one |
+| Open XA transaction | One that was prepared stays after the release of its attachment, with its locks, until `XA ROLLBACK` |
+| Turned off | The binary log, the performance schema and the X protocol |
+| Memory | That of the plan is the limit of the pod. A quarter of it is the InnoDB buffer pool |
+
+### `rabbitmq`
+
+| Property | Value |
+|---|---|
+| Protocol | AMQP 0-9-1. The management interface and every other plugin are off |
+| Virtual host | `/`. The user of an attachment may configure, write and read everything in it. It has no tag, so it administers nothing |
+| Administrator | `rabbitmqctl` inside the pod. The user `guest` does not exist |
+| Memory | That of the plan is the limit of the pod. **RabbitMQ stops accepting messages when it uses 40 percent of it**, 153 or 409 MiB, until enough of them were consumed |
+| When the pod is replaced | Durable queues stay, with their persistent messages. Other messages are lost |
+| After the release of an attachment | The queues and their messages stay |
+
+### `kafka`
+
+| Property | Value |
+|---|---|
+| Login | `SCRAM-SHA-512` over `SASL_PLAINTEXT`, and no other |
+| User | It may do everything with every topic, group and transactional id, and nothing with the broker itself or with other users |
+| Topics | A first message does not create one: create it before. Each has one copy, as there is one broker: a replication factor above 1 is refused |
+| Messages | Kept for seven days, whatever their size, in segments of 64 MiB. A topic can have a retention of its own: give it one when seven days can fill the volume |
+| Connections | The broker serves one for 30 seconds at most after its last authentication, and closes one that asks nothing for 30 seconds. A client authenticates again by itself, or connects again |
+| After a rotation | Kafka closes no connection on demand. One that was opened with the former password is served for 30 seconds at most, and none is left after a minute. A login with the former password is refused at once |
+| After the release of an attachment | A connection that is still open is refused every topic and group. When an attachment of the same name is made again within 30 seconds, that connection has its rights back, for what is left of its 30 seconds. The topics and their messages stay |
+| Memory | That of the plan is the limit of the pod. Half of it is the heap of the broker |
 
 ### `attachment`
 
-An `attachment` gives the pods of one `namespace` of an agent a user and a password of one of its services
+An `attachment` gives the pods of one `namespace` of an agent a user and a password of one of its [services](#services)
 ([why it is a Capacity](../explanation/decisions/0014-services-and-attachments.md)). Several can name one service, each with its own user.
 
 Its `connection` is a reference to the Secret that has the credential, never the credential, which a2p cannot read:
@@ -134,9 +195,19 @@ Its `connection` is a reference to the Secret that has the credential, never the
 | `host`, `port` | The address of the service inside the cluster |
 | `username` | `att_<name>`, with the name of the attachment |
 | `password` | 64 hexadecimal digits, made in the cluster |
-| `url` | The address with the user and the password, for a `redis` as `redis://<username>:<password>@<host>:6379` |
 | `rotation` | The rotation that this password was made for |
-| `database` | For a `postgresql` only |
+
+The other keys depend on the kind of the service. `url` is the address with the user and the password:
+
+| Service | `url` | Besides |
+|---|---|---|
+| `redis` | `redis://<username>:<password>@<host>:6379` | |
+| `postgresql` | `postgresql://<username>:<password>@<host>:5432/app` | `database`: `app` |
+| `mysql` | `mysql://<username>:<password>@<host>:3306/app` | `database`: `app` |
+| `rabbitmq` | `amqp://<username>:<password>@<host>:5672/%2F` | `vhost`: `/` |
+| `kafka` | None: the Secret has no such key | `bootstrap`: `<host>:9092`, `mechanism`: `SCRAM-SHA-512`, `protocol`: `SASL_PLAINTEXT` |
+
+The name of an attachment to a `mysql` has at most 28 characters: a longer one is `invalid_parameters` at `$.name`.
 
 **What it names.** Its `service` and its `namespace` must be
 merged, have the agent's id as the owner of their file on `main`, and have no release that is
@@ -149,7 +220,7 @@ acceptance of its creation until its end was observed, a release of its service 
 namespace is `in_use`.
 
 **Rotation.** A change with a greater `rotation` makes another password for the same user. The service refuses the former one at once,
-and the Secret has the new one some seconds later. The data of the service stays. A lower `rotation` is `invalid_parameters` at
+and closes what it had opened, but for a `kafka`, which serves it for [30 seconds at most](#kafka). The Secret has the new one some seconds later. The data of the service stays. A lower `rotation` is `invalid_parameters` at
 `$.parameters.rotation`, the same one is `no_change`.
 
 **Phases.** Once its Application is as `main` says, the phase and the message of the condition `Available` are the first of these that applies:
@@ -168,9 +239,9 @@ and the Secret has the new one some seconds later. The data of the service stays
 `ready` does not say that the Secret still has that credential: the server does not notice a Secret whose data was changed
 by hand, or a user that was dropped in the service. A greater `rotation` delivers another password.
 
-**Release.** The phase is `releasing` until the user was dropped in the service and its connections were closed. The Secret goes first.
-Until `released`, someone who kept the password can still use it: usually for less than a minute, for about 5 minutes when Argo CD
-begins a repair at the same moment, and for 16 at most while the service answers.
+**Release.** The phase is `releasing` until the user was dropped in the service and its connections were closed, which a `kafka` does [a minute later at most](#kafka). The Secret goes first.
+Until `released`, someone who kept the password can still use it: usually for less than a minute, and for 16 minutes at most when
+it is released while Argo CD still tries to deliver it, if the service answers.
 While the service does not answer, Argo CD tries again without end, and what the attachment names stays `in_use`. When the
 service is gone for good, [an operator ends it](../how-to/run-the-server.md#end-an-attachment-that-cannot-be-removed).
 

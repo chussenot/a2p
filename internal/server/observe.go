@@ -26,6 +26,9 @@ var observers = map[string]observer{
 	"cache":        {cacheExecution, cacheResources},
 	"redis":        {cacheExecution, cacheResources}, // the observation of a redis is that of a cache
 	"postgresql":   {cacheExecution, cacheResources}, // and so is that of every service
+	"mysql":        {cacheExecution, cacheResources},
+	"rabbitmq":     {cacheExecution, cacheResources},
+	"kafka":        {cacheExecution, cacheResources},
 	"attachment":   {cacheExecution, attachmentResources},
 }
 
