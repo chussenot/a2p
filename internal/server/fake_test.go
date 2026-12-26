@@ -517,6 +517,7 @@ type fakeKube struct {
 	objects map[string]string
 	status  int
 	calls   int
+	seen    []string // the paths that were asked for
 }
 
 func newFakeKube(t *testing.T) *fakeKube {
@@ -525,6 +526,7 @@ func newFakeKube(t *testing.T) *fakeKube {
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		k.calls++
+		k.seen = append(k.seen, r.URL.Path)
 		object, ok := k.objects[r.URL.Path]
 		switch {
 		case r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer kube-secret":
