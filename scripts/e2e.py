@@ -13,6 +13,7 @@ import shutil
 import signal
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -2042,6 +2043,27 @@ def shell(namespace, pod, line, *arguments, typed="", limit=("timeout", "10")):
     return done.stdout.strip()
 
 
+@contextlib.contextmanager
+def forwarded(namespace, pod, port):
+    """The address on this machine that leads to a port of a pod."""
+    process = subprocess.Popen(["kubectl", "--context", CONTEXT, "port-forward", "-n", namespace, f"pod/{pod}", f":{port}"], text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        yield "127.0.0.1", int(re.match(r"Forwarding from 127.0.0.1:(\d+)", process.stdout.readline())[1])
+    finally:
+        process.terminate()
+        process.wait()
+
+
+def exactly(connection, size):
+    """That many bytes of a connection."""
+    found = b""
+    while len(found) < size:
+        if not (more := connection.recv(size - len(found))):
+            raise ConnectionError("closed")
+        found += more
+    return found
+
+
 class Service:
     """What `attached` must know of a kind of service: this class says what each member is, and a kind gives it."""
     kind = prefix = ""  # the name of the kind, and what its namespaces have after a2p-
@@ -2117,6 +2139,10 @@ class Service:
 
     def trace(self, name, on):
         """Makes the service log all that it can, where it does not. Turned off, returns that log when it is not that of the pod."""
+
+    # Where a login of two steps can be held between them: login(address, user, password) speaks the protocol of the service, stops before
+    # the message that proves the password, and then says whether it was let in.
+    login = None
 
     def drop(self, name, user):
         """Drops a user by hand. Returns whether it did."""
@@ -2217,6 +2243,31 @@ class Postgresql(Service):
     unnamed = "psql: error: .*no password supplied"
     wrong = "password authentication failed for user|pg_hba.conf rejects connection"  # the second for the superuser, whatever the password
     exists = 'role "{user}" already exists'
+
+    @staticmethod
+    def login(address, user, password):
+        with socket.create_connection(address, 20) as connection:
+            def read():
+                kind, size = struct.unpack("!cI", exactly(connection, 5))
+                return kind, exactly(connection, size - 4)
+
+            def write(kind, body):
+                connection.sendall(kind + struct.pack("!I", len(body) + 4) + body)
+            write(b"", struct.pack("!I", 3 << 16) + f"user\0{user}\0database\0app\0\0".encode())
+            read()
+            # SCRAM-SHA-256, as RFC 5802 has it.
+            first = "n=,r=e2e"
+            write(b"p", b"SCRAM-SHA-256\0" + struct.pack("!I", len(first) + 3) + f"n,,{first}".encode())
+            server = read()[1][4:].decode()
+            nonce, salt, iterations = re.fullmatch("r=(.+),s=(.+),i=(.+)", server).groups()
+            yield
+            last = f"c=biws,r={nonce}"
+            key = hmac.digest(hashlib.pbkdf2_hmac("sha256", password.encode(), base64.b64decode(salt), int(iterations)), b"Client Key", "sha256")
+            signature = hmac.digest(hashlib.sha256(key).digest(), f"{first},{server},{last}".encode(), "sha256")
+            write(b"p", f"{last},p={base64.b64encode(bytes(a ^ b for a, b in zip(key, signature))).decode()}".encode())
+            while (kind := read()[0]) not in b"EZ":  # an error, or ready for a query
+                pass
+            yield kind == b"Z"
 
     def sql(self, name, statements):
         return self.admin(name, *self.SQL, statements)
@@ -2354,6 +2405,30 @@ class Mysql(Service):
     client = 256  # for 30 clients at a time
     # It has no nc: the shell of its image connects by itself.
     CONNECT = 'timeout 3 bash -c \'exec 3<>"/dev/tcp/$0/$1" && echo open\' "$1" "$2"'
+
+    @staticmethod
+    def login(address, user, password):
+        with socket.create_connection(address, 20) as plain:
+            def write(connection, number, body):
+                connection.sendall(struct.pack("<I", len(body) | number << 24) + body)
+
+            def read(connection):
+                head = struct.unpack("<I", exactly(connection, 4))[0]
+                return head >> 24, exactly(connection, head & 0xFFFFFF)
+            read(plain)
+            # The 4.1 protocol, TLS, its way to log in, and a plugin of the client's choice.
+            wanted = struct.pack("<IIB23x", 0x88A00, 1 << 24, 255)
+            write(plain, 1, wanted)
+            context = ssl.create_default_context()
+            context.check_hostname, context.verify_mode = False, ssl.CERT_NONE  # it made its certificate itself
+            with context.wrap_socket(plain) as connection:
+                # With a proof that is wrong: then it asks for the password itself.
+                write(connection, 2, wanted + user.encode() + b"\0" + bytes([32]) + bytes(32) + b"caching_sha2_password\0")
+                number, asked = read(connection)
+                assert asked == b"\1\4", asked
+                yield
+                write(connection, number + 1, password.encode() + b"\0")
+                yield read(connection)[1][:1] == b"\0"
 
     def sql(self, name, statements):
         return self.admin(name, *self.SQL, statements)
@@ -3510,6 +3585,23 @@ def attached(stage, pods, of):
         ("alter", one), ("login", one), ("alter", two), ("login", one), ("login", two))]
     check("those that make a user succeed, also for one that exists, which has the second password from then on",
           found == [(0, ""), (0, "ok"), (0, ""), (0, "refused"), (0, "ok")], found)
+    if of.login:
+        def late(password, alteration=None):
+            """Whether a login that began before an alteration and ends after it is let in, and for how many seconds it was held."""
+            with forwarded(service, f"{kind}-0", of.port) as address, contextlib.closing(of.login(address, "att_e2e-hand", password)) as steps:
+                next(steps)
+                begun = time.monotonic()
+                assert alteration is None or by_hand("alter", alteration)[0] == 0
+                held = time.monotonic() - begun
+                try:
+                    return next(steps), held
+                except OSError:  # closed
+                    return False, held
+        current = given[-1]
+        found = late(current), late(current, another())
+        # MySQL ends one by itself after ten seconds.
+        check("a login that began with the former password before that command and ends after it is refused, and one without the command between is not",
+              [accepted for accepted, _ in found] == [True, False] and found[1][1] < 9, found)
     log = kubectl("logs", f"{kind}-0", "-n", service)
     if of.exists:
         check(f"the {kind} refused to make it twice, and its log says so", of.exists.format(user="att_e2e-hand") in log)
