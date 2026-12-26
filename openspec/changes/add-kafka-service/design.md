@@ -1,0 +1,53 @@
+# Design
+
+The model is that of ADR-0014 and of `add-redis-service`: this kind follows `redis` wherever this document says nothing.
+
+## The kind
+
+Prefix `kafka`. File `platform/a2p-kafka/<name>.json`: an Application `a2p-kafka-<name>` of the chart `platform/kafka`, with the values
+`name`, `owner`, `plan`, `memoryMiB` and `storageMiB`. Its parent is the Application `a2p-kafka`. The namespace is `a2p-kafka-<name>`, the
+Service `kafka` on port 9092. `connection` is `{"host": "kafka.a2p-kafka-<name>.svc", "port": 9092}`.
+
+| Plan | Memory | Storage |
+|---|---|---|
+| `small` | 768 MiB | 2048 MiB |
+| `medium` | 2048 MiB | 8192 MiB |
+
+The memory is the limit of the pod, the storage the size asked for the volume. The storage class decides whether that size is enforced,
+and that of this repository's cluster does not: a claim of 16 MiB took 64 MiB in the spike, so a service can fill the node's disk, which
+stops every service. That is a limit of the cluster, stated in the documentation, and no load test proves it. Nothing else bounds the
+data: a full volume stops the service,
+which is then no longer `ready`, and an attachment to it that is released stays `releasing`, as ADR-0014 says of a service that does
+not answer, until an operator enlarges or empties the volume. The proof uses `small`: two services of that plan run together from its
+step 4, and no other heavy service at that time.
+
+The pod is that of a StatefulSet of one pod, `kafka-0`, with a volume claim, as `add-redis-service` decides for every service: its name does not
+change, which the rights of the jobs need, and a pod that does not start stays `reconciling` with the message of a cache that is being installed.
+
+## What the spike saw
+
+With a heap of 192 MB the broker ran out of memory at its start; with 384 MB it used 322 MiB at rest and started in five seconds. A SCRAM user made from a file worked, a wrong password got `Authentication failed`, a client without a credential was disconnected, and a user without a rule got `TopicAuthorizationException`. On a wrong file, `kafka-configs.sh` printed the password in its error.
+
+Segments are 64 MiB instead of Kafka's 1 GiB, so that the retention of seven days can remove something on a volume of 2 GiB; no
+size bounds a topic, since the number of topics is the agent's.
+
+## Attachment
+
+The chart `attachment` gets one file of commands for `kafka`: make or alter the user, verify a login through the address of the Service, drop the user and close its connections. Each can be run
+again, and the last counts a user that does not exist as dropped. The password SHALL reach the pod on standard input, be written to a file in memory that is removed at once, and the output of the tool that reads it SHALL be discarded: on a refusal, that tool prints the password.
+
+The Secret has the keys `host`, `port`, `bootstrap`, `username`, `password`, `mechanism`, `protocol` and `rotation`.
+
+## Evidence and release
+
+`ready`, `releasing` and `released` are decided as for a `redis`: the Application `a2p-kafka-<name>` and its namespace. The admission policy
+that keeps a removed service removed covers `a2p-kafka-*`.
+
+## Proof
+
+`scripts/e2e.sh kafka`, with two agents, follows the first nine steps of the scenario `redis`. A pod in the agent's namespace, with the tools of Kafka and the Secret as its environment, creates a topic, produces and consumes; no credential and a wrong password are refused from there. After the release of the
+attachment the service has no connection of that user; after the release of the service its namespace and its volume are gone. The
+passwords are searched in GitLab, the database, the answers, the server's log, the logs of the jobs and the log of the service, and
+found nowhere. A command that has a password is made to fail once, with the chart's file of commands run as the job runs it (the tool pointed at a node that does not answer); the
+commands that end a user are run for one that was never made and for one already dropped; another port of the pod is tried from a pod of the cluster, and the pod is deleted
+once: its successor serves the delivered credential. The synchronization policy of the Application is that of a cache.
