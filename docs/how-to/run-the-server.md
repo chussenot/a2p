@@ -257,6 +257,42 @@ The attachment is `released` within a minute, and what it named can be released.
 
 `scripts/platform.sh down` does step 3 by itself for the attachments that did not end within three minutes, and names them.
 
+## If the volume of a service is full
+
+A `postgresql`, a `mysql`, a `rabbitmq` or a `kafka` stops, and its phase stays `reconciling`. A `redis` can no longer save what it is given.
+Define `k`, `kind` and `service` [as above](#repair-a-degraded-attachment), and look for `No space left on device`:
+
+```bash
+k -n "$service" logs "$kind-0" --tail 20         # with --previous when it started again
+k -n "$service" exec "$kind-0" -- df -h        # when the pod runs
+k -n "$service" get pvc "data-$kind-0"         # its size, and its storage class
+k get storageclass                             # ALLOWVOLUMEEXPANSION
+```
+
+**The class allows the expansion**: enlarge the claim, which keeps the data.
+
+```bash
+k -n "$service" patch pvc "data-$kind-0" --type merge --patch '{"spec":{"resources":{"requests":{"storage":"4Gi"}}}}'
+k -n "$service" delete pod "$kind-0"           # some storage drivers enlarge the file system only then
+```
+
+Argo CD does not undo it, because the claim is not in the chart. A volume never becomes smaller again. a2p goes on showing the plan, which
+has not changed, and the memory is still that of the plan.
+
+**It does not**, as in the kind cluster, where a volume has no size of its own and is full when the disk of the node is:
+[free the disk](manage-resources.md#2-free-disk), then delete the pod. The data is still there.
+
+**Nothing can be freed**: empty the service. **This destroys its data for good**, so ask its agent first. An agent that needs more storage from
+now on releases it and requests another with a greater plan instead: a change cannot change the plan.
+
+```bash
+k -n "$service" delete pvc "data-$kind-0" --wait=false
+k -n "$service" delete pod "$kind-0"           # the claim goes with it, and both are made again
+```
+
+The users of its attachments were on that volume. Once the pod is ready, make Argo CD
+[deliver again](#repair-a-degraded-attachment) for each attachment: it gets another password, and the pods that read the former must start again.
+
 ## If a token of the server is stolen
 
 **The GitLab token** cannot merge, approve, comment, change or close a merge request, delete a
