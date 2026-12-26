@@ -441,7 +441,7 @@ func addLater(t *testing.T) *Kind {
 
 // A kind belongs to the version that introduced it: it exists from that version on.
 func TestKindBelongsToAVersion(t *testing.T) {
-	since := map[string]string{"namespace": "2026-12-24", "gitlab-group": "2026-12-24", "cache": "2026-12-24", "redis": "2026-12-25"}
+	since := map[string]string{"namespace": "2026-12-24", "gitlab-group": "2026-12-24", "cache": "2026-12-24", "redis": "2026-12-25", "attachment": "2026-12-25"}
 	for _, k := range Kinds() {
 		if k.Since != since[k.Name] {
 			t.Errorf("%s came with %q, want %q: a kind that a2p had before the versions is of the first one", k.Name, k.Since, since[k.Name])
@@ -469,7 +469,7 @@ func TestKindBelongsToAVersion(t *testing.T) {
 func TestAddedKindIsRemoved(t *testing.T) {
 	remove := Add(&Kind{Name: "passing"})
 	remove()
-	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 4 {
+	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 5 {
 		t.Errorf("the table keeps a kind of a test: %d kinds", len(Kinds()))
 	}
 }

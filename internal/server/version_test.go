@@ -141,15 +141,16 @@ func TestLaterKindHidden(t *testing.T) {
 
 // hiddenFromAFormerVersion is for alice, whose profile declares both versions, and who has
 // namespace.team-a and x of a kind of 2026-12-25, by the request with the key 1 that was
-// accepted so. The keys from 3 on are free.
-func (w *world) hiddenFromAFormerVersion(kind, create, change string, accepted reply) {
+// accepted so. The keys from 3 on are free. beside are the ids of her other Capacities of kinds
+// of 2026-12-25, which are hidden with x.
+func (w *world) hiddenFromAFormerVersion(kind, create, change string, accepted reply, beside ...string) {
 	t := w.t
 	t.Helper()
 	x := capacities + "/" + kind + ".x"
 	all := func() {
 		t.Helper()
 		kinds, ids := w.finds("alice")
-		want := []string{kind + ".x", "namespace.team-a"}
+		want := append([]string{kind + ".x", "namespace.team-a"}, beside...)
 		slices.Sort(want)
 		if !reflect.DeepEqual(kinds, []string{"namespace", kind}) || !reflect.DeepEqual(ids, want) {
 			t.Fatalf("with the later version, alice sees the kinds %v and the Capacities %v", kinds, ids)
@@ -239,8 +240,8 @@ func TestFormerVersionDuringARequest(t *testing.T) {
 	}
 }
 
-// refusedInUse is the answer to a refusal that only 2026-12-25 has a code for. Nothing raises
-// it yet: the answer is made by the function that makes every refusal.
+// refusedInUse is the answer to a refusal that only 2026-12-25 has a code for, made by the
+// function that makes every refusal. TestInUseForAFormerVersion raises it with a release.
 func refusedInUse(version string, logs *logBuffer, former string) reply {
 	refusal := refuse("in_use", "These attachments name it: attachment.orders-team-a. Release them first.")
 	refusal.former = former
@@ -250,8 +251,6 @@ func refusedInUse(version string, logs *logBuffer, former string) reply {
 	_ = json.Unmarshal(recorder.Body.Bytes(), &a.body)
 	return a
 }
-
-const namedByAttachments = "Attachments name this Capacity: release them first. A profile that declares 2026-12-25 sees them."
 
 // A refusal whose code the negotiated version does not have is 403 forbidden: its content says
 // why and names no Capacity of a later kind, and the log has the code.

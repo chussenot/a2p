@@ -294,6 +294,80 @@ func ids(events []store.Event) []int64 {
 	return all
 }
 
+// a2p capacity release of what an attachment names exits with 1, names the attachment, and
+// records nothing; once the attachment never was, the release is recorded.
+func TestCapacityReleaseInUse(t *testing.T) {
+	db := storetest.New(t)
+	for _, args := range [][]string{
+		{"database", "migrate"},
+		{"agent", "create", "--name", "alice", "--owner", "Team A", "--profile", "https://alice.example/",
+			"--policy", write(t, `{"kinds": {"namespace": {}, "redis": {}, "attachment": {}}}`)},
+	} {
+		if code, _, stderr := a2p(t, db.AdminFile, args...); code != 0 {
+			t.Fatalf("%v: exit %d, %s", args, code, stderr)
+		}
+	}
+	server, err := store.Open(t.Context(), db.ServerFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	agents, err := store.Agents(t.Context(), server)
+	if err != nil || len(agents) != 1 {
+		t.Fatal(agents, err)
+	}
+	n := 0
+	accept := func(kind, name string, p capacity.Parameters, state capacity.ChangeState) {
+		t.Helper()
+		n++
+		r, _, err := store.Accept(t.Context(), server, store.Acceptance{
+			Agent: &agents[0], Kind: kind, Name: name, Action: capacity.Create, Parameters: p,
+			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), ProjectID: 7, NameIsFree: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Date(2026, 12, 25, 10, n, 0, 0, time.UTC)
+		for i, state := range []capacity.ChangeState{capacity.Open, state} { // submitted, then decided or not
+			if _, err := store.RecordDecisions(t.Context(), server, 7, time.Time{}, store.MergeRequest{
+				Branch: r.Branch, Number: n, URL: fmt.Sprint("https://gitlab.example/", n), SubmittedAt: at, State: state, UpdatedAt: at.Add(time.Duration(i) * time.Second),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	accept("redis", "orders", capacity.Parameters{"plan": "small"}, capacity.Merged)
+	accept("namespace", "team-a", capacity.Parameters{"pods": 5}, capacity.Merged)
+	accept("attachment", "x", capacity.Parameters{"service": "redis.orders", "namespace": "team-a", "alias": "cache", "rotation": 1}, capacity.Open)
+
+	for _, id := range []string{"redis.orders", "namespace.team-a"} {
+		before := rows(t, db)
+		code, stdout, stderr := a2p(t, db.AdminFile, "capacity", "release", id)
+		want := "a2p: " + id + " is in use: these attachments of its agent name it: attachment.x. Release them first. This is what the registry knows: GitLab was not asked\n"
+		if code != 1 || stdout != "" || stderr != want {
+			t.Errorf("release %s: exit %d, stdout %q, stderr %q", id, code, stdout, stderr)
+		}
+		for table, content := range rows(t, db) {
+			if content != before[table] {
+				t.Errorf("release %s: refused and changed %s", id, table)
+			}
+		}
+	}
+	// The owner closes the merge request of the attachment: it never was.
+	var branch string
+	if err := server.QueryRow(t.Context(), "SELECT branch FROM request WHERE branch LIKE 'a2p/attachment/%'").Scan(&branch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RecordDecisions(t.Context(), server, 7, time.Time{}, store.MergeRequest{
+		Branch: branch, Number: n, State: capacity.Closed, UpdatedAt: time.Date(2026, 12, 25, 11, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := a2p(t, db.AdminFile, "capacity", "release", "redis.orders"); code != 0 || !strings.Contains(stdout, "to release redis.orders") {
+		t.Errorf("after the attachment: exit %d, %q, %q", code, stdout, stderr)
+	}
+}
+
 func TestCapacityCommandsWithTheServersConnection(t *testing.T) {
 	db := storetest.New(t)
 	if code, _, stderr := a2p(t, db.AdminFile, "database", "migrate"); code != 0 {

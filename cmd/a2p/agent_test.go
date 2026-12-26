@@ -170,6 +170,7 @@ func TestAgentCommands(t *testing.T) {
 	fails("no such file", "agent", "update", "alice", "--policy", "") // a shell's unset variable
 	fails("cpu_milicores", "agent", "update", "alice", "--policy", write(t, `{"kinds": {"namespace": {"max": {"cpu_milicores": 500}}}}`))
 	fails("no listed values", "agent", "update", "alice", "--policy", write(t, `{"kinds": {"namespace": {"values": {"cpu_millicores": ["500"]}}}}`))
+	fails(`no listed values for "rotation"`, "agent", "update", "alice", "--policy", write(t, `{"kinds": {"attachment": {"values": {"rotation": ["1"]}}}}`))
 	fails(`there is no agent "nobody"`, "agent", "inspect", "nobody")
 
 	ok("agent", "update", "alice", "--name", "carol")

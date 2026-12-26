@@ -20,6 +20,8 @@ const (
 	attachmentX            = "/v1/capacities/attachment.x"
 	createAttachment       = `{"kind":"attachment","name":"x","parameters":{"service":"redis.orders","namespace":"team-a","alias":"cache","rotation":1}}`
 	mayAttach              = `{"kinds":{"attachment":{},"redis":{},"namespace":{}}}`
+	// attachment.x as bob asks for it, who has redis.stock and team-b.
+	bobsAttachment = `{"kind":"attachment","name":"x","parameters":{"service":"redis.stock","namespace":"team-b","alias":"cache","rotation":1}}`
 	// What an attachment says after a repair: the text of the design.
 	repaired = "Argo CD repaired this attachment without delivering its credential: request another rotation"
 	// What Argo CD 3.6.7 said of the operations of an attachment on the cluster of this
@@ -43,17 +45,37 @@ func rotation(n int) string {
 	return fmt.Sprintf(`{"parameters":{"service":"redis.orders","namespace":"team-a","alias":"cache","rotation":%d}}`, n)
 }
 
-// newAttachmentWorld is a world that has the kind attachment, which is not in the table of
-// kinds yet, and whose agents declare every version of the capability and may request one.
-// Nothing checks what an attachment names before section 5: redis.orders and team-a need not exist.
+// newAttachmentWorld is a world whose agents declare every version of the capability and may
+// request an attachment, and where alice has what attachment.x names, redis.orders and team-a,
+// and bob has redis.stock and team-b.
 func newAttachmentWorld(t *testing.T) *world {
 	t.Helper()
-	t.Cleanup(capacity.Add(capacity.Attachment))
 	declare(t, ucp.Versions...)
 	w := newWorld(t)
 	w.policy("alice", mayAttach)
 	w.policy("bob", mayAttach)
+	w.owns("alice", "redis", "orders", capacity.Parameters{"plan": "small"})
+	w.owns("alice", "namespace", "team-a", capacity.Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5})
+	w.owns("bob", "redis", "stock", capacity.Parameters{"plan": "small"})
+	w.owns("bob", "namespace", "team-b", capacity.Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5})
 	return w
+}
+
+// owns gives an agent a Capacity that was merged before the test began: its file on main and
+// its creation in the registry, without a merge request, so that those of the test keep their
+// numbers. No observation is due for it.
+func (w *world) owns(agent, kind, name string, p capacity.Parameters) {
+	w.t.Helper()
+	k, owner := capacity.Lookup(kind), w.id(agent)
+	content, err := k.Render(name, owner, p)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.gitlab.edit(func() { w.gitlab.files[k.Path(name)] = string(content) })
+	uid, request := "cap-"+digestOf(kind + "." + name)[:32], "req-"+digestOf(kind + "." + name)[:32]
+	w.exec("INSERT INTO capacity (uid, kind, name, agent_id, next_observation_at) VALUES ($1, $2, $3, $4, NULL)", uid, kind, name, owner)
+	w.exec(`INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, parameters, status, branch, decided_at)
+		VALUES ($1, $2, $3, $3, 'create', $4, 'merged', $5, '2026-12-24T09:00:00Z')`, request, uid, owner, p, "a2p/"+kind+"/"+name+"/"+request)
 }
 
 // attached is what Argo CD reports of the Application of attachment.x. The zero value is an
@@ -424,10 +446,10 @@ func TestAttachmentLifecycle(t *testing.T) {
 	if strings.Contains(releasing.raw, "DeletionError") || strings.Contains(releasing.raw, "a2p-att-0end-x") {
 		t.Errorf("Argo CD's own message of a deletion is in the answer: %s", releasing.raw)
 	}
-	w.want(w.send("bob", http.MethodPost, capacities, createAttachment, 5), 200, "name_unavailable")
+	w.want(w.send("bob", http.MethodPost, capacities, bobsAttachment, 5), 200, "name_unavailable")
 	w.kube.edit(func() { delete(w.kube.objects, attachmentPath) })
 	w.says(w.attachment("released resources_gone"), "No resource is left.")
-	w.want(w.send("bob", http.MethodPost, capacities, createAttachment, 5), 202, "")
+	w.want(w.send("bob", http.MethodPost, capacities, bobsAttachment, 5), 202, "")
 	for _, a := range []reply{accepted, ready, lower} {
 		if strings.Contains(a.raw, "redis://") {
 			t.Errorf("an answer has an address with a credential: %s", a.raw)
@@ -686,7 +708,7 @@ func TestAttachmentFailures(t *testing.T) {
 				w.attachment("releasing awaiting_provider")
 			}
 			// Its name is not free, and it does not delay another: y is requested, merged and delivered.
-			w.want(w.send("bob", http.MethodPost, capacities, createAttachment, 5), 200, "name_unavailable")
+			w.want(w.send("bob", http.MethodPost, capacities, bobsAttachment, 5), 200, "name_unavailable")
 			other := strings.NewReplacer(`"x"`, `"y"`, "cache", "other").Replace(createAttachment)
 			w.want(w.send("alice", http.MethodPost, capacities, other, 6), 202, "")
 			w.gitlab.merge(3) // commit 4
@@ -700,7 +722,7 @@ func TestAttachmentFailures(t *testing.T) {
 			// The operator's procedure ends with the finalizers: the Application is gone.
 			w.kube.edit(func() { delete(w.kube.objects, attachmentPath) })
 			w.attachment("released resources_gone")
-			w.want(w.send("bob", http.MethodPost, capacities, createAttachment, 5), 202, "")
+			w.want(w.send("bob", http.MethodPost, capacities, bobsAttachment, 5), 202, "")
 		}},
 	}
 	if len(rows) != 12 {
@@ -716,26 +738,25 @@ func TestAttachmentFailures(t *testing.T) {
 func TestAttachmentHidden(t *testing.T) {
 	w := newAttachmentWorld(t)
 	w.policy("alice", `{"kinds":{"namespace":{},"attachment":{}}}`)
-	accepted := w.readyAttachment()
-	w.want(w.create("alice", 2), 202, "")
-	w.hiddenFromAFormerVersion("attachment", createAttachment, rotation(2), accepted)
+	accepted := w.readyAttachment() // beside team-a, which alice has
+	w.hiddenFromAFormerVersion("attachment", createAttachment, rotation(2), accepted, "redis.orders")
 	if a := w.attachment("ready observed"); a.capacity()["connection"] == nil {
 		t.Errorf("seen again: %s", a.raw)
 	}
 }
 
-// The kind attachment is not in the table: without a test that adds it, no agent finds it,
-// whatever its policy would say, and no request can name it.
-func TestAttachmentIsNotOffered(t *testing.T) {
-	if capacity.Lookup("attachment") != nil {
-		t.Fatal("the table of kinds has the kind attachment")
+// The kind attachment is in the table: an agent whose policy names it finds it and can request
+// one, and to an agent whose policy does not, it is a kind that it may not have.
+func TestAttachmentIsOffered(t *testing.T) {
+	if capacity.Lookup("attachment") != capacity.Attachment {
+		t.Fatal("the table of kinds lacks the kind attachment")
 	}
-	if _, err := capacity.ParsePolicy([]byte(mayAttach)); err == nil || !strings.Contains(err.Error(), `there is no kind "attachment"`) {
+	if _, err := capacity.ParsePolicy([]byte(mayAttach)); err != nil {
 		t.Errorf("a policy that names the kind: %v", err)
 	}
 	w := newRedisWorld(t)
 	if kinds := w.get("alice", "/v1/kinds"); kindOf(kinds, "attachment") != nil || kindOf(kinds, "redis") == nil {
-		t.Errorf("the kinds: %s", kinds.raw)
+		t.Errorf("the kinds of a policy without it: %s", kinds.raw)
 	}
 	asked, unknown := w.send("alice", http.MethodPost, capacities, createAttachment, 1), w.send("alice", http.MethodPost, capacities, strings.Replace(createAttachment, `"attachment"`, `"nosuchkind"`, 1), 1)
 	w.want(asked, 403, "forbidden")
@@ -743,4 +764,12 @@ func TestAttachmentIsNotOffered(t *testing.T) {
 		t.Errorf("an attachment is answered\n%sand a kind that does not exist\n%s", asked.raw, unknown.raw)
 	}
 	w.wantWrites(0)
+
+	w = newAttachmentWorld(t)
+	offered := kindOf(w.get("alice", "/v1/kinds"), "attachment")
+	if offered == nil || offered["attachable"] != nil {
+		t.Fatalf("the kinds of a policy with it: %v", offered)
+	}
+	w.want(w.send("alice", http.MethodPost, capacities, createAttachment, 1), 202, "")
+	w.once()
 }
