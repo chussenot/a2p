@@ -10,6 +10,13 @@
 {{- /* The pod of a StatefulSet keeps its name: the rights below hold after it was replaced. */}}
 {{- $pod := printf "%s-0" $kind }}
 {{- $job := printf "a2p-att-%s" $name }}
+{{- /* Argo CD adds 27 characters, as -40682da-postsync-1798246189, and a job has 63 at most: its
+     pods have its name as a label. A name of a Capacity has up to 40. A longer one is told from
+     another with the same beginning by a part of its digest. */}}
+{{- $generated := $job }}
+{{- if gt (len $name) 27 }}
+{{- $generated = printf "a2p-att-%s-%s" (trunc 18 $name) (sha256sum $name | trunc 8) }}
+{{- end }}
 {{- /* No name of a Capacity begins with a digit: no object of another attachment has this one. */}}
 {{- $end := printf "a2p-att-0end-%s" $name }}
 {{- /* On every object: platform/a2p/attachments.yaml compares the owner with that of the namespace. */}}
@@ -147,7 +154,7 @@ subjects:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  generateName: {{ $job }}-
+  generateName: {{ $generated }}-
   namespace: {{ $serviceNamespace }}
   annotations:
     {{- include "a2p.attachment" . | nindent 4 }}

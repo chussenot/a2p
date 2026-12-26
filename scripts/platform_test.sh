@@ -325,6 +325,18 @@ done
 if helm template a2p-att-demo platform/attachment --set "$values,serviceKind=cache" >/dev/null 2>&1; then
   fail "an attachment renders for a kind of service that the chart has no commands for"
 fi
+# Argo CD names the job of a delivery by 27 more characters, and Kubernetes refuses one of more than
+# 63: an attachment with a long name would never be delivered. Two of them keep two names.
+generated() { helm template a2p-att-demo platform/attachment --set "$values,name=$1" | awk '$1 == "generateName:" {print $2}'; }
+long=abcdefghijklmnopqrstuvwxyz0123456789abcd
+[ "$(generated "${long:0:27}")" = "a2p-att-${long:0:27}-" ] || fail "the job of an attachment with a name of 27 characters does not have that name"
+for name in "${long:0:28}" "$long"; do
+  name="$(generated "$name")"
+  [ "${#name}" = 36 ] && [[ "$name" =~ ^a2p-att-[a-z0-9-]+-$ ]] || fail "the job of an attachment with a long name would have the name $name and 27 characters more"
+done
+[ "$(generated "$long")" != "$(generated "${long:0:39}x")" ] || fail "two attachments with long names have the same job"
+[ "$(helm template a2p-att-demo platform/attachment --set "$values,name=$long" | grep -c "name: a2p-att-0end-$long\$")" = 6 ] ||
+  fail "the job that ends an attachment with a long name, or one of its three objects, does not have its whole name"
 
 # The two scripts of an attachment, with stand-ins for kubectl and redis-cli. $A/delivered and
 # $A/password are what the Secret has; $A/login and $A/admin are what the redis answers to the
