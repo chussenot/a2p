@@ -505,6 +505,11 @@ class Stage:
         return (len(self.api("GET", f"{path}/repository/branches?per_page=100&search=a2p/")),
                 len(self.api("GET", f"{path}/merge_requests?state=all&per_page=100")))
 
+    def diff(self, number):
+        """The files that a merge request changes. GitLab computes them after it has made the merge request: none is not ready."""
+        path = f"projects/{self.project['id']}/merge_requests/{number}/diffs"
+        return until(f"merge request {number} has its diff", bool, lambda: self.api("GET", path), 60)[-1]
+
     def main(self):
         """The commit GitLab's main is at."""
         return self.api("GET", f"projects/{self.project['id']}/repository/branches/main")["commit"]["id"]
@@ -663,7 +668,7 @@ def terraform(stage):
     commit = stage.api("GET", f"projects/{stage.project['id']}/repository/commits/{urllib.parse.quote(request_of['source_branch'], safe='')}")
     check("the merge request is the server's, the commit alice's", request_of["author"]["username"] == stage.config["gitlab"]["username"]
           and commit["author_name"] == "alice" and "A2P-Agent: alice" in commit["message"], commit)
-    changed = stage.api("GET", f"projects/{stage.project['id']}/merge_requests/{number}/diffs")
+    changed = stage.diff(number)
     check("it adds one file", [(d["new_path"], d["new_file"]) for d in changed] == [("terraform/platform/capacity/e2e-a.json", True)], changed)
     check("the phase is requested, and nothing is provisioned", stage.phase(a).startswith("requested") and get("namespace", "a2p-ns-e2e-a") is None)
     check("the server stops with 0", stage.stop() == 0)
@@ -2061,8 +2066,7 @@ def attachments(stage, pods):
     def written(number):
         """The one file of a merge request, as its branch has it."""
         merge_request = stage.api("GET", f"{project}/merge_requests/{number}")
-        # GitLab computes the diff after it has made the merge request: an empty one is not ready, and two files are an error.
-        (changed,) = until(f"merge request {number} has its diff", bool, lambda: stage.api("GET", f"{project}/merge_requests/{number}/diffs"), 60)[-1]
+        (changed,) = stage.diff(number)  # two files are an error
         path, branch = (urllib.parse.quote(part, safe="") for part in (changed["new_path"], merge_request["source_branch"]))
         return changed["new_path"], json.loads(stage.api.status("GET", f"{project}/repository/files/{path}/raw?ref={branch}")[1])
 
