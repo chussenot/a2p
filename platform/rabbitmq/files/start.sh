@@ -21,10 +21,12 @@ fi
 
 # Written at each start, so that a change of the chart reaches a rabbitmq that exists.
 # A broker that has definitions to load makes no user `guest`: its only users are those of the
-# attachments, and `guest`, if one is ever made, comes from this pod only.
+# attachments, and `guest`, if one is ever made, comes from this pod only. Nobody logs in without a
+# name: the mechanism ANONYMOUS, which stands for `guest`, is not offered.
 cat >"$configuration/rabbitmq.conf" <<CONF
 listeners.tcp.default = 5672
 loopback_users.guest = true
+anonymous_login_user = none
 definitions.import_backend = local_filesystem
 definitions.local.path = $configuration/definitions.json
 vm_memory_high_watermark.relative = 0.4

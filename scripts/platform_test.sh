@@ -422,9 +422,10 @@ mkdir -p "$R/volume" "$R/configuration" "$R/bin"
 # rmq_start MEMORY: runs it. What it prints is in $R/out.
 rmq_start() { HOME="$R/volume" sh platform/rabbitmq/files/start.sh "$R/configuration" "$1" echo started >"$R/out" 2>&1; }
 # rmq_settings MEMORY: the broker has the virtual host / and no user, so no guest; one that is ever made comes
-# from the pod only; no plugin, so no management interface and no metrics; 40 percent of the memory of the plan.
+# from the pod only, and nobody logs in without a name; no plugin, so no management interface and no metrics;
+# 40 percent of the memory of the plan.
 rmq_settings() {
-  [ "$(cat "$R/configuration/rabbitmq.conf")" = "$(printf '%s\n' "listeners.tcp.default = 5672" "loopback_users.guest = true" \
+  [ "$(cat "$R/configuration/rabbitmq.conf")" = "$(printf '%s\n' "listeners.tcp.default = 5672" "loopback_users.guest = true" "anonymous_login_user = none" \
     "definitions.import_backend = local_filesystem" "definitions.local.path = $R/configuration/definitions.json" \
     "vm_memory_high_watermark.relative = 0.4" "total_memory_available_override_value = ${1}MiB" "log.console = true" "log.file = false")" ] &&
     jq -e '. == {vhosts: [{name: "/"}]}' "$R/configuration/definitions.json" >/dev/null && [ "$(cat "$R/configuration/enabled_plugins")" = "[]." ] ||
