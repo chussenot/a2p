@@ -137,7 +137,7 @@ inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "p
 | Property | Value |
 |---|---|
 | Database | `app`, the only one that the user of an attachment can connect to |
-| User | It acts as the role `app_owner`, which owns `app`. So every attachment has the same rights there, and what one creates stays when it is released. It cannot make a role. The superuser `postgres` can connect from inside the pod only |
+| User | It acts as the role `app_owner`, which can create everything in `app` but not change the database itself. So every attachment has the same rights there, and what one creates stays when it is released: also a trigger or a function, which then runs with the rights of whoever uses the table. It cannot make a role. The superuser `postgres` can connect from inside the pod only |
 | Connections | Those of the plan, for all the attachments together: 30 or 100. `SHOW max_connections` answers 3 more, which PostgreSQL keeps for its superuser |
 | Memory | That of the plan is the limit of the pod. A quarter of it is the shared buffers |
 
@@ -150,6 +150,8 @@ inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "p
 | Connections | Those of the plan, for all the attachments together: 30 or 100 |
 | After the release of an attachment | Its tables stay and work. A view, a routine, a trigger or an event that it made fails until it is made again through another attachment, and such a trigger fails the writes to its table: MySQL runs them as the user that made them |
 | TLS | MySQL offers it with a certificate that it made itself. a2p gives no way to verify it, so it does not prove whom the client talks to. A client that refuses TLS must ask for the server's public key: `mysql --ssl-mode=DISABLED --get-server-public-key` |
+| Own password | A user that changes it must give the former one (`REPLACE`). The next rotation makes another one |
+| Open XA transaction | One that was prepared stays after the release of its attachment, with its locks, until `XA ROLLBACK` |
 | Turned off | The binary log, the performance schema and the X protocol |
 | Memory | That of the plan is the limit of the pod. A quarter of it is the InnoDB buffer pool |
 

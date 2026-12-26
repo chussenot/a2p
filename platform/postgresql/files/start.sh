@@ -1,8 +1,8 @@
 #!/bin/sh
 # start.sh DATA COMMAND...: the start of a postgresql, which templates/postgresql.yaml gives to `sh -c`.
 # The first time, makes in DATA, on the volume, a cluster whose superuser `postgres` has a password
-# that nothing keeps, the role `app_owner`, which cannot log in, and its database `app`. Each time,
-# writes who may connect. Then runs COMMAND.
+# that nothing keeps, the database `app`, and the role `app_owner`, which cannot log in and has every
+# right there but that of its owner. Each time, writes who may connect. Then runs COMMAND.
 set -eu
 umask 077
 data="$1"
@@ -19,10 +19,15 @@ if [ ! -e "$data/PG_VERSION" ]; then
   # On its socket only, which this pod alone can reach.
   pg_ctl --pgdata="$data.new" --options="-c listen_addresses=''" --wait --silent start >/dev/null
   # PUBLIC is every role: a user of an attachment reaches `app` as a member of `app_owner`, and nothing else.
+  # The database stays the superuser's: its owner can give it settings (ALTER DATABASE), which the sessions of the
+  # superuser would have too, as a search_path that makes them call a function of an agent.
   psql --quiet --no-psqlrc --set=ON_ERROR_STOP=1 --username=postgres --dbname=postgres <<'SQL'
 CREATE ROLE app_owner NOLOGIN;
-CREATE DATABASE app OWNER app_owner;
+CREATE DATABASE app;
 REVOKE ALL ON DATABASE app, postgres, template1 FROM PUBLIC;
+GRANT CONNECT, CREATE, TEMPORARY ON DATABASE app TO app_owner;
+\connect app
+ALTER SCHEMA public OWNER TO app_owner;
 SQL
   pg_ctl --pgdata="$data.new" --mode=fast --wait --silent stop >/dev/null
   mv "$data.new" "$data"

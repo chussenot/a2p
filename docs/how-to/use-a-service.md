@@ -252,6 +252,9 @@ kubectl apply -f client.yaml
 
 A `rotation` never goes down: the next one is 3. The data of the service stays.
 
+A new password ends what somebody could do with the former one, not what they left in the service. In a `postgresql`, a trigger or a function runs with
+the rights of whoever uses it, and can change that user's password. After a leak, look at them (`\df` and `\dy` in `psql`), or move to another service.
+
 If the attachment is `degraded` and a greater rotation does not help, its message says what is missing. When its service or its namespace is gone, release it;
 for the rest, ask the owner.
 
