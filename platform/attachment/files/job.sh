@@ -44,8 +44,10 @@ case "$action" in
     [ "$state" = ok ] || fail "$host does not accept the new password of $user: the Secret was not written"
     port="$(sh -c "$commands" "$kind.sh" port)"
     url="$(printf %s "$password" | sh -c "$commands" "$kind.sh" url "$user" "$host")"
-    printf '{"stringData":{"host":"%s","port":"%s","username":"%s","password":"%s","url":"%s","rotation":"%s"}}' \
-      "$host" "$port" "$user" "$password" "$url" "$rotation" |
+    # What a kind has besides: nothing for a redis, the database for a postgresql.
+    more="$(sh -c "$commands" "$kind.sh" more)"
+    printf '{"stringData":{"host":"%s","port":"%s","username":"%s","password":"%s","url":"%s","rotation":"%s"%s}}' \
+      "$host" "$port" "$user" "$password" "$url" "$rotation" "$more" |
       kubectl -n "$namespace" patch secret "$secret" --type merge --patch-file /dev/stdin >/dev/null ||
       fail "the Secret $namespace/$secret could not be written"
     echo "attachment $name: the rotation $rotation is delivered to the Secret $namespace/$secret"
