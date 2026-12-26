@@ -2406,8 +2406,8 @@ def attachments(stage, pods):
     check(f"the token of the job may do three things, and Kubernetes refuses it the {len(wanted) - 3} others", found == {what: status for what, (_, _, status) in wanted.items()}, found)
     found = {command: pod(*command.split()) for command in ("ACL LIST", "CONFIG SET maxmemory 1", "SHUTDOWN", "MONITOR")}
     check("the delivered user gets NOPERM for ACL LIST, CONFIG SET, SHUTDOWN and MONITOR", all(said.startswith("NOPERM") for said in found.values()), found)
-    found = pod("DEBUG", "SLEEP", "0")
-    check(f"and for DEBUG: {found[:60]}", found.startswith(("NOPERM", "ERR DEBUG command not allowed")), found)
+    found = pod("DEBUG", "SLEEP", "0"), admin("e2e-orders", "DEBUG", "SLEEP", "0")
+    check(f"DEBUG is refused to it as Redis refuses it to everyone, the administrator too: {found[0][:29]}", found[0].startswith("ERR DEBUG command not allowed") and found[1] == found[0], found)
     found = pod("KEYS", "*"), pod("FLUSHALL"), pod("KEYS", "*"), pod("SET", "k", "v")
     check("KEYS and FLUSHALL are served: the data is the agent's", found == ("k", "OK", "", "OK"), found)
 
