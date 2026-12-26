@@ -2041,7 +2041,7 @@ class Service:
     limits = ()  # what the description of the kind must state
     longest = 0  # the most characters of the name of an attachment to it, when it is fewer than for every kind
     more = {}  # what its Secret has besides that of every kind, as the action `more` of the chart's commands
-    url = ""  # the form of the address in the Secret
+    url = ""  # the form of the address in the Secret, where it has one
     # Lines of shell, of which "$@" is one of the commands below: as the administrator, in the pod of the service; in the pod of the agent,
     # whose environment is the Secret, as the delivered user; there, with a password typed on standard input, at the host $1 as the user $2;
     # and there, without a password.
@@ -2058,6 +2058,11 @@ class Service:
     pause = 60  # how many seconds it must answer nobody for a job to start and to give up
     outlives = 10  # how many seconds a connection opened with the former password may last once a rotation is delivered
     exists = ""  # what the log of the service has when it refuses to make the user {user} because it exists, where the chart's commands try that
+
+    @property
+    def keys(self):
+        """The keys of its Secret, in the order of the kind."""
+        return ["host", "port", "username", "password", *self.more, "url", "rotation"]
 
     def namespace(self, name):
         return f"a2p-{self.prefix}-{name}"
@@ -2516,6 +2521,157 @@ class Rabbitmq(Service):
         return said == "ok"
 
 
+class Kafka(Service):
+    kind = prefix = "kafka"
+    port = 9092
+    own = "anonymous"
+    plan = "small has 768 MiB of memory and 2048 MiB of storage"
+    values = {"plan": "small", "memoryMiB": 768, "storageMiB": 2048}
+    memory = 768
+    limits = ("Every pod of the cluster can reach its port", "does not encrypt the connection", "the password is the only protection",
+              "one pod with one volume and no backup", "a full volume stops the service until an operator enlarges or empties it",
+              "reconciling until it starts or the kafka is released", "kept seven days, whatever their size, in segments of 64 MiB",
+              "A topic is not created by a first message, and has one copy")
+    more = {"bootstrap": "{host}:9092", "mechanism": "SCRAM-SHA-512", "protocol": "SASL_PLAINTEXT"}
+    keys = ["host", "port", "bootstrap", "username", "password", "mechanism", "protocol", "rotation"]
+    # `kafka TOOL OPTION...` runs a tool of the image, a small Java, at the address `bootstrap` with `settings`, on a descriptor and in no file.
+    TOOLS = """
+        export PATH="$PATH:/opt/kafka/bin" KAFKA_HEAP_OPTS=-Xmx64m KAFKA_JMX_OPTS=" " KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+        kafka() {
+          tool="$1"
+          shift
+          "$tool" --bootstrap-server "$bootstrap" --command-config /dev/fd/3 "$@" 3<<CONFIG
+request.timeout.ms=10000
+default.api.timeout.ms=20000
+max.block.ms=20000
+$settings
+CONFIG
+        }
+        scram() {
+          settings="security.protocol=${protocol:-SASL_PLAINTEXT}
+sasl.mechanism=${mechanism:-SCRAM-SHA-512}
+sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=\\"$username\\" password=\\"$password\\";"
+        }
+        consume() { kafka kafka-console-consumer.sh "$@" 2>&1 | grep -v -e "^Processed a total of" -e "consumer rebalance protocol" -e "^WARNING: " -e "^$"; }
+        run() {
+          case "$1" in
+            write)
+              kafka kafka-topics.sh --create --topic k >/dev/null && echo v | kafka kafka-console-producer.sh --topic k --sync && echo OK ;;
+            read) consume --topic k --from-beginning --max-messages 1 --timeout-ms 20000 ;;
+            # When it is refused, the tool can wait for itself for ever, without a connection.
+            hold) kafka kafka-console-consumer.sh --topic k 2>&1 | { grep -m 1 SaslAuthenticationException; pkill -9 -f -- "--topic k$"; } ;;
+            # The broker compresses what comes without compression.
+            compress)
+              kafka kafka-topics.sh --create --topic "$2" --config "compression.type=$2" >/dev/null &&
+                echo "$2" | kafka kafka-console-producer.sh --topic "$2" --sync && consume --topic "$2" --from-beginning --max-messages 1 --timeout-ms 20000 ;;
+            # 500 messages in 50 seconds, and how many arrived.
+            work)
+              kafka kafka-topics.sh --create --topic work >/dev/null
+              kafka kafka-producer-perf-test.sh --topic work --num-records 500 --record-size 10 --throughput 10 &
+              echo "arrived: $(consume --topic work --from-beginning --max-messages 500 --timeout-ms 60000 | wc -l)"
+              wait ;;
+            kafka-*) kafka "$@" ;;
+            *) "$@" ;;
+          esac
+        }
+"""
+    # One tool at a time in the pod of the service, as the jobs of the attachments: two can end the broker.
+    ADMINISTER = TOOLS + 'bootstrap=127.0.0.1:9091 settings=""; exec 9>/tmp/attachment.lock; flock 9; run "$@"'
+    USE = TOOLS + 'scram; run "$@"'
+    LOGIN = TOOLS + 'read -r password; bootstrap="$1:9092" username="$2"; scram; shift 2; run "$@"'
+    UNLIMIT = TOOLS + ('sleep "$1"; exec 9>/tmp/attachment.lock; flock 9; '
+                       'kafka-configs.sh --bootstrap-controller 127.0.0.1:9093 --alter --entity-type brokers --entity-name 1 --delete-config "$2"')
+    # Without a name, which is not even an answer of Kafka: it closes the connection. And as the administrator, who has no name on its own listener.
+    ANONYMOUS = TOOLS + ('settings=max.block.ms=5000; echo v | kafka kafka-console-producer.sh --topic k --sync; echo ---; '
+                         'username=ANONYMOUS; scram; run kafka-topics.sh --list')
+    WRITE, READ, HOLD = ("write",), ("read",), ("hold",)
+    unnamed = "(?s)(?!.*OK).*disconnected.*TimeoutException.*---.*invalid credentials with SASL mechanism SCRAM-SHA-512"
+    wrong = "SaslAuthenticationException: Authentication failed during authentication due to invalid credentials"
+    elsewhere = "127.0.0.1:1"
+    patience = 90
+    client = 288  # for two of Java at a time
+    pause = 90
+    outlives = 60  # it closes no connection by itself before 30 seconds
+
+    def works(self, name):
+        heap = self.admin(name, "sh", "-c", "tr '\\0' '\\n' </proc/1/cmdline | grep '^-Xm[sx]'").split()
+        settings = self.admin(name, "cat", "/tmp/server.properties").splitlines()
+        wanted = ["log.segment.bytes=67108864", "log.retention.hours=168", "auto.create.topics.enable=false", "connections.max.reauth.ms=30000", "connections.max.idle.ms=30000"]
+        check("its heap is 384 MB, half of its memory, and it has the segments, the retention and the limits of a connection that the kind says",
+              heap == ["-Xms384m", "-Xmx384m"] and set(wanted) <= set(settings), (heap, settings))
+
+    def users(self, name):
+        return re.findall(r"user-principal '([^']+)'", self.admin(name, "kafka-configs.sh", "--describe", "--entity-type", "users"))
+
+    def connected(self, name):
+        """The delivered user, once for each connection of the pod of the agent: Kafka does not say whose they are."""
+        address = (get("pod", "e2e-client", "a2p-ns-e2e-a") or {"status": {}})["status"].get("podIP", "0.0.0.0")
+        # In the kernel's table: the address the other way round and in hexadecimal, the port 9092, and 01 for a connection that is open.
+        remote = "".join(f"{int(part):02X}" for part in reversed(address.split(".")))
+        table = shell(self.namespace(name), "kafka-0", "cat /proc/net/tcp*")
+        return [f"att_{self.own}"] * len(re.findall(rf"^ *\d+: \w+:2384 \w*{remote}:\w+ 01 ", table, re.M))
+
+    def made(self, name, user):
+        rules = self.admin(name, "kafka-acls.sh", "--list")
+        resources = sorted(re.findall(r"resourceType=(\w+), name=(\S+), patternType=LITERAL", rules))
+        found = self.users(name), resources, set(re.findall(r"principal=(\S+), host=\*, operation=(\w+), permissionType=(\w+)", rules))
+        check(f"the kafka has the user {user}, allowed everything on every topic, group and transactional id, and nothing on the cluster: no other user and no other rule",
+              found == ([user], [("GROUP", "*"), ("TOPIC", "*"), ("TRANSACTIONAL_ID", "*")], {(f"User:{user}", "ALL", "ALLOW")}), (found, rules))
+
+    def on_volume(self, name, user, current, every):
+        # But the indexes, which have numbers only, and a size of 1 GiB that is not on the disk.
+        files = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-n", self.namespace(name), "kafka-0", "--",
+                                "find", "/var/lib/kafka/data/log", "-type", "f", "!", "-name", "*index", "-exec", "cat", "{}", "+"], capture_output=True).stdout
+        # A record of the users: the name, 2 for SCRAM-SHA-512, then the salt and two keys, each after its length and one, and the iterations.
+        records = re.findall(re.escape(user.encode()) + rb"\x02([\x02-\x7f])(.{16,126}?)\x41(.{64})\x41.{64}(.{4})", files, re.S)
+
+        def digest(password, salt, iterations):
+            # RFC 5802, as for a postgresql.
+            salted = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, int.from_bytes(iterations))
+            return hashlib.sha512(hmac.digest(salted, b"Client Key", "sha512")).digest()
+        found = [stored == digest(current[0], salt, iterations) for length, salt, stored, iterations in records if length[0] == len(salt) + 1 and iterations[:2] == b"\0\0"]
+        check(f"the {len(files) >> 10} KiB of its volume have the SCRAM digest of the password, and no password",
+              any(found) and not [1 for password in every if password.encode() in files], (len(records), found))
+
+    def may(self, name, user, use):
+        wanted = {"change a setting of the broker": ("kafka-configs.sh", "--alter", "--entity-type", "brokers", "--entity-name", "1", "--add-config", "log.cleaner.threads=2"),
+                  "give a user a password": ("kafka-configs.sh", "--alter", "--entity-type", "users", "--entity-name", "e2e", "--add-config", "SCRAM-SHA-512=[password=e2e]"),
+                  "read the rules": ("kafka-acls.sh", "--list")}
+        found = {what: use(*command) for what, command in wanted.items()}
+        check("the delivered user may not " + ", ".join(wanted), all("ClusterAuthorizationException" in said for said in found.values()), found)
+        found = {codec: use("compress", codec) for codec in ("zstd", "lz4", "snappy")}
+        check("a topic that the broker compresses gives its message back, for zstd, lz4 and snappy", all(codec == said for codec, said in found.items()), found)
+        said = use("work")
+        check("a producer and a consumer with the current password work for 50 seconds, longer than a connection may without another authentication, and lose no message",
+              "500 records sent" in said and "arrived: 500" in said and "Exception" not in said, said)
+
+    def limit(self, name, *listeners):
+        """Lets one connection at a time in: a tool needs two, and waits in vain."""
+        said = self.admin(name, "kafka-configs.sh", "--alter", "--entity-type", "brokers", "--entity-name", "1",
+                          "--add-config", ",".join(f"listener.name.{listener}.max.connections=1" for listener in listeners))
+        return "Completed updating config" in said
+
+    def unlimit(self, name, *listeners, after=0):
+        """The end of `limit`, on the listener of the controller, which has none."""
+        return shell(self.namespace(name), "kafka-0", self.UNLIMIT, str(after), ",".join(f"listener.name.{listener}.max.connections" for listener in listeners), limit=())
+
+    def drop(self, name, user):
+        self.admin(name, "kafka-configs.sh", "--alter", "--entity-type", "users", "--entity-name", user, "--delete-config", "SCRAM-SHA-512")
+        return user not in self.users(name)
+
+    def silence(self, name, seconds):
+        limited = self.limit(name, "local", "service")
+        threading.Thread(target=self.unlimit, args=(name, "local", "service"), kwargs={"after": seconds}, daemon=True).start()
+        return limited
+
+    def forbid(self, name):
+        return self.limit(name, "local")
+
+    def allow(self, name):
+        said = self.unlimit(name, "local")
+        assert "Completed updating config" in said, said
+
+
 def redis(stage):
     attachments(stage, Redis())
 
@@ -2530,6 +2686,10 @@ def mysql(stage):
 
 def rabbitmq(stage):
     attachments(stage, Rabbitmq())
+
+
+def kafka(stage):
+    attachments(stage, Kafka())
 
 
 def attachments(stage, of):
@@ -2552,7 +2712,9 @@ def attached(stage, pods, of):
     # The user of the first one is att_default: not the user `default` that a redis has itself.
     x, y, z = f"attachment.{own}", "attachment.e2e-lost", "attachment.e2e-other"
     space, service, user = "a2p-ns-e2e-a", of.namespace("e2e-orders"), f"att_{own}"
-    host, keys = f"{kind}.{service}.svc", ["host", "port", "username", "password", *of.more, "url", "rotation"]
+    host, keys = f"{kind}.{service}.svc", of.keys
+    more = {key: value.format(host=host) for key, value in of.more.items()}
+    secret_ = [key for key in ("password", "url") if key in keys]  # those that have the password
     project = f"projects/{stage.project['id']}"
     image = re.search(r"^image: (\S+)", Path(f"platform/{kind}/values.yaml").read_text(), re.M)[1]
     kinds = {"namespace": {}, kind: {}, "attachment": {}}
@@ -2789,9 +2951,9 @@ def attached(stage, pods, of):
     check("it was not ready before its credential was delivered", passed and not any(p.startswith("ready") for p in passed), passed)
     job_said(f"attachment {own}: the rotation 1 is delivered to the Secret {space}/a2p-att-cache")
     first = credential()
-    check(f"the Secret has the {count[len(keys)]} keys: the user {user}, a password of 64 hexadecimal digits and the address with both",
-          sorted(first) == sorted(keys) and (first["host"], first["port"], first["username"], first["rotation"]) == (host, str(of.port), user, "1") and first.items() >= of.more.items()
-          and re.fullmatch("[0-9a-f]{64}", first["password"]) and first["url"] == of.url.format(user=user, password=first["password"], host=host))
+    check(f"the Secret has the {count[len(keys)]} keys: the user {user}, a password of 64 hexadecimal digits and {'the address with both' if of.url else 'no address'}",
+          sorted(first) == sorted(keys) and (first["host"], first["port"], first["username"], first["rotation"]) == (host, str(of.port), user, "1") and first.items() >= more.items()
+          and re.fullmatch("[0-9a-f]{64}", first["password"]) and first.get("url", "") == of.url.format(user=user, password=first["password"], host=host))
     connections = stage.capacity(orders)["connection"], stage.capacity(x)["connection"]
     check("an inspection says where they are, and no more", connections == (
         {"host": host, "port": of.port}, {"secret": {"namespace": space, "name": "a2p-att-cache", "keys": keys}}), connections)
@@ -3003,10 +3165,10 @@ def attached(stage, pods, of):
     say("--- the passwords")
     places, where = kept(stage, pods)
     found = where(delivered + administrators)
-    current = [(delivered.index(last["password"]), f"the Secret {space}/a2p-att-cache, the key {key}") for key in ("password", "url")]
+    current = [(delivered.index(last["password"]), f"the Secret {space}/a2p-att-cache, the key {key}") for key in secret_]
     theirs = f" and the {len(administrators)} of the administrators" if administrators else ""
-    check(f"of the {len(delivered)} passwords delivered{theirs}, the last one delivered is in the keys password "
-          f"and url of the Secret, and none is anywhere else: {places} places", sorted(found) == sorted(current), found)
+    check(f"of the {len(delivered)} passwords delivered{theirs}, the last one delivered is in the key{'s' if len(secret_) > 1 else ''} "
+          f"{' and '.join(secret_)} of the Secret, and none is anywhere else: {places} places", sorted(found) == sorted(current), found)
 
     say(f"--- release, while the {kind} does not answer")
     held = holding()
@@ -3130,7 +3292,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka}
 
 
 def main():
