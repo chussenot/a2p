@@ -145,6 +145,16 @@ func TestWhatEachKindWrites(t *testing.T) {
 					"helm": {"valuesObject": {"name": "x", "owner": "alice", "memoryMiB": 32}}},
 				"destination": {"server": "https://kubernetes.default.svc"},
 				"syncPolicy": {"automated": {"prune": true, "selfHeal": true}}}}`},
+		"redis": {Parameters{"plan": "small"}, `{
+			"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+			"metadata": {"name": "a2p-redis-x", "namespace": "argocd", "annotations": {"a2p.chussenot.github.io/owner": "alice"},
+				"finalizers": ["resources-finalizer.argocd.argoproj.io"]},
+			"spec": {
+				"project": "default",
+				"source": {"repoURL": "http://gitlab.gitlab.svc/root/a2p.git", "targetRevision": "main", "path": "platform/redis",
+					"helm": {"valuesObject": {"name": "x", "owner": "alice", "plan": "small", "memoryMiB": 64, "storageMiB": 512}}},
+				"destination": {"server": "https://kubernetes.default.svc"},
+				"syncPolicy": {"automated": {"prune": true, "selfHeal": true}}}}`},
 	} {
 		if got, err := Lookup(name).Render("x", "alice", tt.p); err != nil || !sameJSON(got, []byte(tt.want)) {
 			t.Errorf("%s: %v\n%s", name, err, got)
@@ -430,13 +440,17 @@ func addLater(t *testing.T) *Kind {
 
 // A kind belongs to the version that introduced it: it exists from that version on.
 func TestKindBelongsToAVersion(t *testing.T) {
+	since := map[string]string{"namespace": "2026-12-24", "gitlab-group": "2026-12-24", "cache": "2026-12-24", "redis": "2026-12-25"}
 	for _, k := range Kinds() {
-		if k.Since != "2026-12-24" {
-			t.Errorf("%s came with %q: a kind that a2p had before the versions is of the first one", k.Name, k.Since)
+		if k.Since != since[k.Name] {
+			t.Errorf("%s came with %q, want %q: a kind that a2p had before the versions is of the first one", k.Name, k.Since, since[k.Name])
 		}
-		if !k.In("2026-12-24") || !k.In("2026-12-25") {
-			t.Errorf("%s is missing from a version", k.Name)
+		if k.In("2026-12-24") != (k.Since == "2026-12-24") || !k.In("2026-12-25") {
+			t.Errorf("%s is missing from a version, or in one that is before its own", k.Name)
 		}
+	}
+	if len(Kinds()) != len(since) {
+		t.Errorf("%d kinds, and %d with a version here", len(Kinds()), len(since))
 	}
 	before := len(Kinds())
 	k := addLater(t)
@@ -454,7 +468,7 @@ func TestKindBelongsToAVersion(t *testing.T) {
 func TestAddedKindIsRemoved(t *testing.T) {
 	remove := Add(&Kind{Name: "passing"})
 	remove()
-	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 3 {
+	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 4 {
 		t.Errorf("the table keeps a kind of a test: %d kinds", len(Kinds()))
 	}
 }
@@ -472,6 +486,9 @@ func TestPlanParameter(t *testing.T) {
 			t.Errorf("the description %q does not state that %s", p.Description, text)
 		}
 	}
+	if !strings.Contains(p.Description, "No plan has backups or a second pod") {
+		t.Errorf("the description %q does not say what no plan has", p.Description)
+	}
 	if p := planParameter(laterPlans); p.Minimum != 4 || p.Maximum != 5 || !strings.Contains(p.Description, "tiny has 16 MiB of memory and 64 MiB of storage") {
 		t.Errorf("the plans of the tests: %+v", p)
 	}
@@ -488,8 +505,8 @@ func TestParameterJSON(t *testing.T) {
 		t.Errorf("a parameter with listed values: %s", listed)
 	}
 	for _, k := range Kinds() {
-		if k.Attachable {
-			t.Errorf("%s is attachable", k.Name)
+		if k.Attachable != (k.Name == "redis") {
+			t.Errorf("%s is attachable: %v", k.Name, k.Attachable)
 		}
 	}
 }
@@ -550,5 +567,114 @@ func TestChangesImmutable(t *testing.T) {
 	}
 	if got := namespace.ChangesImmutable(Parameters{"pods": 1}, Parameters{"pods": 2}); len(got) != 0 {
 		t.Errorf("a namespace: %v", got)
+	}
+}
+
+// The kind redis: of 2026-12-25, attachable, with one parameter, its plan, whose settings the
+// file states. Reading a file compares all of them.
+func TestRedis(t *testing.T) {
+	k := Lookup("redis")
+	if k == nil || k.Since != "2026-12-25" || !k.Attachable || k.Provisioner != "argocd" || k.Executes != "argocd" || k.Provides != "argocd" ||
+		!reflect.DeepEqual(k.Parameters, []Parameter{planParameter(redisPlans)}) {
+		t.Fatalf("the kind redis: %+v", k)
+	}
+	if k.ResourceName("orders") != "a2p-redis-orders" || k.Path("orders") != "platform/a2p-redis/orders.json" {
+		t.Errorf("a2p-redis-orders is %s, in %s", k.ResourceName("orders"), k.Path("orders"))
+	}
+	for body, want := range map[string]string{`{"plan": "large"}`: "small, medium", `{}`: "required", `{"plan": 64}`: "must be a string"} {
+		p, problems := k.Check(raw(t, body))
+		if p != nil || len(problems) != 1 || problems[0].Path != "$.parameters.plan" || !strings.Contains(problems[0].Content, want) {
+			t.Errorf("%s: %v, %v", body, p, problems)
+		}
+	}
+	if _, problems := k.Check(raw(t, `{"plan": "small", "memory_mib": 64}`)); len(problems) != 1 || problems[0].Path != "$.parameters.memory_mib" {
+		t.Errorf("a setting of the plan as a parameter: %v", problems)
+	}
+
+	for plan, numbers := range map[string][2]string{"small": {`"memoryMiB": 64`, `"storageMiB": 512`}, "medium": {`"memoryMiB": 256`, `"storageMiB": 2048`}} {
+		p := Parameters{"plan": plan}
+		content, err := k.Render("orders", "alice", p)
+		if err != nil || !strings.Contains(string(content), numbers[0]) || !strings.Contains(string(content), numbers[1]) || !strings.Contains(string(content), `"plan": "`+plan+`"`) {
+			t.Errorf("the file of the plan %s: %v\n%s", plan, err, content)
+		}
+		if owner, got, err := k.Parse("orders", content); err != nil || owner != "alice" || !reflect.DeepEqual(got, p) {
+			t.Errorf("read back: %q, %v, %v", owner, got, err)
+		}
+	}
+	good, _ := k.Render("orders", "alice", Parameters{"plan": "small"})
+	for name, edit := range map[string][2]string{
+		"the memory of another plan":  {`"memoryMiB": 64`, `"memoryMiB": 256`},
+		"another storage":             {`"storageMiB": 512`, `"storageMiB": 513`},
+		"a plan that is not listed":   {`"plan": "small"`, `"plan": "large"`},
+		"no plan":                     {`"plan": "small",`, ``},
+		"another name":                {`"name": "orders"`, `"name": "other"`},
+		"another chart":               {`"path": "platform/redis"`, `"path": "platform/cache"`},
+		"a value more":                {`"plan": "small"`, `"plan": "small", "image": "other"`},
+		"no finalizer":                {`"resources-finalizer.argocd.argoproj.io"`, ``},
+		"an Application of a cache":   {`"a2p-redis-orders"`, `"a2p-cache-orders"`},
+		"a password among the values": {`"plan": "small"`, `"plan": "small", "password": "x"`},
+	} {
+		changed := strings.Replace(string(good), edit[0], edit[1], 1)
+		if _, _, err := k.Parse("orders", []byte(changed)); err == nil || changed == string(good) {
+			t.Errorf("a file with %s was read:\n%s", name, changed)
+		}
+	}
+	// The file of a cache has no plan and no storage, as before.
+	if content, _ := cache.Render("x", "alice", Parameters{"memory_mib": 64}); strings.Contains(string(content), "plan") || strings.Contains(string(content), "storageMiB") {
+		t.Errorf("the file of a cache: %s", content)
+	}
+
+	problems := k.ChangesImmutable(Parameters{"plan": "small"}, Parameters{"plan": "medium"})
+	if len(problems) != 1 || problems[0].Path != "$.parameters.plan" || !strings.Contains(problems[0].Content, "plan cannot be changed") {
+		t.Errorf("a change of plan: %v", problems)
+	}
+}
+
+// A connection is a reference, made from the kind, the name and the parameters: the address of
+// a service inside the cluster, and never a credential. Only a kind that can be attached has one.
+func TestConnection(t *testing.T) {
+	redis := Lookup("redis")
+	got, _ := json.Marshal(redis.Connection("orders", Parameters{"plan": "small"}))
+	if string(got) != `{"host":"redis.a2p-redis-orders.svc","port":6379}` {
+		t.Errorf("the connection of redis.orders: %s", got)
+	}
+	if without, _ := json.Marshal(redis.Connection("orders", nil)); string(without) != string(got) {
+		t.Errorf("without parameters: %s", without)
+	}
+	for _, k := range Kinds() {
+		if c := k.Connection("orders", nil); (c != nil) != k.Attachable {
+			t.Errorf("%s, attachable %v, has the connection %v", k.Name, k.Attachable, c)
+		}
+	}
+}
+
+// What the description of a redis must state (capacity-redis, "Stated limits of a redis"), and
+// what the merge request of its release says is lost.
+func TestRedisSaysItsLimits(t *testing.T) {
+	k := Lookup("redis")
+	for _, limit := range []string{
+		"very pod of the cluster can reach its port",
+		"a2p does not encrypt the connection",
+		"the password is the only protection",
+		"one pod with one volume and no backup",
+		"shows as reconciling until it starts or the redis is released",
+	} {
+		if !strings.Contains(k.Description, limit) {
+			t.Errorf("the description does not say that %s: %s", limit, k.Description)
+		}
+	}
+	if !strings.Contains(k.Description, "redis.a2p-redis-NAME.svc:6379") || strings.Contains(k.Description, "no password") {
+		t.Errorf("where it is, and that it needs a credential: %s", k.Description)
+	}
+	release := record()
+	release.Capacity, release.Kind, release.Name, release.Action, release.Parameters = "redis.orders", "redis", "orders", Release, nil
+	description := release.Description()
+	for _, lost := range []string{"**Merging destroys the redis", "its keys, its volume and its users", "nothing of them can be restored"} {
+		if !strings.Contains(description, lost) {
+			t.Errorf("the merge request of a release does not say %q: %s", lost, description)
+		}
+	}
+	if got, ok := ParseDescription(description); !ok || !reflect.DeepEqual(got, release) {
+		t.Errorf("the record of the release: %+v, %v", got, ok)
 	}
 }
