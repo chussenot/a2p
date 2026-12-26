@@ -4,6 +4,7 @@
 # password are. A password comes on standard input and goes to redis-cli on its standard input, never
 # in an argument. Nothing that redis-cli answers is printed: an error can repeat the command.
 #   port              the port of the Service
+#   more              what the Secret has besides that of every kind, as members of a JSON object: nothing
 #   url USER HOST     the address that the Secret has, with the password
 #   login USER HOST   `ok` when HOST accepts the password, `refused` when it refuses it; fails when it says neither
 #   alter USER        makes the user, or gives it the password, and keeps that in the users' file
@@ -37,6 +38,7 @@ administer() {
 
 case "$action" in
   port) echo "$port" ;;
+  more) ;;
   url) printf 'redis://%s:%s@%s:%s\n' "$user" "$(cat)" "$host" "$port" ;;
   login)
     password="$(cat)"

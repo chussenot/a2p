@@ -88,16 +88,17 @@ jq -e '
     . as $ref | any($roles[]; .kind == $ref.kind and .metadata.name == $ref.name)) and
   all(.[] | select(.kind | test("RoleBinding$")) | .subjects[]; [.kind, .namespace, .name] == ["ServiceAccount", "a2p", "server"])
 ' <<<"$rights" >/dev/null || fail "platform/a2p grants more than get on named kinds, Secrets excluded"
-# What is being removed is not made again: a cache, and a redis, whose namespace has the name of its Application.
+# What is being removed is not made again: a cache, and a redis or a postgresql, whose namespace has the name of its Application.
 jq -e '
   map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-cache-removed"))[0].spec as $p |
   $p.matchConstraints.resourceRules == [{apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["namespaces"]}] and
   ($p.matchConditions | map(.expression)) ==
-    ["object.metadata.name.startsWith(\u0027a2p-cache-\u0027) || object.metadata.name.startsWith(\u0027a2p-redis-\u0027)"] and
+    ["object.metadata.name.startsWith(\u0027a2p-cache-\u0027) || object.metadata.name.startsWith(\u0027a2p-redis-\u0027) || " +
+      "object.metadata.name.startsWith(\u0027a2p-pg-\u0027)"] and
   ($p.validations | map(.expression)) == ["params.metadata.name != object.metadata.name || !has(params.metadata.deletionTimestamp)"] and
   (map(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "a2p-cache-removed"))[0].spec |
     .policyName == "a2p-cache-removed" and .validationActions == ["Deny"] and .paramRef.namespace == "argocd")
-' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache and of a redis that are being removed"
+' <<<"$rights" >/dev/null || fail "platform/a2p/caches.yaml does not refuse the namespace of a cache, of a redis and of a postgresql that are being removed"
 # An object of an attachment is made only in a namespace of its owner: by a policy that is closed, so
 # its condition must hold for an object without annotations, and whose text names no agent.
 jq -e '
@@ -132,7 +133,7 @@ jq -e '
   fail "platform/a2p/attachments.yaml does not keep the objects of an attachment with its owner, or lets a removed attachment be made again"
 
 # What agents requested is of one kind per directory, and nothing else is beside it.
-for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-attachments/Application; do
+for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-attachments/Application; do
   while read -r file; do
     [ "$file" = "platform/${requests%/*}/README.md" ] || [ "$(jq -r .kind "$file" 2>/dev/null)" = "${requests#*/}" ] ||
       fail "$file is not a ${requests#*/} of an agent"
@@ -260,6 +261,108 @@ users "$(start)"
 if sh platform/redis/files/start.sh "$tmp/none/users.acl" "$tmp/admin" echo started >"$tmp/out" 2>&1 || grep -q started "$tmp/out"; then
   fail "a redis starts although its users' file could not be written"
 fi
+# A postgresql, with each plan: the memory is the limit of the pod, a quarter of it the shared buffers.
+# Its image is pinned on its own, so that a bump of a2p's database does not move the data of the agents.
+pg_image="$(awk '$1 == "image:" {print $2}' platform/postgresql/values.yaml)"
+grep -qxE 'postgres:[0-9]+\.[0-9]+-alpine' <<<"$pg_image" || fail "the image of platform/postgresql/values.yaml is not postgres:MAJOR.MINOR-alpine"
+[ "$(grep -cxF "$pg_image" <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list the image of a postgresql once"
+for plan in "small 256 1024 30 64" "medium 1024 4096 100 256"; do
+  read -r plan memory storage connections buffers <<<"$plan"
+  postgresql="$(helm template a2p-pg-demo platform/postgresql --set "name=demo,owner=alice,plan=$plan,memoryMiB=$memory,storageMiB=$storage,maxConnections=$connections")" ||
+    fail "platform/postgresql does not render"
+  [ "$(grep -c '^  name: a2p-pg-demo$' <<<"$postgresql")/$(grep -c '^  namespace: a2p-pg-demo$' <<<"$postgresql")" = 1/2 ] ||
+    fail "a postgresql is not all in the namespace a2p-pg-NAME"
+  grep -q '^    a2p.chussenot.github.io/owner: "alice"$' <<<"$postgresql" || fail "the namespace of a postgresql does not name its owner"
+  # What it runs, compared whole: a line that disappears here is a safeguard or a promise lost.
+  jq -e --arg image "$pg_image" --arg limit "${memory}Mi" --arg storage "${storage}Mi" --arg buffers "shared_buffers=${buffers}MB" \
+    --arg connections "max_connections=$((connections + 3))" --rawfile start platform/postgresql/files/start.sh '
+    map(select(.kind == "StatefulSet"))[0] as $s | $s.spec.template.spec as $p | $p.containers[0] as $c |
+    (map(.kind) | sort) == ["Namespace", "Service", "StatefulSet"] and
+    # The rights of the jobs of the attachments name the pod postgresql-0 and its container.
+    $s.metadata.name == "postgresql" and $s.spec.replicas == 1 and $s.spec.serviceName == "postgresql" and
+    $p.automountServiceAccountToken == false and ($p.containers | length) == 1 and (($p.initContainers // []) | length) == 0 and
+    $p.securityContext == {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: {type: "RuntimeDefault"}} and
+    $c.name == "postgresql" and $c.image == $image and $c.imagePullPolicy == "IfNotPresent" and
+    $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
+    $c.command[:2] == ["sh", "-c"] and $c.command[2] == $start and
+    $c.command[3:] == ["start.sh", "/var/lib/postgresql/data", "postgres", "-D", "/var/lib/postgresql/data",
+      "-c", "listen_addresses=*", "-c", $buffers, "-c", $connections, "-c", "lc_messages=C"] and
+    # No password in the environment, and no other port than that of the Service.
+    ($c | has("args") | not) and (($c.env // []) | length) == 0 and (($c.envFrom // []) | length) == 0 and $c.ports == [{containerPort: 5432}] and
+    # It asks whether PostgreSQL accepts connections, as nobody: no probe has a password.
+    $c.readinessProbe == {exec: {command: ["pg_isready", "--quiet", "--host", "127.0.0.1", "--username", "probe"]}, timeoutSeconds: 5} and ($c | has("livenessProbe") | not) and
+    $c.resources == {requests: {cpu: "10m", memory: $limit}, limits: {memory: $limit}} and
+    $c.volumeMounts == [{name: "data", mountPath: "/var/lib/postgresql"}, {name: "socket", mountPath: "/var/run/postgresql"}] and
+    $p.volumes == [{name: "socket", emptyDir: {medium: "Memory", sizeLimit: "1Mi"}}] and
+    ($s.spec.volumeClaimTemplates | map([.metadata.name, .spec.accessModes, .spec.resources])) ==
+      [["data", ["ReadWriteOnce"], {requests: {storage: $storage}}]] and
+    (map(select(.kind == "Service"))[0] | .metadata.name == "postgresql" and
+      (.spec | .ports == [{port: 5432}] and (has("type") | not) and .selector == $s.spec.selector.matchLabels))
+  ' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$postgresql" | jq -s .)" >/dev/null ||
+    fail "a postgresql of the plan $plan does not run as platform/postgresql promises: one pod postgresql-0, no rights, a volume, the settings of the plan, port 5432"
+done
+pg_values=name=demo,owner=alice,memoryMiB=256,storageMiB=1024,maxConnections=30
+for missing in name owner memoryMiB storageMiB maxConnections; do
+  if helm template a2p-pg-demo platform/postgresql --set "$(tr , '\n' <<<"$pg_values" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then
+    fail "a postgresql renders without $missing"
+  fi
+done
+
+# The start of a postgresql, with stand-ins for initdb, pg_ctl and psql: $P/superuser is what initdb reads.
+P="$tmp/postgresql"
+mkdir -p "$P/bin" "$P/volume"
+cat >"$P/bin/initdb" <<'SH'
+#!/bin/sh
+echo "initdb $*" >>"$P/calls"
+for argument in "$@"; do
+  case "$argument" in --pgdata=*) mkdir "${argument#--pgdata=}" && echo 18 >"${argument#--pgdata=}/PG_VERSION" ;; esac
+done
+cat >"$P/superuser"
+SH
+printf '#!/bin/sh\necho "pg_ctl $*" >>"$P/calls"\n' >"$P/bin/pg_ctl"
+printf '#!/bin/sh\necho "psql $*" >>"$P/calls"\ncat >"$P/sql"\n[ ! -e "$P/fail-psql" ]\n' >"$P/bin/psql"
+chmod +x "$P/bin/"*
+export P
+# pg_start: runs it. What it calls is in $P/calls, what it prints in $P/out.
+pg_start() {
+  : >"$P/calls"
+  PATH="$P/bin:$PATH" sh platform/postgresql/files/start.sh "$P/volume/data" echo started >"$P/out" 2>&1
+}
+# hba: who may connect is what the start writes, and nothing else.
+hba() {
+  [ "$(cat "$P/volume/data/pg_hba.conf")" = "$(printf '%s\n' "local all postgres peer" "host all postgres all reject" "host all all all scram-sha-256")" ] ||
+    fail "$1, a postgresql lets in more than the superuser through its socket and the others with a password: $(cat "$P/volume/data/pg_hba.conf")"
+}
+pg_start || fail "the first start of a postgresql failed: $(cat "$P/out")"
+[ "$(cat "$P/out")" = started ] || fail "the start of a postgresql prints more than what it runs: a log has it"
+grep -qxE '[0-9a-f]{64}' "$P/superuser" || fail "the superuser's password is not 32 random bytes in hexadecimal, on the standard input of initdb"
+if grep -rqFf "$P/superuser" "$P/calls" "$P/out" "$P/volume"; then fail "the superuser's password of a postgresql is in an argument, in a log or on the volume"; fi
+[ "$(cat "$P/calls")" = "$(printf '%s\n' \
+  "initdb --pgdata=$P/volume/data.new --username=postgres --pwfile=/dev/stdin --auth-local=peer --auth-host=scram-sha-256 --encoding=UTF8 --locale-provider=builtin --locale=C.UTF-8" \
+  "pg_ctl --pgdata=$P/volume/data.new --options=-c listen_addresses='' --wait --silent start" \
+  "psql --quiet --no-psqlrc --set=ON_ERROR_STOP=1 --username=postgres --dbname=postgres" \
+  "pg_ctl --pgdata=$P/volume/data.new --mode=fast --wait --silent stop")" ] ||
+  fail "the first start of a postgresql does not prepare it on its socket only, with a superuser that needs its password from the network: $(cat "$P/calls")"
+[ "$(cat "$P/sql")" = "$(printf '%s\n' "CREATE ROLE app_owner NOLOGIN;" "CREATE DATABASE app OWNER app_owner;" "REVOKE ALL ON DATABASE app, postgres, template1 FROM PUBLIC;")" ] ||
+  fail "a postgresql does not get the database app of a role that cannot log in, or leaves a right to PUBLIC"
+[ -e "$P/volume/data/PG_VERSION" ] && [ ! -e "$P/volume/data.new" ] || fail "the first start of a postgresql does not leave its data where the next one looks"
+hba "after its first start"
+# Again, as after a pod was replaced: the data is kept, and who may connect is written again.
+echo "host all all all trust" >>"$P/volume/data/pg_hba.conf"
+touch "$P/volume/data/kept"
+pg_start && [ "$(cat "$P/out")" = started ] || fail "the second start of a postgresql failed: $(cat "$P/out")"
+[ ! -s "$P/calls" ] && [ -e "$P/volume/data/kept" ] || fail "the second start of a postgresql makes its data again"
+hba "after its second start"
+# A first start that stopped half-way served nobody: what it left is not taken for the data.
+rm -rf "$P/volume/data"
+mkdir "$P/volume/data.new"
+touch "$P/volume/data.new/left"
+touch "$P/fail-psql"
+if pg_start || grep -q started "$P/out" || [ -e "$P/volume/data" ]; then fail "a postgresql starts although its database could not be made"; fi
+rm "$P/fail-psql"
+pg_start || fail "the start of a postgresql after one that stopped half-way failed: $(cat "$P/out")"
+[ -e "$P/volume/data/PG_VERSION" ] && [ ! -e "$P/volume/data/left" ] || fail "a postgresql takes what a first start left half-way for its data"
+
 # An attachment, with the values that each file of platform/a2p-attachments/ gives.
 values=name=demo,owner=alice,serviceKind=redis,service=orders,serviceNamespace=a2p-redis-orders,namespace=team,alias=cache,rotation=3
 attachment="$(helm template a2p-att-demo platform/attachment --set "$values")" || fail "platform/attachment does not render"
@@ -370,8 +473,8 @@ done
 echo "kubectl$shown" >>"$A/calls"
 case "$shown" in
   *" get secret "*) [ ! -e "$A/unreadable" ] || exit 1; case "$shown" in *.rotation*) cat "$A/delivered" ;; *) cat "$A/password" ;; esac ;;
-  # Here, where redis-cli is the stand-in above.
-  *" exec -i redis-0 -c redis -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
+  # Here, where redis-cli is the stand-in above, and psql the one below.
+  *" exec -i redis-0 -c redis -- "* | *" exec -i postgresql-0 -c postgresql -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
   *" patch secret "*) cat >"$A/patch" ;;
 esac
 SH
@@ -503,6 +606,178 @@ done
 [ "$(printf %s "$old" | sh platform/attachment/files/redis.sh url att_demo redis.a2p-redis-orders.svc)" = "redis://att_demo:$old@redis.a2p-redis-orders.svc:6379" ] ||
   fail "the url of a redis is not redis://USER:PASSWORD@HOST:6379"
 
+# An attachment to a postgresql: the same objects, with rights on the pod postgresql-0 and the commands of that kind.
+pg_values=name=demo,owner=alice,serviceKind=postgresql,service=orders,serviceNamespace=a2p-pg-orders,namespace=team,alias=db,rotation=3
+attachment="$(helm template a2p-att-demo platform/attachment --set "$pg_values")" || fail "platform/attachment does not render for a postgresql"
+jq -e --rawfile commands platform/attachment/files/postgresql.sh '
+  [{apiGroups: [""], resources: ["pods"], resourceNames: ["postgresql-0"], verbs: ["get"]},
+    {apiGroups: [""], resources: ["pods/exec"], resourceNames: ["postgresql-0"], verbs: ["create"]}] as $reach |
+  (map(select(.kind == "Role" and .metadata.namespace == "a2p-pg-orders") | .rules)) == [$reach, $reach] and
+  map(select(.kind == "Secret"))[0].metadata.annotations["a2p.chussenot.github.io/service"] == "postgresql.orders" and
+  (map(select(.kind == "Job")) | sort_by(.metadata.name) | map(.spec.template.spec.containers[0].command[4:])) == [
+    ["deliver", $commands, "postgresql", "demo", "a2p-pg-orders", "team", "db", "3"], ["end", $commands, "postgresql", "demo", "a2p-pg-orders"]]
+' <<<"$(KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json <<<"$attachment" | jq -s .)" >/dev/null ||
+  fail "an attachment to a postgresql does not reach the pod postgresql-0 alone, with the commands of platform/attachment/files/postgresql.sh"
+
+# The two scripts for a postgresql, with the stand-in for kubectl above and one for psql. $A/login is what
+# PostgreSQL answers to a login of the attachment's user, and $A/admin has a line for each call of the superuser.
+cat >"$A/bin/psql" <<'SH'
+#!/bin/sh
+# With its environment: a password must not be there either.
+echo "psql $* $(env | grep '^PG' | sort | tr '\n' ' ')" >>"$A/calls"
+asked="$(cat)"
+printf '%s\n' "$asked" >>"$A/asked"
+case " $* " in
+  *" --host="*)
+    said="$(cat "$A/login")"
+    # $A/login.next is what it says from the second login on.
+    [ ! -e "$A/login.next" ] || mv -f "$A/login.next" "$A/login"
+    [ "$said" != OK ] || { echo 1; exit 0; }
+    echo "psql: error: connection to server at \"postgresql.a2p-pg-orders.svc\", port 5432 failed: $said" >&2
+    exit 2
+    ;;
+esac
+said="$(head -1 "$A/admin")"
+sed -i 1d "$A/admin"
+case "$said" in
+  "") exit 2 ;;
+  OK) ;;
+  # As psql does, an error shows the line of the statement that failed.
+  ERR)
+    printf 'ERROR:  it failed\nLINE 1: %s\n' "$asked" >&2
+    exit 3
+    ;;
+  *) echo "$said" ;;
+esac
+SH
+chmod +x "$A/bin/psql"
+# pg_job ACTION: with the values of the chart above. What it prints is in $A/out.
+pg_job() {
+  rm -f "$A/patch"
+  : >"$A/calls"
+  : >"$A/asked"
+  PATH="$A/bin:$PATH" sh platform/attachment/files/job.sh "$1" "$(cat platform/attachment/files/postgresql.sh)" postgresql demo a2p-pg-orders team db 3 >"$A/out" 2>&1
+}
+# pg_altered: the password that the superuser gave the user, if it did.
+pg_altered() { sed -nE "s/^(CREATE ROLE \"att_demo\" LOGIN PASSWORD '([0-9a-f]*)' IN ROLE app_owner|ALTER ROLE \"att_demo\" LOGIN PASSWORD '([0-9a-f]*)');\$/\\2\\3/p" "$A/asked" | sort -u; }
+# pg_delivered WHAT STATEMENT...: the job gave the user a new password with these statements, tried it through
+# the Service, and wrote it, with the rest, into the Secret.
+pg_delivered() {
+  local what="$1" password quiet="SET log_statement = 'none'; SET log_min_error_statement = 'panic'; SET log_min_duration_statement = -1;"
+  shift
+  password="$(pg_altered)"
+  grep -qxE '[0-9a-f]{64}' <<<"$password" || fail "$what: the password of an attachment to a postgresql is not 32 random bytes in hexadecimal, the same in each statement"
+  jq -e --arg password "$password" '. == {stringData: {host: "postgresql.a2p-pg-orders.svc", port: "5432", username: "att_demo", password: $password,
+    database: "app", url: "postgresql://att_demo:\($password)@postgresql.a2p-pg-orders.svc:5432/app", rotation: "3"}}' "$A/patch" >/dev/null ||
+    fail "$what: the Secret does not get host, port, username, password, database, url and rotation, with the password that the service has"
+  # Each statement with the password comes after what keeps it and its failure out of the log of PostgreSQL;
+  # then the session and the group of the user; then the login, whose standard input is the password.
+  [ "$(cat "$A/asked")" = "$(for statement in "$@"; do printf '%s\n' "$quiet" "${statement//PASSWORD/PASSWORD \'$password\'}"; done
+    printf '%s\n' "SET client_min_messages = warning;" 'ALTER ROLE "att_demo" SET role = app_owner;' 'GRANT app_owner TO "att_demo";' "$password")" ] ||
+    fail "$what: the job does not give the password without a trace in the log of PostgreSQL, make the user a member of app_owner, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
+  grep -qx 'psql --quiet --no-psqlrc --no-align --tuples-only --host=postgresql.a2p-pg-orders.svc --port=5432 --username=att_demo --dbname=app --command=SELECT 1 PGCONNECT_TIMEOUT=10 ' "$A/calls" ||
+    fail "$what: the login is not tried through the Service, in the database app"
+  nowhere "$password"
+  echo "$password"
+}
+# pg_untouched WHY: no statement of the superuser, and nothing written.
+pg_untouched() {
+  [ ! -e "$A/patch" ] && ! grep -qE 'ROLE|GRANT' "$A/asked" || fail "$1, and the job altered the user or the Secret all the same"
+}
+create='CREATE ROLE "att_demo" LOGIN PASSWORD IN ROLE app_owner;'
+alter='ALTER ROLE "att_demo" LOGIN PASSWORD;'
+wrong='FATAL:  password authentication failed for user "att_demo"'
+
+# A Secret without data: the user is made.
+secret
+answers OK OK OK
+pg_job deliver || fail "the first delivery to a postgresql failed: $(cat "$A/out")"
+first="$(pg_delivered "a first delivery to a postgresql" "$create")"
+grep -q '^kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c SCRIPT postgresql.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod postgresql-0 of the service"
+# Another rotation: the creation fails for a user that exists, with an error that repeats the statement, and the
+# user gets the password. Neither is in the log of the job.
+secret 2 "$old"
+answers OK ERR OK OK
+pg_job deliver || fail "a rotation of a postgresql failed: $(cat "$A/out")"
+[ "$(pg_delivered "a rotation of a postgresql" "$create" "$alter")" != "$first" ] || fail "two deliveries to a postgresql make the same password"
+# The rotation of the file, and a password that works: nothing.
+secret 3 "$old"
+answers OK
+pg_job deliver || fail "a synchronization of a postgresql at the same rotation failed: $(cat "$A/out")"
+pg_untouched "the Secret has the rotation and a password that works"
+[ "$(cat "$A/asked")" = "$old" ] || fail "the job does not try the password of the Secret on the standard input of psql"
+nowhere "$old"
+# The same, and PostgreSQL refuses the password: the user was dropped by hand, or a release stopped half-way.
+for answer in "$wrong" 'FATAL:  role "att_demo" is not permitted to log in'; do
+  answers "$answer" OK OK
+  echo OK >"$A/login.next"
+  pg_job deliver || fail "a delivery after a postgresql answered '$answer' failed: $(cat "$A/out")"
+  [ "$(head -1 "$A/asked")" = "$old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
+  [ "$(pg_delivered "a password that a postgresql refuses" "$create")" != "$old" ] || fail "the job delivered the password that the postgresql refuses"
+  nowhere "$old"
+done
+# The same, and PostgreSQL does not say: no answer, or no connection left. A password that works is not replaced.
+for answer in "Connection refused" "FATAL:  sorry, too many clients already" "FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute"; do
+  answers "$answer" OK OK
+  if pg_job deliver; then fail "the job succeeded although the postgresql did not say whether the password works"; fi
+  pg_untouched "the postgresql answered '$answer' to the login"
+  grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
+done
+# PostgreSQL refuses both statements that set the password: the log names the step, and has no password.
+secret
+answers OK ERR ERR
+if pg_job deliver; then fail "the job succeeded although the postgresql refused the new password"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that the postgresql refused into the Secret"
+grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+grep -qxE '[0-9a-f]{64}' <<<"$(pg_altered)" || fail "the stand-in of psql was not asked for a password"
+nowhere "$(pg_altered)"
+# The new password is refused through the Service: nothing is written.
+answers "$wrong" OK OK
+if pg_job deliver; then fail "the job succeeded although the new password is refused"; fi
+[ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
+nowhere "$(pg_altered)"
+
+# The end: no new connection, none left, then what the user owns goes to app_owner, what was granted to it is
+# revoked, and it is dropped.
+answers OK 1 0 OK
+pg_job end || fail "the end of an attachment to a postgresql failed: $(cat "$A/out")"
+[ "$(cat "$A/asked")" = "$(printf '%s\n' "SELECT count(*) FROM pg_roles WHERE rolname = 'att_demo';" \
+  'ALTER ROLE "att_demo" NOLOGIN;' "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = 'att_demo' \\g /dev/null" \
+  "SELECT count(*) FROM pg_stat_activity WHERE usename = 'att_demo';" \
+  'REASSIGN OWNED BY "att_demo" TO app_owner;' 'DROP OWNED BY "att_demo";' 'DROP ROLE "att_demo";')" ] ||
+  fail "the end does not forbid the user att_demo to log in, close its connections, keep what it owns and drop it: $(cat "$A/asked")"
+[ "$(grep -c . "$A/calls")" = 4 ] && [ "$(head -1 "$A/calls")" = "kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c SCRIPT postgresql.sh drop att_demo" ] &&
+  [ "$(sed 1d "$A/calls" | sort -u)" = "psql --quiet --no-psqlrc --no-align --tuples-only --set=ON_ERROR_STOP=1 --username=postgres --dbname=app PGCONNECT_TIMEOUT=10 PGOPTIONS=-c statement_timeout=30s " ] ||
+  fail "the end does more than one command in the pod of the service, as its superuser and through its socket: $(cat "$A/calls")"
+nowhere
+# A user that does not exist is dropped: PostgreSQL would refuse to drop it.
+answers OK 0
+pg_job end || fail "the end of an attachment to a postgresql failed for a user that does not exist: $(cat "$A/out")"
+[ "$(cat "$A/asked")" = "SELECT count(*) FROM pg_roles WHERE rolname = 'att_demo';" ] || fail "the end drops a user that the postgresql does not have"
+# A connection that stays, a statement that fails, no answer: the user is not counted as dropped.
+for answer in "1 1" "1 0 ERR" "1 ERR" "ERR" "" "2"; do
+  # shellcheck disable=SC2086 # one answer per word
+  answers OK $answer
+  if pg_job end; then fail "the end of an attachment succeeded although the postgresql answered '$answer'"; fi
+  [ "$answer" = "1 0 ERR" ] || ! grep -q 'DROP' "$A/asked" || fail "the end dropped the user although the postgresql answered '$answer'"
+  nowhere
+done
+# What the job asks of the file of a kind without the pod: the address that a pod of the agent uses, and what else the Secret has.
+[ "$(printf %s "$old" | sh platform/attachment/files/postgresql.sh url att_demo postgresql.a2p-pg-orders.svc)" = "postgresql://att_demo:$old@postgresql.a2p-pg-orders.svc:5432/app" ] ||
+  fail "the url of a postgresql is not postgresql://USER:PASSWORD@HOST:5432/app"
+[ "$(sh platform/attachment/files/postgresql.sh port)/$(sh platform/attachment/files/postgresql.sh more)" = '5432/,"database":"app"' ] ||
+  fail "the Secret of an attachment to a postgresql does not get the port 5432 and the database app"
+[ -z "$(sh platform/attachment/files/redis.sh more)" ] || fail "the Secret of an attachment to a redis gets more than host, port, username, password, url and rotation"
+# A name is written into a statement: one with a quote is no name of an attachment, nor is a role of the
+# service's own, whose end would be that of the data. Nothing is asked.
+: >"$A/calls"
+for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x y' app_owner postgres; do
+  if printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/postgresql.sh alter "$user" >/dev/null 2>&1 ||
+    PATH="$A/bin:$PATH" sh platform/attachment/files/postgresql.sh drop "$user" >/dev/null 2>&1 || [ -s "$A/calls" ]; then
+    fail "the commands of a postgresql write the user $user into a statement"
+  fi
+done
+
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 # Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
@@ -510,11 +785,11 @@ forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
 made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
 [ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -xE 'a2p-(caches|groups|redis|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+if grep -xE 'a2p-(caches|groups|redis|postgresql|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
 grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
   fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
-if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-attachments; then
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-attachments; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
 # up and down, with stand-ins for the cluster and the other scripts.
@@ -607,8 +882,9 @@ done
 [ "$(line "database.sh backup")" -lt "$(line "gitlab.sh backup")" ] || fail "down saves main before the database: what is merged in between is lost"
 [[ "$(grep ' delete ' "$tmp/calls" | tail -1)" == *"delete namespace a2p-database "* ]] || fail "down does not remove the database's namespace last"
 # The job that ends an attachment drops a user in its service: the attachments go first, and get three minutes.
-[ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-redis ")" ] ||
-  fail "down does not give the attachments three minutes to end before it removes a redis"
+[ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-redis ")" ] &&
+  [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-postgresql ")" ] ||
+  fail "down does not give the attachments three minutes to end before it removes a redis or a postgresql"
 if called "patch application.argoproj.io/"; then fail "down took the finalizers off an Application although the attachments ended"; fi
 # Those that are left go without their job, by name, and nothing else does.
 reset
