@@ -22,7 +22,7 @@ const (
 )
 
 // addLater puts a kind of the tests' own in the table until the test ends: one that came with
-// 2026-12-25, as a2p has none yet. It can be attached, and has a plan with listed values, which
+// 2026-12-25, and has more than a redis to check. It can be attached, and has a plan with listed values, which
 // cannot be changed, and a size. It is requested, written and observed like a namespace, whose
 // directory it shares. Not for a test that runs beside others.
 func addLater(t *testing.T) *capacity.Kind {
@@ -136,15 +136,27 @@ func TestLaterKindHidden(t *testing.T) {
 	accepted := w.send("alice", http.MethodPost, capacities, createLater, 1)
 	w.want(accepted, 202, "")
 	w.want(w.create("alice", 2), 202, "")
+	w.hiddenFromAFormerVersion("later", createLater, changeLater, accepted)
+}
+
+// hiddenFromAFormerVersion is for alice, whose profile declares both versions, and who has
+// namespace.team-a and x of a kind of 2026-12-25, by the request with the key 1 that was
+// accepted so. The keys from 3 on are free.
+func (w *world) hiddenFromAFormerVersion(kind, create, change string, accepted reply) {
+	t := w.t
+	t.Helper()
+	x := capacities + "/" + kind + ".x"
 	all := func() {
 		t.Helper()
 		kinds, ids := w.finds("alice")
-		if !reflect.DeepEqual(kinds, []string{"namespace", "later"}) || !reflect.DeepEqual(ids, []string{"later.x", "namespace.team-a"}) {
+		want := []string{kind + ".x", "namespace.team-a"}
+		slices.Sort(want)
+		if !reflect.DeepEqual(kinds, []string{"namespace", kind}) || !reflect.DeepEqual(ids, want) {
 			t.Fatalf("with the later version, alice sees the kinds %v and the Capacities %v", kinds, ids)
 		}
 	}
 	all()
-	w.want(w.get("alice", laterX), 200, "")
+	w.want(w.get("alice", x), 200, "")
 	writes := w.writes()
 
 	declare(t, "2026-12-24")
@@ -157,23 +169,23 @@ func TestLaterKindHidden(t *testing.T) {
 		key, status              int
 		code                     string
 	}{
-		{"request", http.MethodPost, capacities, createLater, 3, 403, "forbidden"},
-		{"replay of the accepted request", http.MethodPost, capacities, createLater, 1, 403, "forbidden"},
-		{"inspect", http.MethodGet, laterX, "", 0, 200, "not_found"},
-		{"history", http.MethodGet, laterX + "/history", "", 0, 200, "not_found"},
-		{"change", http.MethodPut, laterX, changeLater, 4, 403, "forbidden"},
-		{"release", http.MethodPost, laterX + "/release", "", 5, 403, "forbidden"},
+		{"request", http.MethodPost, capacities, create, 3, 403, "forbidden"},
+		{"replay of the accepted request", http.MethodPost, capacities, create, 1, 403, "forbidden"},
+		{"inspect", http.MethodGet, x, "", 0, 200, "not_found"},
+		{"history", http.MethodGet, x + "/history", "", 0, 200, "not_found"},
+		{"change", http.MethodPut, x, change, 4, 403, "forbidden"},
+		{"release", http.MethodPost, x + "/release", "", 5, 403, "forbidden"},
 	} {
-		ask := func(kind string) reply {
+		ask := func(asked string) reply {
 			k := ""
 			if tt.key != 0 {
 				k = key(tt.key)
 			}
-			return send(w.server, requestOf("alice", tt.method, strings.Replace(tt.path, "later", kind, 1), strings.Replace(tt.body, "later", kind, 1), k))
+			return send(w.server, requestOf("alice", tt.method, strings.Replace(tt.path, kind, asked, 1), strings.Replace(tt.body, kind, asked, 1), k))
 		}
-		hidden, unknown := ask("later"), ask("nosuchkind")
+		hidden, unknown := ask(kind), ask("nosuchkind")
 		w.want(hidden, tt.status, tt.code)
-		if hidden.raw != unknown.raw || strings.Contains(hidden.raw, "later") {
+		if hidden.raw != unknown.raw || strings.Contains(hidden.raw, kind) {
 			t.Errorf("%s: a kind of a later version is answered\n%sand a kind that does not exist\n%s", tt.name, hidden.raw, unknown.raw)
 		}
 		if tt.code == "not_found" && versionOf(hidden) != "2026-12-24" {
@@ -185,12 +197,46 @@ func TestLaterKindHidden(t *testing.T) {
 	declare(t, "2026-12-24", "2026-12-25")
 	w.server = w.start()
 	all()
-	replayed := w.send("alice", http.MethodPost, capacities, createLater, 1)
+	replayed := w.send("alice", http.MethodPost, capacities, create, 1)
 	w.want(replayed, 202, "")
 	if !reflect.DeepEqual(replayed.body["receipt"], accepted.body["receipt"]) {
 		t.Errorf("replayed once the kind is seen again: %s", replayed.raw)
 	}
 	w.wantWrites(writes)
+}
+
+// A policy that changes during a request has the agent admitted again. When its profile, read
+// again by then, declares a former version only, the kind of the request does not exist for it
+// any more: the answer is that of an unknown kind, and nothing is written.
+func TestFormerVersionDuringARequest(t *testing.T) {
+	w := newRedisWorld(t)
+	changed := false
+	w.gitlab.set(func(r *http.Request) int {
+		if strings.HasSuffix(r.URL.Path, "/raw") && !changed {
+			changed = true
+			w.policy("alice", `{"max_open_changes":9,"kinds":{"redis":{},"namespace":{}}}`)
+			declare(t, "2026-12-24")
+			w.server.profiles = ucp.NewResolver(true) // as when the time to keep a profile is over
+		}
+		return 0
+	}, nil)
+	hidden := w.send("alice", http.MethodPost, capacities, createRedis, 1)
+	w.want(hidden, 403, "forbidden")
+	if !changed {
+		t.Fatal("the policy did not change during the request")
+	}
+	unknown := w.send("alice", http.MethodPost, capacities, strings.Replace(createRedis, "redis", "nosuchkind", 1), 1)
+	if hidden.raw != unknown.raw {
+		t.Errorf("a kind of a later version is answered\n%sand a kind that does not exist\n%s", hidden.raw, unknown.raw)
+	}
+	w.wantWrites(0)
+	if got := w.query("SELECT count(*)::text FROM request"); got != "0" {
+		t.Errorf("%s requests are recorded", got)
+	}
+	lines := w.logs.lines(t, "write")
+	if len(lines) != 2 || lines[0]["outcome"] != "forbidden" || lines[0]["capacity"] != "redis.x" {
+		t.Errorf("the log of the refusal: %v", lines)
+	}
 }
 
 // refusedInUse is the answer to a refusal that only 2026-12-25 has a code for. Nothing raises

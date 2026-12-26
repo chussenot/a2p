@@ -24,6 +24,7 @@ var observers = map[string]observer{
 	"namespace":    {terraformExecution, namespaceResources},
 	"gitlab-group": {groupExecution, groupResources},
 	"cache":        {cacheExecution, cacheResources},
+	"redis":        {cacheExecution, cacheResources}, // the observation of a redis is that of a cache
 }
 
 const (

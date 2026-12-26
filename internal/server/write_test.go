@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -789,6 +790,31 @@ func samples(t *testing.T, dir string, versions []string) {
 	keep("capacity_answer", "cache-drifted", w.cache("drifted differs_from_main").raw)
 	w.installed(installed{memory: 32, sync: "Synced", health: "Healthy"})
 	keep("capacity_answer", "cache-ready", w.cache("ready observed").raw)
+
+	// A redis, for the versions that have the kind: its connection is in the inspection only.
+	if slices.Contains(versions, ucp.Version20261225) {
+		w = newRedisWorld(t)
+		declare(t, versions...)
+		w.server = w.start()
+		keep("create_request", "redis", createRedis)
+		keep("kinds_answer", "redis", w.get("alice", "/v1/kinds").raw)
+		keep("receipt_answer", "redis", w.send("alice", http.MethodPost, capacities, createRedis, 1).raw)
+		keep("capacities_answer", "redis", w.get("alice", capacities).raw)
+		keep("capacity_answer", "redis-requested", w.redis("requested awaiting_merge").raw)
+		w.gitlab.merge(1)
+		w.redisDelivered(2, "Synced")
+		w.redisInstalled("Synced", "Progressing", nil)
+		keep("capacity_answer", "redis-reconciling", w.redis("reconciling awaiting_provider").raw)
+		w.redisInstalled("Synced", "Healthy", nil)
+		keep("capacity_answer", "redis-ready", w.redis("ready observed").raw)
+		for _, code := range []string{"limit_exceeded", "invalid_parameters"} { // a change of plan: the policy, then the kind
+			a := w.send("alice", http.MethodPut, redisX, mediumRedis, 2)
+			w.want(a, 200, code)
+			keep("outcome", "redis-"+code, a.raw)
+			w.policy("alice", bothPlans)
+		}
+		keep("receipt_answer", "redis-release", w.send("alice", http.MethodPost, redisX+"/release", "", 3).raw)
+	}
 
 	// Beside a Capacity of a kind that came with the latest version, which alice requested with
 	// a profile that declared it: every operation, whether these versions have the kind or not.
