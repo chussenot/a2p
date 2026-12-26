@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -40,25 +39,7 @@ func newRedisWorld(t *testing.T) *world {
 // the object, compared as it is, with this status. edit changes what Kubernetes answers.
 func (w *world) redisInstalled(sync, health string, edit func(string) string) {
 	w.t.Helper()
-	var app map[string]any
-	if err := json.Unmarshal([]byte(w.gitlab.files[redisFile]), &app); err != nil {
-		w.t.Fatal(err)
-	}
-	app["status"] = map[string]any{
-		"sync":   map[string]any{"status": sync, "comparedTo": map[string]any{"source": app["spec"].(map[string]any)["source"]}},
-		"health": map[string]any{"status": health},
-	}
-	content, err := json.Marshal(app) // the keys in their order: spec before status
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	object := string(content)
-	if edit != nil {
-		if object = edit(object); object == string(content) {
-			w.t.Fatal("the edit changes nothing")
-		}
-	}
-	w.kube.edit(func() { w.kube.objects[redisPath] = object })
+	w.service("redis").installed(sync, health, edit)
 }
 
 // redisDelivered makes a2p-redis report the revision it compared and, unless status is empty,

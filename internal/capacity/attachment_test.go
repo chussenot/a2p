@@ -70,7 +70,7 @@ const attachmentFile = `{
 // can name it, and a file of main is read as one.
 func TestAttachmentIsInTheTable(t *testing.T) {
 	k := Attachment
-	if Lookup("attachment") != k || len(Kinds()) != 5 {
+	if Lookup("attachment") != k || len(Kinds()) != 6 {
 		t.Fatalf("the table lacks the kind attachment: %d kinds", len(Kinds()))
 	}
 	if k.Since != "2026-12-25" || k.In("2026-12-24") || k.Attachable ||
@@ -211,7 +211,8 @@ func TestAttachmentFile(t *testing.T) {
 		"no pruning":                                     {`"prune": true`, `"prune": false`},
 		"the namespace of another service":               {`"serviceNamespace": "a2p-redis-orders"`, `"serviceNamespace": "a2p-redis-other"`},
 		"a kind that cannot be attached":                 {`"serviceKind": "redis"`, `"serviceKind": "cache"`},
-		"a kind that a2p does not have":                  {`"serviceKind": "redis"`, `"serviceKind": "postgresql"`},
+		"a kind that a2p does not have":                  {`"serviceKind": "redis"`, `"serviceKind": "nosuchkind"`},
+		"the kind of another service":                    {`"serviceKind": "redis"`, `"serviceKind": "postgresql"`},
 		"a service that is an id":                        {`"service": "orders"`, `"service": "redis.orders"`},
 		"a namespace that cannot be":                     {`"namespace": "team-a"`, `"namespace": "kube-system/x"`},
 		"an alias that cannot be":                        {`"alias": "cache"`, `"alias": "Cache"`},

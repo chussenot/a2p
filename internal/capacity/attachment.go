@@ -1,6 +1,9 @@
 package capacity
 
-import "regexp"
+import (
+	"regexp"
+	"slices"
+)
 
 var aliasPattern = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$`)
 
@@ -88,7 +91,7 @@ var Attachment = &Kind{
 	Executes:    "argocd",
 	Provides:    "argocd",
 	Description: "A user and a password of one of your services, for the pods of one of your namespaces: " +
-		"the Secret a2p-att-ALIAS of the namespace a2p-ns-NAMESPACE, with the keys host, port, username, password, url and rotation. " +
+		"the Secret a2p-att-ALIAS of the namespace a2p-ns-NAMESPACE, with the keys host, port, username, password, url and rotation, and database for a postgresql. " +
 		"The user is att_NAME. The password is made in the cluster, and a2p never reads it: ready says that the credential of this rotation was delivered. " +
 		"A greater rotation makes another password: the former one is refused at once, logins fail for some seconds, and a pod that read the Secret at its start must start again. " +
 		"A degraded attachment whose service and namespace are there is repaired by a greater rotation. " +
@@ -151,13 +154,12 @@ var Attachment = &Kind{
 	connection: func(_ string, p Parameters) any {
 		ns, _ := p["namespace"].(string)
 		alias, _ := p["alias"].(string)
-		if ns == "" || alias == "" {
+		id, _ := p["service"].(string)
+		service, _ := ParseID(id)
+		if ns == "" || alias == "" || service == nil || service.secretKeys == nil {
 			return nil
 		}
-		// shortcut: the keys of a redis, the only kind that can be attached; a kind with other keys gets its own list here.
-		return Credential{SecretReference{
-			Namespace: namespace.ResourceName(ns), Name: "a2p-att-" + alias,
-			Keys: []string{"host", "port", "username", "password", "url", "rotation"},
-		}}
+		// The keys are those the chart of an attachment writes for the kind of the service.
+		return Credential{SecretReference{Namespace: namespace.ResourceName(ns), Name: "a2p-att-" + alias, Keys: slices.Clone(service.secretKeys)}}
 	},
 }
