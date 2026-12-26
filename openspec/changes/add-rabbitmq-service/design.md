@@ -24,17 +24,19 @@ step 4, and no other heavy service at that time.
 The pod is that of a StatefulSet of one pod, `rabbitmq-0`, with a volume claim, as `add-redis-service` decides for every service: its name does not
 change, which the rights of the jobs need, and a pod that does not start stays `reconciling` with the message of a cache that is being installed.
 
-RabbitMQ keeps its data under its node name, which has the host name of the pod: that of a StatefulSet's pod does not change, so the
-successor of a deleted pod finds the users and the queues.
+RabbitMQ keeps its data under its node name. The chart fixes it to `rabbit@localhost`: with the host name of the pod, `rabbitmqctl` looks for
+the node at the address of the pod, where the ports of Erlang are not open. The successor of a deleted pod finds the users and the queues
+under the same name; to change it later loses them. The user `guest` is never made, by a file of definitions without it; the mechanism
+`ANONYMOUS`, which the broker offers by default, is off, and so is every plugin.
 
 ## What the spike saw
 
-114 MiB at rest. `rabbitmqctl add_user` and `authenticate_user` took the password on standard input; a wrong password and a deleted user were refused. The image has no command-line AMQP client, and it has the Erlang client `amqp_client` among its plugins: a script of some lines for `escript` reached the broker from another pod with it, and the proof uses that.
+114 MiB at rest. `rabbitmqctl add_user` and `authenticate_user` took the password on standard input; a wrong password and a deleted user were refused. The image has no command-line AMQP client, and it has the Erlang client `amqp_client` among its plugins: some lines of Erlang reached the broker from another pod with it, and the proof uses that.
 
 ## Attachment
 
 The chart `attachment` gets one file of commands for `rabbitmq`: make or alter the user, verify a login through the address of the Service, delete the user and then close its connections. The login
-is over AMQP, with the script of the proof and the password on its standard input: `authenticate_user` does not go through the Service. Each can be run
+is over AMQP, with those lines given to `erl` as an argument and the password on its standard input: `authenticate_user` does not go through the Service. Each can be run
 again, and the last counts a user that does not exist as dropped. The password SHALL reach `rabbitmqctl` on standard input, never as an argument.
 
 The Secret has the keys `host`, `port`, `username`, `password`, `vhost`, `url` and `rotation`.
