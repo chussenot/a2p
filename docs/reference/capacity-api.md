@@ -149,7 +149,7 @@ acceptance of its creation until its end was observed, a release of its service 
 namespace is `in_use`.
 
 **Rotation.** A change with a greater `rotation` makes another password for the same user. The service refuses the former one at once,
-and the Secret has the new one some seconds later. The data of the service stays. A lower `rotation` is `invalid_parameters` at
+and closes what it had opened. The Secret has the new one some seconds later. The data of the service stays. A lower `rotation` is `invalid_parameters` at
 `$.parameters.rotation`, the same one is `no_change`.
 
 **Phases.** Once its Application is as `main` says, the phase and the message of the condition `Available` are the first of these that applies:
@@ -169,8 +169,8 @@ and the Secret has the new one some seconds later. The data of the service stays
 by hand, or a user that was dropped in the service. A greater `rotation` delivers another password.
 
 **Release.** The phase is `releasing` until the user was dropped in the service and its connections were closed. The Secret goes first.
-Until `released`, someone who kept the password can still use it: usually for less than a minute, for about 5 minutes when Argo CD
-begins a repair at the same moment, and for 16 at most while the service answers.
+Until `released`, someone who kept the password can still use it: usually for less than a minute, and for 16 minutes at most when
+it is released while Argo CD still tries to deliver it, if the service answers.
 While the service does not answer, Argo CD tries again without end, and what the attachment names stays `in_use`. When the
 service is gone for good, [an operator ends it](../how-to/run-the-server.md#end-an-attachment-that-cannot-be-removed).
 

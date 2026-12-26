@@ -31,6 +31,20 @@ administer() { mysql --user=root --batch --skip-column-names --connect-timeout=1
 # secretly STATEMENT: one that has a password. It is not in a log of MySQL even when someone turned
 # the general log on, and the client says nothing here.
 secretly() { printf 'SET SESSION sql_log_off = 1;\n%s;\n' "$1" | administer >/dev/null 2>&1; }
+# disconnect: closes the connections of the user, which outlive its password and its account.
+disconnect() {
+  tries=0
+  while :; do
+    open="$(printf "SELECT id FROM information_schema.processlist WHERE user = '%s';\n" "$user" | administer)" ||
+      fail "the service does not say which connections the user $user has"
+    [ -n "$open" ] || break
+    [ "$tries" -lt 10 ] || fail "a connection of the user $user did not close"
+    tries=$((tries + 1))
+    # One that ended meanwhile cannot be closed, which is no failure: the next look decides.
+    for id in $open; do printf 'KILL %s;\n' "$id"; done | administer --force >/dev/null 2>&1 || true
+    sleep 1
+  done
+}
 
 case "$action" in
   port) echo "$port" ;;
@@ -60,21 +74,12 @@ case "$action" in
       secretly "ALTER USER '$user'@'%' IDENTIFIED BY '$password' ACCOUNT UNLOCK" || fail "the alteration of the user $user failed"
     printf "GRANT ALL PRIVILEGES ON \`%s\`.* TO '%s'@'%%';\n" "$database" "$user" | administer >/dev/null ||
       fail "the user $user got no right on the database $database"
+    disconnect
     ;;
   drop)
     # No new connection, then none: a session that is open outlives its account, with its rights.
     printf "ALTER USER IF EXISTS '%s'@'%%' ACCOUNT LOCK;\n" "$user" | administer >/dev/null || fail "the service does not answer"
-    tries=0
-    while :; do
-      open="$(printf "SELECT id FROM information_schema.processlist WHERE user = '%s';\n" "$user" | administer)" ||
-        fail "the service does not say which connections the user $user has"
-      [ -n "$open" ] || break
-      [ "$tries" -lt 10 ] || fail "a connection of the user $user did not close"
-      tries=$((tries + 1))
-      # One that ended meanwhile cannot be closed, which is no failure: the next look decides.
-      for id in $open; do printf 'KILL %s;\n' "$id"; done | administer --force >/dev/null 2>&1 || true
-      sleep 1
-    done
+    disconnect
     printf "DROP USER IF EXISTS '%s'@'%%';\n" "$user" | administer >/dev/null || fail "the removal of the user $user failed"
     ;;
   *) fail "no action $action" ;;

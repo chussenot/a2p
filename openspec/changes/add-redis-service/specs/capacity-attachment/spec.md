@@ -156,14 +156,18 @@ The references of an attachment SHALL be checked when its request is accepted, a
 - **THEN** the service is removed with its data, the attachment is `degraded`, and its release needs the operator
 
 ### Requirement: A removed attachment is not made again
-While the Application of an attachment is being deleted, the cluster SHALL refuse to create a Secret, a ServiceAccount, a Role or a RoleBinding of that attachment, except those of the job that ends it, which have Argo CD's hook annotation: Argo CD can begin a repair during a deletion, as `capacity-cache` found.
+While the Application of an attachment is being deleted, the cluster SHALL refuse to create a Secret, a ServiceAccount, a Role or a RoleBinding of that attachment, except those of the job that ends it, which have Argo CD's hook annotation: Argo CD can begin a repair during a deletion, as `capacity-cache` found. The cluster SHALL also refuse that a synchronization begins on an attachment that is being deleted, so that its deletion waits for no repair.
+
+#### Scenario: Repair that begins as the attachment is released
+- **WHEN** Argo CD compared a `ready` attachment just before its deletion, and begins a repair just after
+- **THEN** Kubernetes refuses the repair, and the job that drops the user runs as in any other release
 
 #### Scenario: Repair during the deletion
 - **WHEN** something creates the Secret of an attachment whose Application is being deleted
 - **THEN** Kubernetes refuses it, an object of another attachment is created as usual, and the ServiceAccount and the Role of the job that ends it are created
 
 ### Requirement: Phase of an attachment
-The phase of an attachment SHALL be the first of these that applies: what the rules of a cache give for its Application, unless that is `ready`; `reconciling` while an operation runs; `degraded` with a fixed message that asks for another rotation when the last operation synchronized some resources only; `degraded` with Argo CD's message when the last operation failed; `ready` when it was for the desired source; else `reconciling`.
+The phase of an attachment SHALL be the first of these that applies: what the rules of a cache give for its Application, unless that is `ready`; `reconciling` while an operation runs; `degraded` with a fixed message that asks for another rotation when the last operation synchronized some resources only, or was one that runs no job; `degraded` with Argo CD's message when the last operation failed; `ready` when it was for the desired source; else `reconciling`.
 
 #### Scenario: Job still running
 - **WHEN** Argo CD reports the Application `Synced` and `Healthy` and the job has not ended
@@ -186,7 +190,7 @@ The phase of an attachment SHALL be the first of these that applies: what the ru
 - **THEN** the phase is `degraded` with the refusal, as for a cache, also while Argo CD retries; it is `ready` by itself if the cause ends before the retries do, and after that the remedy is another rotation
 
 ### Requirement: A repair is not a delivery
-An operation that synchronized some resources only, as Argo CD makes to repair one, runs no job: whether it succeeded or failed, the attachment SHALL NOT be `ready` after it, as `Phase of an attachment` says. Another rotation SHALL be the remedy of every `degraded` attachment whose service and namespace are there and its owner's; no reason is added to those of `capacity-lifecycle`.
+An operation that synchronized some resources only, as Argo CD makes to repair one, runs no job, nor does a dry run or one with the strategy `apply`: whether it succeeded or failed, the attachment SHALL NOT be `ready` after it, as `Phase of an attachment` says. Another rotation SHALL be the remedy of every `degraded` attachment whose service and namespace are there and its owner's; no reason is added to those of `capacity-lifecycle`.
 
 #### Scenario: Secret deleted by hand
 - **WHEN** someone deletes the Secret of a `ready` attachment
@@ -208,7 +212,7 @@ The server SHALL NOT read the Secret of an attachment: a complete synchronizatio
 - **THEN** the phase stays `ready`, and another rotation, or the next complete synchronization, fills the Secret with a new password
 
 ### Requirement: Rotation
-A change request with another `rotation` SHALL make a new password for the same user. From the alteration of the user, the former password SHALL be refused at a login; the Secret SHALL have the new one when the attachment is `ready` again. The data of the service SHALL NOT change. The documentation SHALL say that logins fail for some seconds, and that a pod which read the Secret at its start must start again.
+A change request with another `rotation` SHALL make a new password for the same user. From the alteration of the user, the former password SHALL be refused at a login; the Secret SHALL then have the new one. The data of the service SHALL NOT change. The documentation SHALL say that logins fail for some seconds, and that a pod which read the Secret at its start must start again.
 
 #### Scenario: Rotated
 - **WHEN** the rotation of a `ready` attachment goes from 1 to 2 and the attachment is `ready` again
@@ -217,6 +221,13 @@ A change request with another `rotation` SHALL make a new password for the same 
 #### Scenario: Same rotation
 - **WHEN** the owner sends a change with the rotation the attachment has
 - **THEN** the outcome is `no_change`
+
+### Requirement: A rotation ends what the former password opened
+The connections opened with the former password SHALL be closed before the attachment is `ready` with the new rotation, or within the bound that the kind states.
+
+#### Scenario: Connection open at the rotation
+- **WHEN** a pod holds a connection that it opened with the former password, and the attachment is `ready` with the next rotation
+- **THEN** that connection is closed
 
 ### Requirement: A rotation only goes up
 A change of an attachment SHALL have a `rotation` greater than the one on `main`; a lower one SHALL have the outcome `invalid_parameters` with the path `$.parameters.rotation`, reported together with every immutable parameter that the change would change, and an equal one alone is `no_change`. So the rotation that a Secret has is never the one of a later request, and the job of that request always makes a password.
@@ -245,7 +256,7 @@ An attachment SHALL be `released` only when its Application is gone and the remo
 - **THEN** the phase is `releasing` with the message of a cache that is being removed, Argo CD's own message stays in Argo CD, and the attachment is `released` by itself once the service answers
 
 #### Scenario: Synchronization still failing
-- **WHEN** an attachment whose job fails is released, or Argo CD begins a repair of a `ready` one as it is released
+- **WHEN** an attachment is released while a synchronization of it goes on, as one whose job fails
 - **THEN** the phase is `releasing` while Argo CD ends its retries, sixteen minutes at most, and until the job that drops the user succeeded
 
 ### Requirement: A dropped user stays dropped
@@ -311,6 +322,13 @@ The files of the references SHALL be read after the policy and before the name's
 #### Scenario: Release of a service in use that has an open change
 - **WHEN** a service that an attachment names has an open change, and its owner releases it
 - **THEN** the outcome is `change_in_progress`
+
+### Requirement: What an attachment names can be unknown
+An attachment that `a2p registry import` recorded without the parameters of any request, because GitLab has lost that of its creation, SHALL count as naming every service and namespace of its agent and as having every alias, until a change of it gives its parameters or it is released.
+
+#### Scenario: Release beside an attachment that names nothing known
+- **WHEN** an import recorded such an attachment, and the release of a service of the same agent is requested
+- **THEN** the outcome is `in_use` and names the attachment, until a change of it was requested or it is released
 
 ### Requirement: Use is decided by the registry
 `in_use`, and the refusal of an attachment whose service or namespace has a release, SHALL rest on the registry alone, without a reading of GitLab beyond the Capacity's own file: they can last until the next observation or the next reading of the merge requests, and SHALL never let through a release of what an attachment of the registry names. After a restore, `a2p registry import` SHALL be applied before a server runs, and SHALL record the attachments of `main` like every Capacity.

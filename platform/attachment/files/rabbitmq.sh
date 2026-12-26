@@ -32,6 +32,18 @@ esac
 administer() { rabbitmqctl --quiet --timeout 30 ${NODE:+--node "$NODE"} "$@" 2>/dev/null; }
 # has LIST: the user has a line in that list of rabbitmqctl, whose first column is the user.
 has() { printf '%s\n' "$1" | cut -f1 | grep -qxF -e "$user"; }
+# disconnect: closes the connections of the user, which outlive its password.
+disconnect() {
+  administer close_all_user_connections "$user" "the credential was replaced or ended" >/dev/null ||
+    fail "the connections of the user $user could not be closed"
+  # A connection ends a moment after it was asked to.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    open="$(administer list_connections user --no-table-headers)" || fail "the service does not say which connections it has"
+    has "$open" || return 0
+    sleep 1
+  done
+  fail "a connection of the user $user did not close"
+}
 
 case "$action" in
   port) echo "$port" ;;
@@ -72,21 +84,14 @@ case "$action" in
     # At each delivery, so that the user is what the chart says and nothing more.
     administer set_user_tags "$user" >/dev/null && administer set_permissions --vhost "$vhost" "$user" '.*' '.*' '.*' >/dev/null ||
       fail "the user $user did not get its rights"
+    disconnect
     ;;
   drop)
     # Deleting a user that does not exist succeeds; closing the connections of one too.
     administer delete_user "$user" >/dev/null || fail "the removal of the user $user failed"
-    administer close_all_user_connections "$user" "the attachment is released" >/dev/null ||
-      fail "the connections of the user $user could not be closed"
     users="$(administer list_users --no-table-headers)" || fail "the service does not say whether the user $user exists"
     if has "$users"; then fail "the user $user is not deleted"; fi
-    # A connection ends a moment after it was asked to.
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      open="$(administer list_connections user --no-table-headers)" || fail "the service does not say which connections it has"
-      has "$open" || exit 0
-      sleep 1
-    done
-    fail "a connection of the user $user did not close"
+    disconnect
     ;;
   *) fail "no action $action" ;;
 esac

@@ -32,12 +32,14 @@ Epic: a2p-3gl. The first bead implements the requirement; the others prove it on
 | capacity-attachment | A repair is not a delivery | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | The Secret is not read | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | Rotation | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
+| capacity-attachment | A rotation ends what the former password opened | a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | A rotation only goes up | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | A release ends the credential | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | A dropped user stays dropped | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | An attachment that Argo CD cannot end | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | What an attachment names cannot be released | a2p-3gl.5, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | Order of the refusals of an attachment | a2p-3gl.5, a2p-3gl.6, a2p-3gl.8 |
+| capacity-attachment | What an attachment names can be unknown | a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | Use is decided by the registry | a2p-3gl.5, a2p-3gl.6, a2p-3gl.8 |
 | capacity-history | An administrator can release a Capacity | a2p-3gl.5, a2p-3gl.6, a2p-3gl.8 |
 | capacity-lifecycle | Ready needs live evidence | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |

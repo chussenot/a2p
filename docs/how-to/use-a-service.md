@@ -87,7 +87,7 @@ call --request PUT "$a2p/v1/capacities/attachment.orders-team-a" --header "Idemp
   --data '{"parameters":{"service":"redis.orders","namespace":"team-a","alias":"cache","rotation":2}}'
 ```
 
-After the merge, the former password is refused at once, and logins fail for some seconds. When the attachment is `ready` again, start again each pod
+After the merge, the former password is refused at once, the connections opened with it are closed, and logins fail for some seconds. When the attachment is `ready` again, start again each pod
 that read the Secret at its start, as the one above did:
 
 ```bash

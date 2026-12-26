@@ -101,6 +101,9 @@ attachment is newer than the backup:
 
 4. Start the server. A key used after the backup gives its receipt again.
 
+When GitLab has no record any more of the creation of an attachment, nobody knows what it names: until its agent requests another `rotation` or its
+release is executed, no service and no namespace of that agent can be released, and the refusal names the attachment. Nor can the agent make another attachment.
+
 The import records everything it prints or nothing, and only reads GitLab. Run it again whenever you like: then it says `nothing to record`. What starts with
 `not as in GitLab:` was left out, with the reason. It believes the merge requests of the server's own account whose commit has the same record, and the
 commits of `main` that nobody else's merge request brought. The rest stays without an owner, and no agent can take its name. If

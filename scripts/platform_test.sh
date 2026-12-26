@@ -129,7 +129,14 @@ jq -e '
       "!(\u0027argocd.argoproj.io/hook\u0027 in object.metadata.annotations)"] and
     ($r.validations | map(.expression)) == ["params.metadata.name != \u0027a2p-att-\u0027 + " +
       "object.metadata.annotations[\u0027a2p.chussenot.github.io/attachment\u0027] || !has(params.metadata.deletionTimestamp)"]) and
-  binding("a2p-attachment-removed").paramRef == {namespace: "argocd", selector: {}, parameterNotFoundAction: "Allow"}
+  binding("a2p-attachment-removed").paramRef == {namespace: "argocd", selector: {}, parameterNotFoundAction: "Allow"} and
+  # No synchronization begins during the deletion; one that goes on is not touched, nor is the removal of a finalizer.
+  (map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-attachment-ending"))[0].spec as $e |
+    $e.failurePolicy == "Ignore" and
+    $e.matchConstraints.resourceRules == [{apiGroups: ["argoproj.io"], apiVersions: ["v1alpha1"], operations: ["UPDATE"], resources: ["applications"]}] and
+    ($e.matchConditions | map(.expression)) == ["object.metadata.name.startsWith(\u0027a2p-att-\u0027)"] and
+    ($e.validations | map(.expression)) == ["!has(object.metadata.deletionTimestamp) || !has(object.operation) || has(oldObject.operation)"]) and
+  (binding("a2p-attachment-ending") | has("paramRef") | not)
 ' <<<"$rights" >/dev/null ||
   fail "platform/a2p/attachments.yaml does not keep the objects of an attachment with its owner, or lets a removed attachment be made again"
 
@@ -704,9 +711,9 @@ delivered() {
   jq -e --arg password "$password" '. == {stringData: {host: "redis.a2p-redis-orders.svc", port: "6379", username: "att_demo", password: $password,
     url: "redis://att_demo:\($password)@redis.a2p-redis-orders.svc:6379", rotation: "3"}}' "$A/patch" >/dev/null ||
     fail "$1: the Secret does not get host, port, username, password, url and rotation, with the password that the service has"
-  # Kept by the service, then tried through the Service, then written.
-  [ "$(grep -c . "$A/asked")" = 4 ] && [ "$(tail -3 "$A/asked")" = "$(printf '%s\n' "ACL SETUSER att_demo reset on ~* &* +@all -@admin >$password" "ACL SAVE" "AUTH att_demo $password")" ] ||
-    fail "$1: the job does not alter the user, keep it with ACL SAVE, then log in with the new password"
+  # Deleted, which closes its connections, made and kept by the service, then tried through the Service, then written.
+  [ "$(grep -c . "$A/asked")" = 5 ] && [ "$(tail -4 "$A/asked")" = "$(printf '%s\n' "ACL DELUSER att_demo" "ACL SETUSER att_demo reset on ~* &* +@all -@admin >$password" "ACL SAVE" "AUTH att_demo $password")" ] ||
+    fail "$1: the job does not close the connections of the user, alter it, keep it with ACL SAVE, then log in with the new password"
   grep -qx 'redis-cli -h redis.a2p-redis-orders.svc -p 6379' "$A/calls" || fail "$1: the login is not tried through the Service"
   grep -qx 'kubectl -n a2p-ns-team patch secret a2p-att-cache --type merge --patch-file /dev/stdin' "$A/calls" || fail "$1: the Secret is not written from standard input"
   nowhere "$password"
@@ -720,7 +727,7 @@ old="$(digest 5)"
 
 # A Secret without data: the first delivery, and after someone emptied it.
 secret
-answers OK OK OK OK
+answers OK OK 0 OK OK
 job deliver || fail "the first delivery failed: $(cat "$A/out")"
 first="$(delivered "a first delivery")"
 grep -q '^kubectl -n a2p-redis-orders exec -i redis-0 -c redis -- sh -c SCRIPT redis.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod redis-0 of the service"
@@ -729,6 +736,7 @@ again="$(delivered "a second delivery")" # not in the test: a delivery that fail
 [ "$again" != "$first" ] || fail "two deliveries make the same password"
 # Another rotation than the file's: a new password, without a question to the service.
 secret 2 "$old"
+answers OK OK 1 OK OK
 job deliver || fail "a rotation failed: $(cat "$A/out")"
 delivered "a rotation" >/dev/null
 # The rotation of the file, and a password that works: nothing, as after a change of the chart.
@@ -738,7 +746,7 @@ untouched "the Secret has the rotation and a password that works"
 [ "$(cat "$A/asked")" = "AUTH att_demo $old" ] || fail "the job does not try the password of the Secret"
 nowhere "$old"
 # The same, and the service refuses the password: made again without its users, or the user dropped by hand.
-answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK
+answers "WRONGPASS invalid username-password pair or user is disabled." OK 0 OK OK
 # The second login, with the new password, is accepted.
 echo OK >"$A/login.next"
 job deliver || fail "a delivery after the service refused the password failed: $(cat "$A/out")"
@@ -748,7 +756,7 @@ again="$(delivered "a password that the service refuses")" # not in the test: a 
 nowhere "$old"
 # The same, and the service does not say: no answer, or no connection left. A password that works is not replaced.
 for answer in "" "ERR max number of clients reached"; do
-  answers "$answer" OK OK OK
+  answers "$answer" OK 1 OK OK
   if job deliver; then fail "the job succeeded although the service did not say whether the password works"; fi
   untouched "the service answered '$answer' to the login"
   grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
@@ -756,22 +764,22 @@ done
 # A Secret that cannot be read is not one without data.
 secret 3 "$old"
 touch "$A/unreadable"
-answers OK OK OK OK
+answers OK OK 1 OK OK
 if job deliver; then fail "the job succeeded although the Secret could not be read"; fi
 untouched "the Secret could not be read"
 # The service refuses the command that sets the password, with an error that repeats it: the log names the step, and has no password.
 secret
-answers OK OK "ERR Error in ACL SETUSER modifier '>PASSWORD': Syntax error" NOAUTH
+answers OK OK 1 "ERR Error in ACL SETUSER modifier '>PASSWORD': Syntax error" NOAUTH
 if job deliver; then fail "the job succeeded although the service refused the new password"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote a password that the service refused into the Secret"
 grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
 nowhere "$(altered)"
 # The removal that the service did not keep would be undone by its next start.
-answers OK OK OK "ERR There was an error trying to save the ACLs"
+answers OK OK 1 OK "ERR There was an error trying to save the ACLs"
 if job deliver; then fail "the job succeeded although the service did not keep the user"; fi
 [ ! -e "$A/patch" ] && grep -q "ACL SAVE failed" "$A/out" || fail "the job delivered a user that the service did not keep"
 # The new password is refused through the Service: nothing is written.
-answers "WRONGPASS invalid username-password pair or user is disabled." OK OK OK
+answers "WRONGPASS invalid username-password pair or user is disabled." OK 1 OK OK
 if job deliver; then fail "the job succeeded although the new password is refused"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
 nowhere "$(altered)"
@@ -849,6 +857,9 @@ pg_job() {
 }
 # pg_altered: the password that the superuser gave the user, if it did.
 pg_altered() { sed -nE "s/^(CREATE ROLE \"att_demo\" LOGIN PASSWORD '([0-9a-f]*)' IN ROLE app_owner|ALTER ROLE \"att_demo\" LOGIN PASSWORD '([0-9a-f]*)');\$/\\2\\3/p" "$A/asked" | sort -u; }
+# What closes the connections of the user, and looks that none is left.
+pg_closed=("SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = 'att_demo' \\g /dev/null"
+  "SELECT count(*) FROM pg_stat_activity WHERE usename = 'att_demo';")
 # pg_delivered WHAT STATEMENT...: the job gave the user a new password with these statements, tried it through
 # the Service, and wrote it, with the rest, into the Secret.
 pg_delivered() {
@@ -860,10 +871,10 @@ pg_delivered() {
     database: "app", url: "postgresql://att_demo:\($password)@postgresql.a2p-pg-orders.svc:5432/app", rotation: "3"}}' "$A/patch" >/dev/null ||
     fail "$what: the Secret does not get host, port, username, password, database, url and rotation, with the password that the service has"
   # Each statement with the password comes after what keeps it and its failure out of the log of PostgreSQL;
-  # then the session and the group of the user; then the login, whose standard input is the password.
+  # then the session and the group of the user; then its connections, which outlive a password; then the login, whose standard input is the password.
   [ "$(cat "$A/asked")" = "$(for statement in "$@"; do printf '%s\n' "$quiet" "${statement//PASSWORD/PASSWORD \'$password\'}"; done
-    printf '%s\n' "SET client_min_messages = warning;" 'ALTER ROLE "att_demo" SET role = app_owner;' 'GRANT app_owner TO "att_demo";' "$password")" ] ||
-    fail "$what: the job does not give the password without a trace in the log of PostgreSQL, make the user a member of app_owner, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
+    printf '%s\n' "SET client_min_messages = warning;" 'ALTER ROLE "att_demo" SET role = app_owner;' 'GRANT app_owner TO "att_demo";' "${pg_closed[@]}" "$password")" ] ||
+    fail "$what: the job does not give the password without a trace in the log of PostgreSQL, make the user a member of app_owner, close its connections, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
   grep -qx 'psql --quiet --no-psqlrc --no-align --tuples-only --host=postgresql.a2p-pg-orders.svc --port=5432 --username=att_demo --dbname=app --command=SELECT 1 PGCONNECT_TIMEOUT=10 ' "$A/calls" ||
     fail "$what: the login is not tried through the Service, in the database app"
   nowhere "$password"
@@ -879,14 +890,14 @@ wrong='FATAL:  password authentication failed for user "att_demo"'
 
 # A Secret without data: the user is made.
 secret
-answers OK OK OK
+answers OK OK OK 0
 pg_job deliver || fail "the first delivery to a postgresql failed: $(cat "$A/out")"
 first="$(pg_delivered "a first delivery to a postgresql" "$create")"
 grep -q '^kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c SCRIPT postgresql.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod postgresql-0 of the service"
 # Another rotation: the creation fails for a user that exists, with an error that repeats the statement, and the
 # user gets the password. Neither is in the log of the job.
 secret 2 "$old"
-answers OK ERR OK OK
+answers OK ERR OK OK 0
 pg_job deliver || fail "a rotation of a postgresql failed: $(cat "$A/out")"
 again="$(pg_delivered "a rotation of a postgresql" "$create" "$alter")" # not in the test: a delivery that fails must stop here
 [ "$again" != "$first" ] || fail "two deliveries to a postgresql make the same password"
@@ -899,7 +910,7 @@ pg_untouched "the Secret has the rotation and a password that works"
 nowhere "$old"
 # The same, and PostgreSQL refuses the password: the user was dropped by hand, or a release stopped half-way.
 for answer in "$wrong" 'FATAL:  role "att_demo" is not permitted to log in'; do
-  answers "$answer" OK OK
+  answers "$answer" OK OK 0
   echo OK >"$A/login.next"
   pg_job deliver || fail "a delivery after a postgresql answered '$answer' failed: $(cat "$A/out")"
   [ "$(head -1 "$A/asked")" = "$old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
@@ -909,7 +920,7 @@ for answer in "$wrong" 'FATAL:  role "att_demo" is not permitted to log in'; do
 done
 # The same, and PostgreSQL does not say: no answer, or no connection left. A password that works is not replaced.
 for answer in "Connection refused" "FATAL:  sorry, too many clients already" "FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute"; do
-  answers "$answer" OK OK
+  answers "$answer" OK OK 0
   if pg_job deliver; then fail "the job succeeded although the postgresql did not say whether the password works"; fi
   pg_untouched "the postgresql answered '$answer' to the login"
   grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
@@ -922,22 +933,29 @@ if pg_job deliver; then fail "the job succeeded although the postgresql refused 
 grep -q "the alteration of the user att_demo failed" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
 grep -qxE '[0-9a-f]{64}' <<<"$(pg_altered)" || fail "the stand-in of psql was not asked for a password"
 nowhere "$(pg_altered)"
+# A connection opened with the former password stays: the new one is not delivered.
+for answer in "OK OK 1" "OK OK ERR"; do
+  # shellcheck disable=SC2086 # one answer per word
+  answers OK $answer
+  if pg_job deliver; then fail "the job succeeded although a connection of the former password stayed"; fi
+  [ ! -e "$A/patch" ] || fail "the job wrote a password into the Secret although a connection of the former one stayed"
+  nowhere "$(pg_altered)"
+done
 # The new password is refused through the Service: nothing is written.
-answers "$wrong" OK OK
+answers "$wrong" OK OK 0
 if pg_job deliver; then fail "the job succeeded although the new password is refused"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
 nowhere "$(pg_altered)"
 
 # The end: no new connection, none left, then what the user owns goes to app_owner, what was granted to it is
 # revoked, and it is dropped.
-answers OK 1 0 OK
+answers OK 1 OK 0 OK
 pg_job end || fail "the end of an attachment to a postgresql failed: $(cat "$A/out")"
 [ "$(cat "$A/asked")" = "$(printf '%s\n' "SELECT count(*) FROM pg_roles WHERE rolname = 'att_demo';" \
-  'ALTER ROLE "att_demo" NOLOGIN;' "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = 'att_demo' \\g /dev/null" \
-  "SELECT count(*) FROM pg_stat_activity WHERE usename = 'att_demo';" \
+  'ALTER ROLE "att_demo" NOLOGIN;' "${pg_closed[@]}" \
   'REASSIGN OWNED BY "att_demo" TO app_owner;' 'DROP OWNED BY "att_demo";' 'DROP ROLE "att_demo";')" ] ||
   fail "the end does not forbid the user att_demo to log in, close its connections, keep what it owns and drop it: $(cat "$A/asked")"
-[ "$(grep -c . "$A/calls")" = 4 ] && [ "$(head -1 "$A/calls")" = "kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c SCRIPT postgresql.sh drop att_demo" ] &&
+[ "$(grep -c . "$A/calls")" = 5 ] && [ "$(head -1 "$A/calls")" = "kubectl -n a2p-pg-orders exec -i postgresql-0 -c postgresql -- sh -c SCRIPT postgresql.sh drop att_demo" ] &&
   [ "$(sed 1d "$A/calls" | sort -u)" = "psql --quiet --no-psqlrc --no-align --tuples-only --set=ON_ERROR_STOP=1 --username=postgres --dbname=app PGCONNECT_TIMEOUT=10 PGOPTIONS=-c statement_timeout=30s " ] ||
   fail "the end does more than one command in the pod of the service, as its superuser and through its socket: $(cat "$A/calls")"
 nowhere
@@ -946,11 +964,11 @@ answers OK 0
 pg_job end || fail "the end of an attachment to a postgresql failed for a user that does not exist: $(cat "$A/out")"
 [ "$(cat "$A/asked")" = "SELECT count(*) FROM pg_roles WHERE rolname = 'att_demo';" ] || fail "the end drops a user that the postgresql does not have"
 # A connection that stays, a statement that fails, no answer: the user is not counted as dropped.
-for answer in "1 1" "1 0 ERR" "1 ERR" "ERR" "" "2"; do
+for answer in "1 OK 1" "1 OK 0 ERR" "1 OK ERR" "1 ERR" "ERR" "" "2"; do
   # shellcheck disable=SC2086 # one answer per word
   answers OK $answer
   if pg_job end; then fail "the end of an attachment succeeded although the postgresql answered '$answer'"; fi
-  [ "$answer" = "1 0 ERR" ] || ! grep -q 'DROP' "$A/asked" || fail "the end dropped the user although the postgresql answered '$answer'"
+  [ "$answer" = "1 OK 0 ERR" ] || ! grep -q 'DROP' "$A/asked" || fail "the end dropped the user although the postgresql answered '$answer'"
   nowhere
 done
 # What the job asks of the file of a kind without the pod: the address that a pod of the agent uses, and what else the Secret has.
@@ -1041,6 +1059,8 @@ rmq_answers() {
 # rmq_altered: the password that rabbitmqctl got on its standard input, if it did.
 rmq_altered() { grep -v '^LOGIN ' "$A/asked" | sort -u; }
 ctl="rabbitmqctl --quiet --timeout 30"
+# What closes the connections of the user, and looks that none is left.
+rmq_closed=("$ctl close_all_user_connections att_demo the credential was replaced or ended" "$ctl list_connections user --no-table-headers")
 # rmq_delivered WHAT COMMAND...: the job gave the user a new password with these commands of rabbitmqctl, no tag
 # and every right in the virtual host, tried the password through the Service, and wrote it, with the rest, into the Secret.
 rmq_delivered() {
@@ -1054,8 +1074,8 @@ rmq_delivered() {
   # The password is the standard input of each command that sets it, then of the login.
   [ "$(cat "$A/asked")" = "$(for _ in "$@"; do echo "$password"; done; echo "LOGIN $password")" ] &&
     [ "$(grep '^rabbitmqctl ' "$A/calls")" = "$(for command in "$@"; do echo "$ctl $command att_demo"; done
-      printf '%s\n' "$ctl set_user_tags att_demo" "$ctl set_permissions --vhost / att_demo .* .* .*")" ] ||
-    fail "$what: the job does not give the password on standard input, take the tags off the user, give it the virtual host, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked" "$A/calls")"
+      printf '%s\n' "$ctl set_user_tags att_demo" "$ctl set_permissions --vhost / att_demo .* .* .*" "${rmq_closed[@]}")" ] ||
+    fail "$what: the job does not give the password on standard input, take the tags off the user, give it the virtual host, close its connections, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked" "$A/calls")"
   grep -qx "erl -noshell -pa $A/rabbitmq/plugins/amqp_client-1/ebin -eval PROGRAM -extra att_demo rabbitmq.a2p-rmq-orders.svc 5672" "$A/calls" ||
     fail "$what: the login is not tried through the Service, with the client of the image"
   nowhere "$password"
@@ -1068,13 +1088,13 @@ rmq_untouched() {
 
 # A Secret without data: rabbitmqctl ends with 67 for a user that does not exist, which is then made.
 secret
-rmq_answers ok 67 OK OK OK
+rmq_answers ok 67 OK OK OK OK NONE
 rmq_job deliver || fail "the first delivery to a rabbitmq failed: $(cat "$A/out")"
 first="$(rmq_delivered "a first delivery to a rabbitmq" change_password add_user)"
 grep -q '^kubectl -n a2p-rmq-orders exec -i rabbitmq-0 -c rabbitmq -- sh -c SCRIPT rabbitmq.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod rabbitmq-0 of the service"
 # Another rotation: the user exists, and gets the password. The error of before repeated it: not in the log of the job.
 secret 2 "$old"
-rmq_answers ok OK OK OK
+rmq_answers ok OK OK OK OK NONE
 rmq_job deliver || fail "a rotation of a rabbitmq failed: $(cat "$A/out")"
 [ "$(rmq_delivered "a rotation of a rabbitmq" change_password)" != "$first" ] || fail "two deliveries to a rabbitmq make the same password"
 # The rotation of the file, and a password that works: nothing.
@@ -1085,7 +1105,7 @@ rmq_untouched "the Secret has the rotation and a password that the rabbitmq acce
 [ "$(cat "$A/asked")" = "LOGIN $old" ] || fail "the job does not try the password of the Secret on the rabbitmq"
 nowhere "$old"
 # The same, and the broker refuses the password or the virtual host: the user was deleted by hand, or lost its rights.
-rmq_answers refused 67 OK OK OK
+rmq_answers refused 67 OK OK OK OK NONE
 echo ok >"$A/login.next"
 rmq_job deliver || fail "a delivery after a rabbitmq refused the password failed: $(cat "$A/out")"
 [ "$(head -1 "$A/asked")" = "LOGIN $old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
@@ -1093,44 +1113,45 @@ rmq_job deliver || fail "a delivery after a rabbitmq refused the password failed
 nowhere "$old"
 # The same, and the broker does not say: Erlang fails, or the client gets no answer. A password that works is not replaced.
 for answer in "" "no answer"; do
-  rmq_answers "$answer" OK OK OK
+  rmq_answers "$answer" OK OK OK OK NONE
   if rmq_job deliver; then fail "the job succeeded although the rabbitmq did not say whether the password works"; fi
   rmq_untouched "the rabbitmq answered '$answer' to the login"
   grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
   nowhere "$old"
 done
 # rabbitmqctl fails with an error that repeats the password: the log names the step, and has no password. A user is
-# made only when the broker said that it has none; one without its rights is not delivered.
+# made only when the broker said that it has none; one without its rights, or with a connection of the former password, is not delivered.
 secret
-for answer in "69" "67 70" "OK 70" "OK OK 70"; do
+stays="$(printf 'att_demo %.0s' 1 2 3 4 5 6 7 8 9 10)"
+for answer in "69" "67 70" "OK 70" "OK OK 70" "OK OK OK 70" "OK OK OK OK 70" "OK OK OK OK $stays NONE"; do
   # shellcheck disable=SC2086 # one answer per word
   rmq_answers ok $answer
   if rmq_job deliver; then fail "the job succeeded although rabbitmqctl ended with $answer"; fi
   [ ! -e "$A/patch" ] || fail "the job wrote a password into the Secret although rabbitmqctl ended with $answer"
-  grep -qE "the alteration of the user att_demo failed|the user att_demo did not get its rights" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
+  grep -qE "the alteration of the user att_demo failed|the user att_demo did not get its rights|connection" "$A/out" || fail "the log of the job does not say which step failed: $(cat "$A/out")"
   [ "$answer" != 69 ] || ! grep -q add_user "$A/calls" || fail "the job makes a user although the rabbitmq did not say that it has none"
   nowhere "$(rmq_altered)"
 done
 # The new password is refused through the Service: nothing is written.
-rmq_answers refused OK OK OK
+rmq_answers refused OK OK OK OK NONE
 if rmq_job deliver; then fail "the job succeeded although the rabbitmq refuses the new password"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote a password that does not work on the rabbitmq into the Secret"
 nowhere "$(rmq_altered)"
 
-# The end: the user is deleted, then its connections are closed, so that none is opened in between; then the broker
-# has neither. rabbitmqctl succeeds for a user that does not exist: one never made, or already dropped, is dropped.
+# The end: the user is deleted and the broker has it no more, then its connections are closed, so that none is opened
+# in between, until none is left. rabbitmqctl succeeds for a user that does not exist: one never made, or already dropped, is dropped.
 ended="$(printf '%s\n' "kubectl -n a2p-rmq-orders exec -i rabbitmq-0 -c rabbitmq -- sh -c SCRIPT rabbitmq.sh drop att_demo" "$ctl delete_user att_demo" \
-  "$ctl close_all_user_connections att_demo the attachment is released" "$ctl list_users --no-table-headers" "$ctl list_connections user --no-table-headers")"
-for lists in "NONE NONE" 'att_other\t[] att_other\natt_demo-2' 'att_demo-2\t[] att_demo\natt_other NONE'; do
+  "$ctl list_users --no-table-headers" "${rmq_closed[@]}")"
+for lists in "NONE OK NONE" 'att_other\t[] OK att_other\natt_demo-2' 'att_demo-2\t[] OK att_demo\natt_other NONE'; do
   # shellcheck disable=SC2086 # one answer per word
-  rmq_answers ok OK OK $lists
+  rmq_answers ok OK $lists
   rmq_job end || fail "the end of an attachment to a rabbitmq failed, the broker having answered '$lists': $(cat "$A/out")"
   [ "$(head -5 "$A/calls")" = "$ended" ] && [ "$(sed 1,5d "$A/calls" | sort -u)" = "$(grep -q 'att_demo\\n' <<<"$lists" && echo "$ctl list_connections user --no-table-headers")" ] ||
-    fail "the end does not delete the user att_demo, close its connections, and look until the rabbitmq has neither: $(cat "$A/calls")"
+    fail "the end does not delete the user att_demo, look that the rabbitmq has it no more, and close its connections: $(cat "$A/calls")"
   nowhere
 done
 # A user that stays, a connection that does not close, a command that fails, no answer: the user is not counted as dropped.
-for answer in "70" "OK 70" "OK OK" 'OK OK att_demo\t[] NONE' "OK OK NONE" "OK OK NONE att_demo att_demo att_demo att_demo att_demo att_demo att_demo att_demo att_demo att_demo NONE"; do
+for answer in "70" "OK 70" "OK" 'OK att_demo\t[] OK NONE' "OK NONE" "OK NONE 70" "OK NONE OK" "OK NONE OK $stays NONE"; do
   # shellcheck disable=SC2086 # one answer per word
   rmq_answers ok $answer
   if rmq_job end; then fail "the end of an attachment succeeded although the rabbitmq answered '$answer'"; fi
@@ -1224,10 +1245,10 @@ mysql_delivered() {
     database: "app", url: "mysql://att_demo:\($password)@mysql.a2p-mysql-orders.svc:3306/app", rotation: "3"}}' "$A/patch" >/dev/null ||
     fail "$what: the Secret does not get host, port, username, password, database, url and rotation, with the password that the service has"
   # Each statement with the password comes after what keeps it out of the general log of MySQL; then the rights
-  # of the user, on app and nowhere else; then the login, whose standard input is the password.
+  # of the user, on app and nowhere else; then its connections, which outlive a password; then the login, whose standard input is the password.
   [ "$(cat "$A/asked")" = "$(for statement in "$@"; do printf '%s\n' "SET SESSION sql_log_off = 1;" "${statement//PASSWORD/\'$password\'}"; done
-    printf '%s\n' "GRANT ALL PRIVILEGES ON \`app\`.* TO 'att_demo'@'%';" "$password")" ] ||
-    fail "$what: the job does not give the password without a trace in the log of MySQL, give the user its rights on app, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
+    printf '%s\n' "GRANT ALL PRIVILEGES ON \`app\`.* TO 'att_demo'@'%';" "$open" "$password")" ] ||
+    fail "$what: the job does not give the password without a trace in the log of MySQL, give the user its rights on app, look for its connections, then log in: $(sed -E 's/[0-9a-f]{64}/.../g' "$A/asked")"
   grep -qx 'mysql --user=att_demo --password --host=mysql.a2p-mysql-orders.svc --port=3306 --protocol=tcp --connect-timeout=10 --batch --skip-column-names --execute=SELECT 1 app ' "$A/calls" ||
     fail "$what: the login is not tried through the Service, in the database app, with a password that the client asks for"
   [ "$(grep '^mysql --user=root' "$A/calls" | sort -u)" = "$administrator " ] || fail "$what: the administrator does not come through the socket, without a password: $(cat "$A/calls")"
@@ -1240,18 +1261,19 @@ mysql_untouched() {
 }
 create="CREATE USER 'att_demo'@'%' IDENTIFIED BY PASSWORD;"
 alter="ALTER USER 'att_demo'@'%' IDENTIFIED BY PASSWORD ACCOUNT UNLOCK;"
+open="SELECT id FROM information_schema.processlist WHERE user = 'att_demo';"
 wrong="ERROR 1045 (28000): Access denied for user 'att_demo'@'10.244.0.9' (using password: YES)"
 
 # A Secret without data: the user is made.
 secret
-answers OK OK OK
+answers OK OK OK OK
 mysql_job deliver || fail "the first delivery to a mysql failed: $(cat "$A/out")"
 first="$(mysql_delivered "a first delivery to a mysql" "$create")"
 grep -q '^kubectl -n a2p-mysql-orders exec -i mysql-0 -c mysql -- sh -c SCRIPT mysql.sh alter att_demo$' "$A/calls" || fail "the job does not reach the pod mysql-0 of the service"
 # Another rotation: the creation fails for a user that exists, here with an error that repeats the statement, and the
 # user gets the password. Neither is in the log of the job.
 secret 2 "$old"
-answers OK ERR OK OK
+answers OK ERR OK OK OK
 mysql_job deliver || fail "a rotation of a mysql failed: $(cat "$A/out")"
 again="$(mysql_delivered "a rotation of a mysql" "$create" "$alter")" # not in the test: a delivery that fails must stop here
 [ "$again" != "$first" ] || fail "two deliveries to a mysql make the same password"
@@ -1266,7 +1288,7 @@ nowhere "$old"
 # service was made again and has no user for another host than its own.
 for answer in "$wrong" "ERROR 3118 (HY000): Access denied for user 'att_demo'@'10.244.0.9'. Account is locked." \
   "ERROR 1130 (HY000): Host '10.244.0.9' is not allowed to connect to this MySQL server"; do
-  answers "$answer" OK OK
+  answers "$answer" OK OK OK
   echo OK >"$A/login.next"
   mysql_job deliver || fail "a delivery after a mysql answered '$answer' failed: $(cat "$A/out")"
   [ "$(head -1 "$A/asked")" = "$old" ] && sed -i 1d "$A/asked" || fail "the job does not try the password of the Secret first"
@@ -1277,7 +1299,7 @@ done
 # The same, and MySQL does not say: no answer, or no connection left. A password that works is not replaced.
 for answer in "ERROR 2003 (HY000): Can't connect to MySQL server on 'mysql.a2p-mysql-orders.svc:3306' (111)" "ERROR 1040 (HY000): Too many connections" \
   "ERROR 2005 (HY000): Unknown MySQL server host 'mysql.a2p-mysql-orders.svc' (-2)" "ERROR 2013 (HY000): Lost connection to MySQL server at 'reading initial communication packet', system error: 110"; do
-  answers "$answer" OK OK
+  answers "$answer" OK OK OK
   if mysql_job deliver; then fail "the job succeeded although the mysql did not say whether the password works"; fi
   mysql_untouched "the mysql answered '$answer' to the login"
   grep -q 'nothing was altered$' "$A/out" || fail "the job does not say that it altered nothing: $(cat "$A/out")"
@@ -1295,15 +1317,28 @@ answers OK OK ERR
 if mysql_job deliver; then fail "the job succeeded although the user got no right on app"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote the password of a user without rights into the Secret"
 nowhere "$(mysql_altered)"
+# The connections opened with the former password are closed before the new one is delivered, and it is not delivered
+# when one stays.
+answers OK OK OK 41,42 OK OK
+mysql_job deliver || fail "a delivery to a mysql failed for a user with connections: $(cat "$A/out")"
+[ "$(grep -v '^[0-9a-f]*$' "$A/asked" | tail -4)" = "$(printf '%s\n' "$open" "KILL 41;" "KILL 42;" "$open")" ] || fail "a delivery does not close the connections of the user att_demo"
+rm -f "$A/patch"
+stays="$(printf '41 OK %.0s' 1 2 3 4 5 6 7 8 9 10) 41"
+for answer in "OK OK ERR" "OK OK $stays"; do
+  # shellcheck disable=SC2086 # one answer per word
+  answers OK $answer
+  if mysql_job deliver; then fail "the job succeeded although a connection of the former password stayed"; fi
+  [ ! -e "$A/patch" ] || fail "the job wrote a password into the Secret although a connection of the former one stayed"
+  nowhere "$(mysql_altered)"
+done
 # The new password is refused through the Service: nothing is written.
-answers "$wrong" OK OK
+answers "$wrong" OK OK OK
 if mysql_job deliver; then fail "the job succeeded although the new password is refused"; fi
 [ ! -e "$A/patch" ] || fail "the job wrote a password that does not work into the Secret"
 nowhere "$(mysql_altered)"
 
 # The end: no new connection, then the open ones are closed, as a session outlives its account, then the user is dropped.
 lock="ALTER USER IF EXISTS 'att_demo'@'%' ACCOUNT LOCK;"
-open="SELECT id FROM information_schema.processlist WHERE user = 'att_demo';"
 drop="DROP USER IF EXISTS 'att_demo'@'%';"
 answers OK OK 41,42 OK OK OK
 mysql_job end || fail "the end of an attachment to a mysql failed: $(cat "$A/out")"
@@ -1346,7 +1381,7 @@ for user in 'att_x"y' "att_x'y" 'att_x;y' 'att_x y' 'att_x`y' root mysql.sys "at
     fail "the commands of a mysql write the user $user into a statement"
   fi
 done
-answers OK OK OK
+answers OK OK OK OK
 printf %s "$old" | PATH="$A/bin:$PATH" sh platform/attachment/files/mysql.sh alter "att_$(printf 'a%.0s' {1..28})" || fail "the commands of a mysql refuse the user of an attachment of 28 characters"
 
 # An agent's request that fails must not hold `up`.

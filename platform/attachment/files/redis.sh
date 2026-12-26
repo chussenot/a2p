@@ -54,8 +54,9 @@ case "$action" in
     password="$(cat)"
     hex "$password" || fail "no password was given"
     # Every command but those that administer, as ACL, CONFIG, SHUTDOWN, DEBUG and MONITOR.
-    printf 'ACL SETUSER %s reset on ~* &* +@all -@admin >%s\nACL SAVE\n' "$user" "$password" |
-      administer "the alteration of the user $user" "ACL SAVE"
+    # Deleted first: Redis closes the connections of a user it deletes, and keeps those of one that gets another password.
+    printf 'ACL DELUSER %s\nACL SETUSER %s reset on ~* &* +@all -@admin >%s\nACL SAVE\n' "$user" "$user" "$password" |
+      administer "the end of the connections of the user $user" "the alteration of the user $user" "ACL SAVE"
     ;;
   drop)
     # Without ACL SAVE the next start of the pod would have the user again.

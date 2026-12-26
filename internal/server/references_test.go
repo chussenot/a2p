@@ -475,6 +475,43 @@ func TestAdministratorReleasesWhatIsInUse(t *testing.T) {
 	}
 }
 
+// An attachment that the import knows by its release alone, as its creation has no record any more, can name
+// anything: nothing of its agent that it could name is released, until a change says what it names.
+func TestImportOfAnAttachmentWithoutItsCreation(t *testing.T) {
+	declare(t, ucp.Versions...)
+	w := newWorld(t)
+	w.policy("alice", `{"max_open_changes":9,"kinds":{"attachment":{},"redis":{},"namespace":{}}}`)
+	w.want(w.send("alice", http.MethodPost, capacities, `{"kind":"redis","name":"orders","parameters":{"plan":"small"}}`, 1), 202, "")
+	w.want(w.create("alice", 2), 202, "")
+	w.gitlab.merge(1)
+	w.gitlab.merge(2)
+	w.follow()
+	w.backup()
+	w.want(w.send("alice", http.MethodPost, capacities, createAttachment, 3), 202, "")
+	w.gitlab.merge(3)
+	w.follow()
+	w.want(w.send("alice", http.MethodPost, attachmentX+"/release", "", 4), 202, "")
+	w.gitlab.edit(func() { w.gitlab.requests[2].description = "x" })
+	w.state(4, "closed")
+	w.follow()
+
+	w.restore()
+	w.wantLeft(w.taken(), "merge request 3: its description has no record of a request for its branch")
+	const used = "These attachments name it: attachment.x. Release them first."
+	w.inUse(w.send("alice", http.MethodPost, redisOrders+"/release", "", 5), used)
+	w.inUse(w.release("alice", 6), used)
+	if _, err := store.ReleaseCapacity(t.Context(), w.admin, "namespace.team-a"); err == nil || !strings.Contains(err.Error(), "attachment.x") {
+		t.Errorf("an administrator's release of what an attachment can name: %v", err)
+	}
+	// Another redis is not named any more once a change of the attachment has its parameters.
+	w.want(w.send("alice", http.MethodPost, capacities, `{"kind":"redis","name":"other","parameters":{"plan":"small"}}`, 7), 202, "")
+	w.gitlab.merge(5)
+	w.want(w.send("alice", http.MethodPut, attachmentX, rotation(2), 8), 202, "")
+	w.follow()
+	w.want(w.send("alice", http.MethodPost, capacities+"/redis.other/release", "", 9), 202, "")
+	w.inUse(w.send("alice", http.MethodPost, redisOrders+"/release", "", 5), used)
+}
+
 // After a restore of a backup that is older than an attachment, the import records the
 // attachments of main like every Capacity, and what they name is in use again.
 func TestImportRecordsAttachments(t *testing.T) {

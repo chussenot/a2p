@@ -141,6 +141,12 @@ refused and the Application stayed with `DeletionError`; with it the job ran, a 
 annotation was still refused, and the Application ended. Like the cache's, it lets through when it cannot
 be evaluated.
 
+A third policy, `a2p-attachment-ending`, refuses that a synchronization begins on an Application `a2p-att-…` that is being deleted. Argo CD
+begins one when it compared the attachment before the deletion and reads the result after; the second policy refuses its objects, but
+the deletion waits for its retries, and the job that drops the user after them. Measured with Argo CD's repository server held for two
+seconds around the deletion, which gives that order each time: 250 seconds without the policy, 10 to 13 in 8 releases with it.
+Argo CD does not record a deletion as an operation, so the policy does not touch it; an operation already begun ends as before.
+
 The `PostDelete` job has a fixed name. With a generated one, Argo CD made a new job at each look while the first failed: 265 in three
 minutes. With a fixed one it makes the failed job again, one at a time, every half minute, without end, reports `DeletionError` with
 "PostDelete hook(s) failed", and ended the Application 16 seconds after the cause was gone. So a release that fails resumes by itself.
@@ -216,7 +222,7 @@ has no `in_use`.
 | The data of the Secret is changed by hand | `ready`: the server does not read the Secret | a new rotation, or the next whole synchronization: its job finds no data, or a credential that the service refuses, and delivers a new password. The documentation says so |
 | The service or the namespace came to another agent, or the service is gone, as after a rejected request that the owner reopened | `degraded`, with the refusal; nothing is delivered, and a rotation does not help | the release of the attachment; when the service is concerned, the operator's procedure |
 | The attachment is released while its synchronization fails, or before it was delivered | `releasing` for the retries, sixteen minutes at most, then as below; a user that does not exist counts as dropped | nothing to do. A repair that Argo CD begins meanwhile is refused by the second admission policy |
-| A `ready` attachment is released, and Argo CD begins a repair in the same second | `releasing` for the retries of that repair, which the second policy refuses: about 5 minutes, seen in 2 releases of 6 on the cluster, 50 seconds in the others. The user is dropped only then, so the credential can work until `released` | nothing to do. To cut it off at once, an administrator of the service drops the user |
+| A `ready` attachment is released, and Argo CD begins a repair in the same second | `releasing`, as in any release: the third policy refuses that the repair begins. Without it, seen in 3 releases of 7 on the cluster, the deletion waited 4 to 5 minutes for the retries, and the credential could work until then | nothing to do |
 | The `PostDelete` job fails | `releasing`, with the message of a cache that is being removed; Argo CD has the `DeletionError` | Argo CD makes the job again until it succeeds: it ends by itself when the service answers |
 | The job can never succeed: the service never works again, is gone, or is another agent's | the attachment stays `releasing`, and what it names `in_use` | the operator's procedure: remove what is left of the Secret and the Roles, drop the user where the service answers, then remove the finalizers of the Application. `released` then proves what the operator did |
 

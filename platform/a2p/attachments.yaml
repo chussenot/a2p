@@ -91,3 +91,34 @@ spec:
     selector: {}
     parameterNotFoundAction: Allow
   validationActions: [Deny]
+---
+# Argo CD begins that repair when it compared an attachment just before its deletion and looks at the result just
+# after. The policy above refuses what it makes, but the deletion waits for its retries, four minutes, before the
+# job that drops the user. So no operation begins on an attachment that is being deleted; the deletion itself is none.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: a2p-attachment-ending
+spec:
+  # An attachment must be removable whatever becomes of this policy: without it, it only takes longer.
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [UPDATE]
+        resources: [applications]
+  matchConditions:
+    - name: of-an-attachment
+      expression: object.metadata.name.startsWith('a2p-att-')
+  validations:
+    - expression: "!has(object.metadata.deletionTimestamp) || !has(object.operation) || has(oldObject.operation)"
+      message: this attachment is being deleted
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: a2p-attachment-ending
+spec:
+  policyName: a2p-attachment-ending
+  validationActions: [Deny]

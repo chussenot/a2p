@@ -92,6 +92,7 @@ type attached struct {
 	phase, message string // of the last operation: none without a phase, and what Argo CD says of such a one without a message
 	synced         int    // the rotation of the source it synchronized, when it is not the file's
 	some           string // the kind of the one resource it synchronized, as a repair does: all without
+	asked          string // more of the operation, as `"dryRun":true`
 	refused        string // what Kubernetes answered about an object
 }
 
@@ -157,6 +158,9 @@ func (w *world) attached(a attached) {
 		some := ""
 		if a.some != "" {
 			some = fmt.Sprintf(`,"autoHealAttemptsCount":1,"resources":[{"kind":%q,"namespace":"a2p-ns-team-a","name":"a2p-att-cache"}]`, a.some)
+		}
+		if a.asked != "" {
+			some += "," + a.asked
 		}
 		results := `{"kind":"Secret","namespace":"a2p-ns-team-a","name":"a2p-att-cache","status":"Synced","message":"secret/a2p-att-cache configured","syncPhase":"Sync"}`
 		switch {
@@ -483,6 +487,8 @@ func TestAttachmentEvidence(t *testing.T) {
 		// 3. Degraded with the fixed message after an operation of some resources only.
 		{"rule 3: a repair that succeeded", &attached{phase: "Succeeded", message: healed, some: "Secret"}, "degraded provider_error", repaired},
 		{"rule 3: a repair that failed", &attached{phase: "Failed", message: gaveUp, some: "Role"}, "degraded provider_error", repaired},
+		{"rule 3: a dry run", &attached{phase: "Succeeded", asked: `"dryRun":true`}, "degraded provider_error", repaired},
+		{"rule 3: a synchronization that runs no hook", &attached{phase: "Succeeded", asked: `"syncStrategy":{"apply":{"force":true}}`}, "degraded provider_error", repaired},
 		// 4. Degraded with Argo CD's message after an operation that failed.
 		{"rule 4: the job failed", &attached{phase: "Failed", message: gaveUp}, "degraded provider_error", "Argo CD: " + gaveUp},
 		{"rule 4: an operation in error", &attached{phase: "Error", message: "application controller could not run the hook"}, "degraded provider_error", "Argo CD: application controller could not run the hook"},
@@ -490,6 +496,7 @@ func TestAttachmentEvidence(t *testing.T) {
 		{"rule 4: the job of the former rotation failed", &attached{phase: "Failed", message: gaveUp, synced: 9}, "degraded provider_error", "Argo CD: " + gaveUp},
 		// 5. Ready when the last operation was for the desired source.
 		{"rule 5: a whole operation that succeeded for this rotation", &attached{phase: "Succeeded", message: wholeSync}, "ready observed", ""},
+		{"rule 5: the same, asked for in Argo CD", &attached{phase: "Succeeded", asked: `"syncStrategy":{"hook":{}}`}, "ready observed", ""},
 		// 6. Reconciling.
 		{"rule 6: no operation yet", &attached{}, "reconciling awaiting_provider", "Argo CD has not delivered the credential of this rotation yet."},
 		{"rule 6: the operation of the former rotation", &attached{phase: "Succeeded", synced: 9}, "reconciling awaiting_provider", "Argo CD has not delivered the credential of this rotation yet."},
