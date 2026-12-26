@@ -1,0 +1,113 @@
+{{- $namespace := printf "a2p-pg-%s" (required "name is required" .Values.name) }}
+{{- $memory := int (required "memoryMiB is required" .Values.memoryMiB) }}
+{{- $data := "/var/lib/postgresql/data" }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $namespace }}
+  annotations:
+    a2p.chussenot.github.io/owner: {{ required "owner is required" .Values.owner | quote }}
+---
+# No NetworkPolicy, on purpose: it has no effect on this cluster. Every pod can reach the port, and
+# the password is the only protection.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  # Its pod is postgresql-0, whatever replaces it: the rights of the attachments' jobs name it.
+  name: postgresql
+  namespace: {{ $namespace }}
+spec:
+  serviceName: postgresql
+  # Stated, although it is the default: Argo CD puts back only what the chart says.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgresql
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgresql
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # postgres in this image: the superuser comes through the socket as that user, and a job of an
+        # attachment runs its commands as it.
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgresql
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            # In the pod's own description, so that a change of the script starts the pod again.
+            - |
+              {{- .Files.Get "files/start.sh" | nindent 14 }}
+            - start.sh
+            - {{ $data }}
+            - postgres
+            - -D
+            - {{ $data }}
+            - -c
+            - listen_addresses=*
+            - -c
+            - shared_buffers={{ div $memory 4 }}MB
+            - -c
+            - max_connections={{ add 3 (int (required "maxConnections is required" .Values.maxConnections)) }}
+            # A job of an attachment reads in English whether a password was refused.
+            - -c
+            - lc_messages=C
+          ports:
+            - containerPort: 5432
+          # Over TCP: while the first start prepares the database, PostgreSQL listens on its socket only. As a user
+          # that nobody is, and without a password: as the superuser, each probe would be a refusal in the log.
+          # No liveness probe: it would kill a long recovery, and PostgreSQL ends when it breaks.
+          readinessProbe:
+            exec:
+              command: [pg_isready, --quiet, --host, 127.0.0.1, --username, probe]
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: {{ $memory }}Mi
+            limits:
+              memory: {{ $memory }}Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            - {name: socket, mountPath: /var/run/postgresql}
+      volumes:
+        - name: socket
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ int (required "storageMiB is required" .Values.storageMiB) }}Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgresql
+  namespace: {{ $namespace }}
+spec:
+  selector:
+    app.kubernetes.io/name: postgresql
+  ports:
+    - port: 5432

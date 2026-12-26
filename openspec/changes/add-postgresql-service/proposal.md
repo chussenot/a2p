@@ -10,7 +10,8 @@ chart and the commands of an attachment for it.
 
 - The kind `postgresql`: one PostgreSQL with a volume and one database, `app`, in a namespace of its own, with the plans `small` and `medium`.
 - An attachment can name a `postgresql`: its user, its rights and the keys of its Secret.
-- Nothing that exists changes: no field, no code, no version.
+- Nothing that exists changes for an agent: no field, no code, no version. The job of an attachment asks the kind's file of commands for
+  the further keys of its Secret; a redis has none.
 
 ## Capabilities
 
