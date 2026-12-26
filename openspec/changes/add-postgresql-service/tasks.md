@@ -10,8 +10,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. The chart (a2p-edw.2)
 
-- [ ] 2.1 The image on the node, pinned; the chart `platform/postgresql`; the Application `a2p-postgresql`; the admission policy for `a2p-pg-*`; `a2p-postgresql` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
-- [ ] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
+- [x] 2.1 The image on the node, pinned; the chart `platform/postgresql`; the Application `a2p-postgresql`; the admission policy for `a2p-pg-*`; `a2p-postgresql` among the requested parents of `scripts/platform.sh`, `scripts/gitlab.sh` and `scripts/platform_test.sh`
+- [x] 2.2 Tests in `scripts/platform_test.sh`: pinned image, no privilege, the settings of each plan
 - Proof: `mise run check`
 
 ## 3. Attachment to a postgresql (a2p-edw.3)
