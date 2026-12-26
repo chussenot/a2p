@@ -25,6 +25,7 @@ fi
 # name: the mechanism ANONYMOUS, which stands for `guest`, is not offered.
 cat >"$configuration/rabbitmq.conf" <<CONF
 listeners.tcp.default = 5672
+handshake_timeout = 10000
 loopback_users.guest = true
 anonymous_login_user = none
 definitions.import_backend = local_filesystem

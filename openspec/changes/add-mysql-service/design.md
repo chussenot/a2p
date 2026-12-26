@@ -39,6 +39,10 @@ again, and the last counts a user that does not exist as dropped. The statement 
 
 The Secret has the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 
+MySQL reads the account when a login begins, and leaves 10 seconds to end it: one that began with the former password was accepted after the rotation, and served without end.
+So the job ends the logins in progress with the connections of the user, once: other pods begin logins all the time, and none may keep a rotation from ending.
+A login of another attachment that is in progress at that moment fails, and works when it is tried again.
+
 A view, routine, trigger or event keeps the account that made it as its definer: after the release of that attachment it fails until
 it is made again, and a trigger then fails the writes to its table. That is a stated limit. When every connection of the plan is in use
 at a rotation, the login that verifies the new password is refused: the attachment is `reconciling`, then `degraded`, and logins with

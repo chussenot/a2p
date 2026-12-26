@@ -103,6 +103,10 @@ Kafka closes no connection on demand, so neither a rotation nor a release does. 
 - **WHEN** a client opened a connection with the former password and asks nothing more
 - **THEN** the connection is closed within a minute of the replacement or of the release
 
+#### Scenario: Login that began before the rotation
+- **WHEN** a client began a login with the former password before the replacement and ends it later
+- **THEN** it is served for 30 seconds at most, once, and the documentation says so
+
 #### Scenario: Client with the current password
 - **WHEN** a producer and a consumer work for longer than 30 seconds, and another producer sends one message every 45 seconds
 - **THEN** no message fails and no consumer leaves its group

@@ -33,6 +33,7 @@ Epic: a2p-3gl. The first bead implements the requirement; the others prove it on
 | capacity-attachment | The Secret is not read | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | Rotation | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | A rotation ends what the former password opened | a2p-3gl.6, a2p-3gl.8 |
+| capacity-attachment | Jobs in the pod of a service do not add up | a2p-agh.3, a2p-83h.3, a2p-3gl.8 |
 | capacity-attachment | A rotation only goes up | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | A release ends the credential | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |
 | capacity-attachment | A dropped user stays dropped | a2p-3gl.4, a2p-3gl.6, a2p-3gl.8 |

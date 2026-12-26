@@ -34,15 +34,10 @@ export PATH="$PATH:/opt/kafka/bin" KAFKA_HEAP_OPTS=-Xmx64m KAFKA_JMX_OPTS=" " \
 patience='default.api.timeout.ms=20000
 request.timeout.ms=10000'
 # alone: one job at a time has a tool in the pod. With four at once, the pod of a small plan under load was
-# killed for its memory, with the broker. LOCK is for scripts/platform_test.sh. Ends with this script.
+# killed for its memory, with the broker. 75 tells files/job.sh to try again. LOCK is for scripts/platform_test.sh.
 alone() {
   exec 9>"${LOCK:-/tmp/attachment.lock}"
-  tries=0
-  until flock -n 9; do
-    [ "$tries" -lt 30 ] || fail "the jobs of other attachments kept the service busy"
-    tries=$((tries + 1))
-    sleep 1
-  done
+  flock -n 9 || exit 75
 }
 # administer TOOL OPTION...: NODE is for the tests: a node that does not answer.
 administer() {
@@ -65,10 +60,11 @@ case "$action" in
     password="$(cat)"
     hex "$password" || { echo refused; exit 0; }
     alone
-    # A question about a group that nobody made: a user without rules is told that it may not ask.
+    # A question about a group that nobody made, nor can guess: a user without rules is told that it may not ask.
+    group="a2p-login-$(od -An -v -N8 -tx1 /dev/urandom | tr -d ' \n')"
     said="$(printf '%s\n' "$patience" security.protocol=SASL_PLAINTEXT sasl.mechanism=SCRAM-SHA-512 \
       "sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=\"$user\" password=\"$password\";" |
-      kafka-consumer-groups.sh --bootstrap-server "$host:$port" --command-config /dev/stdin --describe --group a2p-login 2>&1)" || said=""
+      kafka-consumer-groups.sh --bootstrap-server "$host:$port" --command-config /dev/stdin --describe --group "$group" 2>&1)" || said=""
     case "$said" in
       *SaslAuthenticationException* | *GroupAuthorizationException*) echo refused ;;
       *GroupIdNotFoundException*) echo ok ;;

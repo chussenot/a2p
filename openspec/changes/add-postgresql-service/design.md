@@ -38,6 +38,10 @@ again, and the last counts a user that does not exist as dropped. For the statem
 
 The Secret has the keys `host`, `port`, `username`, `password`, `database`, `url` and `rotation`.
 
+PostgreSQL reads the password that it compares with when a login begins, and leaves 60 seconds to end it: one that began with the former password was accepted after the rotation, and served without end.
+So the job ends the logins in progress with the connections of the user, once: other pods begin logins all the time, and none may keep a rotation from ending.
+A login of another attachment that is in progress at that moment fails, and works when it is tried again.
+
 The review took the superuser in two ways, both seen in a container. The owner of a database can give it settings, which the sessions of
 the superuser have too: with `search_path = evil, pg_catalog` the job called a view of the agent. So `app` belongs to the superuser, and
 `app_owner` has its schema `public` and the rights to connect, create and use temporary tables. And a function in `public` with the very

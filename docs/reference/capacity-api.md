@@ -159,7 +159,7 @@ inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "p
 
 | Property | Value |
 |---|---|
-| Protocol | AMQP 0-9-1. The management interface and every other plugin are off |
+| Protocol | AMQP 0-9-1 and 1.0. The management interface and every other plugin are off |
 | Virtual host | `/`. The user of an attachment may configure, write and read everything in it. It has no tag, so it administers nothing |
 | Administrator | `rabbitmqctl` inside the pod. The user `guest` does not exist |
 | Memory | That of the plan is the limit of the pod. **RabbitMQ stops accepting messages when it uses 40 percent of it**, 153 or 409 MiB, until enough of them were consumed |
@@ -172,10 +172,11 @@ inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "p
 |---|---|
 | Login | `SCRAM-SHA-512` over `SASL_PLAINTEXT`, and no other |
 | User | It may do everything with every topic, group and transactional id, and nothing with the broker itself or with other users |
+| Kafka's own topics | A user may delete `__consumer_offsets`, as every topic. Rotations and groups can then fail, and a2p does not repair it: leave the topics that begin with `__` alone |
 | Topics | A first message does not create one: create it before. Each has one copy, as there is one broker: a replication factor above 1 is refused |
 | Messages | Kept for seven days, whatever their size, in segments of 64 MiB. A topic can have a retention of its own: give it one when seven days can fill the volume |
 | Connections | The broker serves one for 30 seconds at most after its last authentication, and closes one that asks nothing for 30 seconds. A client authenticates again by itself, or connects again |
-| After a rotation | Kafka closes no connection on demand. One that was opened with the former password is served for 30 seconds at most, and none is left after a minute. A login with the former password is refused at once |
+| After a rotation | Kafka closes no connection on demand. One that was opened with the former password is served for 30 seconds at most, and none is left after a minute. A client that began a login before the rotation and ends it later is served for these 30 seconds once. A login with the former password is refused at once |
 | After the release of an attachment | A connection that is still open is refused every topic and group. When an attachment of the same name is made again within 30 seconds, that connection has its rights back, for what is left of its 30 seconds. The topics and their messages stay |
 | Memory | That of the plan is the limit of the pod. Half of it is the heap of the broker |
 
@@ -220,7 +221,8 @@ acceptance of its creation until its end was observed, a release of its service 
 namespace is `in_use`.
 
 **Rotation.** A change with a greater `rotation` makes another password for the same user. The service refuses the former one at once,
-and closes what it had opened, but for a `kafka`, which serves it for [30 seconds at most](#kafka). The Secret has the new one some seconds later. The data of the service stays. A lower `rotation` is `invalid_parameters` at
+and closes what it had opened, but for a `kafka`, which serves it for [30 seconds at most](#kafka). The Secret has the new one some seconds later, for a `rabbitmq` about 20.
+A `postgresql` or a `mysql` also ends the logins that are in progress at that moment, those of other attachments too: they work when they are tried again. The data of the service stays. A lower `rotation` is `invalid_parameters` at
 `$.parameters.rotation`, the same one is `no_change`.
 
 **Phases.** Once its Application is as `main` says, the phase and the message of the condition `Available` are the first of these that applies:
