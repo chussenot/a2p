@@ -115,7 +115,8 @@ directly.
 ## Logs
 
 JSON lines on stderr. Every request has a `request` line with `request_id`, `method`, `route`,
-`status`, `duration_ms` and `agent`. Every write, accepted or refused, also has a `write` line, the
+`status`, `duration_ms` and `agent`; a call of the catalog (`/catalog/v1/`) has `reader`, the name of
+the reader, in the place of `agent`. Every write, accepted or refused, also has a `write` line, the
 audit trail: `agent`, `action`, `capacity`, `outcome` and `merge_request`. `outcome` is `submitted`,
 `replayed`, `completed` (the server finished an earlier request by itself), the reason why such a request
 [was given up](../how-to/run-the-server.md#when-a-request-does-not-reach-gitlab), or the code of

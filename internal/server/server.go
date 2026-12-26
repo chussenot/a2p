@@ -45,6 +45,7 @@ type Server struct {
 	kube     *kube.Client
 	profiles *ucp.Resolver
 	routes   http.Handler
+	catalog  *catalog // for readers, apart: it has the database only
 
 	requestLimit  time.Duration // for the work on one request
 	databaseLimit time.Duration // for the database to answer
@@ -86,6 +87,8 @@ func New(c *Config, database *pgxpool.Pool, logs io.Writer) (*Server, error) {
 	mux.Handle(prefix+"/capacities/{id}", methods{http.MethodGet: s.operation("", s.inspect), http.MethodPut: s.operation(capacity.Change, s.change)})
 	mux.Handle(prefix+"/capacities/{id}/history", methods{http.MethodGet: s.operation("", s.history)})
 	mux.Handle(prefix+"/capacities/{id}/release", methods{http.MethodPost: s.operation(capacity.Release, s.release)})
+	s.catalog = &catalog{database: database, databaseLimit: s.databaseLimit}
+	s.catalog.routes(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, &ucp.Error{Status: http.StatusNotFound, Code: "not_found", Content: "There is no such path."})
 	})
@@ -161,6 +164,8 @@ var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 type call struct {
 	id    string
 	agent string
+	// reader is the name of the reader of a call of the catalog, which has no agent.
+	reader string
 	// version is that of the capability which was negotiated with the agent's profile, as the
 	// server last read it. Every later step of the request follows it.
 	version string
@@ -211,8 +216,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				writeError(out, errInternal)
 			}
 		}
+		who, name := "agent", c.agent
+		if strings.HasPrefix(r.URL.Path, catalogPrefix+"/") {
+			who, name = "reader", c.reader
+		}
 		c.log.Info("request", "method", r.Method, "route", r.Pattern, "status", c.status,
-			"duration_ms", time.Since(start).Milliseconds(), "agent", c.agent)
+			"duration_ms", time.Since(start).Milliseconds(), who, name)
 	}()
 	if r.URL.Path != path.Clean(r.URL.Path) {
 		// The mux would answer with a redirect.
