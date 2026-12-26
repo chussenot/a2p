@@ -16,6 +16,7 @@ tmp="$(mktemp -d)"
 tmp="$(cd "$tmp" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
 export GOCACHE="$tmp/cache"
+export XDG_CACHE_HOME="$tmp/xdg"
 
 ok() { echo "ok   $*"; }
 fail() {
@@ -29,6 +30,7 @@ trim() {
   case "$(git rev-parse --show-toplevel)" in "$tmp"/*) ;; *) fail "not in a temporary repository: $PWD" ;; esac
   case "$(git rev-parse --path-format=absolute --git-common-dir)" in "$tmp"/*) ;; *) fail "not a temporary repository: $PWD" ;; esac
   case "$(go env GOCACHE)" in "$tmp"/*) ;; *) fail "not a temporary build cache" ;; esac
+  case "$XDG_CACHE_HOME" in "$tmp"/*) ;; *) fail "not a temporary cache directory" ;; esac
   out="$("$script" "$@")" || fail "trim.sh $* failed"
 }
 
@@ -90,6 +92,28 @@ kept dirty "uncommitted or untracked files"
 kept untracked "uncommitted or untracked files"
 kept merged-new "modified in the last 6 hours"
 kept ignored-recent "modified in the last 6 hours"
+
+# The packages of backstage/: every link to them goes, or none.
+packages="$XDG_CACHE_HOME/a2p/yarn"
+said "packages of backstage/ $packages: none"
+for at in "$packages" "$tmp/main/backstage/node_modules" "$tmp/current/backstage/node_modules"; do
+  mkdir -p "$at" && touch "$at/file"
+done
+echo backstage >>"$(git rev-parse --git-common-dir)/info/exclude"
+trim --apply --hours 11
+said "packages of backstage/ $packages: used in the last 120 minutes"
+touch -d '3 hours ago' "$packages"
+trim
+said "packages of backstage/ $packages: would remove them, unused for 120 minutes"
+trim --apply --cache-only
+[ -f "$packages/file" ] && [ -f "$tmp/main/backstage/node_modules/file" ] && [ -f "$tmp/current/backstage/node_modules/file" ] \
+  || fail "packages removed by --cache-only, when printing or while in use"
+ok "the packages of backstage/ stay while in use, when printing and with --cache-only"
+trim --apply --hours 11
+said "packages of backstage/ $packages: removed, unused for 120 minutes"
+[ ! -e "$packages" ] && [ ! -e "$tmp/main/backstage/node_modules" ] && [ ! -e "$tmp/current/backstage/node_modules" ] \
+  || fail "packages of backstage/ are left"
+ok "--apply removes the packages of backstage/ from the cache and every worktree"
 
 worktrees="$(git worktree list --porcelain)"
 branches="$(git branch --format='%(refname:short)')"

@@ -50,7 +50,7 @@ fi
   case "$scenario" in terraform | crossplane | argocd | gitops | agents | recovery | observe | attribution | redis | postgresql) ;; *) usage ;; esac
 done
 
-if [ -n "$(git status --porcelain -- cmd internal go.mod scripts terraform platform templates .gitlab-ci.yml)" ]; then
+if [ -n "$(git status --porcelain -- cmd internal go.mod scripts terraform platform templates backstage .gitlab-ci.yml)" ]; then
   echo "commit first: the binary and the project of the run must be the same commit" >&2
   exit 1
 fi

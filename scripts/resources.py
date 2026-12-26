@@ -196,7 +196,8 @@ def summary(samples: list[dict]) -> dict | None:
 
 def du(path: str) -> int | None:
     try:
-        out = subprocess.run(["du", "-sxk", path], capture_output=True, text=True, timeout=30)
+        # The packages of backstage/ in a worktree are links to those that are counted by themselves.
+        out = subprocess.run(["du", "-sxk", "--exclude=backstage/node_modules", path], capture_output=True, text=True, timeout=30)
         return int(out.stdout.split()[0]) * 1024
     except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
         return None
@@ -218,6 +219,7 @@ def consumers() -> list[tuple[int, str, str]]:
         (go_env("GOMODCACHE", f"{home}/go/pkg/mod"), "Go module cache", "go clean -modcache, when nothing builds"),
         ("/var/lib/docker", "Docker images, containers and volumes", "scripts/kind.sh down; docker system prune"),
         (f"{home}/.local/share/mise", "pinned tools", "needed"),
+        (f"{os.environ.get('XDG_CACHE_HOME') or home + '/.cache'}/a2p/yarn", "packages of backstage/", "mise run trim -- --apply"),
         (f"{home}/.cache", "other caches (mise, uv, linters)", "uv cache clean; mise cache clear"),
         (os.path.join(ROOT, ".claude", "worktrees"), "agents' worktrees", "mise run trim -- --apply"),
         (os.path.join(ROOT, "dist"), "built binaries", "rm -rf dist"),
@@ -227,7 +229,7 @@ def consumers() -> list[tuple[int, str, str]]:
     places = [p for p in places if os.path.exists(p[0])]
     with ThreadPoolExecutor(len(places)) as pool:
         sizes = list(pool.map(du, [p[0] for p in places]))
-    # The Go build cache is inside ~/.cache: count it once.
+    # The Go build cache and the packages of backstage/ are inside ~/.cache: count them once.
     by_path = {p[0]: s for p, s in zip(places, sizes) if s}
     cache = f"{home}/.cache"
     if cache in by_path:

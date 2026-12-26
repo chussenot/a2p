@@ -113,6 +113,17 @@ runner, PostgreSQL, the Alpine of the attachments' jobs, and the registry image 
 [bump them there](run-platform.md#bump-argo-cd-crossplane-or-gitlab). For Terraform's
 Kubernetes provider, see [Bump the provider](provide-resources-with-terraform.md#bump-the-provider).
 
+Backstage is pinned in `backstage/`: its release in `backstage.json`, every package in
+`yarn.lock`. To bump it:
+
+```bash
+cd backstage
+mise exec -- yarn backstage-cli versions:bump --release X.Y.Z
+```
+
+Then run `mise run check` and commit `backstage/`. `@playwright/test` has the version whose
+Chromium is on the machine of a cloud session: bump it when that one changes.
+
 ## Add a Go dependency
 
 ```bash
