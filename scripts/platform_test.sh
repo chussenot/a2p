@@ -176,7 +176,7 @@ for memory in "16 56" "256 416"; do
   jq -e --arg maxmemory "${asked}mb" '
     map(select(.kind == "Deployment"))[0].spec as $d | $d.template.spec as $p | $p.containers[0] as $c |
     $d.replicas == 1 and $d.progressDeadlineSeconds == 60 and
-    $p.automountServiceAccountToken == false and
+    $p.automountServiceAccountToken == false and $p.shareProcessNamespace and
     $p.securityContext == {runAsNonRoot: true, runAsUser: 999, seccompProfile: {type: "RuntimeDefault"}} and
     $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
     $c.args == ["--save", "", "--appendonly", "no", "--maxmemory", $maxmemory, "--maxmemory-policy", "allkeys-lru"] and
