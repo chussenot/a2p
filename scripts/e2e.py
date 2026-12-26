@@ -2297,6 +2297,8 @@ def attachments(stage, pods):
         message = (answer.get("messages") or [{}])[0]
         check(f"the release of {identity} is in_use, can be corrected, and names the attachment",
               (message.get("code"), message.get("severity")) == ("in_use", "recoverable") and x in message["content"], text)
+    found = stage.a2p("release", orders, command="capacity", code=1)
+    check("the administrator's release of the redis is refused as well, and names the attachment", "is in use" in found and x in found, found)
     check("a second attachment with the alias of the first, in its namespace, is refused",
           refused("alice", "POST", "/capacities", attachment("e2e-second", orders, "e2e-a")) == ("invalid_parameters", "$.parameters.alias"))
     stage.declares("alice", VERSIONS[0], kinds=kinds)
@@ -2461,7 +2463,11 @@ def attachments(stage, pods):
 
     say("--- an attachment that Argo CD cannot end")
     stage.reaches(lost, "ready")
-    stage.owner.merge(stage.submit("alice", "POST", "/capacities", attachment("e2e-lost", lost, "e2e-a", "lost")))
+    # The policy is asked for the kind of the request: an agent that may not request a redis any more attaches to the one it has.
+    stage.a2p("update", "alice", "--policy", stage.policy(kinds={"namespace": {}, "attachment": {}}))
+    number = stage.submit("alice", "POST", "/capacities", attachment("e2e-lost", lost, "e2e-a", "lost"))
+    stage.a2p("update", "alice", "--policy", stage.policy(kinds=kinds))
+    stage.owner.merge(number)
     stage.reaches(y, "ready")
     file = urllib.parse.quote("platform/a2p-redis/e2e-lost.json", safe="")
     stage.api("DELETE", f"{project}/repository/files/{file}", {"branch": "main", "commit_message": "chore: by hand"})
