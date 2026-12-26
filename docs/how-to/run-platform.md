@@ -19,8 +19,9 @@ scripts/platform.sh status
 
 In order, `up`:
 
-1. starts the [kind cluster](run-containers.md) if needed, and loads into its node the images and
-   the [image of the Terraform jobs](provide-resources-with-terraform.md) it lacks, as a node cannot
+1. starts the [kind cluster](run-containers.md) if needed, and loads into its node the images,
+   the [image of the Terraform jobs](provide-resources-with-terraform.md) and the image of the
+   attachments' jobs it lacks, as a node cannot
    download; serves Crossplane's packages from a registry container
    ([why](../explanation/decisions/0004-crossplane-packages.md));
 2. installs Argo CD, and GitLab when there is none; waits until GitLab answers; makes the namespace and the
@@ -29,10 +30,11 @@ In order, `up`:
 4. gives Argo CD a token that can only read that project;
 5. applies [`platform/root.yaml`](../../platform/root.yaml), from which Argo CD installs the rest;
 6. gives Crossplane's provider its token, and waits until every Application is synced and healthy,
-   except the three that hold what agents requested: `a2p-groups`
+   except the four that hold what agents requested: `a2p-groups`
    ([`platform/a2p-groups/`](../../platform/a2p-groups/)), `a2p-caches`
-   ([`platform/a2p-caches/`](../../platform/a2p-caches/)) and `a2p-redis`
-   ([`platform/a2p-redis/`](../../platform/a2p-redis/)).
+   ([`platform/a2p-caches/`](../../platform/a2p-caches/)), `a2p-redis`
+   ([`platform/a2p-redis/`](../../platform/a2p-redis/)) and `a2p-attachments`
+   ([`platform/a2p-attachments/`](../../platform/a2p-attachments/)).
 
 GitLab takes about 3 minutes for its first start, after 70 seconds to pull and load its image in a
 new session. On a platform that already runs, `up` takes about 10 seconds: it sends what is new and waits until it is
@@ -300,6 +302,10 @@ resources with `scripts/gitlab.sh push --accept-removal`. Users, merge requests 
   running container, which `up` would otherwise keep: `docker rm --force a2p-registry`.
 - **Redis**, for the caches and the redis of agents. It is Argo CD's: when `scripts/platform_test.sh` says so
   after a bump of Argo CD, change `image:` in `platform/cache/values.yaml` and in `platform/redis/values.yaml`.
+- **The image of the attachments' jobs**, `a2p/attach:ALPINE-kubectl-KUBECTL`, which `up` and `push` build from
+  [`platform/attach-image/`](../../platform/attach-image/) with the `kubectl` of this machine. Change the tag of
+  `image:` in `platform/attachment/values.yaml`: its first part for another Alpine, its last part when
+  `scripts/platform_test.sh` says so after a bump of `kubectl` in `mise.toml`.
 
 Then run `scripts/platform_test.sh`, which says what a new release needs in
 `platform/argocd/pull-policy.yaml`, [send the commit](#change-what-runs), and run `scripts/platform.sh up`.
@@ -311,7 +317,9 @@ scripts/platform.sh down      # saves GitLab's main and the database, then remov
 ```
 
 The namespaces labelled `app.kubernetes.io/managed-by=terraform` go first, with everything
-in them: no pipeline destroys them. Then the redis and the caches agents requested, the runner and the
+in them: no pipeline destroys them. Then the attachments agents requested go, each with a job that drops its
+user in its service; after three minutes, `down` names those that are left and removes them without that job, as their
+services go next. Then the redis and the caches agents requested, the runner and the
 groups go, while the provider and GitLab still answer. An `up --no-wait` still at work in the background is stopped.
 
 Removing everything took 2 min 36 s, and the next `up` 7 min 23 s while other checks ran
