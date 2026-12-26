@@ -25,9 +25,9 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. The kind attachment (a2p-3gl.4)
 
-- [ ] 4.1 Render and read `platform/a2p-attachments/<name>.json`; `connection`; the text of its release; a rotation that does not go up, alone and with a changed alias; a policy with values for `rotation`. The kind is not in the table of kinds yet, so that `main` never has an attachment without the checks of section 5: the tests add it
+- [x] 4.1 Render and read `platform/a2p-attachments/<name>.json`; `connection`; the text of its release; a rotation that does not go up, alone and with a changed alias; a policy with values for `rotation`. The kind is not in the table of kinds yet, so that `main` never has an attachment without the checks of section 5: the tests add it
 - [x] 4.2 The image `a2p/attach`, the chart `platform/attachment` with the commands for redis and the rights by name, the Application `a2p-attachments`, the two admission policies: of owners, and of an attachment that is being deleted; the `PostDelete` job with a fixed name and its two finalizers in the file; both jobs without retries of their own and with a deadline of 120 seconds; a user that does not exist counts as dropped; `a2p-attachments` among the requested parents of the three scripts, and `down` removes it before a parent of a service and waits three minutes for its children, then takes the finalizers off those that are left, as it does for the root Application, and names them
-- [ ] 4.3 Its observation: the six rules of the design in their order, one test per rule and one per row of the table of failures
+- [x] 4.3 Its observation: the six rules of the design in their order, one test per rule and one per row of the table of failures
 - Proof: `mise run check`
 
 ## 5. References and use (a2p-3gl.5)
