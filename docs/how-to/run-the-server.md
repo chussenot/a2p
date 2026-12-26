@@ -1,6 +1,6 @@
 ---
 title: Run the server
-description: Make the credentials and the configuration of a2p serve, start it against the kind cluster, rotate or revoke its tokens, and bring accepted requests back to GitHub.
+description: Make the credentials and the configuration of a2p serve, start it against the kind cluster, rotate or revoke its tokens, accept requests, and repair a Capacity or an attachment that failed.
 audience: contributors
 ---
 
@@ -81,10 +81,13 @@ replacing a token: if GitLab was made again, [follow this](run-the-database.md#a
 
 A request is a merge request in the cluster's GitLab. Read it and its plan, and merge it in
 [GitLab](run-platform.md#use-gitlab); closing it refuses it. Nothing else is needed: the
-[pipeline](provide-resources-with-terraform.md#add-capacity) of `main` applies a `namespace`, and Argo CD, which reads GitLab's `main`, a
-`gitlab-group` or a `cache` within a minute or two.
+[pipeline](provide-resources-with-terraform.md#add-capacity) of `main` applies a `namespace`, and Argo CD, which reads GitLab's `main`, the
+other kinds within a minute or two.
 
 The server sees your decision within seconds, or at its next start when it was stopped.
+
+Do not open a request again that you closed: what it names was checked when the agent asked, and is not checked again. It can release a service that an
+attachment has come to name, or make an attachment without a service, or a second one with the same alias. [End](#end-an-attachment-that-cannot-be-removed) what is left of such an attachment.
 
 Accepted requests stay in GitLab. They do not go to GitHub, and `scripts/gitlab.sh push` keeps them when it brings GitHub's `main`.
 [Save them](run-platform.md#save-and-restore-gitlabs-main) before you delete the cluster: `scripts/platform.sh down` does.
@@ -153,18 +156,96 @@ server's log.
 - **The request is wrong**: correct its file on GitLab's `main`, or have the agent ask for a
   change.
 - **Something else was wrong** in a `namespace`: run the job `apply` of `main` again in GitLab.
-- **Something else was wrong** in a `gitlab-group` or a `cache`, for example a name that GitLab
+- **Something else was wrong** in any other kind, for example a name that GitLab
   already has or a pod that cannot start: once it is right, Crossplane and Kubernetes go on by
-  themselves.
-- **Argo CD could not apply** a `gitlab-group` or a `cache`: it tries again for about 20 minutes,
-  and for about 5 for what a cache installs. After that it waits for a new commit. To make it try
+  themselves. An `attachment` does not: [repair it](#repair-a-degraded-attachment).
+- **Argo CD could not apply** a `gitlab-group`, a `cache` or a `redis`: it tries again for about 20 minutes,
+  and for about 5 for what a cache or a redis installs. After that it waits for a new commit. To make it try
   the same commit again:
 
   ```bash
-  app=a2p-groups        # or a2p-caches, or a2p-cache-NAME for what a cache installs
+  app=a2p-groups        # or a2p-caches or a2p-redis, or a2p-cache-NAME or a2p-redis-NAME for what one installs
   kubectl --context kind-a2p -n argocd patch application "$app" --type merge \
     --patch '{"operation":{"sync":{"prune":true}}}'
   ```
+
+A `redis` whose pod does not start stays `reconciling`, without end: look at the pod, `kubectl -n a2p-redis-NAME describe pod redis-0`.
+
+## Repair a degraded attachment
+
+An [attachment](../reference/capacity-api.md#attachment) is `degraded` when its credential was not delivered. First define, for
+the attachment `orders-team-a` of the redis `orders` to the namespace `team-a`, with the alias `cache`:
+
+```bash
+k() { kubectl --context kind-a2p "$@"; }
+name=orders-team-a alias=cache namespace=a2p-ns-team-a service=a2p-redis-orders
+```
+
+The condition `Available` says which case it is:
+
+| Message | Do |
+|---|---|
+| `Argo CD repaired this attachment without delivering its credential: request another rotation` | Make Argo CD deliver again, below, or have the agent ask for a greater `rotation` |
+| It has `this namespace does not belong to the owner of the attachment`, or says that a namespace is not found | The service or the namespace is another agent's, is gone, or came too late. If it is there now and of the same agent, deliver again. Otherwise have the agent release the attachment, and [end it](#end-an-attachment-that-cannot-be-removed): a rotation does not help |
+| Any other `Argo CD: …` | A job failed. `k -n "$service" get jobs`, then `k -n "$service" logs job/JOB`: its log names the step and never a password. Once the service answers, deliver again |
+
+To deliver again, make Argo CD synchronize everything, which runs the job:
+
+```bash
+k -n argocd patch application "a2p-att-$name" --type merge --patch '{"operation":{"sync":{"prune":true}}}'
+```
+
+The job leaves a password that works as it is, and otherwise makes another one: the pods that read the former must start again.
+Do the same when an attachment is `ready` and its credential is refused, because somebody changed the Secret or dropped the user.
+
+## End an attachment that cannot be removed
+
+A released attachment is gone only when a job has dropped its user in the service. While that fails, it stays `releasing`, and its service and its
+namespace are `in_use`. Other attachments are not held up. Define `k` and the four names [as above](#repair-a-degraded-attachment), and look:
+
+```bash
+k -n argocd get application "a2p-att-$name" -o jsonpath='{.metadata.deletionTimestamp}{"\n"}{.status.conditions}{"\n"}'
+k get namespace "$service" -o jsonpath='{.metadata.annotations}{"\n"}'      # whose it is
+k -n "$service" get pod redis-0
+k -n "$service" logs "job/a2p-att-0end-$name"
+```
+
+- **No time of deletion**: its release is not merged, or Argo CD has not read it yet. Nothing below applies.
+- **No `DeletionError`**: Argo CD first ends the attempts of the last delivery, for 16 minutes at most. Wait.
+- **`DeletionError`, and the service can work again**: repair the service. Argo CD tries again every half minute, and the attachment ends by itself.
+- **`DeletionError`, and the service is gone for good or is another agent's**: end it by hand, in this order. `released` then says
+  only what you did.
+
+1. Remove the credential and the right to write it:
+
+   ```bash
+   k -n "$namespace" delete secret,role,rolebinding "a2p-att-$alias" --ignore-not-found
+   ```
+
+2. If the redis still answers and is not another agent's, drop the user. It prints `OK`, then `1`, or `0` when there was no such user, then `OK`:
+
+   ```bash
+   k -n "$service" exec redis-0 -- sh -c \
+     '{ echo "AUTH a2p_admin $(cat /run/a2p/admin-password)"; echo "ACL DELUSER $1"; echo "ACL SAVE"; } | redis-cli' sh "att_$name"
+   ```
+
+   If it does not, the user stays on its volume: do this step when that service ever comes back.
+3. Let the Application go, without its job:
+
+   ```bash
+   k -n argocd patch application "a2p-att-$name" --type merge --patch '{"metadata":{"finalizers":null}}'
+   ```
+
+4. See what is left of it, and delete that too. It is in the namespace of the service, if there still is one:
+
+   ```bash
+   k get secrets,serviceaccounts,roles,rolebindings,jobs -A -o json | jq -r --arg name "$name" '.items[]
+     | select(.metadata.annotations["a2p.chussenot.github.io/attachment"] == $name) | "\(.kind) \(.metadata.namespace)/\(.metadata.name)"'
+   ```
+
+The attachment is `released` within a minute, and what it named can be released.
+
+`scripts/platform.sh down` does step 3 by itself for the attachments that did not end within three minutes, and names them.
 
 ## If a token of the server is stolen
 

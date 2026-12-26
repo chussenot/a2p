@@ -77,7 +77,8 @@ A backup has no token, only digests. Records are never removed; an event takes a
 
 ## After a restore
 
-GitLab has gone on since the backup. Before you start the server:
+GitLab has gone on since the backup. Before you start the server, which would otherwise accept the release of a service or a namespace whose
+attachment is newer than the backup:
 
 1. Withdraw again the rights that came back, as above.
 2. Look at what the database lacks, then record it:

@@ -46,7 +46,7 @@ A policy is a JSON object. An unknown field, kind or parameter is refused:
 | Field | Value |
 |---|---|
 | `max_open_changes` | Most open merge requests at a time, 5 by default |
-| `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies |
+| `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies. `{"redis": {"values": {"plan": ["small"]}}}` allows only these values of a parameter that lists its values; without `values`, all of them. A list that is empty or has an unknown value is refused |
 
 ## `a2p capacity` and `a2p audit`
 
