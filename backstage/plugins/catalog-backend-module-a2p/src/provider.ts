@@ -42,7 +42,9 @@ export class A2pEntityProvider implements EntityProvider {
           });
         } catch (error) {
           // The message only: no error made here, by Node or by the validator has the token or an answer in its message.
-          logger.error(`The entities of a2p stay as they were: ${(error as Error).message}`);
+          // It is empty when each of several addresses of a host refused, and there is a code.
+          const { message, code } = error as NodeJS.ErrnoException;
+          logger.error(`The entities of a2p stay as they were: ${message || code}`);
         }
       },
     });
