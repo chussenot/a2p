@@ -117,6 +117,10 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	default:
 		err = ErrRefused
 	}
+	if errors.Is(err, ErrRefused) || errors.Is(err, ErrUnavailable) {
+		// Whoever answered may not be the system: a connection can outlive the pod it led to.
+		c.HTTP.CloseIdleConnections()
+	}
 	return nil, nil, fail(resp.StatusCode, err)
 }
 
