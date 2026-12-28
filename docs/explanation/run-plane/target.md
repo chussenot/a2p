@@ -66,12 +66,12 @@ backend** of the Terraform module only.
 ```mermaid
 flowchart TD
     cmd["cmd/a2p<br>puts everything together"] --> server & store & mterra & mcross & margo
-    server[server] --> runplane & store & capacity & ucp & gitlab
+    server[server] --> runplane & store & capacity & ucp & gitlab & kube
     store[store] --> capacity
     runplane["runplane<br>contract, registry"] --> capacity
-    mterra[runplane/terraform] --> runplane & gitlab & kube
+    mterra[runplane/terraform] --> runplane & gitlab
     mcross[runplane/crossplane] --> runplane & margo
-    margo[runplane/argocd] --> runplane & gitlab & kube
+    margo[runplane/argocd] --> runplane & gitlab
     gitlab[gitlab] --> upstream
     kube[kube] --> upstream
     capacity[capacity]
@@ -181,7 +181,7 @@ type Module interface {
     // Parse reads back the file of the Order that is given, and refuses what Render would not have written.
     Parse(at Order, content []byte) (Order, error)
     // Connection says how an agent uses it: references, never a credential, and from the order alone.
-    Connection(Order) *Connection
+    Connection(Order) any
     // Observe says what became of an accepted revision and what exists. It does not decide the phase.
     Observe(ctx context.Context, look Look) (Evidence, error)
 }
@@ -255,8 +255,8 @@ The phases are today's. Any phase can become `unknown` and return, and a phase w
 
 ### Registry
 
-Built once at startup, by `cmd/a2p`, from modules that are compiled in and offerings and placements from the configuration. Before the server listens it checks, and otherwise exits with 1 and one line that names
-what is wrong:
+Built once at startup, by `cmd/a2p`, from modules that are compiled in and offerings and placements from the configuration. Before the server listens it checks, and otherwise exits with 1 and a line for each
+fault:
 
 1. every module has a name of its own and speaks this version of the contract;
 2. every offering names a kind, a module that executes it, and placements of a provider for which that module has the kind;

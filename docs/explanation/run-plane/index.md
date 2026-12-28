@@ -6,7 +6,8 @@ audience: contributors, maintainers
 
 # Study: control plane and run plane
 
-Written on 2026-12-28 from `main` at `fc5dc02`. It precedes every change of the code. What it decides is in
+Written on 2026-12-28 from `main` at `fc5dc02`. It precedes every change of the code; the boundary that it finds missing
+is there [since phase A](../control-plane.md#two-planes). What it decides is in
 [ADR-0018](../decisions/0018-execution-modules.md) to [ADR-0023](../decisions/0023-engine-neutral-capability.md), what it asks for is specified in
 `openspec/changes/`, and the work is a graph of beads.
 
