@@ -8,13 +8,13 @@ audience: users
 
 | Command | Does |
 |---|---|
-| `a2p serve --config <file>` | Serves agents until SIGTERM or SIGINT, then finishes the requests under way, for at most 50 seconds |
+| `a2p serve --config <file>` | Serves agents until SIGTERM or SIGINT, then finishes the requests under way, for at most 50 seconds. Does not start without the module and the format of every living Capacity, and names what it lacks |
 | `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them. A server's connection that is in its way for 0.4 seconds is ended |
 | `a2p database status --database <file>` | Prints the schema's version, the missing migrations and the number of records of each table. Exits with 1 when one is missing |
 | `a2p agent …` | [Manages the agents](#a2p-agent) |
 | `a2p reader …` | [Manages the readers](#a2p-reader) |
 | `a2p capacity …`, `a2p audit` | [Read and release every Capacity](#a2p-capacity-and-a2p-audit), as an administrator |
-| `a2p registry import --config <file> --database <file> [--agent <name>=<id>]... [--apply]` | Prints which requests and owners GitLab has and the database lacks, for the server of this configuration, and with `--apply` records them, all or none ([when](../how-to/run-the-database.md#after-a-restore)). What it cannot take goes to stderr, and is no failure. `--agent` says whose the former records are that have a name and no id, when two agents had that name |
+| `a2p registry import --config <file> --database <file> [--agent <name>=<id>]... [--apply]` | Prints which requests and owners GitLab has and the database lacks, for the server of this configuration, and with `--apply` records them, all or none ([when](../how-to/run-the-database.md#after-a-restore)). What it cannot take goes to stderr, and is no failure. `--agent` says whose the former records are that have a name and no id, when two agents had that name. Refused, like `serve`, when a living Capacity needs a module or a format that this program lacks |
 | `a2p version`, `--version`, `-v` | Prints `a2p <version>` |
 | `a2p help`, `--help`, `-h` | Prints the usage |
 
@@ -72,9 +72,23 @@ They need an administrator's connection, like `a2p agent`. `<id>` is that of the
 | Command | Does |
 |---|---|
 | `capacity list [--agent <agent>] [--all] [--json]` | Prints the living Capacities, or every one with `--all`: owner, phase, last observation and open request |
-| `capacity show <id> [--json]` | Prints every Capacity that ever had this id, each with its owner, its requests and its events. With `--json` also the policy that allowed each request |
+| `capacity show <id> [--json]` | Prints every Capacity that ever had this id, each with its owner, the module and the format that made it, its requests, [their executions](#executions) and its events. With `--json` also the policy that allowed each request |
 | `capacity release <id>` | Records a release in the name of the login, and prints its id. A running server submits it as a merge request. Refused while another request is open, and while a living attachment of the same agent names the Capacity: the command names the attachments and exits with 1. The login becomes the author of the commit: letters, digits, `_`, `.` and `-` only |
 | `audit [--agent <agent>] [--capacity <id>] [--request <request>] [--type <type>] [--since <time>] [--limit <number>] [--json]` | Prints the latest events that match, 100 unless told otherwise, the newest last. A time is such as `2026-12-24T10:00:00Z` |
+
+### Executions
+
+`capacity show` prints the execution that counts for each request, once there is one. Its commit contains that of the request. Until the request has
+succeeded or was superseded, another execution can take its place.
+
+| Column | With `--json` | Value |
+|---|---|---|
+| `EXECUTION` | `run_id` | Of the module `terraform`: the number of the pipeline. Of `argocd` and `crossplane`: the commit and the start of Argo CD's operation, or the commit alone when Argo CD had nothing to change |
+| `COMMIT` | `run_revision` | The commit of `main` that it worked on |
+| `BEGAN`, `ENDED` | `run_began_at`, `run_ended_at` | Of the job `apply terraform/platform`, or of the operation. `-`, or no member, while the engine does not say |
+| `PAGE` | `run_url` | The address of the pipeline. An operation of Argo CD has none |
+
+The events `request.failed` and `request.succeeded` have the same members in `data`.
 
 ## Exit codes
 

@@ -97,6 +97,9 @@ Accepted requests stay in GitLab. They do not go to GitHub, and `scripts/gitlab.
 Start each with the same database and the same GitLab project. They share the work by the database: any of them answers any agent, and
 finishes what another one left, within two minutes when it was killed. Nothing else is to be configured.
 
+They may have different versions while you replace them. A server leaves alone a Capacity whose module or format only a newer one has: it answers a
+change or a release of it with 503, and the newer one does the work.
+
 ## When a request does not reach GitLab
 
 An accepted request is recorded before GitLab is asked, and the server brings it there by itself, also when the agent never comes back or the
