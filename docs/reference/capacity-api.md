@@ -96,6 +96,10 @@ It has nothing of another agent that had the same name, and does not say who dec
 | `kafka` | Argo CD | `plan`, which a change cannot change: `small` (768 MiB of memory, 2048 MiB of storage) or `medium` (2048 MiB, 8192 MiB) | The Kafka `kafka.a2p-kafka-<name>.svc:9092`, its topics, its messages, its volume and its users: nothing of them can be restored |
 | `attachment` | Argo CD | `service`, the id of one of the agent's Capacities of a kind that is `attachable`, as `redis.orders`; `namespace`, the name of one of its `namespace` Capacities; `alias`, 1 to 20 lower-case letters, digits and hyphens; `rotation` 1 to 1000000, which only goes up. A change cannot change the three first | The user `att_<name>` of the service and its password, in the Secret `a2p-att-<alias>` of the namespace `a2p-ns-<namespace>`. The data of the service stays |
 
+The plans of this table, `small` and `medium`, are those of a2p itself, and so are the numbers of this page that depend on a plan. The operator can
+[offer others](../how-to/offer-a-plan.md). `GET /kinds` lists the plans that this agent can have, in `values` of the parameter `plan`, and its `description` says what they are. Where a
+Capacity is made is not in any answer, and a request that names a place is `invalid_parameters`.
+
 **A `cache` has no password and no network restriction.** Every pod of the cluster can read and
 write it: keep no secret in it. It is reachable inside the cluster only, keeps nothing on disk,
 and evicts the least recently used keys when it is full. A change of its memory empties it and

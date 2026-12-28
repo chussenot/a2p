@@ -30,15 +30,18 @@ In order, `up`:
 4. gives Argo CD a token that can only read that project;
 5. applies [`platform/root.yaml`](../../platform/root.yaml), from which Argo CD installs the rest;
 6. gives Crossplane's provider its token, and waits until every Application is synced and healthy,
-   except the eight that hold what agents requested: `a2p-groups`
+   except the ten that hold what agents requested: `a2p-groups`
    ([`platform/a2p-groups/`](../../platform/a2p-groups/)), `a2p-caches`
    ([`platform/a2p-caches/`](../../platform/a2p-caches/)), `a2p-redis`
    ([`platform/a2p-redis/`](../../platform/a2p-redis/)), `a2p-postgresql`
    ([`platform/a2p-postgresql/`](../../platform/a2p-postgresql/)), `a2p-mysql`
    ([`platform/a2p-mysql/`](../../platform/a2p-mysql/)), `a2p-rabbitmq`
    ([`platform/a2p-rabbitmq/`](../../platform/a2p-rabbitmq/)), `a2p-kafka`
-   ([`platform/a2p-kafka/`](../../platform/a2p-kafka/)) and `a2p-attachments`
-   ([`platform/a2p-attachments/`](../../platform/a2p-attachments/)).
+   ([`platform/a2p-kafka/`](../../platform/a2p-kafka/)), `a2p-attachments`
+   ([`platform/a2p-attachments/`](../../platform/a2p-attachments/)), and one for each
+   [placement](offer-a-plan.md#prepare-a-placement): `a2p-placement-local`
+   ([`capacity/argocd/local/`](../../capacity/argocd/local/)) and `a2p-placement-local-b`
+   ([`capacity/argocd/local-b/`](../../capacity/argocd/local-b/)).
 
 GitLab takes about 3 minutes for its first start, after 70 seconds to pull and load its image in a
 new session. On a platform that already runs, `up` takes about 10 seconds: it sends what is new and waits until it is
@@ -328,7 +331,7 @@ scripts/platform.sh down      # saves GitLab's main and the database, then remov
 The namespaces labelled `app.kubernetes.io/managed-by=terraform` go first, with everything
 in them: no pipeline destroys them. Then the attachments agents requested go, each with a job that drops its
 user in its service; after three minutes, `down` names those that are left and removes them without that job, as their
-services go next. Then the kafka, the rabbitmq, the mysql, the postgresql, the redis and the caches agents requested, the runner and the
+services go next. Then what was made from [offerings](offer-a-plan.md), the kafka, the rabbitmq, the mysql, the postgresql, the redis and the caches agents requested, the runner and the
 groups go, while the provider and GitLab still answer. An `up --no-wait` still at work in the background is stopped.
 
 Removing everything took 2 min 36 s, and the next `up` 7 min 23 s while other checks ran

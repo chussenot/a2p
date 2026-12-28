@@ -106,7 +106,8 @@ release is executed, no service and no namespace of that agent can be released, 
 
 The import records everything it prints or nothing, and only reads GitLab. Run it again whenever you like: then it says `nothing to record`. What starts with
 `not as in GitLab:` was left out, with the reason. It believes the merge requests of the server's own account whose commit has the same record, and the
-commits of `main` that nobody else's merge request brought. The rest stays without an owner, and no agent can take its name. If
+commits of `main` that nobody else's merge request brought. A Capacity in a [placement](../reference/cli.md#placements) that
+the configuration lacks is left out too: declare the placement, and run it again. The rest stays without an owner, and no agent can take its name. If
 a record from before the registry names an agent that nobody is called, the import stops. When that agent has another name now, add `--agent NAME=ID` with its id, which
 the later records in GitLab have; else `dist/a2p agent create` it, and run the import again. If two agents had that name, it stops too and names them: `--agent` again, with the id of the right one.
 
@@ -141,7 +142,7 @@ and the former program ignores what it does not know. It cannot work on a Capaci
 while one lives:
 
 ```text
-a2p: living Capacities that need the module terraform and its format 2, which this program does not have: 1
+a2p: living Capacities that need the module argocd and its format 2, which this program does not have: 1
 ```
 
 Then start the newer program again, and have these Capacities released first. A program that needs a schema older than version 9 knows format 1
@@ -150,6 +151,9 @@ only and does not check: before you start one, make sure that this prints nothin
 ```bash
 go run ./cmd/a2p capacity list --json --database ~/.config/a2p/database/admin.url | jq -c 'select(.format > 1) | {id, module, format}'
 ```
+
+Everything that was made with an [offering](offer-a-plan.md) has format 2. Remove `offerings` and `placements` from the configuration too: a program that needs a
+schema older than version 10 does not start with them. It also ignores `placements` in a policy, so an agent that you had closed `local` to can request there again.
 
 ## Bump PostgreSQL
 

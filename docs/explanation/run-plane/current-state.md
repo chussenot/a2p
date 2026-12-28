@@ -98,7 +98,7 @@ So the baseline is not whole: `gitops` and `attribution` have to pass with the c
 |---|---|---|
 | ADR-0006 and the API | "What the agent needs, not how it is made", yet both released versions *require* `provisioner` (`terraform`, `crossplane`, `argocd`) and name a source and Kubernetes objects in every answer | Kept in those versions; gone from the next one |
 | ADR-0007 | It says that a stolen token can run a job on the plan runner, and that a second repository would close it "at a price" | The price is due before a plan holds a cloud role: [ADR-0020](../decisions/0020-terraform-per-capacity.md) |
-| `providing-resources.md` | "Each kind of capacity uses one of them" | True today; false once an offering chooses. Changed with `add-offerings-and-placements` |
+| `providing-resources.md` | "Each kind of capacity uses one of them" | Corrected with `add-offerings-and-placements`: an offering chooses the engine, and a Capacity has one |
 | `server/config.go` | Its first lines say that GitLab and Kubernetes "are read for each call"; since the observer they are not | Corrected in phase A |
 | `Parse` compares a file with what `Render` gives *now* | Any change of a format, even of the address of the repository, makes every existing file "not a file a2p writes" | [Versions of a format](target.md#versions) |
 | `terraform/platform/capacity.tf` | One malformed file fails the apply of every agent | [One state per Capacity](../decisions/0020-terraform-per-capacity.md) |
@@ -109,7 +109,7 @@ So the baseline is not whole: `gitops` and `attribution` have to pass with the c
 |---|---|
 | Code, platform and desired state are one repository, `root/a2p`, over plain HTTP | Whoever can write one could write the others. The desired state needs a project of its own |
 | Charts are read from `main` | A change of a chart reaches every instance at once |
-| Argo CD's project `default` | It allows any object in any namespace of any cluster. Each directory of requests needs an `AppProject` that lists what it may install |
+| Argo CD's project `default` | It allows any object in any namespace of any cluster. What agents requested in the placement `local`, and the groups, are still in it. A declared placement has an `AppProject` that lists what it may install |
 | One cluster, `kubernetes.default.svc` | Argo CD's other destinations are not modelled |
 | NetworkPolicy has no effect | Here a password is the only protection. A real cluster must have it, and the charts must then ship policies |
 | The storage class does not enforce sizes | One full service can stop a node |

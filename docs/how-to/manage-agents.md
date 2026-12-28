@@ -36,7 +36,7 @@ An agent needs a UCP profile at an `https` address of its own, and a policy, a J
 
 It may request the kinds you name and no other. `max` lowers the highest value of a number; without it the
 [range of the kind](../reference/capacity-api.md) applies. `values` lists what it may use of a parameter with listed values. Without the
-kind `attachment`, an agent cannot use its services. `max_open_changes` is how many merge requests may
+kind `attachment`, an agent cannot use its services. A plan or a placement that you [offer yourself](offer-a-plan.md#open-it-to-an-agent) has to be named. `max_open_changes` is how many merge requests may
 wait for you at a time, 5 if you leave it out.
 
 ```bash
@@ -45,7 +45,7 @@ wait for you at a time, 5 if you leave it out.
 ```
 
 The token is alone on standard output, so that it goes to the file and nowhere else. It is never shown again. Give it to
-the agent through a file or a secret store, not in a message: whoever has it can request in its name.
+the agent through a file or a secret store, not in a message: whoever has it can request in its name. What the policy opens is on standard error.
 
 A name belongs to one agent at a time, a revoked one included, until that agent is renamed. So does a profile.
 
@@ -65,7 +65,7 @@ dist/a2p agent update bob --policy bob.json
 ```
 
 The file replaces the whole policy, and the former versions are kept. What the agent already has stays, and it can still
-release it, also when you no longer allow the kind. `--name`, `--owner`, `--description` and `--profile` change the rest. A renamed agent keeps
+release it, also when you no longer allow the kind, the plan or the placement. `--name`, `--owner`, `--description` and `--profile` change the rest. A renamed agent keeps
 its Capacities: they belong to its id, which never changes.
 
 ## Replace a token

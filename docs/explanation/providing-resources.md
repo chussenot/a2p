@@ -8,13 +8,14 @@ audience: contributors
 
 **Capacity** is any resource the platform can create for whoever needs it: a namespace
 with a quota, a GitLab group, a cache. It does not mean cluster nodes. The same
-three tools create all of it, and each kind of capacity uses one of them:
+three tools create all of it, and each resource has one of them. A kind is not bound to a
+tool: an [offering](../reference/cli.md#offerings) names it. A Capacity is: its tool is recorded with it and never changes. Today there is only one to choose for each kind:
 
 | | Argo CD | Crossplane | Terraform |
 |---|---|---|---|
 | Choose it for | What runs in the cluster: the platform itself, and what agents request there | Something with an API outside Kubernetes that must be kept in its state continuously | Something whose change should be planned and reviewed before it happens, or that only has a Terraform provider |
 | Example | GitLab, its runner, a cache | The GitLab groups | A namespace with a quota |
-| Written in | Manifests in `platform/` | Crossplane objects in `platform/`, which Argo CD applies | `terraform/platform/` |
+| Written in | Manifests in `platform/`, and in `capacity/argocd/` what agents request from an offering | Crossplane objects in `platform/`, which Argo CD applies | `terraform/platform/` |
 | Applied by | Argo CD, once the change is on GitLab's `main` | The same | A GitLab pipeline, once the change is on `main` |
 | Shows the effect first | No | No | Yes, the plan in the merge request |
 | Corrects a change made by hand | Continuously | Continuously | Only when a pipeline runs |
@@ -25,6 +26,9 @@ three tools create all of it, and each kind of capacity uses one of them:
 Never describe the same resource in two of them. Each puts back the state it was given, so
 two owners that disagree undo each other: Argo CD within moments, Terraform at the next
 pipeline. To move a resource, remove it from one before adding it to the other.
+
+The files of agents follow the same rule. Each directory of them is read by one tool, and one made from an offering names it:
+`capacity/<module>/<placement>/`.
 
 Why Terraform was added, and why it is applied this way, is in
 [ADR-0005](decisions/0005-terraform-gitlab-ci.md).

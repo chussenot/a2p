@@ -97,8 +97,9 @@ Accepted requests stay in GitLab. They do not go to GitHub, and `scripts/gitlab.
 Start each with the same database and the same GitLab project. They share the work by the database: any of them answers any agent, and
 finishes what another one left, within two minutes when it was killed. Nothing else is to be configured.
 
-They may have different versions while you replace them. A server leaves alone a Capacity whose module or format only a newer one has: it answers a
-change or a release of it with 503, and the newer one does the work.
+They may have different versions while you replace them, and different [placements](../reference/cli.md#placements) while you restart them. A server leaves alone a Capacity whose
+module, format or placement only another one has: it answers a change or a release of it with 503, and the other one does the work.
+Before the first offering, [replace all of them](offer-a-plan.md#before-the-first-offering).
 
 ## When a request does not reach GitLab
 
@@ -167,7 +168,8 @@ server's log.
   the same commit again:
 
   ```bash
-  app=a2p-groups        # or a2p-caches or a2p-KIND, or a2p-cache-NAME or an Application below for what one installs
+  app=a2p-groups        # or a2p-caches or a2p-KIND, a2p-placement-NAME for one made from an offering,
+                        # or a2p-cache-NAME or an Application below for what one installs
   kubectl --context kind-a2p -n argocd patch application "$app" --type merge \
     --patch '{"operation":{"sync":{"prune":true}}}'
   ```

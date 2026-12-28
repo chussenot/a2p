@@ -79,6 +79,7 @@ nav:
       - Run the database: how-to/run-the-database.md
       - Run the server: how-to/run-the-server.md
       - Manage agents: how-to/manage-agents.md
+      - Offer a plan: how-to/offer-a-plan.md
       - Manage readers: how-to/manage-readers.md
       - Request a Capacity: how-to/request-capacity.md
       - Use a service from a pod: how-to/use-a-service.md
