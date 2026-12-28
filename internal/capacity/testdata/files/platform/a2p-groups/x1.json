@@ -1,0 +1,24 @@
+{
+  "apiVersion": "groups.gitlab.m.crossplane.io/v1alpha1",
+  "kind": "Group",
+  "metadata": {
+    "name": "a2p-group-x1",
+    "namespace": "a2p-groups",
+    "annotations": {
+      "a2p.chussenot.github.io/owner": "agt-0123456789abcdef0123456789abcdef"
+    }
+  },
+  "spec": {
+    "providerConfigRef": {
+      "kind": "ClusterProviderConfig",
+      "name": "default"
+    },
+    "forProvider": {
+      "name": "a2p-group-x1",
+      "path": "a2p-group-x1",
+      "description": "a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b), c.d'e_f-a (b)",
+      "visibility": "private",
+      "removeFinalizerOnPendingDeletion": true
+    }
+  }
+}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -34,11 +35,11 @@ func (w *world) installed(i installed) {
 		if memory == 0 {
 			memory = i.memory
 		}
-		content, err := json.Marshal(capacity.CacheSource("x", w.id("alice"), capacity.Parameters{"memory_mib": memory}))
+		content, err := withModule("cache").Render("x", w.id("alice"), capacity.Parameters{"memory_mib": memory})
 		if err != nil {
 			w.t.Fatal(err)
 		}
-		return string(content)
+		return sourceOf(w.t, content)
 	}
 	conditions := "null"
 	if i.condition != "" {
@@ -56,6 +57,28 @@ func (w *world) installed(i installed) {
 		app = i.edit(app)
 	}
 	w.kube.edit(func() { w.kube.objects[cachePath] = app })
+}
+
+// sourceOf is what the file of an Application installs.
+func sourceOf(t *testing.T, file []byte) string {
+	var app struct {
+		Spec struct {
+			Source json.RawMessage `json:"source"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(file, &app); err != nil {
+		t.Fatal(err)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, app.Spec.Source); err != nil {
+		t.Fatal(err)
+	}
+	return compact.String()
+}
+
+// applicationPath is where Kubernetes has an Application.
+func applicationPath(name string) string {
+	return "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/" + name
 }
 
 // parent makes a2p-caches report the revision it compared and, unless status is empty, the cache.
@@ -132,7 +155,9 @@ func TestCacheEvidence(t *testing.T) {
 			if tt.app != nil {
 				w.installed(*tt.app)
 			}
-			if a := w.cache(tt.phase); !strings.Contains(a.raw, tt.says) {
+			a := w.cache(tt.phase)
+			w.observed(t, a)
+			if !strings.Contains(a.raw, tt.says) {
 				t.Errorf("%q is not in %s", tt.says, a.raw)
 			}
 		})
@@ -154,7 +179,7 @@ func TestCacheLifecycle(t *testing.T) {
 	w.want(w.send("alice", http.MethodPost, capacities, createCache, 1), 202, "")
 	w.gitlab.merge(1) // commit 2
 	content := w.gitlab.files["platform/a2p-caches/x.json"]
-	if owner, p, err := capacity.Lookup("cache").Parse("x", []byte(content)); err != nil || owner != w.id("alice") || p["memory_mib"] != 32 ||
+	if owner, p, err := withModule("cache").Parse("x", []byte(content)); err != nil || owner != w.id("alice") || p["memory_mib"] != 32 ||
 		!strings.Contains(content, "resources-finalizer.argocd.argoproj.io") {
 		t.Errorf("%v: %s", err, content)
 	}

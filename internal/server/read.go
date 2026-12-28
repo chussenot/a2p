@@ -12,6 +12,7 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/ucp"
 )
@@ -29,10 +30,9 @@ type target struct {
 	// From the file, or from the latest request when there is none. Nil when a2p does not
 	// understand the file.
 	parameters capacity.Parameters
-	// From the facts: the last commit of the file, and the pipeline whose job was the evidence.
+	// From the facts: the last commit of the file, and the execution that was the evidence.
 	accepted string
-	pipeline *gitlab.Pipeline
-	silent   error // of Kubernetes, once it did not answer
+	run      *runplane.Run
 }
 
 func targetOf(k *capacity.Kind, name string, latest *store.Request) *target {
@@ -59,17 +59,19 @@ func targetOf(k *capacity.Kind, name string, latest *store.Request) *target {
 // open change of a file on main, never as a release. A file with the id of another agent is not that
 // of the Capacity: nobody may see, change or remove it as their own.
 func (s *Server) readFile(ctx context.Context, log *slog.Logger, t *target) error {
-	content, ok, err := s.gitlab.File(ctx, t.kind.Path(t.name))
+	path := s.modules.File(t.kind, t.name)
+	content, ok, err := s.gitlab.File(ctx, path)
 	if err != nil {
 		return err
 	}
 	if t.onMain = ok; ok {
 		asked := t.parameters
-		if t.owner, t.parameters, err = t.kind.Parse(t.name, content); err != nil {
-			log.Warn("a file on main is not one of a Capacity", "path", t.kind.Path(t.name), "error", err.Error())
+		found, err := s.modules.For(t.kind.Name).Parse(runplane.Order{Kind: t.kind, Name: t.name}, content)
+		if t.owner, t.parameters = found.Owner, found.Parameters; err != nil {
+			log.Warn("a file on main is not one of a Capacity", "path", path, "error", err.Error())
 		}
 		if t.agent != "" && capacity.IsAgentID(t.owner) && t.owner != t.agent {
-			log.Warn("a file on main is of another agent than its Capacity", "path", t.kind.Path(t.name), "owner", t.owner)
+			log.Warn("a file on main is of another agent than its Capacity", "path", path, "owner", t.owner)
 			t.parameters = nil
 			if t.action == capacity.Create && t.state == capacity.Open {
 				t.onMain, t.parameters = false, asked
@@ -79,22 +81,22 @@ func (s *Server) readFile(ctx context.Context, log *slog.Logger, t *target) erro
 	return nil
 }
 
-// facts reads the execution, then the resources: an execution that ends in between is not
-// taken for a drift.
+// facts asks the module of the kind what became of the Capacity.
 func (s *Server) facts(ctx context.Context, log *slog.Logger, t *target) (capacity.Facts, error) {
-	o := observers[t.kind.Name]
-	f := capacity.Facts{OnMain: t.onMain, Action: t.action, State: t.state, ExecutionSource: t.kind.Executes, AvailableSource: t.kind.Provides}
+	f := capacity.Facts{OnMain: t.onMain, Action: t.action, State: t.state}
+	f.ExecutionSource, f.AvailableSource = s.modules.Sources(t.kind.Name)
 	var err error
-	t.accepted, err = s.acceptedRevision(ctx, t)
+	if t.accepted, err = s.acceptedRevision(ctx, t); err != nil {
+		return f, err
+	}
+	e, err := s.modules.For(t.kind.Name).Observe(ctx, runplane.Look{
+		Order:  runplane.Order{Kind: t.kind, Name: t.name, Owner: t.owner, Parameters: t.parameters},
+		OnMain: t.onMain, Accepted: t.accepted, Log: log,
+	})
 	if err != nil {
 		return f, err
 	}
-	if t.accepted != "" {
-		if f.Execution, f.ExecutionMessage, err = o.execution(ctx, s, log, t, t.accepted); err != nil {
-			return f, err
-		}
-	}
-	f.Resources = o.resources(ctx, s, log, t)
+	t.run, f.Execution, f.ExecutionMessage, f.Resources = e.Run, e.Execution, e.Message, e.Resources
 	return f, nil
 }
 
@@ -102,7 +104,7 @@ func (s *Server) facts(ctx context.Context, log *slog.Logger, t *target) (capaci
 // one. git does not list a commit that a merge made invisible, so that of the latest request
 // counts too.
 func (s *Server) acceptedRevision(ctx context.Context, t *target) (string, error) {
-	listed, err := s.gitlab.LastCommit(ctx, t.kind.Path(t.name))
+	listed, err := s.gitlab.LastCommit(ctx, s.modules.File(t.kind, t.name))
 	if err != nil || t.merged == "" {
 		return listed, err
 	}
@@ -204,7 +206,7 @@ func (s *Server) listKinds(_ context.Context, r request) (answer, error) {
 			}
 		}
 		described := map[string]any{
-			"kind": k.Name, "description": k.Description, "provisioner": k.Provisioner, "parameters": parameters,
+			"kind": k.Name, "description": k.Description, "provisioner": s.modules.Describe(k.Name).Engine, "parameters": parameters,
 		}
 		if added && k.Attachable {
 			described["attachable"] = true
@@ -281,7 +283,8 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 			conditions = o.Seen.Projected
 		}
 	} else {
-		for i, source := range []string{"gitlab", k.Executes, k.Provides} {
+		applied, available := s.modules.Sources(k.Name)
+		for i, source := range []string{"gitlab", applied, available} {
 			conditions = append(conditions, capacity.Condition{
 				Type: []string{"Accepted", "Applied", "Available"}[i], Status: "Unknown", Reason: store.NotObserved, Message: "Nobody has looked yet.", Source: source,
 			})
@@ -294,7 +297,7 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 		}
 	}
 	body := map[string]any{
-		"id": capacity.ID(k.Name, name), "kind": k.Name, "name": name, "owner": r.agent.Name, "provisioner": k.Provisioner,
+		"id": capacity.ID(k.Name, name), "kind": k.Name, "name": name, "owner": r.agent.Name, "provisioner": s.modules.Describe(k.Name).Engine,
 		"phase": phase, "reason": reason, "conditions": conditions,
 		"parameters": parameters, "resources": resources, "observed_at": timestamp(o.ObservedAt),
 	}
@@ -302,7 +305,7 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 		body["change"] = change
 	}
 	// A reference, whatever the phase. It came with 2026-12-25.
-	if connection := k.Connection(name, parameters); connection != nil && r.call.version >= ucp.Version20261225 {
+	if connection := s.modules.Connection(runplane.Order{Kind: k, Name: name, Owner: r.agent.ID, Parameters: parameters}); connection != nil && r.call.version >= ucp.Version20261225 {
 		body["connection"] = connection
 	}
 	return answer{status: http.StatusOK, body: map[string]any{"capacity": body}}, nil

@@ -1,11 +1,11 @@
-package server
+package argocd
 
 import (
 	"context"
-	"log/slog"
 	"reflect"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/runplane"
 )
 
 // attachmentRepaired is what an attachment says after Argo CD repaired a resource of it: such
@@ -15,8 +15,8 @@ const attachmentRepaired = "Argo CD repaired this attachment without delivering 
 // attachmentResources is the Application of an attachment, alone: the Secret is never read.
 // With the execution, which reads a2p-attachments as that of a cache reads a2p-caches, an
 // observation costs two calls to Kubernetes.
-func attachmentResources(ctx context.Context, s *Server, log *slog.Logger, t *target) []capacity.Resource {
-	application, app, desired := observeApplication(ctx, s, log, t)
+func (m module) attachmentResources(ctx context.Context, s *runplane.Sight) []capacity.Resource {
+	application, app, desired := m.observeApplication(ctx, s)
 	// The first rule: what the rules of a cache give, unless that is ready.
 	if application.State == capacity.Matching && application.Health == capacity.Working {
 		application.Health, application.Message = app.delivered(desired)
@@ -28,7 +28,7 @@ func attachmentResources(ctx context.Context, s *Server, log *slog.Logger, t *ta
 // cache, first match first, to an Application that Argo CD reports as synchronised and
 // healthy: it is so while the job that delivers the credential runs, and after a repair that
 // ran none. Only a whole operation that succeeded for the desired source is the evidence.
-func (a cacheApplication) delivered(desired any) (capacity.Health, string) {
+func (a liveApplication) delivered(desired any) (capacity.Health, string) {
 	operation := a.Status.OperationState
 	sync := operation.Operation.Sync
 	said := "Argo CD: " + operation.Message

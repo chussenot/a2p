@@ -49,7 +49,7 @@ func (w *world) records() string {
 }
 
 func (w *world) importing(ctx context.Context, apply bool) (*store.Taken, error) {
-	return Import(ctx, w.server.config, w.admin, w.named, apply)
+	return Import(ctx, w.server.config, w.server.gitlab, w.server.modules, w.admin, w.named, apply)
 }
 
 // taken applies the import, after a look that must say the same and change nothing. A second one
@@ -141,7 +141,7 @@ func (w *world) former(agent, action, name, parameters string, n, k int) int {
 	}
 	if action != capacity.Release {
 		r.Parameters = parametersOf(w.t, parameters)
-		content, err := capacity.Lookup("namespace").Render(name, agent, r.Parameters)
+		content, err := withModule("namespace").Render(name, agent, r.Parameters)
 		if err != nil {
 			w.t.Fatal(err)
 		}
@@ -578,7 +578,7 @@ func TestImportOfFormerAccount(t *testing.T) {
 	w.wantImported("submitted")
 	former := *w.server.config
 	former.GitLab.Username = "former"
-	if _, err := Import(t.Context(), &former, w.admin, nil, true); err != nil {
+	if _, err := Import(t.Context(), &former, former.Project(), w.server.modules, w.admin, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	w.wantLeft(w.taken())
@@ -897,7 +897,7 @@ func TestImportOfForgedKind(t *testing.T) {
 func TestOnlyAnAdministratorImports(t *testing.T) {
 	w := newWorld(t)
 	w.gitlab.merge(w.former("alice", "create", "team-a", small, 1, 1))
-	if _, err := Import(t.Context(), w.server.config, w.server.database, nil, true); err == nil || !strings.Contains(err.Error(), "permission denied") {
+	if _, err := Import(t.Context(), w.server.config, w.server.gitlab, w.server.modules, w.server.database, nil, true); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("error = %v", err)
 	}
 	for _, event := range []string{"capacity.imported", "request.imported"} {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/ucp"
 	"github.com/chussenot/a2p/internal/upstream"
@@ -364,13 +365,15 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 // transaction. The first refusal alone is reported.
 func (s *Server) checkReferences(ctx context.Context, w *write) error {
 	for _, reference := range w.kind.References(w.parameters) {
-		content, there, err := s.gitlab.File(ctx, reference.Kind.Path(reference.Name))
+		content, there, err := s.gitlab.File(ctx, s.modules.File(reference.Kind, reference.Name))
 		if err != nil {
 			return err
 		}
 		owner := ""
 		if there {
-			owner, _, _ = reference.Kind.Parse(reference.Name, content) // a file that is not one of a Capacity has no owner
+			// A file that is not one of a Capacity has no owner.
+			found, _ := s.modules.For(reference.Kind.Name).Parse(runplane.Order{Kind: reference.Kind, Name: reference.Name}, content)
+			owner = found.Owner
 		}
 		if owner != w.agent.ID {
 			return notYours(reference.Parameter)

@@ -23,11 +23,15 @@ All tasks and tools: `docs/reference/harness.md`.
 and the server writes nothing else (ADR-0007). It keeps its agents in PostgreSQL (ADR-0010);
 what exists is read from GitLab and Kubernetes, never from there. Behaviour: `openspec/`; API: `docs/reference/capacity-api.md`.
 
-- `internal/capacity`: the model, without input or output. Kinds, records, the phase function.
+- `internal/capacity`: the model, without input or output or the name of an engine. Kinds, records,
+  the phase function.
+- `internal/runplane`: the contract of the modules that turn a Capacity into a file and read what
+  became of it, one package for each engine; `cmd/a2p/modules.go` names them (ADR-0018).
 - `internal/gitlab`, `internal/kube` over `internal/upstream`: all the calls. `TestOnlyWrites`
   fails on a third write.
 - `internal/store`: PostgreSQL. Migrations are in `migrations/`; one that was merged never changes.
-- `internal/ucp`: discovery and negotiation. `internal/server`: configuration, operations.
+- `internal/ucp`: discovery and negotiation. `internal/server`: configuration, operations; it
+  knows no module.
 - Decisions: `docs/explanation/decisions/` (an ADR is required for a change of
   language, a data model, or a new runtime dependency).
 

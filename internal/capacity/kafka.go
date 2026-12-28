@@ -16,6 +16,6 @@ var kafka = service(Kind{
 		"It is one pod with one volume and no backup, and a full volume stops the service until an operator enlarges or empties it. " +
 		"A pod that does not start shows as reconciling until it starts or the kafka is released.",
 	Attachable: true,
-	secretKeys: []string{"host", "port", "bootstrap", "username", "password", "mechanism", "protocol", "rotation"},
+	SecretKeys: []string{"host", "port", "bootstrap", "username", "password", "mechanism", "protocol", "rotation"},
 	Loss:       "the kafka, its topics, its messages, its volume and its users: nothing of them can be restored",
-}, 9092, kafkaPlans)
+}, kafkaPlans)

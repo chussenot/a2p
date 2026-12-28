@@ -15,14 +15,17 @@ import (
 	"github.com/chussenot/a2p/internal/store/storetest"
 )
 
+// sources stands for the modules: any two systems.
+func sources(string) (applied, available string) { return "gitlab", "kubernetes" }
+
 func open(t *testing.T, file string) *pgxpool.Pool {
 	t.Helper()
-	return opened(t)(store.Open(t.Context(), file))
+	return opened(t)(store.Open(t.Context(), file, sources))
 }
 
 func openAdmin(t *testing.T, file string) *pgxpool.Pool {
 	t.Helper()
-	return opened(t)(store.OpenAdmin(t.Context(), file))
+	return opened(t)(store.OpenAdmin(t.Context(), file, sources))
 }
 
 func opened(t *testing.T) func(*pgxpool.Pool, error) *pgxpool.Pool {
@@ -69,7 +72,7 @@ func TestConnectionStringRefused(t *testing.T) {
 			if err := os.WriteFile(file, []byte(tt.content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			_, err := store.Open(t.Context(), file)
+			_, err := store.Open(t.Context(), file, sources)
 			if err == nil {
 				t.Fatal("accepted")
 			}
@@ -94,7 +97,7 @@ func TestVerifyFull(t *testing.T) {
 	if err := os.WriteFile(file, []byte(strings.Replace(string(content), "sslmode=disable", "sslmode=verify-full", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Open(t.Context(), file); err == nil || !strings.Contains(err.Error(), "TLS") {
+	if _, err := store.Open(t.Context(), file, sources); err == nil || !strings.Contains(err.Error(), "TLS") {
 		t.Errorf("error = %v, want that the server has no TLS", err)
 	}
 }
@@ -130,7 +133,7 @@ func TestLimits(t *testing.T) {
 
 func TestWrongPassword(t *testing.T) {
 	db := storetest.New(t)
-	_, err := store.Open(t.Context(), db.File(t, "a2p_server", "wr0ng-one"))
+	_, err := store.Open(t.Context(), db.File(t, "a2p_server", "wr0ng-one"), sources)
 	if err == nil {
 		t.Fatal("accepted")
 	}
@@ -176,7 +179,7 @@ func TestAdministrator(t *testing.T) {
 	if got := value(t, pool, "SELECT applied_by FROM schema_migration WHERE version = 1"); got != db.AdminName {
 		t.Errorf("applied by %s, want %s", got, db.AdminName)
 	}
-	if _, err := store.OpenAdmin(t.Context(), db.ServerFile); err == nil || !strings.Contains(err.Error(), "a2p_server is not an administrator") {
+	if _, err := store.OpenAdmin(t.Context(), db.ServerFile, sources); err == nil || !strings.Contains(err.Error(), "a2p_server is not an administrator") {
 		t.Errorf("the server's role as an administrator: %v", err)
 	}
 }

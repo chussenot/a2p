@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/store/storetest"
 )
@@ -22,8 +23,14 @@ import (
 // With this variable, the test binary is the command a2p, in a process of its own.
 const asCommand = "A2P_TEST_COMMAND"
 
+// With this one too, a2p has a kind of this name, and no module for it.
+const withKind = "A2P_TEST_KIND"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(asCommand) != "" {
+		if kind := os.Getenv(withKind); kind != "" {
+			capacity.Add(&capacity.Kind{Name: kind})
+		}
 		main()
 	}
 	os.Exit(m.Run())
@@ -92,7 +99,7 @@ func TestAgentCommands(t *testing.T) {
 	if code, _, stderr := a2p(t, db.AdminFile, "database", "migrate"); code != 0 {
 		t.Fatal(stderr)
 	}
-	server, err := store.Open(t.Context(), db.ServerFile)
+	server, err := store.Open(t.Context(), db.ServerFile, sources)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +299,7 @@ func TestAgentImport(t *testing.T) {
 		}
 	}
 
-	server, err := store.Open(t.Context(), db.ServerFile)
+	server, err := store.Open(t.Context(), db.ServerFile, sources)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,53 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "a2p-att-x0",
+    "namespace": "argocd",
+    "annotations": {
+      "a2p.chussenot.github.io/owner": "agt-0123456789abcdef0123456789abcdef"
+    },
+    "finalizers": [
+      "resources-finalizer.argocd.argoproj.io",
+      "post-delete-finalizer.argocd.argoproj.io",
+      "post-delete-finalizer.argocd.argoproj.io/cleanup"
+    ]
+  },
+  "spec": {
+    "project": "default",
+    "source": {
+      "repoURL": "http://gitlab.gitlab.svc/root/a2p.git",
+      "targetRevision": "main",
+      "path": "platform/attachment",
+      "helm": {
+        "valuesObject": {
+          "name": "x0",
+          "owner": "agt-0123456789abcdef0123456789abcdef",
+          "serviceKind": "redis",
+          "service": "s",
+          "serviceNamespace": "a2p-redis-s",
+          "namespace": "n",
+          "alias": "a",
+          "rotation": 1
+        }
+      }
+    },
+    "destination": {
+      "server": "https://kubernetes.default.svc"
+    },
+    "syncPolicy": {
+      "automated": {
+        "prune": true,
+        "selfHeal": true
+      },
+      "retry": {
+        "limit": 5,
+        "backoff": {
+          "duration": "10s",
+          "factor": 2,
+          "maxDuration": "1m"
+        }
+      }
+    }
+  }
+}

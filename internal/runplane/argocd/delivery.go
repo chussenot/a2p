@@ -1,19 +1,18 @@
-package server
+package argocd
 
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"regexp"
 	"slices"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/runplane"
 )
 
-// application is what the server looks at in an Application of Argo CD.
-type application struct {
-	object
+// parentApplication is what the module looks at in the Application that holds a directory of files.
+type parentApplication struct {
 	Status struct {
 		Sync struct {
 			Revision string `json:"revision"`
@@ -55,17 +54,18 @@ func applicationPath(name string) string {
 	return "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/" + name
 }
 
-// delivered reads the execution of a kind that Argo CD applies from GitLab's main, with
-// the Application that holds what agents requested. The Capacity's own entry comes first:
+// Delivered reads the execution of a kind that Argo CD applies from GitLab's main, with
+// the Application that holds what agents requested, its parent. The file of the Capacity is an
+// object of this kind and namespace, with the name of the Capacity's resources. The Capacity's own entry comes first:
 // the operation is the whole Application's, and the next one can be for somebody else.
 //
 // The table is in the design of add-capacity-crossplane, first match first.
-func delivered(ctx context.Context, s *Server, log *slog.Logger, t *target, accepted, parent, kind, namespace string) (capacity.Execution, string, error) {
+func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits, parent, kind, namespace string) (capacity.Execution, string, error) {
 	const unknown = "Argo CD does not say whether it applied it."
-	var app application
-	switch ok, err := s.live(ctx, t, applicationPath(parent), &app); {
+	var app parentApplication
+	switch ok, err := s.Get(ctx, applicationPath(parent), &app); {
 	case err != nil:
-		log.Warn("kubernetes", "error", err.Error())
+		s.Log.Warn("kubernetes", "error", err.Error())
 		return capacity.NotKnown, "Argo CD's Application " + parent + " could not be read.", nil
 	case !ok:
 		return capacity.NotKnown, "Argo CD has no Application " + parent + ".", nil
@@ -74,7 +74,7 @@ func delivered(ctx context.Context, s *Server, log *slog.Logger, t *target, acce
 	// Argo CD's own words can name another agent's Capacity: they are for the log.
 	failed := func(own, theirs string) (capacity.Execution, string, error) {
 		if own == "" {
-			log.Warn("argocd", "application", parent, "message", theirs)
+			s.Log.Warn("argocd", "application", parent, "message", theirs)
 			own = "Argo CD could not apply what is on main. The owner has its message."
 		}
 		return capacity.NotExecuted, own, nil
@@ -88,7 +88,7 @@ func delivered(ctx context.Context, s *Server, log *slog.Logger, t *target, acce
 		if !commitPattern.MatchString(revision) { // Argo CD can also say HEAD, which GitLab resolves to its own
 			return false, false, nil
 		}
-		contained, err = s.gitlab.Contains(ctx, revision, accepted)
+		contained, err = commits.Contains(ctx, revision, s.Accepted)
 		if errors.Is(err, gitlab.ErrUnknownCommit) {
 			return false, false, nil
 		}
@@ -103,7 +103,7 @@ func delivered(ctx context.Context, s *Server, log *slog.Logger, t *target, acce
 	case !compared:
 		return capacity.Awaiting, "Merged. Argo CD has not read it from GitLab yet: it looks every 30 seconds.", nil
 	}
-	name := t.kind.ResourceName(t.name)
+	name := s.ResourceName()
 	own := func(entries []syncedResource) *syncedResource {
 		i := slices.IndexFunc(entries, func(e syncedResource) bool {
 			return e.Kind == kind && e.Name == name && e.Namespace == namespace
@@ -114,7 +114,7 @@ func delivered(ctx context.Context, s *Server, log *slog.Logger, t *target, acce
 		return &entries[i]
 	}
 	entry := own(app.Status.Resources)
-	if entry == nil && !t.onMain || entry != nil && t.onMain && entry.Status == "Synced" {
+	if entry == nil && !s.OnMain || entry != nil && s.OnMain && entry.Status == "Synced" {
 		return capacity.Executed, "Argo CD applied it.", nil
 	}
 	revision := operation.SyncResult.Revision

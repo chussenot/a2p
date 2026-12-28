@@ -46,7 +46,7 @@ func TestCapacityCommands(t *testing.T) {
 	for _, name := range []string{"alice", "bob"} {
 		ok("agent", "create", "--name", name, "--owner", "Team "+name, "--profile", "https://"+name+".example/", "--policy", write(t, limited))
 	}
-	server, err := store.Open(t.Context(), db.ServerFile)
+	server, err := store.Open(t.Context(), db.ServerFile, sources)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestCapacityReleaseInUse(t *testing.T) {
 			t.Fatalf("%v: exit %d, %s", args, code, stderr)
 		}
 	}
-	server, err := store.Open(t.Context(), db.ServerFile)
+	server, err := store.Open(t.Context(), db.ServerFile, sources)
 	if err != nil {
 		t.Fatal(err)
 	}

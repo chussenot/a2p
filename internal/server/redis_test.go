@@ -174,7 +174,7 @@ func TestRedisLifecycle(t *testing.T) {
 
 	w.gitlab.merge(1) // commit 2
 	content := w.gitlab.files[redisFile]
-	if owner, p, err := capacity.Lookup("redis").Parse("x", []byte(content)); err != nil || owner != w.id("alice") || p["plan"] != "small" ||
+	if owner, p, err := withModule("redis").Parse("x", []byte(content)); err != nil || owner != w.id("alice") || p["plan"] != "small" ||
 		!strings.Contains(content, "resources-finalizer.argocd.argoproj.io") || !strings.Contains(content, `"name": "a2p-redis-x"`) {
 		t.Errorf("%v: %s", err, content)
 	}
@@ -319,16 +319,17 @@ func TestConnectionCameWithTheLaterVersion(t *testing.T) {
 // directory of the kind, which has the name of that directory: platform/apps/ makes it so.
 func TestParentApplications(t *testing.T) {
 	for _, k := range capacity.Kinds() {
-		if k.Executes != "argocd" {
+		if applied, _ := sources(k.Name); applied != "argocd" {
 			continue
 		}
-		parent := path.Base(k.Directory())
+		directory := withModule(k.Name).Directory()
+		parent := path.Base(directory)
 		content, err := os.ReadFile("../../platform/apps/" + parent + ".yaml")
 		if err != nil {
 			t.Errorf("%s: %v", k.Name, err)
 			continue
 		}
-		for _, line := range []string{"\n  name: " + parent + "\n", "\n    path: " + k.Directory() + "\n"} {
+		for _, line := range []string{"\n  name: " + parent + "\n", "\n    path: " + directory + "\n"} {
 			if !strings.Contains(string(content), line) {
 				t.Errorf("%s: platform/apps/%s.yaml has no line %q", k.Name, parent, strings.TrimSpace(line))
 			}

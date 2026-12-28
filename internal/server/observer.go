@@ -96,7 +96,8 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 	if merged != nil {
 		t.merged = merged.MergedSHA
 	}
-	f := capacity.Facts{Action: t.action, State: t.state, ExecutionSource: k.Executes, AvailableSource: k.Provides}
+	f := capacity.Facts{Action: t.action, State: t.state}
+	f.ExecutionSource, f.AvailableSource = s.modules.Sources(k.Name)
 	if o.EndedAt != nil {
 		// Its name, its file and its resources can be another's by now. Whoever took the name found it free,
 		// or the last word was said already.
@@ -122,8 +123,8 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 	sight.Phase, sight.Reason, sight.Conditions = status.Phase, status.Reason, status.Conditions
 	sight.OnMain, sight.Parameters = t.onMain, t.parameters
 	sight.Resources = append(sight.Resources, f.Resources...)
-	if t.pipeline != nil {
-		sight.PipelineID, sight.PipelineURL = t.pipeline.ID, s.reachable(t.pipeline.WebURL)
+	if t.run != nil {
+		sight.PipelineID, sight.PipelineURL = t.run.ID, s.reachable(t.run.URL)
 	}
 
 	answered := t.onMain || t.accepted != ""

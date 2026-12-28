@@ -66,7 +66,7 @@ func newAttachmentWorld(t *testing.T) *world {
 // numbers. No observation is due for it.
 func (w *world) owns(agent, kind, name string, p capacity.Parameters) {
 	w.t.Helper()
-	k, owner := capacity.Lookup(kind), w.id(agent)
+	k, owner := withModule(kind), w.id(agent)
 	content, err := k.Render(name, owner, p)
 	if err != nil {
 		w.t.Fatal(err)
@@ -357,7 +357,7 @@ func TestAttachmentLifecycle(t *testing.T) {
 
 	w.gitlab.merge(1) // commit 2
 	first := w.gitlab.files[attachmentFile]
-	if owner, p, err := capacity.Attachment.Parse("x", []byte(first)); err != nil || owner != w.id("alice") || p["rotation"] != 1 || p["service"] != "redis.orders" {
+	if owner, p, err := withModule("attachment").Parse("x", []byte(first)); err != nil || owner != w.id("alice") || p["rotation"] != 1 || p["service"] != "redis.orders" {
 		t.Errorf("%v: %s", err, first)
 	}
 	// What a2p-caches says of an Application of that name is nothing to an attachment.
@@ -508,6 +508,7 @@ func TestAttachmentEvidence(t *testing.T) {
 				w.attached(*tt.app)
 			}
 			a := w.attachment(tt.phase)
+			w.observed(t, a)
 			w.says(a, tt.says)
 			if tt.says != repaired && strings.Contains(a.raw, repaired) {
 				t.Errorf("the message of a repair, without one: %s", a.raw)

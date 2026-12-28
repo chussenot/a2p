@@ -1,0 +1,179 @@
+// Package runplane is the contract between the control plane, which decides what a Capacity is, and
+// the modules that execute one through an engine: Terraform, Crossplane or Argo CD (ADR-0018). A
+// module turns a Capacity into the content of one file and reads what became of it. It writes
+// nothing: the control plane delivers every file. Specified in openspec, capability run-plane.
+package runplane
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+
+	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/upstream"
+)
+
+// Contract is the version of Module. A module that was written for another one is refused when the
+// program starts.
+const Contract = 1
+
+// Order is a Capacity as the control plane decided it: all that a module may know of it.
+type Order struct {
+	Kind *capacity.Kind
+	Name string
+	// Owner is the id of the agent, for an annotation or a tag. A module decides nothing from it.
+	Owner      string
+	Parameters capacity.Parameters
+}
+
+// ResourceName is the name of the resources of the Capacity.
+func (o Order) ResourceName() string { return o.Kind.ResourceName(o.Name) }
+
+// Description is what a module says of itself.
+type Description struct {
+	Name     string // unique among the modules
+	Contract int    // the Contract it was written for
+	Engine   string // what agents read as the provisioner
+	// Applied and Available are the sources of the conditions of these names: who applies main, and
+	// who says what became of the resources.
+	Applied, Available string
+	Kinds              []string
+}
+
+// Look is one question about a Capacity.
+type Look struct {
+	Order
+	OnMain bool // false once the file is gone
+	// Accepted is the last commit of main that touched the file. Without one, nothing was to be
+	// executed.
+	Accepted string
+	Log      *slog.Logger
+}
+
+// Evidence is what a module found. The control plane makes the phase of it, by the same rules for
+// every module.
+type Evidence struct {
+	Execution capacity.Execution // of the accepted commit, empty when there is none
+	Message   string
+	Run       *Run // what executed it, when the engine has a name for it
+	Resources []capacity.Resource
+}
+
+// Run is an execution that has an id and a page.
+type Run struct {
+	ID  int
+	URL string
+}
+
+// Module executes the Capacities of some kinds through one engine.
+type Module interface {
+	Describe() Description
+	// File is the path of the file of a Capacity in the repository, from its kind and its name alone.
+	File(Order) string
+	// Render is the content of that file: the same bytes for the same Capacity, always.
+	Render(Order) ([]byte, error)
+	// Parse completes at, which has what the path says, with what the content says. It refuses a file
+	// that Render would not have written.
+	Parse(at Order, content []byte) (Order, error)
+	// Connection is where the Capacity is used from once it is ready, or nil. It holds references only,
+	// never a credential, and nothing is read for it.
+	Connection(Order) any
+	// Observe reads the execution, then the resources: an execution that ends in between is not taken
+	// for a drift. It fails when GitLab did not answer. An engine that did not answer is evidence.
+	Observe(context.Context, Look) (Evidence, error)
+}
+
+// Commits is what a module asks of the history of main.
+type Commits interface {
+	// Contains says whether a commit has another one behind it. It fails with
+	// gitlab.ErrUnknownCommit when GitLab does not have the commit.
+	Contains(ctx context.Context, commit, ancestor string) (bool, error)
+}
+
+// Objects is what a module asks of Kubernetes.
+type Objects interface {
+	// Get reads the object at an API path, and returns false when it does not exist.
+	Get(ctx context.Context, path string, into any) (bool, error)
+}
+
+// Marshal is the content of a file: JSON that a person can review.
+func Marshal(file any) ([]byte, error) {
+	content, err := json.MarshalIndent(file, "", "  ")
+	return append(content, '\n'), err
+}
+
+// ReadBack completes at with the owner and the parameters that a module found in the content of a
+// file. It fails when the module would not have written this file for them.
+func ReadBack(m Module, at Order, content []byte, owner string, p capacity.Parameters) (Order, error) {
+	if !capacity.ValidAgent(owner) {
+		return Order{}, errors.New("no valid owner")
+	}
+	if err := at.Kind.Fits(p); err != nil {
+		return Order{}, err
+	}
+	at.Owner, at.Parameters = owner, p
+	want, err := m.Render(at)
+	if err != nil {
+		return Order{}, err
+	}
+	if !sameJSON(want, content) {
+		return Order{}, errors.New("not a file a2p writes")
+	}
+	return at, nil
+}
+
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	// Marshal sorts the keys.
+	p, _ := json.Marshal(x)
+	q, _ := json.Marshal(y)
+	return bytes.Equal(p, q)
+}
+
+// Sight reads the objects of one Look.
+type Sight struct {
+	Look
+	objects Objects
+	silent  error // of Kubernetes, once it did not answer
+}
+
+// NewSight reads for a Look.
+func NewSight(l Look, o Objects) *Sight { return &Sight{Look: l, objects: o} }
+
+// Get reads an object from Kubernetes, unless that did not answer for this Look already: each such
+// call can take 10 seconds, in which others wait to be observed.
+func (s *Sight) Get(ctx context.Context, path string, into any) (bool, error) {
+	if s.silent != nil {
+		return false, s.silent
+	}
+	ok, err := s.objects.Get(ctx, path, into)
+	if errors.Is(err, upstream.ErrUnavailable) {
+		s.silent = err
+	}
+	return ok, err
+}
+
+// Resource reads one resource. matches is asked only when main wants the resource: whatever is left
+// after a release differs from what main asks for.
+func (s *Sight) Resource(ctx context.Context, kind, name, path string, into any, matches func() bool) capacity.Resource {
+	resource := capacity.Resource{Kind: kind, Name: name, State: capacity.Different, Health: capacity.Working}
+	ok, err := s.Get(ctx, path, into)
+	switch {
+	case err != nil:
+		s.Log.Warn("kubernetes", "error", err.Error())
+		resource.State, resource.Err, resource.Message = capacity.Unread, err, "Kubernetes refused the server's request."
+		if errors.Is(err, upstream.ErrUnavailable) {
+			resource.Message = "Kubernetes did not answer."
+		}
+	case !ok:
+		resource.State = capacity.Absent
+	case s.OnMain && matches():
+		resource.State = capacity.Matching
+	}
+	return resource
+}

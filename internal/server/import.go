@@ -14,14 +14,15 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/store"
 )
 
 // Import brings what the registry has to its state in GitLab and adds what it lacks, or only says
 // what it would do. admin is an administrator's: the server's role has no right to it. named says
 // which agent, by id, a name in a record without an id means.
-func Import(ctx context.Context, c *Config, admin *pgxpool.Pool, named map[string]string, apply bool) (*store.Taken, error) {
-	s := &Server{config: c, gitlab: gitlab.New(c.GitLab.URL, c.GitLab.ProjectID, c.GitLab.Username, c.GitLab.TokenFile)}
+func Import(ctx context.Context, c *Config, project *gitlab.Project, modules *runplane.Registry, admin *pgxpool.Pool, named map[string]string, apply bool) (*store.Taken, error) {
+	s := &Server{config: c, gitlab: project, modules: modules}
 	// Everything is read before the transaction, which would hold up the servers, and which
 	// PostgreSQL ends when it waits.
 	t, left, err := s.takeover(ctx, admin)
@@ -147,7 +148,7 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 	slices.SortStableFunc(t.Known, func(a, b store.Known) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
 
 	for _, k := range capacity.Kinds() {
-		files, err := s.gitlab.Files(ctx, k.Directory())
+		files, err := s.gitlab.Files(ctx, s.modules.Directory(k))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -157,7 +158,7 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 				continue
 			}
 			id := capacity.ID(k.Name, name)
-			content, there, err := s.gitlab.File(ctx, k.Path(name))
+			content, there, err := s.gitlab.File(ctx, s.modules.File(k, name))
 			if err != nil {
 				return nil, nil, err
 			}
@@ -165,11 +166,11 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 				continue
 			}
 			t.Files[id] = nil
-			owner, _, err := k.Parse(name, content)
+			found, err := s.modules.For(k.Name).Parse(runplane.Order{Kind: k, Name: name}, content)
 			if err != nil {
 				left = append(left, fmt.Sprintf("%s: its file on main cannot be read, so nobody can use it: %v. Correct it, then import again", id, err))
 			}
-			t.Owners[id] = owner
+			t.Owners[id] = found.Owner
 		}
 	}
 	return t, left, nil
@@ -199,7 +200,7 @@ func (s *Server) commitWith(ctx context.Context, number int, record capacity.Rec
 // it does, must be that of the record.
 func (s *Server) behind(ctx context.Context, id, owner string) (*store.Past, error) {
 	k, name := capacity.ParseID(id)
-	commits, err := s.gitlab.FileCommits(ctx, k.Path(name))
+	commits, err := s.gitlab.FileCommits(ctx, s.modules.File(k, name))
 	if err != nil {
 		return nil, err
 	}

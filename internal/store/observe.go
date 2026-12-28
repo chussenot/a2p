@@ -378,9 +378,7 @@ func (r *Request) conclude(ctx context.Context, tx pgx.Tx, s *Sight) error {
 // or that the owner refused it.
 func (r *Request) project(ctx context.Context, tx pgx.Tx, state capacity.ChangeState) error {
 	f := capacity.Facts{Action: capacity.Create, State: state}
-	if k := capacity.Lookup(r.Kind); k != nil {
-		f.ExecutionSource, f.AvailableSource = k.Executes, k.Provides
-	}
+	f.ExecutionSource, f.AvailableSource = sourcesOf(tx, r.Kind)
 	s, _ := capacity.Decide(f)
 	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
 		return err
@@ -416,9 +414,7 @@ func (r *Request) projectMerge(ctx context.Context, tx pgx.Tx) error {
 		return nil
 	}
 	f := capacity.Facts{OnMain: onMain, Action: r.Action, State: capacity.Merged, Execution: capacity.Awaiting, ExecutionMessage: "It was merged. Nobody has looked at its execution yet."}
-	if k := capacity.Lookup(r.Kind); k != nil {
-		f.ExecutionSource, f.AvailableSource = k.Executes, k.Provides
-	}
+	f.ExecutionSource, f.AvailableSource = sourcesOf(tx, r.Kind)
 	s, _ := capacity.Decide(f)
 	s.Conditions[2].Message = "Nobody has looked at the resources since the merge."
 	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
@@ -431,9 +427,7 @@ func (r *Request) projectMerge(ctx context.Context, tx pgx.Tx) error {
 // leaveName says how a Capacity ended whose name was found free: nothing is left of it.
 func (r *Request) leaveName(ctx context.Context, tx pgx.Tx) error {
 	f := capacity.Facts{Action: r.Action, State: capacity.Merged, Execution: capacity.Executed, ExecutionMessage: "Its name was found free."}
-	if k := capacity.Lookup(r.Kind); k != nil {
-		f.ExecutionSource, f.AvailableSource = k.Executes, k.Provides
-	}
+	f.ExecutionSource, f.AvailableSource = sourcesOf(tx, r.Kind)
 	s, _ := capacity.Decide(f)
 	return r.lastWord(ctx, tx, s)
 }
@@ -447,9 +441,7 @@ func (r *Request) losePlace(ctx context.Context, tx pgx.Tx) error {
 		{Type: "Applied", Status: "Unknown", Reason: placeTaken, Message: nobody + "at the execution of its removal."},
 		{Type: "Available", Status: "Unknown", Reason: placeTaken, Message: nobody + "for what is left of its resources."},
 	}}
-	if k := capacity.Lookup(r.Kind); k != nil {
-		s.Conditions[1].Source, s.Conditions[2].Source = k.Executes, k.Provides
-	}
+	s.Conditions[1].Source, s.Conditions[2].Source = sourcesOf(tx, r.Kind)
 	return r.lastWord(ctx, tx, s)
 }
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/runplane/runplanetest"
 	"github.com/chussenot/a2p/internal/ucp"
 )
 
@@ -100,10 +101,10 @@ type serviceCase struct {
 // the cluster, and what alice reads of it.
 type service struct {
 	*world
-	kind *capacity.Kind
+	kind runplanetest.Kind
 }
 
-func (w *world) service(kind string) service { return service{w, capacity.Lookup(kind)} }
+func (w *world) service(kind string) service { return service{w, withModule(kind)} }
 
 func (s service) file() string   { return s.kind.Path("x") }
 func (s service) url() string    { return capacities + "/" + capacity.ID(s.kind.Name, "x") }
@@ -499,7 +500,7 @@ func TestServiceAttachment(t *testing.T) {
 			accepted := w.send("alice", http.MethodPost, capacities, attach("x", tt.kind+".orders", "team-a", "cache"), 1)
 			w.want(accepted, 202, "")
 			file := w.gitlab.branches[w.gitlab.made[0]]
-			toRedis, _ := capacity.Attachment.Render("x", w.id("alice"), capacity.Parameters{"service": "redis.orders", "namespace": "team-a", "alias": "cache", "rotation": 1})
+			toRedis, _ := withModule("attachment").Render("x", w.id("alice"), capacity.Parameters{"service": "redis.orders", "namespace": "team-a", "alias": "cache", "rotation": 1})
 			want := strings.NewReplacer(`"serviceKind": "redis"`, `"serviceKind": "`+tt.kind+`"`, `"serviceNamespace": "a2p-redis-orders"`, `"serviceNamespace": "`+k.ResourceName("orders")+`"`).Replace(string(toRedis))
 			if file.path != attachmentFile || file.content != want || want == string(toRedis) {
 				t.Errorf("the merge request writes %s: %s", file.path, file.content)

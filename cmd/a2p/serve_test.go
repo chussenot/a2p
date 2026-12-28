@@ -38,3 +38,18 @@ func TestServeRefuses(t *testing.T) {
 		}
 	}
 }
+
+// A program that was built with a kind and without its module does nothing at all, neither as a server
+// nor for an administrator: the files do not exist, and are not asked for.
+func TestKindWithoutAModule(t *testing.T) {
+	t.Setenv(withKind, "later")
+	file := write(t, "a token")
+	config := write(t, strings.ReplaceAll(`{"listen":"127.0.0.1:0","public_url":"https://a2p.example",
+		"gitlab":{"url":"https://gitlab.example","project_id":7,"username":"a2p-server","token_file":"/none"},
+		"kubernetes":{"url":"https://kubernetes.example","ca_file":"/none","token_file":"/none"},"database":{"url_file":"/none"}}`, "/none", file))
+	for _, args := range [][]string{{"serve", "--config", config}, {"registry", "import", "--config", config}} {
+		if code, stdout, stderr := a2p(t, "/none", args...); code != 1 || stdout != "" || stderr != "a2p: later has no module\n" {
+			t.Errorf("%v: exit %d, %q, %q", args, code, stdout, stderr)
+		}
+	}
+}

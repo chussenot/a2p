@@ -112,7 +112,7 @@ func (r Record) valid() error {
 	if r.Action == Release {
 		return nil
 	}
-	return k.fits(r.Parameters)
+	return k.Fits(r.Parameters)
 }
 
 func (r Record) json() string {
@@ -123,7 +123,7 @@ func (r Record) json() string {
 
 func parseRecord(line string) (Record, bool) {
 	var r Record
-	if decodeStrict([]byte(line), &r) != nil || r.valid() != nil {
+	if DecodeStrict([]byte(line), &r) != nil || r.valid() != nil {
 		return Record{}, false
 	}
 	return r, true

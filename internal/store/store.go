@@ -21,15 +21,30 @@ import (
 //go:embed roles.sql
 var Roles string
 
+// Sources says whose word the conditions Applied and Available of a kind are. The modules of the run
+// plane know it, and the store needs it where it records a phase without a look at the Capacity.
+type Sources func(kind string) (applied, available string)
+
+const sourcesKey = "a2p.sources"
+
+// sourcesOf asks the function that the pool of this transaction was opened with.
+func sourcesOf(tx pgx.Tx, kind string) (applied, available string) {
+	return tx.Conn().PgConn().CustomData()[sourcesKey].(Sources)(kind)
+}
+
 // Open connects with the server's role: the file has its connection string.
-func Open(ctx context.Context, file string) (*pgxpool.Pool, error) {
-	return open(ctx, file, nil)
+func Open(ctx context.Context, file string, sources Sources) (*pgxpool.Pool, error) {
+	return open(ctx, file, func(_ context.Context, conn *pgx.Conn) error {
+		conn.PgConn().CustomData()[sourcesKey] = sources
+		return nil
+	})
 }
 
 // OpenAdmin connects as an administrator. What it creates belongs to a2p_admin, while
 // session_user still names the person.
-func OpenAdmin(ctx context.Context, file string) (*pgxpool.Pool, error) {
+func OpenAdmin(ctx context.Context, file string, sources Sources) (*pgxpool.Pool, error) {
 	return open(ctx, file, func(ctx context.Context, conn *pgx.Conn) error {
+		conn.PgConn().CustomData()[sourcesKey] = sources
 		if _, err := conn.Exec(ctx, "SET ROLE a2p_admin"); err != nil {
 			return fmt.Errorf("%s is not an administrator of a2p: %w", conn.Config().User, err)
 		}
