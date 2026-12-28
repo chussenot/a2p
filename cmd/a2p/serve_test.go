@@ -32,7 +32,7 @@ func TestServeRefuses(t *testing.T) {
 		"empty token file":              {os.DevNull, db.ServerFile, "", os.DevNull},
 		"placement without a region":    {token, db.ServerFile, `,"placements":[{"name":"a","provider":"aws","account":"123456789012","residency":"eu","environment":"x"}]`, `placement "a": region must have`},
 		"offering without a module":     {token, db.ServerFile, `,"offerings":[{"kind":"redis","plan":"tiny","module":"helm","placements":["local"],"description":"x"}]`, `offering redis.tiny: there is no module "helm"`},
-		"offering that cannot be made":  {token, db.ServerFile, `,"offerings":[{"kind":"cache","module":"argocd","placements":["local"]}]`, "offering cache: the module argocd cannot make a cache in local"},
+		"offering that cannot be made":  {token, db.ServerFile, `,"offerings":[{"kind":"cache","module":"argocd","placements":["local"]}]`, "offering cache: the module argocd cannot make the kind cache in local"},
 		"typing error in an offering":   {token, db.ServerFile, `,"offerings":[{"kind":"redis","plans":"tiny"}]`, "plans"},
 		"setting that is a list":        {token, db.ServerFile, `,"offerings":[{"kind":"redis","settings":{"memory_mib":[64]}}]`, "memory_mib"},
 	} {
