@@ -58,8 +58,10 @@ The file goes; the parent removes the Application; its finalizer removes the man
 once while its bucket lives. So the proof has three parts:
 
 1. The chart states Crossplane's finalizer, `finalizer.managedresource.crossplane.io`, on each managed resource. Then none can go before the provider has seen that AWS has nothing.
-2. A job in each synchronisation reads the managed resources of the chart, and when all are there with their finalizer, writes the ConfigMap `a2p-<uid>` into `a2p-jobs-<placement>`: `made`, with kind, name and owner. It fails when the ConfigMap is there for another kind, name or owner.
-3. The `PostDelete` job turns `made` into `ended`. Without `made` it writes nothing, says so and ends well: if it failed, the Application would stay, and nobody could begin again.
+2. The ConfigMap `a2p-<uid>` in `a2p-jobs-<placement>` says what this cluster has had: kind, name, owner, and `made`. A `PreSync` job compares the first three and fails when they are others, or when it says `ended`, before anything is applied: a Capacity ends once, and an owner does not change by a line in a file. A `Sync` hook, in the same wave as the managed resources, waits until all of them are there with their finalizer, and writes `made`. It is no `PostSync` hook: that would wait until they are healthy, and a creation that AWS refused could then never end by itself.
+3. The `PostDelete` job compares again and turns `made` into `ended`. Without `made` it writes nothing, says so and ends well: if it failed, the Application would stay, and nobody could begin again.
+
+Each of these jobs also reads the placement's `ProviderConfig` and fails, or writes nothing after a removal, when the account of its role is not the one in the file. Names of buckets are shared by all accounts, those of roles are not: with a role of the wrong account the provider would find no such role, and a grant would be said to have ended while the workload still has it.
 
 `released` needs the Application and the managed resources gone *and* the ConfigMap that says `ended` for this kind and name. a2p reads it by its name. They stay: a hundred bytes for a Capacity that was.
 
@@ -78,7 +80,7 @@ A full bucket keeps `Bucket` in deletion with `Synced=False`. That is a refusal 
 | The cluster is lost | `unknown` | A new cluster, `main`; the objects have their external names from the chart and take over what exists. They can only find a bucket of the same Capacity, because the name has a part of its `uid`. An ARN of a bucket does not say its account, so the role has the condition `aws:ResourceAccount` in each statement: AWS refuses it a bucket of somebody else, which is then an error and never `ready` |
 | The cluster is lost with a release under way | `failed`, no proof of the end | The file is put back, then removed |
 | etcd is restored to an earlier time | Capacities that were made since are made again and take over what exists; releases since are carried out again | None. Proofs that were lost concern releases that a2p has recorded as ended |
-| A release is reverted while its bucket is in deletion | The object cannot be saved: Kubernetes ends it once the bucket is empty, and Argo CD makes it again, empty | The bucket's objects are safe as long as there are some. The platform removes the finalizer of the object, without deletion in AWS, and Argo CD makes the object that takes the bucket over and says `made` again |
+| A release is reverted while its bucket is in deletion | The object cannot be saved: Kubernetes ends it once the bucket is empty, and Argo CD makes it again, empty | The bucket's objects are safe as long as there are some. The platform removes the finalizer of the object, without deletion in AWS, sets the ConfigMap back to `made`, and Argo CD makes the object that takes the bucket over |
 | An object removed by hand from the cluster | Argo CD makes it again; meanwhile the provider deletes the bucket if it is empty | As for a bucket deleted by hand |
 
 ## The same request, two engines
@@ -87,8 +89,8 @@ The scenario has one list of steps, and runs it with an offering bound to each e
 
 ## Security
 
-**Owner of a grant.** Terraform's program refuses an access whose service or namespace is not there with the same owner. Here a job of the chart of an access does it, before Argo CD synchronises anything (a `PreSync` hook, with an image that the chart names): it reads the Application of the storage and the namespace, and fails unless both exist, have the owner of the access, and the storage's bucket is the one that the access names. It runs in a namespace
-for such jobs, `a2p-jobs-<placement>`, where no role of a cloud can be had, with `get` on Applications and namespaces. The two jobs that write the ConfigMap have another ServiceAccount, with `get` on the managed kinds in the namespace of the placement, and `get`, `create` and `update` on ConfigMaps in this one. An admission policy could compare owners, and could not require that something exists. A file cannot leave the job out, because admission pins the chart and its revision.
+**Owner of a grant.** Terraform's program refuses an access whose service or namespace is not there with the same owner. Here a job of the chart of an access does it, before Argo CD synchronises anything (a `PreSync` hook, with an image that the chart names): it reads the ConfigMap `a2p-<uid>` of the storage, not its Application, which a merged file can change, and the namespace, and fails unless the first says `made`, both have the owner of the access, and the storage's bucket is the one that the access names. It runs in a namespace
+for such jobs, `a2p-jobs-<placement>`, where no role that can change a cloud can be had, with `get` on these ConfigMaps and on namespaces. The jobs around the ConfigMap have another ServiceAccount, with `get` on the managed kinds and the `ProviderConfig` in the namespace of the placement, and `get`, `create` and `update` on ConfigMaps in this one. An admission policy could compare owners, and could not require that something exists. A file cannot leave the job out, because admission pins the chart and its revision.
 
 A second policy that somebody put on a granted role by hand is found by Terraform and not by Crossplane, whose `Role` does not list what it did not make. Only an administrator of the account can do that. The documentation says so.
 

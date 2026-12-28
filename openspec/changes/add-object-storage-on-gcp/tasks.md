@@ -2,7 +2,7 @@
 
 Each numbered section is one bead. "Proof" is the command that must succeed before the bead closes. Sections 1 and 4 need a GCP project.
 
-## 1. Prepare a project
+## 1. Prepare a project (a2p-m5r.1)
 
 - [ ] 1.1 `terraform/bootstrap/gcp`, applied by its administrator; the public keys of GitLab and of the cluster uploaded
 - [ ] 1.2 Try, and write down in the design: the mapping of audience and branch, with a job of a branch, of a fork and a scheduled one refused; what Crossplane does with a bucket of another project; the condition on names, the limit on grants, the impersonation by Crossplane's provider
@@ -11,7 +11,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: run-terraform-per-capacity 3, human gcp-project
 - Proof: `terraform -chdir=terraform/bootstrap/gcp plan -detailed-exitcode`
 
-## 2. Terraform
+## 2. Terraform (a2p-m5r.2)
 
 - [ ] 2.1 The two root modules, the backend, the provider in the image, the module `terraform-gcp`, the jobs with Google's federation
 - Files: `terraform/modules/gcp/`, `internal/runplane/terraform/`, `cmd/a2p-terraform/`, `templates/a2p-terraform.yml`
@@ -19,7 +19,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: add-object-storage-on-aws 4, add-object-storage-on-aws 5
 - Proof: `mise run check`
 
-## 3. Crossplane
+## 3. Crossplane (a2p-m5r.3)
 
 - [ ] 3.1 The two charts, the packages, the placement's namespace and configuration, the module `crossplane-gcp`; the same names as Terraform's
 - Files: `platform/{object-storage-gcp,access-gcp,gcp-provider}/`, `internal/runplane/crossplane/`
@@ -27,7 +27,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 2, run-crossplane-on-aws 4
 - Proof: `mise run check`
 
-## 4. Proof on GCP, per engine
+## 4. Proof on GCP, per engine (a2p-m5r.4)
 
 - [ ] 4.1 The scenario `gcp` with the steps of `aws`; the table of security; the comparison of engines and that of clouds
 - Files: `scripts/e2e.py`
@@ -35,7 +35,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 1, 3
 - Proof: `scripts/e2e.sh gcp`
 
-## 5. Documentation, review and archive
+## 5. Documentation, review and archive (a2p-m5r.5)
 
 - [ ] 5.1 `docs-curator`: how to prepare a project, how a pod uses an access inside and outside GKE, the differences of both clouds
 - [ ] 5.2 A review of security by a fresh reviewer; every finding is corrected; the change is archived

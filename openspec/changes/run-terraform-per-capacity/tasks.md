@@ -2,7 +2,7 @@
 
 Each numbered section is one bead. "Proof" is the command that must succeed before the bead closes.
 
-## 1. The document and its age
+## 1. The document and its age (a2p-3u7.1)
 
 - [ ] 1.1 The type of the document in `internal/runplane/terraform`, strict to read; its schema in the reference
 - [ ] 1.2 `Evidence.At`, the maximum age of a placement, `evidence_stale`, `observed_at`; the conformance test covers dated evidence
@@ -11,7 +11,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: record-executions 3, add-offerings-and-placements 2
 - Proof: `mise run test`
 
-## 2. The program a2p-terraform
+## 2. The program a2p-terraform (a2p-3u7.2)
 
 - [ ] 2.1 `plan`, `apply`, `finish`, `refresh`, with real Terraform and a provider that needs no cluster in the tests
 - [ ] 2.2 The table of releases in the design, row by row; failure of one, two applies at the same time, settings to forget, a lock that is too old, a resource with another `uid`, one that was deleted by hand, a replacement, a `git` that fails, a tag called `main`, an expression, a sensitive value, a killed process
@@ -21,7 +21,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 1
 - Proof: `mise run check`
 
-## 3. Pipeline out of reach
+## 3. Pipeline out of reach (a2p-3u7.3)
 
 - [ ] 3.1 The project `a2p-pipelines`, the settings and the protected tags of `root/a2p`, a2p's account as its Reporter, runners of the project; pushed by `scripts/gitlab.sh`
 - [ ] 3.2 The jobs with the image by digest, the two identities, artifacts, the schedule, no automatic cancellation, the claims of the token; RBAC for one Secret per state
@@ -30,7 +30,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 2
 - Proof: `mise run check && scripts/platform.sh up`
 
-## 4. Format 2 of the module terraform
+## 4. Format 2 of the module terraform (a2p-3u7.4)
 
 - [ ] 4.1 The file, the search for the newest evidence, the table of executions; the artifact in `internal/gitlab`; the permission of the token
 - [ ] 4.2 `namespace` with both formats; live resources
@@ -39,7 +39,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 1, add-offerings-and-placements 3
 - Proof: `mise run check`
 
-## 5. Proof on the cluster
+## 5. Proof on the cluster (a2p-3u7.5)
 
 - [ ] 5.1 The scenario `terraform` extended by the seven points of the design's acceptance; its former checks for format 1 stay
 - [ ] 5.2 A job's pod killed during a creation and during a release; two merges within a second
@@ -48,7 +48,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 3, 4
 - Proof: `scripts/e2e.sh terraform && scripts/e2e.sh all`
 
-## 6. Documentation, review and archive
+## 6. Documentation, review and archive (a2p-3u7.6)
 
 - [ ] 6.1 `docs-curator`: the program, the document, how to write a root module, ADR-0005 and `providing-resources.md`
 - [ ] 6.2 A fresh reviewer tries to run code or to read another state from a branch; every finding is corrected; the change is archived

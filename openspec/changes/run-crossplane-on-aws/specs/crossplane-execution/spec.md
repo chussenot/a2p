@@ -38,6 +38,18 @@ A Capacity SHALL be `released` only when its Application and its managed resourc
 - **WHEN** the release of a storage with objects is merged
 - **THEN** the phase is `failed` with `release_failed`, the message says that it is not empty, public access is still blocked, and it is `released` without another act once it is empty
 
+#### Scenario: Role of another account
+- **WHEN** the provider configuration of a placement is changed to a role of another account, and the release of an access is merged
+- **THEN** the phase is `failed`, not `released`, and the message names both accounts
+
+#### Scenario: Owner changed in the file
+- **WHEN** a merged commit gives the file of a storage another owner
+- **THEN** nothing is applied, and a grant for the new owner is refused
+
+#### Scenario: Never made
+- **WHEN** AWS refused to make the bucket, and the Capacity is released
+- **THEN** it is `released` without a person
+
 #### Scenario: Cluster built again during a release
 - **WHEN** a release was merged, the cluster was lost before it was executed, and a new cluster applies `main`
 - **THEN** the phase is `failed` with `release_failed`, not `released`, and the name is not free
@@ -55,7 +67,7 @@ A Capacity SHALL be `released` only when its Application and its managed resourc
 - **THEN** the phase is `releasing` until it is back, never `released`
 
 ### Requirement: One namespace, one configuration, one role per placement
-Each placement SHALL have a namespace with one provider configuration that takes the role of that placement. There SHALL be no configuration for the whole cluster. What agents request SHALL be able to install only the listed kinds of managed resource in that namespace, and the jobs of the charts in another one that has no role; neither a configuration nor a Secret. Only the provider SHALL be able to get the token by which the role is taken, and nothing SHALL run in that namespace.
+Each placement SHALL have a namespace with one provider configuration that takes the role of that placement. There SHALL be no configuration for the whole cluster. What it makes for agents SHALL be able to install only the listed managed resources there, and jobs of the charts in another namespace, where no role can change the cloud; neither a configuration nor a Secret. Only the provider SHALL be able to get the token by which the role is taken, and nothing SHALL run in that namespace.
 
 #### Scenario: File with another configuration
 - **WHEN** a file on `main` holds a provider configuration, a Secret or an object of another namespace

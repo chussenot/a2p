@@ -2,7 +2,7 @@
 
 Each numbered section is one bead. "Proof" is the command that must succeed before the bead closes.
 
-## 1. Schemas of 2027-01-01
+## 1. Schemas of 2027-01-01 (a2p-7bz.1)
 
 - [ ] 1.1 `docs/ucp/2027-01-01/`: schemas, OpenAPI, samples; a test that the files of the former versions did not change
 - [ ] 1.2 The profile and the negotiation with three versions
@@ -11,7 +11,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: separate-run-plane 5
 - Proof: `mise run test`
 
-## 2. Answers of 2027-01-01
+## 2. Answers of 2027-01-01 (a2p-7bz.2)
 
 - [ ] 2.1 `Connection` of a module in the general form, and the two closed forms made from it
 - [ ] 2.2 One function per version for a kind, a Capacity, an event; plans with region and residency
@@ -21,7 +21,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 1, add-offerings-and-placements 3
 - Proof: `mise run check`
 
-## 3. References and versions (a2p-xrn)
+## 3. References and versions (a2p-7bz.3)
 
 - [ ] 3.1 `checkReferences` with the negotiated version; a test kind that is attachable and later
 - Files: `internal/server/write.go`
@@ -29,7 +29,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 1
 - Proof: `mise run test`
 
-## 4. Proof, documentation, review and archive
+## 4. Proof, documentation, review and archive (a2p-7bz.4)
 
 - [ ] 4.1 The scenario `agents` with a third agent of `2027-01-01`; the words that must not be in its answers
 - [ ] 4.2 `docs-curator`: the reference, what a client has to do to move

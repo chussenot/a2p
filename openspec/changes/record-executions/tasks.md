@@ -2,7 +2,7 @@
 
 Each numbered section is one bead. "Proof" is the command that must succeed before the bead closes.
 
-## 1. Formats in the contract
+## 1. Formats in the contract (a2p-9q2.1)
 
 - [ ] 1.1 `Format` in `Description` and `Order`; the three modules say 1; the conformance test covers a module with two formats
 - Files: `internal/runplane/`
@@ -10,7 +10,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: separate-run-plane 5
 - Proof: `mise run test`
 
-## 2. Module and format of a Capacity
+## 2. Module and format of a Capacity (a2p-9q2.2)
 
 - [ ] 2.1 Migration `0009`; the acceptance and the import record both; delivery, observation, change and release use them
 - [ ] 2.2 The check of the living Capacities at the start; work is handed out by module and format, tested with two registries on one database
@@ -21,7 +21,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 1
 - Proof: `mise run test`
 
-## 3. Executions
+## 3. Executions (a2p-9q2.3)
 
 - [ ] 3.1 `Run` as designed, from the three modules, with the times of jobs and operations
 - [ ] 3.2 Recorded by the observer until the request is concluded; the run in the events that conclude it; `a2p capacity show`
@@ -31,7 +31,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 2
 - Proof: `mise run check`
 
-## 4. Proof on the cluster
+## 4. Proof on the cluster (a2p-9q2.4)
 
 - [ ] 4.1 In the scenarios `terraform`, `crossplane` and `argocd`: the execution of the request, a job canceled and run again
 - [ ] 4.2 A database with the Capacities of the version before, migrated in place while its server runs
@@ -40,7 +40,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 3, separate-run-plane 6
 - Proof: `scripts/e2e.sh terraform crossplane argocd recovery observe upgrade`
 
-## 5. Documentation, review and archive
+## 5. Documentation, review and archive (a2p-9q2.5)
 
 - [ ] 5.1 `docs-curator`: the command, the database, the module's formats
 - [ ] 5.2 A fresh reviewer reads the merged diff for lost records and for answers that changed; every finding is corrected; the change is archived

@@ -61,8 +61,8 @@ No request SHALL have a member for a placement, an account, a cluster, a role, a
 The settings of the offering SHALL be written into the file of a Capacity and read back from it. A changed offering SHALL change no Capacity: neither its phase nor its file. A change that an agent requests SHALL keep the settings of the file. What a request will write SHALL be recorded when it is accepted, and delivered as recorded.
 
 #### Scenario: Offering changed before the delivery
-- **WHEN** a request was accepted, and its offering is changed or removed before a server delivers it
-- **THEN** the merge request has the settings of the acceptance
+- **WHEN** a request was accepted, and its offering is changed or removed, or its placement gets another revision, before a server delivers it
+- **THEN** the merge request has the settings and the revision of the acceptance
 
 #### Scenario: Offering changed
 - **WHEN** the memory of an offering is raised and the server is started again
@@ -110,11 +110,15 @@ The cluster SHALL refuse an Application of a request whose project, repository, 
 - **THEN** the cluster refuses it
 
 ### Requirement: Git alone gives back the placement
-The path of a file SHALL be enough to know its module, placement, kind and name. An import into an empty database SHALL record them. Its id SHALL be that of the file. For one that is not on `main`, the record of its merge request SHALL say all of them. A file in a directory of a module or placement that is not configured SHALL be named and SHALL NOT be imported.
+The path of a file SHALL be enough to know its module, placement, kind and name. An import into an empty database SHALL record them. Its id SHALL be that of the file, if that has one. For one that is not on `main`, the record of its merge request SHALL say all of them. A file in a directory of a module or placement that is not configured SHALL be named and SHALL NOT be imported.
 
 #### Scenario: Database lost
 - **WHEN** the database is lost and the import is applied
 - **THEN** a Capacity in `local-b` has its placement, module, settings and owner again, and is `ready` at the next observation
+
+#### Scenario: One id twice
+- **WHEN** a merge request states the id of a Capacity that is on `main` under another name
+- **THEN** the import names both and imports neither
 
 #### Scenario: Plan that is not in the code
 - **WHEN** the import finds an open merge request for a `redis` of the declared plan `tiny`

@@ -70,8 +70,12 @@ An execution SHALL bring a Capacity to what the newest `main` says, whatever com
 - **THEN** the execution fails and nothing is removed
 
 #### Scenario: Another id in the same file
-- **WHEN** a commit changes only the `uid` in a file
+- **WHEN** a commit changes the `uid` in a file, with or without its parameters
 - **THEN** its plan and its apply fail, and the former Capacity is as it was
+
+#### Scenario: File moved or put back
+- **WHEN** a commit moves the file of a Capacity to another path, or a release is reverted before it was carried out
+- **THEN** neither the push nor the schedule removes anything
 
 #### Scenario: Main restored from a backup
 - **WHEN** `main` is set back to a commit from before a Capacity was made, under a name that was used and released before

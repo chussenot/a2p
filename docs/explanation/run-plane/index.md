@@ -68,7 +68,7 @@ Written on 2026-12-28 from `main` at `fc5dc02`. It precedes every change of the 
 | 10 | How do modules declare what they do? | A value, `Description`, checked at startup, and one conformance test for all | [Modules](target.md#modules) |
 | 11 | How are modules versioned? | By the format of the file they write, recorded with each Capacity. A module reads every format it ever wrote | [Versions](target.md#versions) |
 | 12 | Static, configured or dynamic registry? | Modules compiled in; offerings and placements configured; nothing dynamic | [ADR-0018](../decisions/0018-execution-modules.md) |
-| 13 | What stays in the database? | What it has today, and the decision: module, format, placement | [Data](target.md#who-owns-which-fact) |
+| 13 | What stays in the database? | What it has today, and the decision: module, format, placement, settings | [Data](target.md#who-owns-which-fact) |
 | 14 | How is observation apart from reconciliation? | The engine reconciles, its module reads, the control plane decides the phase. Evidence has its own date | [Evidence](target.md#evidence) |
 | 15 | How do cloud identities reach workloads? | The cloud trusts the cluster's issuer; a grant names the ServiceAccount | [ADR-0022](../decisions/0022-cloud-identities.md) |
 | 16 | What stays compatible? | Versions `2026-12-24` and `2026-12-25` whole, the files on `main`, keys, records, commands | [Compatibility](migration.md#what-stays-compatible) |

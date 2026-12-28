@@ -141,4 +141,5 @@ All with real AWS:
 4. The release of a bucket with an overwritten and a deleted object fails, loses nothing, and leaves public access blocked, encryption and the expiry rule as they were. After an administrator emptied it, the next `finish` ends the release.
 5. The apply is killed between two resources, and converges when run again.
 6. The database of a2p is lost and imported: both Capacities are back.
-7. The access is released: the time until a running pod gets 403 is measured ten times and written down.
+7. The pipelines' list of placements gets a wrong account: a release fails, and the storage is as it was.
+8. The access is released: the time until a running pod gets 403 is measured ten times and written down.

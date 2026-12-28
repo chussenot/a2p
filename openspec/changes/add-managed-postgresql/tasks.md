@@ -2,7 +2,7 @@
 
 Each numbered section is one bead. "Proof" is the command that must succeed before the bead closes. Sections 1 and 4 need both clouds.
 
-## 1. What both services really do
+## 1. What both services really do (a2p-12r.1)
 
 - [ ] 1.1 On one instance of each: the script of today's attachment as the provider's administrator; what must be different, written into the design
 - [ ] 1.2 The host as the design expects it; the policy on the secrets that RDS names itself; the network from the cluster; time to make and to remove
@@ -13,7 +13,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: add-object-storage-on-aws 6, add-object-storage-on-gcp 4, human managed-database-network
 - Proof: `test -s openspec/changes/add-managed-postgresql/evidence.md && openspec validate add-managed-postgresql --strict`
 
-## 2. The root modules
+## 2. The root modules (a2p-12r.2)
 
 - [ ] 2.1 RDS and Cloud SQL with the table of the design; health; a release with `prepare` and `forget`; the state searched for secrets
 - [ ] 2.2 In `a2p-terraform`: the comparison of the host, the wait for the last backup, the refusal to remove a database in use, the owner of a source; `postgresql_domain` in the placement
@@ -22,7 +22,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 1
 - Proof: `mise run check`
 
-## 3. Kind and attachment
+## 3. Kind and attachment (a2p-12r.3)
 
 - [ ] 3.1 Managed plans in the kind; the refusals; what a release says
 - [ ] 3.2 The chart `attachment-managed`, its job with the check of owners, the exception in the admission policy, its identity, the certificate; the module `argocd` for a service of another module
@@ -31,7 +31,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 2, run-crossplane-on-aws 2, operate-control-plane 4
 - Proof: `mise run check && scripts/e2e.sh postgresql`
 
-## 4. Proof on both clouds
+## 4. Proof on both clouds (a2p-12r.4)
 
 - [ ] 4.1 The scenarios `postgresql-aws` and `postgresql-gcp`: the seven points of the design's acceptance on each
 - Files: `scripts/e2e.py`
@@ -39,7 +39,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 3
 - Proof: `scripts/e2e.sh postgresql-aws postgresql-gcp`
 
-## 5. Documentation, review and archive
+## 5. Documentation, review and archive (a2p-12r.5)
 
 - [ ] 5.1 `docs-curator`: the plans, the restore, what a client must do for TLS
 - [ ] 5.2 A fresh reviewer: security and loss of data; every finding is corrected; the change is archived

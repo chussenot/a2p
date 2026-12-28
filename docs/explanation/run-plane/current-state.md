@@ -78,7 +78,11 @@ the services exist. The scenarios below had not run since the last correction of
 | Scenarios | Result at `fc5dc02` |
 |---|---|
 | `redis` | Passed, 170 checks |
-| `kafka`, `recovery`, `observe`, `gitops`, `attribution`, `terraform`, `crossplane`, `argocd`, `agents`, `postgresql`, `mysql`, `rabbitmq`, `catalog`, `backstage` | Running one after the other when this was written. The result goes into the bead of the first task of `separate-run-plane`, and nothing calls the baseline whole before |
+| `kafka` | Passed, 155 |
+| `recovery` | Passed, 106 |
+| `observe` | Passed, 57 |
+| `gitops`, `attribution` | **Failed** after 31 checks, for a fault of the server: when GitLab's pod is replaced, it can keep a connection that leads to somebody else, and then every call is refused until a restart (`a2p-4ph`) |
+| `terraform`, `crossplane`, `argocd`, `agents`, `postgresql`, `mysql`, `rabbitmq`, `catalog`, `backstage` | Running one after the other when this was written. The result goes into the first bead of `separate-run-plane`, and nothing calls the baseline whole before |
 
 **Waiting for the owner**: protection of `main` on GitHub and the removal of the branch `improve/probe` (`a2p-lpa`), GitHub Pages (`a2p-2yv`).
 

@@ -2,7 +2,7 @@
 
 Each numbered section is one bead. "Proof" is the command that must succeed before the bead closes.
 
-## 1. Offerings and placements in the domain
+## 1. Offerings and placements in the domain (a2p-m38.1)
 
 - [ ] 1.1 Types, checks and the choice; the plans of the code as offerings of `local`
 - [ ] 1.2 The policy: `placements`, declared plans, one test per row of the design's table
@@ -11,7 +11,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: separate-run-plane 5
 - Proof: `mise run test`
 
-## 2. Configuration and registry
+## 2. Configuration and registry (a2p-m38.2)
 
 - [ ] 2.1 The two members of the configuration; every fault with its message
 - [ ] 2.2 The registry with several modules for a kind, and its checks of offerings, placements, directories and of what connects to a service
@@ -20,7 +20,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 1, record-executions 3
 - Proof: `mise run test`
 
-## 3. Acceptance, record and import
+## 3. Acceptance, record and import (a2p-m38.3)
 
 - [ ] 3.1 Migration `0010`; the choice, the settings and the identity of the placement in the transaction; work handed out by placement; kinds and refusals as specified; the administrator's output
 - [ ] 3.2 A removed offering, a missing placement, a name taken at another path, the placement of an attachment
@@ -30,7 +30,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 2
 - Proof: `mise run check`
 
-## 4. Format 2 of the module argocd
+## 4. Format 2 of the module argocd (a2p-m38.4)
 
 - [ ] 4.1 Project, repository, revision and settings from the order; read back from the file, and kept by a change
 - [ ] 4.2 `platform/`: the parent Application, two projects, the scripts that know the parents
@@ -40,7 +40,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 3
 - Proof: `mise run check`
 
-## 5. Proof on the cluster
+## 5. Proof on the cluster (a2p-m38.5)
 
 - [ ] 5.1 The scenario `placements`: the five points of the design's acceptance, and Applications of requested files that name another project, follow a branch or have a second source, refused
 - Files: `scripts/e2e.py`, `scripts/a2p.sh`
@@ -48,7 +48,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Depends on: 4
 - Proof: `scripts/e2e.sh placements && scripts/e2e.sh all`
 
-## 6. Documentation, review and archive
+## 6. Documentation, review and archive (a2p-m38.6)
 
 - [ ] 6.1 `docs-curator`: reference of configuration and policy; how to offer something, open it, close it
 - [ ] 6.2 A fresh reviewer looks for a way in which a change of the configuration gives an agent something; every finding is corrected; the change is archived
