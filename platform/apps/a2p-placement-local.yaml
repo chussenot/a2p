@@ -1,0 +1,34 @@
+# What agents requested in the placement local, one Application each, from capacity/argocd/local/.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: a2p-placement-local
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: a2p-requests
+  source:
+    repoURL: http://gitlab.gitlab.svc/root/a2p.git
+    targetRevision: main
+    path: capacity/argocd/local
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      # Without it, the last one would never be removed.
+      allowEmpty: true
+    # A retry takes the newest commit, which may correct what failed.
+    retry:
+      limit: 20
+      refresh: true
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 1m
+    syncOptions:
+      - SkipDryRunOnMissingResource=true

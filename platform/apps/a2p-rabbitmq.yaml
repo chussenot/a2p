@@ -7,7 +7,7 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
+  project: a2p-requests
   source:
     repoURL: http://gitlab.gitlab.svc/root/a2p.git
     targetRevision: main

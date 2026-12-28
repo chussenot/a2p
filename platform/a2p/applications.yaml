@@ -1,0 +1,124 @@
+# An Application of an agent (platform/a2p-*/, capacity/argocd/) is only what a2p would have written. An
+# Application decides what is installed, from where and with which rights, and Argo CD believes every one in its
+# namespace: a merged file could follow a branch, or give a chart another image. `a2p serve` compares the files
+# with its own, and this holds when a file comes without it.
+#
+# What the policy compares with. The operator decides this, not the configuration of a2p.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: a2p-applications
+  namespace: argocd
+data:
+  # For each Application that applies files of agents: the project, the repository and the revision that they name,
+  # then the charts. One line for each source that is allowed, as two during a rollout.
+  parent.a2p-caches: default http://gitlab.gitlab.svc/root/a2p.git main cache
+  parent.a2p-redis: default http://gitlab.gitlab.svc/root/a2p.git main redis
+  parent.a2p-postgresql: default http://gitlab.gitlab.svc/root/a2p.git main postgresql
+  parent.a2p-mysql: default http://gitlab.gitlab.svc/root/a2p.git main mysql
+  parent.a2p-rabbitmq: default http://gitlab.gitlab.svc/root/a2p.git main rabbitmq
+  parent.a2p-kafka: default http://gitlab.gitlab.svc/root/a2p.git main kafka
+  parent.a2p-attachments: default http://gitlab.gitlab.svc/root/a2p.git main attachment
+  parent.a2p-placement-local: default http://gitlab.gitlab.svc/root/a2p.git main redis postgresql mysql rabbitmq kafka attachment
+  parent.a2p-placement-local-b: a2p-local-b http://gitlab.gitlab.svc/root/a2p.git main redis postgresql mysql rabbitmq kafka attachment
+  # For each chart of platform/: how the names of its Applications begin, then the values that a2p gives it. No other
+  # one, such as the image, is for a file to say.
+  chart.cache: a2p-cache- name owner memoryMiB
+  chart.redis: a2p-redis- uid name owner plan memoryMiB storageMiB
+  chart.postgresql: a2p-pg- uid name owner plan memoryMiB storageMiB maxConnections
+  chart.mysql: a2p-mysql- uid name owner plan memoryMiB storageMiB maxConnections
+  chart.rabbitmq: a2p-rmq- uid name owner plan memoryMiB storageMiB
+  chart.kafka: a2p-kafka- uid name owner plan memoryMiB storageMiB
+  chart.attachment: a2p-att- uid serviceUid name owner serviceKind service serviceNamespace namespace alias rotation
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: a2p-application
+spec:
+  # Closed: what cannot be compared is refused.
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [applications]
+  matchConditions:
+    # It installs nothing any more, and has to be able to end.
+    - name: lives
+      expression: "!has(object.metadata.deletionTimestamp)"
+    # Not what Argo CD notes in it at every round. What was accepted once stays so when the lists above change.
+    - name: says-something-new
+      expression: >-
+        oldObject == null || object.spec != oldObject.spec || object.metadata.?annotations != oldObject.metadata.?annotations
+    # The platform's own are what its root (platform/root.yaml) delivers, by the annotation that Argo CD writes over
+    # that of any file, and the root itself, which nothing delivers. A name alone proves nothing.
+    - name: not-of-the-platform
+      expression: >-
+        object.metadata.?annotations[?'argocd.argoproj.io/tracking-id'].orValue('') !=
+        (object.metadata.name == 'platform' ? '' : 'platform:argoproj.io/Application:argocd/' + object.metadata.name)
+  variables:
+    - name: delivered
+      expression: object.metadata.?annotations[?'argocd.argoproj.io/tracking-id'].orValue('')
+    - name: before
+      expression: "oldObject == null ? '' : oldObject.metadata.?annotations[?'argocd.argoproj.io/tracking-id'].orValue('')"
+    - name: parent
+      expression: "'parent.' + variables.delivered.split(':')[0]"
+    - name: sources
+      expression: "variables.parent in params.data ? params.data[variables.parent].split('\\n').map(line, line.split(' ')) : []"
+    - name: source
+      expression: object.spec.?source.orValue({})
+    - name: path
+      expression: string(variables.source.?path.orValue(''))
+    - name: chart
+      expression: "variables.path.startsWith('platform/') ? variables.path.substring(9) : ''"
+    - name: known
+      expression: "'chart.' + variables.chart in params.data ? params.data['chart.' + variables.chart].split(' ') : ['']"
+    - name: values
+      expression: variables.source.?helm.?valuesObject.orValue({})
+  validations:
+    - expression: >-
+        variables.parent in params.data && (variables.before == '' || variables.before == variables.delivered) &&
+        variables.delivered.endsWith(':argoproj.io/Application:argocd/' + object.metadata.name)
+      message: this Application is not one of an agent, or it is that of another placement
+    - expression: >-
+        object.spec.all(member, member in ['project', 'source', 'destination', 'syncPolicy']) &&
+        variables.source.all(member, member in ['repoURL', 'targetRevision', 'path', 'helm']) &&
+        variables.source.?helm.orValue({}).all(member, member == 'valuesObject') &&
+        object.spec.?syncPolicy.orValue({}).all(member, member in ['automated', 'retry']) &&
+        object.metadata.annotations.all(name, name in ['a2p.chussenot.github.io/owner', 'argocd.argoproj.io/tracking-id',
+        'argocd.argoproj.io/refresh', 'kubectl.kubernetes.io/last-applied-configuration'])
+      message: this Application has a member that a2p does not write
+    # An operation in a file would synchronize another revision, and a status would lie about what was done. Argo CD
+    # writes both into the object, and never into what it applied.
+    - expression: >-
+        !object.metadata.annotations[?'kubectl.kubernetes.io/last-applied-configuration'].orValue('').matches('"(operation|status)":')
+      message: the file of an Application has no operation and no status
+    - expression: >-
+        variables.sources.exists(s, s.size() > 3 && s[0] == object.spec.project && s[1] == variables.source.repoURL &&
+        s[2] == variables.source.targetRevision && variables.chart in s) && variables.known[0] != ''
+      message: this project, repository, revision and path are not listed for this placement
+    - expression: "object.spec.destination == {'server': 'https://kubernetes.default.svc'}"
+      message: an Application of an agent is for this cluster, and its chart knows the namespace
+    # The text of a value goes into the manifests of the chart: it is one word.
+    - expression: >-
+        object.metadata.name == variables.known[0] + string(variables.values.?name.orValue('')) &&
+        variables.values.all(name, name in variables.known && (type(variables.values[name]) == int ||
+        type(variables.values[name]) == string && variables.values[name].matches('^[A-Za-z0-9._-]*$')))
+      message: this Application has a value that a2p does not give this chart, or the name of another one
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: a2p-application
+spec:
+  policyName: a2p-application
+  paramRef:
+    name: a2p-applications
+    namespace: argocd
+    parameterNotFoundAction: Deny
+  validationActions: [Deny]

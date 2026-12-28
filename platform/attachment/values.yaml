@@ -1,4 +1,7 @@
-# Each Application of platform/a2p-attachments/ gives these eight.
+# Each Application of platform/a2p-attachments/ gives these eight, and one of capacity/argocd/ the next two too.
+# The ids of the attachment and of its service, for an import into an empty registry. The chart does not use them.
+uid: null
+serviceUid: null
 name: null
 owner: null
 # The kind of the service, as `redis`: files/<kind>.sh has its commands, and the chart fails without that file.

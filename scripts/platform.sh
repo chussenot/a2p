@@ -41,8 +41,12 @@ k() { kubectl --context "kind-$name" "$@"; }
 registry_image=ghcr.io/distribution/distribution:3.1.5
 # The Applications that hold what agents requested. `up` does not wait for them: a request
 # that fails is not the platform's failure. `down` removes them while the platform still runs.
-# The attachments first: each ends with a job inside its service.
-requested=(a2p-attachments a2p-kafka a2p-rabbitmq a2p-mysql a2p-postgresql a2p-redis a2p-caches a2p-groups)
+# The attachments first: each ends with a job inside its service. Then a placement each.
+requested=(a2p-attachments)
+for app in "$platform"/apps/a2p-placement-*.yaml; do
+  [ ! -e "$app" ] || requested+=("$(basename "$app" .yaml)")
+done
+requested+=(a2p-kafka a2p-rabbitmq a2p-mysql a2p-postgresql a2p-redis a2p-caches a2p-groups)
 
 # The Applications of platform/apps/ that `up` waits for.
 waited() {
@@ -204,15 +208,34 @@ repairing() {
     -o jsonpath='{.metadata.annotations}' | jq -r --arg key "$stopped" '.[$key] // empty'
 }
 
-# For `down`: removes the Application a2p-attachments, whose children each end with a job that drops a
-# user in a service. One whose service does not answer would never end: after three minutes those
-# that are left go without their job, and are named, as the services go next with their users.
+# attachments: the names of those that are left.
+attachments() {
+  local all app
+  all="$(k -n argocd get applications -o name)"
+  for app in $all; do
+    [[ "$app" != */a2p-att-* ]] || echo "$app"
+  done
+}
+
+# For `down`: removes the attachments, which each end with a job that drops a user in a service: the
+# Application a2p-attachments with its children, and those of the placements, whose parents have the
+# services too and must not make them again. One whose service does not answer would never end: after
+# three minutes those that are left go without their job, and are named, as the services go next with
+# their users.
 end_attachments() {
   local left app
-  if k -n argocd delete application a2p-attachments --ignore-not-found --timeout=180s; then return; fi
-  left="$(k -n argocd get applications -o name)"
+  for app in "${requested[@]}"; do
+    [[ "$app" == a2p-placement-* ]] || continue
+    left="$(k -n argocd get application "$app" --ignore-not-found -o name)"
+    [ -z "$left" ] || k -n argocd patch application "$app" --type merge --patch '{"spec":{"syncPolicy":null}}' >/dev/null
+  done
+  if k -n argocd delete application a2p-attachments --ignore-not-found --timeout=180s; then
+    left="$(attachments)"
+    # shellcheck disable=SC2086 # one word for each
+    if [ -z "$left" ] || k -n argocd delete $left --ignore-not-found --timeout=180s; then return; fi
+  fi
+  left="$(attachments)"
   for app in $left; do
-    [[ "$app" == */a2p-att-* ]] || continue
     echo "the attachment ${app##*/a2p-att-} did not end: it is removed without the job that drops its user" >&2
     k -n argocd patch "$app" --type merge --patch '{"metadata":{"finalizers":null}}' >/dev/null
   done

@@ -33,7 +33,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 4. Format 2 of the module argocd (a2p-m38.4)
 
 - [x] 4.1 Project, repository, revision and settings from the order; read back from the file, and kept by a change
-- [ ] 4.2 `platform/`: a parent Application for each placement, two projects, the scripts that know the parents
+- [x] 4.2 `platform/`: a parent Application for each placement, two projects, the scripts that know the parents
 - [ ] 4.3 The admission policy on Applications with its lists of sources and of values, tried with every golden file, with each forbidden member and with a name of the platform
 - Files: `internal/runplane/argocd/`, `internal/capacity/record.go`, `platform/apps/`, `platform/a2p/`, `capacity/`, `scripts/{platform,gitlab,platform_test}.sh`
 - Requirements: capacity-offerings: A file states what its offering meant; A requested Application is what a2p would have written; gitops-source: GitLab is Argo CD's only source; capacity-attachment: File of an attachment; capacity-redis: File of a redis; capacity-postgresql: File of a postgresql; capacity-mysql: File of a mysql; capacity-rabbitmq: File of a rabbitmq; capacity-kafka: File of a kafka

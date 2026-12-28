@@ -144,7 +144,12 @@ missing_requests() {
   # Not inside a test: a call that failed is not "none".
   crds="$(k get crd -o name)"
   if [[ "$crds" == *"/applications.argoproj.io"* ]]; then
-    live+=$'\n'"$(k -n argocd get applications.argoproj.io -o name | sed -n 's,.*/a2p-cache-,platform/a2p-caches/,p; s,.*/a2p-redis-,platform/a2p-redis/,p; s,^[^/]*/a2p-pg-,platform/a2p-postgresql/,p; s,^[^/]*/a2p-mysql-,platform/a2p-mysql/,p; s,^[^/]*/a2p-rmq-,platform/a2p-rabbitmq/,p; s,^[^/]*/a2p-kafka-,platform/a2p-kafka/,p; s,^[^/]*/a2p-att-,platform/a2p-attachments/,p')"
+    # Each says itself who applied it from which file, and which chart it has.
+    live+=$'\n'"$(k -n argocd get applications.argoproj.io -o json | jq -r '.items[] |
+      ((.metadata.annotations // {})["argocd.argoproj.io/tracking-id"] // ":" | split(":")[0]) as $parent |
+      (.spec.source.path // "" | ltrimstr("platform/")) as $chart | .spec.source.helm.valuesObject.name as $name |
+      if ($parent | startswith("a2p-placement-")) then "capacity/argocd/\($parent | ltrimstr("a2p-placement-"))/\($chart)/\($name)"
+      elif ($parent | startswith("a2p-")) then "platform/\($parent)/\($name)" else empty end')"
   fi
   if [[ "$crds" == *"/groups.groups.gitlab.m.crossplane.io"* ]]; then
     live+=$'\n'"$(k -n a2p-groups get groups.groups.gitlab.m.crossplane.io -o name | sed -n 's,.*/a2p-group-,platform/a2p-groups/,p')"
