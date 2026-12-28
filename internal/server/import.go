@@ -37,7 +37,7 @@ func Import(ctx context.Context, c *Config, project *gitlab.Project, modules *ru
 	}
 	t.Looked = taken.Unexplained
 	for _, id := range slices.Sorted(maps.Keys(t.Looked)) {
-		if t.Files[id], err = s.behind(ctx, id, t.Owners[id]); err != nil {
+		if t.Files[id], err = s.behind(ctx, id, t.Ways[id], t.Owners[id]); err != nil {
 			return nil, err
 		}
 		if t.Files[id] == nil {
@@ -57,7 +57,7 @@ var branchID = regexp.MustCompile(`/(req-[0-9a-f]{32})$`)
 // files on main. left has what cannot be trusted.
 func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Takeover, left []string, err error) {
 	project := int64(s.config.GitLab.ProjectID)
-	t = &store.Takeover{ProjectID: project, Since: time.Now(), Files: map[string]*store.Past{}, Owners: map[string]string{}}
+	t = &store.Takeover{ProjectID: project, Since: time.Now(), Files: map[string]*store.Past{}, Ways: map[string]capacity.Way{}, Owners: map[string]string{}}
 	requests, err := store.AllRequests(ctx, admin)
 	if err != nil {
 		return nil, nil, err
@@ -148,29 +148,40 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 	slices.SortStableFunc(t.Known, func(a, b store.Known) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
 
 	for _, k := range capacity.Kinds() {
-		files, err := s.gitlab.Files(ctx, s.modules.Directory(k))
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, file := range files {
-			name, isJSON := strings.CutSuffix(file, ".json")
-			if !isJSON || !capacity.ValidName(name) {
-				continue
-			}
-			id := capacity.ID(k.Name, name)
-			content, there, err := s.gitlab.File(ctx, s.modules.File(k, name))
+		module := s.modules.For(k.Name)
+		for _, directory := range s.modules.Directories(k) {
+			files, err := s.gitlab.Files(ctx, directory.Path)
 			if err != nil {
 				return nil, nil, err
 			}
-			if !there { // any more
-				continue
+			for _, file := range files {
+				name, isJSON := strings.CutSuffix(file, ".json")
+				if !isJSON || !capacity.ValidName(name) {
+					continue
+				}
+				id := capacity.ID(k.Name, name)
+				at := runplane.Order{Kind: k, Name: name, Format: directory.Format}
+				content, there, err := s.gitlab.File(ctx, module.File(at))
+				if err != nil {
+					return nil, nil, err
+				}
+				if !there { // any more
+					continue
+				}
+				if _, twice := t.Files[id]; twice {
+					left = append(left, fmt.Sprintf("%s: main has two files of it, and %s is not looked at. Remove one, then import again", id, module.File(at)))
+					continue
+				}
+				t.Files[id] = nil
+				found, err := module.Parse(at, content)
+				if err != nil {
+					left = append(left, fmt.Sprintf("%s: its file on main cannot be read, so nobody can use it: %v. Correct it, then import again", id, err))
+				} else {
+					at.Format = found.Format
+				}
+				t.Ways[id] = capacity.Way{Module: module.Describe().Name, Format: at.Format}
+				t.Owners[id] = found.Owner
 			}
-			t.Files[id] = nil
-			found, err := s.modules.For(k.Name).Parse(runplane.Order{Kind: k, Name: name}, content)
-			if err != nil {
-				left = append(left, fmt.Sprintf("%s: its file on main cannot be read, so nobody can use it: %v. Correct it, then import again", id, err))
-			}
-			t.Owners[id] = found.Owner
 		}
 	}
 	return t, left, nil
@@ -198,9 +209,9 @@ func (s *Server) commitWith(ctx context.Context, number int, record capacity.Rec
 // author chose the message. One that came with the server's counts when nothing there says that it
 // was put on the branch later; else nobody knows whose the file is. The owner that the file names, if
 // it does, must be that of the record.
-func (s *Server) behind(ctx context.Context, id, owner string) (*store.Past, error) {
+func (s *Server) behind(ctx context.Context, id string, way capacity.Way, owner string) (*store.Past, error) {
 	k, name := capacity.ParseID(id)
-	commits, err := s.gitlab.FileCommits(ctx, s.modules.File(k, name))
+	commits, err := s.gitlab.FileCommits(ctx, s.modules.Named(way.Module).File(runplane.Order{Kind: k, Name: name, Format: way.Format}))
 	if err != nil {
 		return nil, err
 	}

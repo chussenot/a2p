@@ -802,14 +802,15 @@ func (w *world) start() *Server {
 	return New(c, project, cluster, registry, pool, w.logs)
 }
 
-// added are the modules that a test has beside those of the program.
+// added are the modules that a test has beside those of the program, or in the place of one of the same name.
 var added []func(*gitlab.Project, *kube.Client) runplane.Module
 
 // modules are those of the program, which cmd/a2p names, and those that a test added.
 func modules(project *gitlab.Project, cluster *kube.Client) *runplane.Registry {
 	all := []runplane.Module{argocd.New(project, cluster), crossplane.New(project, cluster), terraform.New(project, cluster)}
 	for _, module := range added {
-		all = append(all, module(project, cluster))
+		m := module(project, cluster)
+		all = append(slices.DeleteFunc(all, func(other runplane.Module) bool { return other.Describe().Name == m.Describe().Name }), m)
 	}
 	r, err := runplane.NewRegistry(capacity.Kinds(), all...)
 	if err != nil {
@@ -818,7 +819,9 @@ func modules(project *gitlab.Project, cluster *kube.Client) *runplane.Registry {
 	return r
 }
 
-func sources(kind string) (applied, available string) { return modules(nil, nil).Sources(kind) }
+func sources(w capacity.Way) (applied, available string, readable bool) {
+	return modules(nil, nil).Sources(w)
+}
 
 // withModule is a kind whose files a test asks for.
 func withModule(kind string) runplanetest.Kind {

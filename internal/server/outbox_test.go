@@ -143,8 +143,15 @@ func TestDatabaseFails(t *testing.T) {
 			w := fail(t, func(r *relay) { r.cutCommit(arrives) })
 			w.want(w.create("alice", 1), 503, "outcome_unknown")
 			w.wantWrites(0)
-			if n := w.query("SELECT count(*)::text FROM request"); n != map[bool]string{true: "1", false: "0"}[arrives] {
-				t.Errorf("%s requests", n)
+			count, want := "", map[bool]string{true: "1", false: "0"}[arrives]
+			for range 100 { // the server can give up before PostgreSQL has read the COMMIT
+				if count = w.query("SELECT count(*)::text FROM request"); count == want {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			if count != want {
+				t.Errorf("%s requests", count)
 			}
 			w.gitlab.set(nil, nil)
 			w.expire()

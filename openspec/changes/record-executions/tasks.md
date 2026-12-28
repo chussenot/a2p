@@ -4,7 +4,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. Formats in the contract (a2p-9q2.1)
 
-- [ ] 1.1 `Format` in `Description` and `Order`; the three modules say 1; the conformance test covers a module with two formats
+- [x] 1.1 `Format` in `Description` and `Order`; the three modules say 1; the conformance test covers a module with two formats
 - Files: `internal/runplane/`
 - Requirements: run-plane: A module reads every format it ever wrote
 - Depends on: separate-run-plane 5
@@ -12,10 +12,10 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. Module and format of a Capacity (a2p-9q2.2)
 
-- [ ] 2.1 Migration `0009`; the acceptance and the import record both; delivery, observation, change and release use them
-- [ ] 2.2 The check of the living Capacities at the start; work is handed out by module and format, tested with two registries on one database
-- [ ] 2.3 Migration tested on a database of the version before, with a Capacity of each kind and requests with a pipeline; then the statements of the version before, with the server's role
-- [ ] 2.4 `docs/explanation/run-plane/migration.md` and the design agree with `database`: a migration only adds
+- [x] 2.1 Migration `0009`; the acceptance and the import record both; delivery, observation, change and release use them
+- [x] 2.2 The check of the living Capacities at the start; work is handed out by module and format, tested with two registries on one database
+- [x] 2.3 Migration tested on a database of the version before, with a Capacity of each kind and requests with a pipeline; then the statements of the version before, with the server's role
+- [x] 2.4 `docs/explanation/run-plane/migration.md` and the design agree with `database`: a migration only adds
 - Files: `internal/store/`, `internal/server/{write,import,observer}.go`, `cmd/a2p/`
 - Requirements: capacity-execution: The way a Capacity is made is recorded; run-plane: A living Capacity has its module; A server works on what it can read
 - Depends on: 1

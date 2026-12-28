@@ -23,6 +23,9 @@ const Contract = 1
 type Order struct {
 	Kind *capacity.Kind
 	Name string
+	// Format is that of the file: the control plane says it for a new one, and has it on record for
+	// one that exists.
+	Format int
 	// Owner is the id of the agent, for an annotation or a tag. A module decides nothing from it.
 	Owner      string
 	Parameters capacity.Parameters
@@ -40,6 +43,9 @@ type Description struct {
 	// who says what became of the resources.
 	Applied, Available string
 	Kinds              []string
+	// Format is the newest format of its files. A module reads and writes every one from 1 on: another
+	// content for the same Capacity is a new format, and no file is rewritten for it.
+	Format int
 }
 
 // Look is one question about a Capacity.
@@ -70,12 +76,13 @@ type Run struct {
 // Module executes the Capacities of some kinds through one engine.
 type Module interface {
 	Describe() Description
-	// File is the path of the file of a Capacity in the repository, from its kind and its name alone.
+	// File is the path of the file of a Capacity in the repository, from its kind, its name and its
+	// format alone.
 	File(Order) string
 	// Render is the content of that file: the same bytes for the same Capacity, always.
 	Render(Order) ([]byte, error)
-	// Parse completes at, which has what the path says, with what the content says. It refuses a file
-	// that Render would not have written.
+	// Parse completes at, which has what the path says, with what the content says. When two formats have
+	// one path, the content says which it is. It refuses a file that Render would not have written.
 	Parse(at Order, content []byte) (Order, error)
 	// Connection is where the Capacity is used from once it is ready, or nil. It holds references only,
 	// never a credential, and nothing is read for it.

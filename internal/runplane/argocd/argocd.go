@@ -23,7 +23,7 @@ func New(c runplane.Commits, o runplane.Objects) runplane.Module { return module
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "argocd", Contract: 1, Engine: "argocd", Applied: "argocd", Available: "argocd",
+		Name: "argocd", Contract: 1, Format: 1, Engine: "argocd", Applied: "argocd", Available: "argocd",
 		Kinds: []string{"cache", "redis", "postgresql", "mysql", "rabbitmq", "kafka", "attachment"},
 	}
 }

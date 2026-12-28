@@ -574,8 +574,8 @@ func TestCatalogAsksNobody(t *testing.T) {
 	w.follow()
 	w.wantPhase("ready observed")
 	// Its handlers have the database and nothing of a system that could be called: not even through
-	// the modules, of which they have the two methods that make no call.
-	if methods := reflect.TypeFor[spoken](); methods.NumMethod() != 2 || methods.Method(0).Name != "Connection" || methods.Method(1).Name != "Describe" {
+	// the modules, of which they have the three methods that make no call.
+	if methods := reflect.TypeFor[spoken](); methods.NumMethod() != 3 || methods.Method(0).Name != "Connection" || methods.Method(1).Name != "Describe" || methods.Method(2).Name != "Engine" {
 		t.Errorf("the catalog can ask the modules for more: %v", methods)
 	}
 	for i := range reflect.TypeFor[catalog]().NumField() {

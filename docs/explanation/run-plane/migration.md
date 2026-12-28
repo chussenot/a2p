@@ -43,7 +43,7 @@ state, in format 1, as long as it lives. New ones get a state of their own, in f
 | Policies | A policy without `placements` has `local` |
 | Commands | None changes its arguments or its output, apart from additions |
 | Catalog `v1` and Backstage | Unchanged; what is new is `v2`, when somebody needs it |
-| Database | Migrations only add, with a value for each existing row, and take no right away. So the server of the version before goes on working while the new ones start. One that needs a newer schema refuses an older one, as today |
+| Database | Migrations only add, and take no right away. A new column may be empty: the former server does not fill it, and the program says what that means. So the server of the version before goes on working while the new ones start. One that needs a newer schema refuses an older one, as today |
 
 **Way back.** Phase A: the former binary, as nothing else changed. From `record-executions` on: the former binary too, because it works on the new schema, as long as no Capacity is in a module, format or placement that it does not know; otherwise the backup taken before. An offering: remove the line. What was made by it goes on, nothing new is made. A placement or a module cannot be removed while Capacities use it.
 

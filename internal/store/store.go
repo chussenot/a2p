@@ -14,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/chussenot/a2p/internal/capacity"
 )
 
 // Roles is the SQL that prepares a new database, run in it by the owner of the PostgreSQL server.
@@ -21,15 +23,16 @@ import (
 //go:embed roles.sql
 var Roles string
 
-// Sources says whose word the conditions Applied and Available of a kind are. The modules of the run
-// plane know it, and the store needs it where it records a phase without a look at the Capacity.
-type Sources func(kind string) (applied, available string)
+// Sources says whose word the conditions Applied and Available of a Capacity are that was made in this way,
+// and whether this program can read it. The store needs it where it records a phase without a look at the
+// Capacity.
+type Sources func(capacity.Way) (applied, available string, readable bool)
 
 const sourcesKey = "a2p.sources"
 
 // sourcesOf asks the function that the pool of this transaction was opened with.
-func sourcesOf(tx pgx.Tx, kind string) (applied, available string) {
-	return tx.Conn().PgConn().CustomData()[sourcesKey].(Sources)(kind)
+func sourcesOf(tx pgx.Tx, w capacity.Way) (applied, available string, readable bool) {
+	return tx.Conn().PgConn().CustomData()[sourcesKey].(Sources)(w)
 }
 
 // Open connects with the server's role: the file has its connection string.

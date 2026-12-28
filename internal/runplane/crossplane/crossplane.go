@@ -20,7 +20,7 @@ func New(c runplane.Commits, o runplane.Objects) runplane.Module { return module
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "crossplane", Contract: 1, Engine: "crossplane", Applied: "argocd", Available: "crossplane", Kinds: []string{"gitlab-group"},
+		Name: "crossplane", Contract: 1, Format: 1, Engine: "crossplane", Applied: "argocd", Available: "crossplane", Kinds: []string{"gitlab-group"},
 	}
 }
 

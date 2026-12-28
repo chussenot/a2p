@@ -28,10 +28,19 @@ func TestModules(t *testing.T) {
 }
 
 // sources are those that the program gives the store.
-func sources(kind string) (applied, available string) {
+func sources(w capacity.Way) (applied, available string, readable bool) {
 	r, err := modules(nil, nil)
 	if err != nil {
 		panic(err)
 	}
-	return r.Sources(kind)
+	return r.Sources(w)
+}
+
+func formats(t *testing.T) map[string]int {
+	t.Helper()
+	r, err := modules(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.Formats()
 }

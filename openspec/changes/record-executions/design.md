@@ -37,17 +37,16 @@ An Argo CD operation has no id of its own; revision and start are unique for an 
 Migration `0009_execution_records.sql` only adds, because the former server works on it during a rollout (`database`, "Previous program on a new schema"):
 
 ```sql
-ALTER TABLE capacity ADD module text, ADD format integer CHECK (format > 0);
+ALTER TABLE capacity ADD module text, ADD format integer CHECK (format > 0); -- both, or none
 ALTER TABLE request ADD run_id text, ADD run_revision text, ADD run_began_at timestamptz, ADD run_ended_at timestamptz;
 GRANT INSERT (module, format) ON capacity TO a2p_server;
-GRANT UPDATE (module, format) ON capacity TO a2p_server;
 GRANT UPDATE (run_id, run_revision, run_began_at, run_ended_at) ON request TO a2p_server;
 ```
 
-- A Capacity without a module is one of the time when each kind had one: it has the module of its kind in the code, in format 1. The former server inserts such rows during a rollout, and the import does for a merge request that it cannot read. So neither column can be NOT NULL, and nothing needs to be filled in: the rule is one expression, in the query that reads a Capacity.
+- A Capacity without a module is one of the time when each kind had one: it has the module that made its kind then, in format 1. The former server inserts such rows during a rollout, and the import does for a merge request without a file on `main`, whose record names no module. So neither column can be NOT NULL, and nothing needs to be filled in: the rule is one expression in SQL, in every query that reads a Capacity. It lists the kinds of that time and never changes. It does not ask the registry, so that a program without a module can still name what it lacks.
 - `pipeline_id` and `pipeline_url` stay, and are written for pipelines as today: the API of agents shows them, and the former server writes them.
 
-Module and format of a Capacity change only when a merged request rewrote its file in another format. This change makes no such request.
+Module and format of a Capacity change only when a merged request rewrote its file in another format. This change makes no such request, so the server gets no right to do it.
 
 ## Rules
 
@@ -55,6 +54,7 @@ Module and format of a Capacity change only when a merged request rewrote its fi
 - Among executions whose revision contains the request's commit, the module says which counts: the one that did it, else the newest.
 - No new event. `request.failed` and `request.succeeded` have the pipeline in their data today; they get the run of every engine. So a failure and the retry that succeeded name both executions. Agents do not read this part of the data, as today.
 - At the start, every living Capacity must have its module, and that module must read its format. Checked once, by one query of distinct pairs; a server that lacks one exits. A rollout that removes a module must therefore end its Capacities first.
+- When an agent changes or releases a Capacity that this server cannot read, or asks for its name, the answer is 503 with a time to try again. The same holds for an attachment that refers to it.
 - A server that runs already meets what a newer one accepted. So the two queries that hand out work, deliveries and observations, ask only for modules and formats that this server's registry has. Without that, an old server would look for a file at the path it knows, find none, and end the Capacity as released.
 
 ## What is asked of an execution, and where it is

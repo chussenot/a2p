@@ -75,7 +75,7 @@ func TestCapacityCommands(t *testing.T) {
 		}
 		r, _, err := store.Accept(t.Context(), server, store.Acceptance{
 			Agent: agents[owner], Kind: "namespace", Name: "team-a", Action: action, Parameters: parameters, Previous: previous,
-			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), CorrelationID: fmt.Sprint("ticket-", n), ProjectID: 7, Seen: seen, NameIsFree: true,
+			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), CorrelationID: fmt.Sprint("ticket-", n), ProjectID: 7, Seen: seen, NameIsFree: true, Way: capacity.Way{Module: "terraform", Format: 1},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -96,7 +96,7 @@ func TestCapacityCommands(t *testing.T) {
 	observe := func(phase, reason string) {
 		t.Helper()
 		storetest.Exec(t, db.URL, "UPDATE capacity SET next_observation_at = now() WHERE ended_at IS NULL")
-		o, err := store.LeaseObservation(t.Context(), server)
+		o, err := store.LeaseObservation(t.Context(), server, formats(t))
 		if err != nil || o == nil {
 			t.Fatal(o, err)
 		}
@@ -138,7 +138,7 @@ func TestCapacityCommands(t *testing.T) {
 	if out := ok("capacity", "list", "--json"); !strings.Contains(out, `"open_request":"`+request+`"`) || strings.Count(out, "\n") != 1 {
 		t.Errorf("list --json = %s", out)
 	}
-	release, err := store.Lease(t.Context(), server, 7, "")
+	release, err := store.Lease(t.Context(), server, 7, "", formats(t))
 	if err != nil || release == nil || release.ID != request {
 		t.Fatal(release, err)
 	}
@@ -322,7 +322,7 @@ func TestCapacityReleaseInUse(t *testing.T) {
 		n++
 		r, _, err := store.Accept(t.Context(), server, store.Acceptance{
 			Agent: &agents[0], Kind: kind, Name: name, Action: capacity.Create, Parameters: p,
-			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), ProjectID: 7, NameIsFree: true,
+			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), ProjectID: 7, NameIsFree: true, Way: capacity.Way{Module: "terraform", Format: 1},
 		})
 		if err != nil {
 			t.Fatal(err)
