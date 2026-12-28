@@ -1,0 +1,2977 @@
+{
+ "TestAttachmentEvidence/rule_1:_an_error_of_Argo_CD": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: cannot render",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_1:_an_object_that_Kubernetes_refused,_once_Argo_CD_gave_up": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: secrets \"a2p-att-cache\" is forbidden: ValidatingAdmissionPolicy 'a2p-attachment-owner' denied request: this namespace does not belong to the owner of the attachment",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_1:_an_object_that_Kubernetes_refuses,_while_Argo_CD_retries": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: secrets \"a2p-att-cache\" is forbidden: ValidatingAdmissionPolicy 'a2p-attachment-owner' denied request: this namespace does not belong to the owner of the attachment",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_1:_being_deleted": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "different"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_1:_changed_by_hand_since_an_operation_that_succeeded": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD is installing the attachment: OutOfSync, Healthy.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_1:_no_Application": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_1:_not_compared_since_its_last_change,_though_an_operation_succeeded": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD has not looked at the attachment since its last change.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_1:_nothing_installed_yet": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD is installing the attachment: OutOfSync, Missing.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_2:_a_repair_that_runs": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: syncing",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_2:_a_retry_after_the_job_failed": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: one or more synchronization tasks completed unsuccessfully. Retrying attempt #2 at 10:01AM.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_2:_an_operation_that_is_being_stopped": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: operation is terminating",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_2:_the_job_has_not_ended": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: waiting for completion of hook batch/Job/a2p-att-x-0000000-postsync-1798243200",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_3:_a_dry_run": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD repaired this attachment without delivering its credential: request another rotation",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_3:_a_repair_that_failed": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD repaired this attachment without delivering its credential: request another rotation",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_3:_a_repair_that_succeeded": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD repaired this attachment without delivering its credential: request another rotation",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_3:_a_synchronization_that_runs_no_hook": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD repaired this attachment without delivering its credential: request another rotation",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_4:_an_operation_in_error": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: application controller could not run the hook",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_4:_an_operation_that_failed_with_the_refusal_of_the_owners'_policy": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: one or more objects failed to apply, reason: error running kubectl auth reconcile: runtime error: invalid memory address or nil pointer dereference,secrets \"a2p-att-cache\" is forbidden: ValidatingAdmissionPolicy 'a2p-attachment-owner' denied request: this namespace does not belong to the owner of the attachment (retried 5 times).",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_4:_the_job_failed": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: one or more synchronization tasks completed unsuccessfully (retried 5 times).",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_4:_the_job_of_the_former_rotation_failed": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: one or more synchronization tasks completed unsuccessfully (retried 5 times).",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_5:_a_whole_operation_that_succeeded_for_this_rotation": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Every resource matches and works.",
+    "reason": "observed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Available"
+   }
+  ],
+  "phase": "ready observed",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_5:_the_same,_asked_for_in_Argo_CD": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Every resource matches and works.",
+    "reason": "observed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Available"
+   }
+  ],
+  "phase": "ready observed",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_6:_no_operation_yet": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD has not delivered the credential of this rotation yet.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_6:_the_operation_of_the_former_rotation": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD has not delivered the credential of this rotation yet.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestCacheEvidence/a_value_added_by_hand": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "different"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/a_warning": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD is installing the cache: OutOfSync, Missing.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/absent": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/an_earlier_operation_failed": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD is installing the cache: Synced, Progressing.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/another_owner": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "different"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/being_deleted": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "different"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/cannot_be_applied": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: one or more objects failed",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/cannot_be_rendered": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: cannot render",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/changed_by_hand": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD is installing the cache: OutOfSync, Healthy.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/nothing_installed_yet": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD is installing the cache: OutOfSync, Missing.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/operation_in_error": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: one or more objects failed",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/other_values": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "different"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/pod_that_does_not_start": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD reports the cache as Degraded: its pod did not start in time.",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/pod_that_fails_later": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD is installing the cache: Synced, Progressing.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/refused,_will_retry": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD: admission says no",
+    "reason": "provider_error",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "degraded provider_error",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/status_of_the_values_before": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD has not looked at the cache since its last change.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/the_values_before_could_not_be_applied": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD is installing the cache: OutOfSync, Healthy.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/the_values_before_were_refused": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD is installing the cache: OutOfSync, Healthy.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestCacheEvidence/works": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Every resource matches and works.",
+    "reason": "observed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Available"
+   }
+  ],
+  "phase": "ready observed",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-cache-x",
+    "state": "matching"
+   },
+   {
+    "kind": "Namespace",
+    "name": "a2p-cache-x",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/changed_since_the_operation": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/compared_a_commit_GitLab_does_not_have": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD does not say whether it applied it.",
+    "reason": "execution_unknown",
+    "source": "argocd",
+    "status": "Unknown",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match, and whether main was applied is not known.",
+    "reason": "execution_unknown",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "unknown execution_unknown",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/compared_an_older_commit": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Merged. Argo CD has not read it from GitLab yet: it looks every 30 seconds.",
+    "reason": "awaiting_execution",
+    "source": "argocd",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "awaiting_execution",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning awaiting_execution",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/compared_something_that_is_not_a_commit": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD does not say whether it applied it.",
+    "reason": "execution_unknown",
+    "source": "argocd",
+    "status": "Unknown",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match, and whether main was applied is not known.",
+    "reason": "execution_unknown",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "unknown execution_unknown",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/comparison_error": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD could not apply what is on main. The owner has its message.",
+    "reason": "execution_failed",
+    "source": "argocd",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match.",
+    "reason": "execution_failed",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "failed execution_failed",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/no_Application": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD has no Application a2p-groups.",
+    "reason": "execution_unknown",
+    "source": "argocd",
+    "status": "Unknown",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match, and whether main was applied is not known.",
+    "reason": "execution_unknown",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "unknown execution_unknown",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/not_listed_yet": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD is applying it.",
+    "reason": "executing",
+    "source": "argocd",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "executing",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning executing",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/operation_failed_for_another": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD could not apply what is on main. The owner has its message.",
+    "reason": "execution_failed",
+    "source": "argocd",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match.",
+    "reason": "execution_failed",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "failed execution_failed",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/operation_in_error": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD could not apply what is on main. The owner has its message.",
+    "reason": "execution_failed",
+    "source": "argocd",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match.",
+    "reason": "execution_failed",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "failed execution_failed",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/operation_of_before": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD is applying it.",
+    "reason": "executing",
+    "source": "argocd",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "executing",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning executing",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/operation_under_way": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD is applying it.",
+    "reason": "executing",
+    "source": "argocd",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "executing",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning executing",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/refused,_will_retry": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "admission says no",
+    "reason": "execution_failed",
+    "source": "argocd",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match.",
+    "reason": "execution_failed",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "failed execution_failed",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestDelivery/synchronised": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "crossplane",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Group",
+    "name": "a2p-group-data",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/Kubernetes_is_down": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 1 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Kubernetes did not answer.",
+    "reason": "kubernetes_unavailable",
+    "source": "kubernetes",
+    "status": "Unknown",
+    "type": "Available"
+   }
+  ],
+  "phase": "unknown kubernetes_unavailable",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "unknown"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "unknown"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "unknown"
+   }
+  ]
+ },
+ "TestEvidence/Kubernetes_refuses": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 1 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Kubernetes refused the server's request.",
+    "reason": "kubernetes_unavailable",
+    "source": "kubernetes",
+    "status": "Unknown",
+    "type": "Available"
+   }
+  ],
+  "phase": "unknown kubernetes_unavailable",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "unknown"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "unknown"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "unknown"
+   }
+  ]
+ },
+ "TestEvidence/apply_canceled": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "The job \"apply terraform/platform\" of pipeline 1 is canceled.",
+    "reason": "execution_canceled",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match.",
+    "reason": "execution_canceled",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "failed execution_canceled",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/apply_failed": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "The job \"apply terraform/platform\" of pipeline 1 is failed.",
+    "reason": "execution_failed",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match.",
+    "reason": "execution_failed",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "failed execution_failed",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/apply_manual": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "The job \"apply terraform/platform\" of pipeline 1 is manual.",
+    "reason": "awaiting_execution",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "awaiting_execution",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning awaiting_execution",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/apply_stopped_half_way": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "The job \"apply terraform/platform\" of pipeline 1 is failed.",
+    "reason": "execution_failed",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "Some resources match and others do not.",
+    "reason": "partially_applied",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "failed partially_applied",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "matching"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/canceled,_the_one_before_still_runs": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "The job \"apply terraform/platform\" of pipeline 1 is running.",
+    "reason": "executing",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "executing",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning executing",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/everything_deleted": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 1 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/failed,_the_one_before_still_waits": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "The job \"apply terraform/platform\" of pipeline 1 is pending.",
+    "reason": "awaiting_execution",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "awaiting_execution",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning awaiting_execution",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/failed,_then_a_later_success": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 2 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Every resource matches and works.",
+    "reason": "observed",
+    "source": "kubernetes",
+    "status": "True",
+    "type": "Available"
+   }
+  ],
+  "phase": "ready observed",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "matching"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "matching"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestEvidence/later_pipeline_of_another": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 1 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/later_pipeline_without_the_job": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "The job \"apply terraform/platform\" of pipeline 1 is running.",
+    "reason": "executing",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "executing",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning executing",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/limits_deleted": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 1 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "matching"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "matching"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/namespace_of_another_owner": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 1 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "different"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "matching"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestEvidence/namespace_without_the_label": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 1 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "different"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "matching"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestEvidence/no_pipeline": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "No pipeline has started to apply it.",
+    "reason": "awaiting_execution",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "awaiting_execution",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning awaiting_execution",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/of_those_that_ended,_the_newest": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "The job \"apply terraform/platform\" of pipeline 2 is skipped.",
+    "reason": "execution_canceled",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match.",
+    "reason": "execution_canceled",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "failed execution_canceled",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/quota_raised_by_hand": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 1 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "matching"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "different"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestEvidence/quota_with_one_more_limit": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 1 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources differ from what was applied.",
+    "reason": "differs_from_main",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "drifted differs_from_main",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "matching"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "different"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestEvidence/the_newest_decides": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "The job \"apply terraform/platform\" of pipeline 2 is running.",
+    "reason": "executing",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "executing",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning executing",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/the_same_quantities": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Pipeline 1 applied it.",
+    "reason": "executed",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Every resource matches and works.",
+    "reason": "observed",
+    "source": "kubernetes",
+    "status": "True",
+    "type": "Available"
+   }
+  ],
+  "phase": "ready observed",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "matching"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "matching"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestEvidence/twenty_failures": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "None of the last 20 pipelines applied it.",
+    "reason": "execution_unknown",
+    "source": "gitlab",
+    "status": "Unknown",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match, and whether main was applied is not known.",
+    "reason": "execution_unknown",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "unknown execution_unknown",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ },
+ "TestEvidence/twenty_failures,_all_matches": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "None of the last 20 pipelines applied it.",
+    "reason": "execution_unknown",
+    "source": "gitlab",
+    "status": "Unknown",
+    "type": "Applied"
+   },
+   {
+    "message": "Every resource matches and works.",
+    "reason": "observed",
+    "source": "kubernetes",
+    "status": "True",
+    "type": "Available"
+   }
+  ],
+  "phase": "ready observed",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "matching"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "matching"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestEvidence/waits,_the_one_before_still_runs": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "The job \"apply terraform/platform\" of pipeline 1 is canceling.",
+    "reason": "executing",
+    "source": "gitlab",
+    "status": "False",
+    "type": "Applied"
+   },
+   {
+    "message": "The resources do not match yet.",
+    "reason": "executing",
+    "source": "kubernetes",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "provisioning executing",
+  "resources": [
+   {
+    "kind": "Namespace",
+    "name": "a2p-ns-team-a",
+    "state": "absent"
+   },
+   {
+    "kind": "ResourceQuota",
+    "name": "capacity",
+    "state": "absent"
+   },
+   {
+    "kind": "LimitRange",
+    "name": "defaults",
+    "state": "absent"
+   }
+  ]
+ }
+}

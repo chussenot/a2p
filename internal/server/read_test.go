@@ -215,6 +215,7 @@ func TestEvidence(t *testing.T) {
 			if a.phase() != tt.phase {
 				t.Fatalf("phase %q: %s", a.phase(), a.raw)
 			}
+			w.observed(t, a)
 			var states []string
 			for _, r := range a.capacity()["resources"].([]any) {
 				states = append(states, r.(map[string]any)["state"].(string))

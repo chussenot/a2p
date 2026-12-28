@@ -1,0 +1,40 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "a2p-redis-x0",
+    "namespace": "argocd",
+    "annotations": {
+      "a2p.chussenot.github.io/owner": "agt-0123456789abcdef0123456789abcdef"
+    },
+    "finalizers": [
+      "resources-finalizer.argocd.argoproj.io"
+    ]
+  },
+  "spec": {
+    "project": "default",
+    "source": {
+      "repoURL": "http://gitlab.gitlab.svc/root/a2p.git",
+      "targetRevision": "main",
+      "path": "platform/redis",
+      "helm": {
+        "valuesObject": {
+          "name": "x0",
+          "owner": "agt-0123456789abcdef0123456789abcdef",
+          "plan": "small",
+          "memoryMiB": 64,
+          "storageMiB": 512
+        }
+      }
+    },
+    "destination": {
+      "server": "https://kubernetes.default.svc"
+    },
+    "syncPolicy": {
+      "automated": {
+        "prune": true,
+        "selfHeal": true
+      }
+    }
+  }
+}

@@ -115,6 +115,7 @@ func TestDelivery(t *testing.T) {
 				w.argo(*tt.argo)
 			}
 			a := w.group(tt.phase)
+			w.observed(t, a)
 			if status, message := applied(a); status != tt.status || !strings.Contains(message, tt.message) {
 				t.Errorf("Applied is %s: %s", status, message)
 			}

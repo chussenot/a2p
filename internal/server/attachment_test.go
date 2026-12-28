@@ -508,6 +508,7 @@ func TestAttachmentEvidence(t *testing.T) {
 				w.attached(*tt.app)
 			}
 			a := w.attachment(tt.phase)
+			w.observed(t, a)
 			w.says(a, tt.says)
 			if tt.says != repaired && strings.Contains(a.raw, repaired) {
 				t.Errorf("the message of a repair, without one: %s", a.raw)

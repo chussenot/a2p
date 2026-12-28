@@ -1,0 +1,198 @@
+{
+  "attachment.x0": {
+    "secret": {
+      "namespace": "a2p-ns-n",
+      "name": "a2p-att-a",
+      "keys": [
+        "host",
+        "port",
+        "username",
+        "password",
+        "url",
+        "rotation"
+      ]
+    }
+  },
+  "attachment.x1": {
+    "secret": {
+      "namespace": "a2p-ns-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "name": "a2p-att-aaaaaaaaaaaaaaaaaaaa",
+      "keys": [
+        "host",
+        "port",
+        "username",
+        "password",
+        "url",
+        "rotation"
+      ]
+    }
+  },
+  "attachment.x2": {
+    "secret": {
+      "namespace": "a2p-ns-n",
+      "name": "a2p-att-a",
+      "keys": [
+        "host",
+        "port",
+        "username",
+        "password",
+        "database",
+        "url",
+        "rotation"
+      ]
+    }
+  },
+  "attachment.x3": {
+    "secret": {
+      "namespace": "a2p-ns-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "name": "a2p-att-aaaaaaaaaaaaaaaaaaaa",
+      "keys": [
+        "host",
+        "port",
+        "username",
+        "password",
+        "database",
+        "url",
+        "rotation"
+      ]
+    }
+  },
+  "attachment.x4": {
+    "secret": {
+      "namespace": "a2p-ns-n",
+      "name": "a2p-att-a",
+      "keys": [
+        "host",
+        "port",
+        "username",
+        "password",
+        "database",
+        "url",
+        "rotation"
+      ]
+    }
+  },
+  "attachment.x5": {
+    "secret": {
+      "namespace": "a2p-ns-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "name": "a2p-att-aaaaaaaaaaaaaaaaaaaa",
+      "keys": [
+        "host",
+        "port",
+        "username",
+        "password",
+        "database",
+        "url",
+        "rotation"
+      ]
+    }
+  },
+  "attachment.x6": {
+    "secret": {
+      "namespace": "a2p-ns-n",
+      "name": "a2p-att-a",
+      "keys": [
+        "host",
+        "port",
+        "username",
+        "password",
+        "vhost",
+        "url",
+        "rotation"
+      ]
+    }
+  },
+  "attachment.x7": {
+    "secret": {
+      "namespace": "a2p-ns-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "name": "a2p-att-aaaaaaaaaaaaaaaaaaaa",
+      "keys": [
+        "host",
+        "port",
+        "username",
+        "password",
+        "vhost",
+        "url",
+        "rotation"
+      ]
+    }
+  },
+  "attachment.x8": {
+    "secret": {
+      "namespace": "a2p-ns-n",
+      "name": "a2p-att-a",
+      "keys": [
+        "host",
+        "port",
+        "bootstrap",
+        "username",
+        "password",
+        "mechanism",
+        "protocol",
+        "rotation"
+      ]
+    }
+  },
+  "attachment.x9": {
+    "secret": {
+      "namespace": "a2p-ns-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "name": "a2p-att-aaaaaaaaaaaaaaaaaaaa",
+      "keys": [
+        "host",
+        "port",
+        "bootstrap",
+        "username",
+        "password",
+        "mechanism",
+        "protocol",
+        "rotation"
+      ]
+    }
+  },
+  "cache.x0": null,
+  "cache.x1": null,
+  "gitlab-group.x0": null,
+  "gitlab-group.x1": null,
+  "kafka.x0": {
+    "host": "kafka.a2p-kafka-x0.svc",
+    "port": 9092
+  },
+  "kafka.x1": {
+    "host": "kafka.a2p-kafka-x1.svc",
+    "port": 9092
+  },
+  "mysql.x0": {
+    "host": "mysql.a2p-mysql-x0.svc",
+    "port": 3306
+  },
+  "mysql.x1": {
+    "host": "mysql.a2p-mysql-x1.svc",
+    "port": 3306
+  },
+  "namespace.x0": null,
+  "namespace.x1": null,
+  "postgresql.x0": {
+    "host": "postgresql.a2p-pg-x0.svc",
+    "port": 5432
+  },
+  "postgresql.x1": {
+    "host": "postgresql.a2p-pg-x1.svc",
+    "port": 5432
+  },
+  "rabbitmq.x0": {
+    "host": "rabbitmq.a2p-rmq-x0.svc",
+    "port": 5672
+  },
+  "rabbitmq.x1": {
+    "host": "rabbitmq.a2p-rmq-x1.svc",
+    "port": 5672
+  },
+  "redis.x0": {
+    "host": "redis.a2p-redis-x0.svc",
+    "port": 6379
+  },
+  "redis.x1": {
+    "host": "redis.a2p-redis-x1.svc",
+    "port": 6379
+  }
+}

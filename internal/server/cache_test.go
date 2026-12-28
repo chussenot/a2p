@@ -132,7 +132,9 @@ func TestCacheEvidence(t *testing.T) {
 			if tt.app != nil {
 				w.installed(*tt.app)
 			}
-			if a := w.cache(tt.phase); !strings.Contains(a.raw, tt.says) {
+			a := w.cache(tt.phase)
+			w.observed(t, a)
+			if !strings.Contains(a.raw, tt.says) {
 				t.Errorf("%q is not in %s", tt.says, a.raw)
 			}
 		})

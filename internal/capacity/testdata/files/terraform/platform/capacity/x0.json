@@ -1,0 +1,8 @@
+{
+  "owner": "agt-0123456789abcdef0123456789abcdef",
+  "parameters": {
+    "cpu_millicores": 100,
+    "memory_mib": 128,
+    "pods": 1
+  }
+}
