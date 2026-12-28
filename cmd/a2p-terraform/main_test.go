@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -86,9 +87,9 @@ func unparallel(t *testing.T) *project {
 	if err := os.CopyFS(filepath.Join(p.dir, "modules"), os.DirFS(sources)); err != nil {
 		t.Fatal(err)
 	}
-	p.place = fmt.Sprintf(`{"local": {"provider": "kubernetes", "account": "", "region": "", "terraform": {
+	p.place = fmt.Sprintf(`{"provider": "kubernetes", "account": "", "region": "", "terraform": {
  "backend": {"http": {"address": "%[1]s/state/{uid}", "lock_address": "%[1]s/state/{uid}", "unlock_address": "%[1]s/state/{uid}", "retry_max": 0}},
- "provider": {"kubernetes": {"host": "%[1]s"}}}}}`, p.URL)
+ "provider": {"kubernetes": {"host": "%[1]s"}}}}`, p.URL)
 	return p
 }
 
@@ -141,11 +142,8 @@ func (p *project) job(command string, args ...string) (int, string) {
 	if err != nil {
 		p.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(p.dir, "placements.json"), []byte(p.place), 0o600); err != nil {
-		p.Fatal(err)
-	}
 	var log bytes.Buffer
-	code := run(p.Context(), append([]string{command, "--placement=local", "--placements=" + filepath.Join(p.dir, "placements.json"),
+	code := run(p.Context(), append([]string{command, "--placement=local", "--place=" + p.place,
 		"--modules=" + filepath.Join(p.dir, "modules"), "--providers=" + dir, "--repository=" + filepath.Join(p.dir, p.clone),
 		"--evidence=" + filepath.Join(p.dir, "evidence"), "--job-limit=" + p.limit, "--lock-timeout=1s"}, args...), &log)
 	return code, log.String()
@@ -837,6 +835,17 @@ func TestExpressionIsText(t *testing.T) {
 	var said string
 	if err := errors.Join(err, p.Values.Outputs.read("said", &said)); err != nil || said != value {
 		t.Errorf("Terraform says %q, %v", said, err)
+	}
+}
+
+func TestIdentity(t *testing.T) {
+	claims := `{"aud": "a2p:local:plan", "job_project_id": "7", "ref_protected": "true", "user_email": "x@example.com"}`
+	var log bytes.Buffer
+	j := &job{log: &log}
+	j.identity("")
+	j.identity("head." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".signature")
+	if want := "identity: audience a2p:local:plan, job_project_id 7, ref_protected true\n"; log.String() != want {
+		t.Errorf("the log says %q", &log)
 	}
 }
 

@@ -1767,6 +1767,9 @@ done
 [ "$(printf 'x" y="z' | PATH="$A/bin:$PATH" sh platform/attachment/files/kafka.sh login att_demo kafka.a2p-kafka-orders.svc)" = refused ] && [ ! -s "$A/calls" ] ||
   fail "the commands of a kafka try a password that the job did not make"
 
+# A runner is of the project root/a2p, and scripts/gitlab.sh makes it: one of the instance takes the jobs of every project.
+if grep -rqE '^kind: Runner$' platform; then fail "platform/ has a runner that is not of a project"; fi
+
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 # Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.

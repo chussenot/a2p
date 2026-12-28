@@ -27,14 +27,14 @@ same Capacity must give the same bytes: the commit has it.
 | `finish` | Schedule on `main` | apply | Every `uid` whose file a commit took off `main`, by its history, and that is not there now: it goes on with each release that has not ended, whether or not there is a state, and writes a document for all, those that ended long ago too. Nothing looks for a state without such a commit, and nothing touches one |
 | `refresh` | Schedule on `main` | plan | Every file of `main` |
 
-What it must know of a placement, which is the backend, the provider's settings and the roles, is in `placements.json` of the pipelines project. It has no secret, and a2p's token cannot read it. `{uid}` in the backend becomes the id of the Capacity; without it the program refuses to work, because every Capacity would have the same state:
+What it must know of a placement, which is the backend, the provider's settings and the roles, is in the pipeline file, as an input of the template that is included once for each placement: a job knows its own placement only. It has no secret, and a2p's token cannot read it. `{uid}` in the backend becomes the id of the Capacity; without it the program refuses to work, because every Capacity would have the same state:
 
 ```json
-{"local": {"provider": "kubernetes", "account": "", "region": "", "terraform": {
-  "backend": {"kubernetes": {"namespace": "terraform", "secret_suffix": "{uid}-state"}}, "provider": {"kubernetes": {}}}}}
+{"provider": "kubernetes", "account": "", "region": "", "terraform": {
+  "backend": {"kubernetes": {"namespace": "terraform", "secret_suffix": "{uid}-state"}}, "provider": {"kubernetes": {}}}}
 ```
 
- Before anything else, the program compares the file's `target` with the account and the region there, and with the account that its identity really has. Otherwise a wrong line in `placements.json` would look like a place in which nothing exists: a release would be said to have ended, and a file that stays would get a second, empty database.
+ Before anything else, the program compares the file's `target` with the account and the region there, and with the account that its identity really has. Otherwise a wrong line about a placement would look like a place in which nothing exists: a release would be said to have ended, and a file that stays would get a second, empty database.
 
 For one Capacity, `apply` does:
 
@@ -151,12 +151,14 @@ The project `root/a2p` gets the setting `ci_config_path: .gitlab-ci.yml@root/a2p
 
 GitLab starts a pipeline only for a user who can read the project of its file, and a2p's account is a service account, which GitLab treats as external. So it becomes a Reporter of `a2p-pipelines`. Its token is limited to `root/a2p`, so with the token nobody reads or writes there.
 
-A plan of `terraform/platform` runs the code of a branch, by ADR-0005. It is written by people, and a2p's account has no reason to propose any: the job is not made for its merge requests (a rule on `GITLAB_USER_LOGIN`, which cannot be overridden). The variable says who started the pipeline, not who wrote the commit. So with a stolen token of a2p, a commit on another person's open branch runs with the plan identity of this
+A plan of `terraform/platform` runs the code of a branch, by ADR-0005. It is written by people, and a2p's account has no reason to propose any. Its requests of format 1 are data there, and keep their plan: for this account (a rule on `GITLAB_USER_LOGIN`, which cannot be overridden) the job takes the code of `main`, and of the branch only the regular files `capacity/*.json`. The variable says who started the pipeline, not who wrote the commit. So with a stolen token of a2p, a commit on another person's open branch runs with the plan identity of this
 cluster once that person starts a pipeline there, as today. That identity can only read, and states hold no secret; no job of that kind has a token for a cloud. The documentation says so.
 
-**Runners** serve `root/a2p` only and are locked to it. Those of today serve every project of the instance, so that whoever can make a project can use the identity that applies. The provider for GitLab has runners of a project.
+**Runners** serve `root/a2p` only and are locked to it. Those of today serve every project of the instance, so that whoever can make a project can use the identity that applies. `scripts/gitlab.sh push` makes them, not Crossplane: a runner of a project needs the number of the project, which the script made too, and a file in Git cannot know. The project takes no runner of the instance.
 
-`platform/` in the pipelines project comes from this repository: `scripts/gitlab.sh push` pushes both.
+**What the pipelines project has** comes from this repository: `.gitlab-ci.yml` and `templates/`. `scripts/gitlab.sh push` sends them before `main`, and writes the name of the image into the file: its tag is a hash of what the image is built from. Where there is a registry, that is a digest. The same files in `root/a2p` have no effect.
+
+**The schedule** belongs to the administrator, and is made by the same script: once a day, `refresh` and `finish`.
 
 ### One audience per placement and command
 
@@ -173,7 +175,7 @@ What this does not separate: whoever controls GitLab itself, or can write to `a2
 |---|---|
 | A branch changes the jobs | The file is in another project |
 | A branch adds a provider or an `external` data source | Nothing of the branch but JSON is read; providers come from the image; `init` has no network |
-| A branch of a2p's account changes `terraform/platform` | No plan job is made for that account |
+| A branch of a2p's account changes `terraform/platform` | The plan job for that account has the code of `main` |
 | A JSON file with a Terraform expression, `${…}` | It is in `terraform.tfvars.json`, which Terraform does not evaluate; and the text pattern of parameters has no `$` |
 | Another project of the same GitLab uses the runners | They are locked to `root/a2p` |
 | A tag called `main` | The branch is fetched by its full name; tags are protected |
@@ -183,7 +185,7 @@ What this does not separate: whoever controls GitLab itself, or can write to `a2
 | An agent reads evidence of another | It has no account in GitLab; a2p shows only its own |
 | The plan identity reads a state with a secret | No secret is in a state: write-only arguments, a rule for root modules, and a test per module that searches the state |
 
-RBAC on the cluster: the state Secrets are in the namespace `terraform`. The plan identity reads them, the apply identity writes them and nothing else changed.
+RBAC on the cluster: the state Secrets are in the namespace `terraform`. The plan identity reads them, and the apply identity writes them. Both may list the definitions of custom resources, which the provider asks for before it lists anything (`find`). Nothing else changed.
 
 ## Failure and recovery
 

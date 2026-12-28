@@ -6,7 +6,7 @@
 #                                token to read it, and let it install what platform/apps/ lists
 #                                (GitLab itself, Crossplane, its provider for GitLab and the
 #                                provider's token, the GitLab groups, the runner that applies
-#                                terraform/, a2p's database). Then wait until each is healthy:
+#                                Terraform, a2p's database). Then wait until each is healthy:
 #                                minutes for a first start of GitLab
 #   scripts/platform.sh up --no-wait   the same, left to a background process once Argo CD runs
 #   scripts/platform.sh status   the Applications, their pods, the GitLab groups, and what is
@@ -81,6 +81,31 @@ load_terraform_image() {
   terraform -chdir="$root/terraform/platform" providers mirror -platform="linux_$(docker version --format '{{.Server.Arch}}')" "$context/providers" >/dev/null
   docker build --quiet --build-arg "TERRAFORM_VERSION=${version%%-*}" --tag "$image" \
     --file "$platform/terraform-image/Dockerfile" "$context" >/dev/null
+  rm -rf "$context"
+  "$here/kind.sh" load "$image"
+}
+
+# The image of the jobs of a2p-terraform: the program, the root modules and their providers. Its name has a hash of
+# what it is built from, which scripts/gitlab.sh writes into the file; a checkout says "unbuilt", and older ones nothing.
+load_a2p_terraform_image() {
+  local image arch context lock data cache="${XDG_CACHE_HOME:-$HOME/.cache}/a2p/terraform-providers"
+  image="$(awk '$1 == "image:" && $2 ~ /^a2p\/a2p-terraform:/ {print $2; exit}' "$root/.gitlab-ci.yml")"
+  case "$image" in "" | *:unbuilt) return ;; esac
+  if docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1; then return; fi
+  arch="$(docker version --format '{{.Server.Arch}}')"
+  context="$(mktemp -d)"
+  CGO_ENABLED=0 GOARCH="$arch" go -C "$root" build -trimpath -o "$context/a2p-terraform" ./cmd/a2p-terraform
+  # As `terraform init` leaves them, and not packed: a job would unpack them again for each Capacity.
+  mkdir -p "$cache" "$context/providers"
+  for lock in "$root"/terraform/modules/*/*/*/.terraform.lock.hcl; do
+    data="$(mktemp -d)"
+    TF_PLUGIN_CACHE_DIR="$cache" TF_DATA_DIR="$data" terraform -chdir="$(dirname "$lock")" init -backend=false -input=false -lockfile=readonly >/dev/null
+    cp -RL "$data/providers/." "$context/providers"
+    rm -rf "$data"
+  done
+  cp -R "$root/terraform/modules" "$context/modules"
+  docker build --quiet --build-arg "TERRAFORM_VERSION=$(terraform version -json | jq -r .terraform_version)" --tag "$image" \
+    --file "$platform/terraform-image/a2p-terraform.Dockerfile" "$context" >/dev/null
   rm -rf "$context"
   "$here/kind.sh" load "$image"
 }
@@ -168,6 +193,7 @@ load() {
   done
   if [ ${#missing[@]} -gt 0 ]; then "$here/kind.sh" load "${missing[@]}"; fi
   load_terraform_image
+  load_a2p_terraform_image
   # `up` loads before it installs Argo CD.
   k get namespace argocd >/dev/null 2>&1 || k create namespace argocd >/dev/null
   serve_packages

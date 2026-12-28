@@ -1,0 +1,92 @@
+# GitLab CI template: the jobs of a2p-terraform for one placement (ADR-0020). Include it once for
+# each placement, in a project that a2p's account cannot write, and name that file in the CI/CD settings of the
+# project of requests. The program is described in docs/reference/a2p-terraform.md.
+spec:
+  inputs:
+    placement:
+      description: The name of the placement, as in the configuration of a2p.
+    place:
+      description: Where it is, in JSON - its provider, account and region, the backend and the settings of the provider.
+    image:
+      description: The image with the program, the root modules and the providers. By digest where there is a registry.
+    plan_tags:
+      description: Tags of the runner whose identity reads. No other placement may have them where the identity is of a cloud.
+      type: array
+    apply_tags:
+      description: Tags of the runner whose identity writes. Reserve it for protected branches.
+      type: array
+    timeout:
+      description: How long a job can live. An older lock is that of a job that was killed.
+      default: 1h
+---
+.a2p-terraform-$[[ inputs.placement ]]:
+  image:
+    name: $[[ inputs.image ]]
+    entrypoint: [""]
+  timeout: $[[ inputs.timeout ]]
+  needs: []
+  interruptible: false
+  variables:
+    GIT_DEPTH: 0 # a release is a commit that removed a file, however long ago
+    A2P_PLACE:
+      value: '$[[ inputs.place ]]'
+      expand: false
+  before_script:
+    # The program reads the newest main.
+    - git config credential.helper '!f() { echo username=gitlab-ci-token; echo "password=$CI_JOB_TOKEN"; }; f'
+
+"plan $[[ inputs.placement ]]":
+  extends: .a2p-terraform-$[[ inputs.placement ]]
+  stage: test
+  tags: $[[ inputs.plan_tags ]]
+  interruptible: true
+  id_tokens:
+    A2P_ID_TOKEN: {aud: "a2p:$[[ inputs.placement ]]:plan"}
+  rules:
+    # Also for the files of other engines: two of them must not be for the same Capacity.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: [capacity/**/*]
+  script:
+    - a2p-terraform plan --placement=$[[ inputs.placement ]] --place="$A2P_PLACE" --commit="$CI_COMMIT_SHA"
+
+"apply $[[ inputs.placement ]]":
+  extends: .a2p-terraform-$[[ inputs.placement ]]
+  stage: deploy
+  tags: $[[ inputs.apply_tags ]]
+  id_tokens: &apply
+    A2P_ID_TOKEN: {aud: "a2p:$[[ inputs.placement ]]:apply"}
+  artifacts: &evidence
+    when: always
+    paths: [evidence/]
+    expire_in: 30 days
+    access: developer
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: [capacity/terraform/$[[ inputs.placement ]]/**/*]
+    # A person started it: every Capacity.
+    - if: $CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - a2p-terraform apply --placement=$[[ inputs.placement ]] --place="$A2P_PLACE" --job-limit=$[[ inputs.timeout ]] --before="$CI_COMMIT_BEFORE_SHA" --commit="$CI_COMMIT_SHA"
+
+"finish $[[ inputs.placement ]]":
+  extends: .a2p-terraform-$[[ inputs.placement ]]
+  stage: deploy
+  tags: $[[ inputs.apply_tags ]]
+  id_tokens: *apply
+  artifacts: *evidence
+  rules: &schedule
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - a2p-terraform finish --placement=$[[ inputs.placement ]] --place="$A2P_PLACE" --job-limit=$[[ inputs.timeout ]]
+
+# shortcut: one job, which takes some seconds for each Capacity. Add `parallel`, and --shard, for a thousand.
+"refresh $[[ inputs.placement ]]":
+  extends: .a2p-terraform-$[[ inputs.placement ]]
+  stage: test
+  tags: $[[ inputs.plan_tags ]]
+  id_tokens:
+    A2P_ID_TOKEN: {aud: "a2p:$[[ inputs.placement ]]:plan"}
+  artifacts: *evidence
+  rules: *schedule
+  script:
+    - a2p-terraform refresh --placement=$[[ inputs.placement ]] --place="$A2P_PLACE"

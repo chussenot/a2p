@@ -69,6 +69,32 @@ subjects:
     name: terraform-apply
     namespace: gitlab-runner
 ---
+# The provider for Kubernetes reads which kinds there are before it lists what exists.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: terraform-kinds
+rules:
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: terraform-kinds
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: terraform-kinds
+subjects:
+  - kind: ServiceAccount
+    name: terraform-plan
+    namespace: gitlab-runner
+  - kind: ServiceAccount
+    name: terraform-apply
+    namespace: gitlab-runner
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

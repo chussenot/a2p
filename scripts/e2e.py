@@ -581,6 +581,7 @@ class Stage:
             self.retire(project["id"])
         rename(self.api, ASIDE, PROJECT)
         first = self.project = self.api("GET", f"projects/root%2F{PROJECT}")
+        run("scripts/gitlab.sh", "project")
         run("scripts/gitlab.sh", "argocd")
         self.followed()
         # What the run left there goes with its files.
@@ -666,6 +667,12 @@ def limits_of_the_server(stage, number):
         status = gitlab.status(method, f"{path}/{end}", body)[0]
         check(f"GitLab refuses the server: {what}, {status}", status == 403, status)
     check("the server cannot read another project", gitlab.status("GET", f"projects/root%2F{ASIDE}")[0] == 404)
+    # Its account is a Reporter there, its token is not.
+    for method, end, body in (("GET", "repository/files/.gitlab-ci.yml/raw?ref=main", None),
+                              ("POST", "repository/commits", {"branch": "x", "start_branch": "main", "commit_message": "x", "actions": [
+                                  {"action": "create", "file_path": "x", "content": "x"}]})):
+        status = gitlab.status(method, f"projects/root%2Fa2p-pipelines/{end}", body)[0]
+        check(f"GitLab refuses the server the project of the pipelines: {method}, {status}", status in (403, 404), status)
 
     trust = ssl.create_default_context(cafile=str(stage.dir / "kubernetes-ca.crt"))
     token = (stage.dir / "kubernetes-token").read_text().strip()
@@ -1140,14 +1147,18 @@ def administrator():
 
 
 def numbers():
-    """GitLab's number for each group and runner that Crossplane has."""
-    kinds = "groups.groups.gitlab.m.crossplane.io,runners.instance.gitlab.m.crossplane.io"
-    objects = json.loads(kubectl("get", kinds, "-A", "-o", "json"))["items"]
+    """GitLab's number for each group that Crossplane has."""
+    objects = json.loads(kubectl("get", GROUPS, "-A", "-o", "json"))["items"]
     return {f"{o['kind']} {o['metadata']['name']}": o["metadata"]["annotations"].get("crossplane.io/external-name") for o in objects}
 
 
-def made_by_crossplane(api):
-    runners = [api("GET", f"runners/{runner['id']}") for runner in api("GET", "runners/all")]
+def project_runners(api):
+    return [api("GET", f"runners/{runner['id']}") for runner in api("GET", f"projects/root%2F{PROJECT}/runners?type=project_type")]
+
+
+def groups_and_runners(api):
+    """The groups, which Crossplane makes, and the runners of the project, which scripts/gitlab.sh makes."""
+    runners = project_runners(api)
     return sorted(run("scripts/gitlab.sh", "groups").splitlines()), sorted((r["description"], r["access_level"], r["tag_list"]) for r in runners)
 
 
@@ -1232,7 +1243,7 @@ def rebuild():
     say("--- GitLab loses its volume while what was requested lives")
     until("GitLab answers", bool, lambda: api.status("GET", "version")[0] == 200, 600, 5)
     before = until("what was requested is there", bool, requested, 300)[-1]
-    made, former = made_by_crossplane(api), numbers()
+    made, former = groups_and_runners(api), numbers()
     run("scripts/gitlab.sh", "backup", str(backups / "main.bundle"))
     kubectl("delete", "deployment/gitlab", "pvc/gitlab", "-n", "gitlab", "--timeout=180s")
     code, said = platform_script("up")
@@ -1248,10 +1259,10 @@ def rebuild():
     code, said = platform_script("up")
     check("with the backup, up ends with 0", code == 0, said[-1500:])
     api("DELETE", f"groups/{first}")
-    now = made_by_crossplane(api)
-    check("Crossplane made the same groups and runners again, each with its own place and rights", all(made) and now == made, f"{made}, then {now}")
-    check("although this GitLab gives them other numbers", numbers() != former, former)
-    until("both runners take jobs again", lambda s: s == ["online", "online"], lambda: [r["status"] for r in api("GET", "runners/all")], 300)
+    now = groups_and_runners(api)
+    check("the same groups and runners are made again, each with its own place and rights", all(made) and now == made, f"{made}, then {now}")
+    check("although this GitLab gives the groups other numbers", numbers() != former, former)
+    until("both runners take jobs again", lambda s: s == ["online", "online"], lambda: [r["status"] for r in project_runners(api)], 300)
     project = api("GET", f"projects/root%2F{PROJECT}")["id"]
     check("main is applied", Owner(api, project).wait_for_main(pushed=True) == "success")
     check("nothing requested was removed or restarted", requested() == before)

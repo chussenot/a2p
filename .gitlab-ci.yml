@@ -1,5 +1,7 @@
-# The pipeline of this repository in GitLab: Terraform, planned on a merge request and
-# applied once merged. The checks of the code run on GitHub (.github/workflows/ci.yml).
+# The pipeline of the requests of agents, and of Terraform's own directory: planned on a merge request, applied
+# once merged. scripts/gitlab.sh sends this file and templates/ to the project root/a2p-pipelines, which a2p's account
+# cannot write, and root/a2p takes its pipeline from there: the copy in root/a2p has no effect.
+# The checks of the code run on GitHub (.github/workflows/ci.yml).
 include:
   - local: /templates/terraform.yml
     inputs:
@@ -8,6 +10,25 @@ include:
       image: a2p/terraform:1.17.3-kubernetes-3.6.0
       plan_tags: [terraform-plan]
       apply_tags: [terraform-apply]
+      # a2p's account (scripts/a2p.sh). Its requests of format 1 are files there.
+      data_only: /^a2p-server-[0-9]+$/
+  - local: /templates/a2p-terraform.yml
+    inputs:
+      placement: local
+      # The backend is a Secret for each Capacity. Terraform reaches the cluster its job runs in.
+      place: >-
+        {"provider": "kubernetes", "account": "", "region": "", "terraform": {
+        "backend": {"kubernetes": {"namespace": "terraform", "secret_suffix": "{uid}-state"}},
+        "provider": {"kubernetes": {}}}}
+      # scripts/gitlab.sh writes what this commit builds, and scripts/platform.sh loads it into the cluster.
+      image: a2p/a2p-terraform:unbuilt
+      plan_tags: [terraform-plan]
+      apply_tags: [terraform-apply]
+
+# A push applies what it changed, and no other one does.
+workflow:
+  auto_cancel:
+    on_new_commit: none
 
 variables:
   # Terraform reaches the cluster its job runs in, as the job's service account.

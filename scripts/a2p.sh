@@ -58,11 +58,17 @@ if [ -z "$user" ]; then
   api "projects/$project/service_accounts" --data name=a2p-server --data "username=$username" >/dev/null
   user="$(account)"
 fi
-if api "projects/$project/members/$user" >/dev/null 2>&1; then
-  api "projects/$project/members/$user" --request PUT --data access_level=30 >/dev/null
-else
-  api "projects/$project/members" --data "user_id=$user" --data access_level=30 >/dev/null
-fi
+# member PROJECT LEVEL
+member() {
+  if api "projects/$1/members/$user" >/dev/null 2>&1; then
+    api "projects/$1/members/$user" --request PUT --data "access_level=$2" >/dev/null
+  else
+    api "projects/$1/members" --data "user_id=$user" --data "access_level=$2" >/dev/null
+  fi
+}
+member "$project" 30
+# A Reporter there: GitLab starts a pipeline only for somebody who can read its file. The token below cannot.
+member root%2Fa2p-pipelines 20
 
 # Former setups exempted their accounts from GitLab's limit on searches. The server makes none
 # any more. The other accounts on the list stay.

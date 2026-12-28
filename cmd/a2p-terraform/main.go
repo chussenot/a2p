@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -26,12 +27,15 @@ import (
 const usage = `a2p-terraform: Terraform for each Capacity, in the jobs of the project of requests.
 
 Usage:
-  a2p-terraform plan --placement <name> --commit <commit>     Print what a merge request changes
-  a2p-terraform apply --placement <name> --before <commit> --commit <commit>
-                                    Bring what a push changed to the newest main. Without a former
-                                    commit, or with one of zeros, everything
-  a2p-terraform finish --placement <name>    Go on with every release that has not ended
-  a2p-terraform refresh --placement <name>   Compare what exists with main, and change nothing
+  a2p-terraform plan --commit <commit>
+                             Print what a merge request changes
+  a2p-terraform apply --before <commit> --commit <commit>
+                             Bring what a push changed to the newest main. Without a former commit, or with
+                             one of zeros, everything
+  a2p-terraform finish       Go on with every release that has not ended
+  a2p-terraform refresh      Compare what exists with main, and change nothing
+
+Each needs --placement and --place.
 
 Flags:
 `
@@ -55,7 +59,7 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		f.PrintDefaults()
 	}
 	f.StringVar(&j.placement, "placement", "", "the placement of the job")
-	placements := f.String("placements", "/etc/a2p/placements.json", "the file that says where each placement is")
+	place := f.String("place", "", "where the placement is, in JSON")
 	f.StringVar(&j.modules, "modules", "/modules", "the directory of the root modules")
 	f.StringVar(&j.providers, "providers", "/providers", "the directory of Terraform's providers")
 	f.StringVar(&j.evidence, "evidence", "evidence", "the directory for the documents")
@@ -69,26 +73,18 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		f.Usage()
 		return 2
 	}
-	if err := j.start(ctx, *placements, *before, *commit, *shard); err != nil {
+	if err := j.start(ctx, *place, *before, *commit, *shard); err != nil {
 		fmt.Fprintf(out, "\na2p-terraform: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func (j *job) start(ctx context.Context, placements, before, commit, shard string) error {
-	content, err := os.ReadFile(placements)
-	if err != nil {
-		return err
+func (j *job) start(ctx context.Context, place, before, commit, shard string) (err error) {
+	if err := capacity.DecodeStrict([]byte(place), &j.place); err != nil || j.placement == "" || j.place.Provider == "" {
+		return errors.Join(errors.New("the job does not say which placement it has, and where that is"), err)
 	}
-	var places map[string]place
-	if err := capacity.DecodeStrict(content, &places); err != nil {
-		return fmt.Errorf("%s: %w", placements, err)
-	}
-	var known bool
-	if j.place, known = places[j.placement]; !known {
-		return fmt.Errorf("%s has no placement %q", placements, j.placement)
-	}
+	j.identity(os.Getenv("A2P_ID_TOKEN"))
 	for _, dir := range []*string{&j.modules, &j.providers} {
 		if *dir, err = filepath.Abs(*dir); err != nil {
 			return err
@@ -240,6 +236,23 @@ func (j *job) proposed(ctx context.Context, commit string) (uids []string, fault
 	}
 	j.tree, j.removals = merged, append(removed, j.removals...)
 	return uids, errors.Join(faults, merged.twice(changed)), nil
+}
+
+// identity notes what a cloud would read in the token of the job, for whoever writes its trust: never the token.
+func (j *job) identity(token string) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return
+	}
+	var claims struct {
+		Audience  any    `json:"aud"`
+		Project   string `json:"job_project_id"`
+		Protected string `json:"ref_protected"`
+	}
+	text, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err == nil && json.Unmarshal(text, &claims) == nil {
+		fmt.Fprintf(j.log, "identity: audience %v, job_project_id %s, ref_protected %s\n", claims.Audience, claims.Project, claims.Protected)
+	}
 }
 
 const inCluster = "/var/run/secrets/kubernetes.io/serviceaccount/"

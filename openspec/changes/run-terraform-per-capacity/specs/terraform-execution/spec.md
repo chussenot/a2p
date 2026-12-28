@@ -37,7 +37,7 @@ The definition of the jobs SHALL be in a project that a2p's account cannot write
 
 #### Scenario: Code for the platform from a2p's account
 - **WHEN** a merge request of a2p's account changes a file of `terraform/platform`
-- **THEN** its pipeline has no job that reads that directory
+- **THEN** nothing of that file is executed: the plan has the code of `main` and, of the branch, only the JSON files of `terraform/platform/capacity`
 
 #### Scenario: Another project
 - **WHEN** a job of another project of the same GitLab asks for the tag of the runner that applies
