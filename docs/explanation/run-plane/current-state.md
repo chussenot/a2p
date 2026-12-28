@@ -82,7 +82,13 @@ the services exist. The scenarios below had not run since the last correction of
 | `recovery` | Passed, 106 |
 | `observe` | Passed, 57 |
 | `gitops`, `attribution` | **Failed** after 31 checks, for a fault of the server: when GitLab's pod is replaced, it can keep a connection that leads to somebody else, and then every call is refused until a restart (`a2p-4ph`) |
-| `terraform`, `crossplane`, `argocd`, `agents`, `postgresql`, `mysql`, `rabbitmq`, `catalog`, `backstage` | Running one after the other when this was written. The result goes into the first bead of `separate-run-plane`, and nothing calls the baseline whole before |
+| `terraform`, `crossplane`, `argocd`, `agents` | Passed, 177 |
+| `postgresql` | Passed, 163 |
+| `mysql` | Passed, 163 |
+| `rabbitmq` | Passed, 153 |
+| `catalog`, `backstage` | Passed, 86 |
+
+So the baseline is not whole: `gitops` and `attribution` have to pass with the correction of `a2p-4ph`, and `upgrade`, which is new, has its own run.
 
 **Waiting for the owner**: protection of `main` on GitHub and the removal of the branch `improve/probe` (`a2p-lpa`), GitHub Pages (`a2p-2yv`).
 
