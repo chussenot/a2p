@@ -40,6 +40,8 @@ OWNER = "a2p.chussenot.github.io/owner"
 # Argo CD can begin to repair a cache while it removes it. The cluster refuses, and it gives up after 5 minutes and some seconds.
 RELEASED = 420
 APPLY = "apply terraform/platform"
+# The version before the one under test, for `upgrade`: the last without modules (ADR-0018).
+FORMER = os.environ.get("A2P_FORMER", "62210f7")
 START = time.monotonic()
 
 
@@ -295,7 +297,7 @@ class Stage:
         self.dir = Path(tempfile.mkdtemp(prefix="a2p-e2e-"))
         self.log = self.dir / "server.log"
         self.server = self.profiles = None
-        self.renamed = False
+        self.renamed, self.binary = False, "dist/a2p"
         self.keys, self.kills = [], 0  # kills: those that a call was waiting for
         self.database = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "a2p/database/e2e"
 
@@ -401,7 +403,7 @@ class Stage:
         """Until /readyz has this status: 503 when one of the systems is away."""
         with self.log.open("a") as log:
             self.server = subprocess.Popen(
-                ["dist/a2p", "serve", "--config", str(self.dir / "config.json")], stderr=log,
+                [self.binary, "serve", "--config", str(self.dir / "config.json")], stderr=log,
                 env=os.environ | {"SSL_CERT_FILE": str(self.dir / "tls.crt")})
 
         def ready():
@@ -1911,6 +1913,87 @@ for name, answer in json.load(sys.stdin):
     for error in validator.iter_errors(answer):
         print(f"{name}: {error.json_path}: {error.message}")
 """
+
+
+def upgrade(stage):
+    """The version before makes a Capacity of each kind. This one goes on with them, and the version before can come back."""
+    wanted = {"namespace.e2e-n": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, "gitlab-group.e2e-g": {"description": "Data team"},
+              "cache.e2e-c": {"memory_mib": 32}, **{f"{kind}.e2e-s": {"plan": "small"} for kind in ("redis", "postgresql", "mysql", "rabbitmq", "kafka")},
+              "attachment.e2e-a": {"service": "redis.e2e-s", "namespace": "e2e-n", "alias": "cache", "rotation": 1}}
+    changed = {"namespace.e2e-n": {"cpu_millicores": 500, "memory_mib": 512, "pods": 6}, "gitlab-group.e2e-g": {"description": "Data people"},
+               "cache.e2e-c": {"memory_mib": 64}, "attachment.e2e-a": wanted["attachment.e2e-a"] | {"rotation": 2}}
+
+    def lines(command, *arguments):
+        return [json.loads(line) for line in stage.a2p(*arguments, "--json", command=command).splitlines()]
+
+    def show(identity):
+        return lines("capacity", "show", identity)[0]
+
+    def settle(phase, identities):
+        def now():
+            found = {i: (c.get("phase"), c["requests"][-1]["status"]) for i in identities for c in [show(i)]}
+            return {i: f"{p}, {s}" for i, (p, s) in found.items() if (p, s) != (phase, "succeeded")}
+        until(f"all are {phase}", lambda left: not left, now, 900, 3)
+        say(f"ok  {len(identities)} are {phase}")
+
+    def everything():
+        """All that is recorded and answered, but for the time of the last look."""
+        def undated(c):
+            return {k: v for k, v in c.items() if k != "observed_at"}
+        return {"show": {i: undated(show(i)) for i in wanted}, "audit": lines("audit", "--limit", "100000"),
+                "inspected": {i: undated(stage.capacity(i)) for i in wanted}, "history": {i: stage.call("alice", "GET", f"/capacities/{i}/history")[2] for i in wanted},
+                "kinds": stage.call("alice", "GET", "/kinds")[2],
+                "files": {i: stage.api("GET", f"projects/{stage.project['id']}/repository/tree?ref=main&per_page=100&path={d}") for i, d in enumerate(DIRECTORIES)}}
+
+    def becomes(what, binary):
+        """Another version serves. Once it has looked at every Capacity, nothing is recorded and every answer is the same."""
+        before = everything()
+        check("the server stops with 0", stage.stop() == 0)
+        stage.binary, started = str(binary), datetime.now(timezone.utc)
+        stage.start()
+        until("it has looked at each", lambda left: not left,
+              lambda: [i for i in wanted if datetime.fromisoformat(stage.capacity(i)["observed_at"]) < started], 300, 3)
+        now = everything()
+        check(f"{what}: {len(before['audit'])} events and {len(wanted)} Capacities, and every answer is the same", now == before, [(before[k], now[k]) for k in now if now[k] != before[k]])
+
+    say(f"--- the version before, {FORMER}, makes one of each kind")
+    this, former = stage.binary, stage.dir / "a2p-former"
+    run("git", "worktree", "add", "--detach", str(stage.dir / "former"), FORMER)
+    try:
+        run("mise", "exec", "--", "go", "build", "-o", str(former), "./cmd/a2p", cwd=stage.dir / "former", env=os.environ | {"MISE_TRUSTED_CONFIG_PATHS": str(stage.dir)})
+    finally:
+        run("git", "worktree", "remove", "--force", str(stage.dir / "former"))
+    check("the server stops with 0", stage.stop() == 0)
+    stage.binary = str(former)
+    stage.start()
+    stage.declares("alice", VERSIONS[-1], kinds={i.split(".")[0]: {} for i in wanted}, max_open_changes=len(wanted))
+
+    def create(*identities):
+        for i in identities:
+            kind, name = i.split(".")
+            stage.owner.merge(stage.submit("alice", "POST", "/capacities", {"kind": kind, "name": name, "parameters": wanted[i]}))
+        settle("ready", identities)
+    create(*list(wanted)[:-1])
+    create(list(wanted)[-1])  # once what it names is there
+
+    say("--- this version goes on with them")
+    becomes("after the upgrade", this)
+    for i, parameters in changed.items():
+        stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{i}", {"parameters": parameters}))
+    settle("ready", wanted)
+
+    say("--- the version before comes back")
+    becomes("after the way back", former)
+    stage.owner.merge(stage.submit("alice", "PUT", "/capacities/cache.e2e-c", {"parameters": wanted["cache.e2e-c"]}))
+    settle("ready", wanted)
+
+    say("--- and this one releases them")
+    becomes("after the second upgrade", this)
+    for last in (False, True):  # what an attachment names is released after it
+        ending = [i for i in wanted if i.startswith("attachment.") != last]
+        for i in ending:
+            stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{i}/release"))
+        settle("released", ending)
 
 
 def nonconforming(file, named):
@@ -3757,7 +3840,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage, "upgrade": upgrade}
 
 
 def main():
