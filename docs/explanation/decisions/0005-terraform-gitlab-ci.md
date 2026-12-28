@@ -6,7 +6,7 @@ audience: contributors
 
 # ADR-0005: Terraform is a third way to provide resources, applied by GitLab CI
 
-Status: Accepted
+Status: Accepted. Changed for the Capacities that agents request by [ADR-0020](0020-terraform-per-capacity.md).
 
 ## Context
 
