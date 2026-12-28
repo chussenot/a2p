@@ -43,7 +43,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 5. Proof on the cluster (a2p-m38.5)
 
 - [ ] 5.1 The scenario `placements`: the five points of the design's acceptance, and Applications of requested files that name another project, follow a branch or have a second source, refused
-- Files: `scripts/e2e.py`, `scripts/a2p.sh`
+- Files: `scripts/e2e.py`, `scripts/e2e.sh`
 - Requirements: capacity-offerings: all; agent-access: all; run-plane: A kind can have several modules; Work is handed out by placement too; capacity-attachment: all; gitops-source: all
 - Depends on: 4
 - Proof: `scripts/e2e.sh placements && scripts/e2e.sh all`

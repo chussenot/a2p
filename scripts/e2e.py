@@ -29,14 +29,15 @@ from pathlib import Path
 CONTEXT = "kind-" + os.environ.get("KIND_CLUSTER", "a2p")
 PROJECT, ASIDE = "a2p", "a2p-before-e2e"
 DIRECTORIES = ("terraform/platform/capacity", "platform/a2p-groups", "platform/a2p-caches", "platform/a2p-redis", "platform/a2p-postgresql",
-               "platform/a2p-mysql", "platform/a2p-rabbitmq", "platform/a2p-kafka", "platform/a2p-attachments")
+               "platform/a2p-mysql", "platform/a2p-rabbitmq", "platform/a2p-kafka", "platform/a2p-attachments", "capacity")
 # What holds the requests of agents: Argo CD delivers a merge through one of them.
-PARENTS = ("a2p-caches", "a2p-groups", "a2p-redis", "a2p-postgresql", "a2p-mysql", "a2p-rabbitmq", "a2p-kafka", "a2p-attachments")
+PARENTS = ("a2p-caches", "a2p-groups", "a2p-redis", "a2p-postgresql", "a2p-mysql", "a2p-rabbitmq", "a2p-kafka", "a2p-attachments", "a2p-placement-local", "a2p-placement-local-b")
 # The versions of the capability, the oldest first: a profile declares each of them up to its own.
 VERSIONS = ("2026-12-24", "2026-12-25")
 GROUPS = "groups.groups.gitlab.m.crossplane.io"
 SOURCE = "http://gitlab.gitlab.svc/root/a2p.git"
 OWNER = "a2p.chussenot.github.io/owner"
+TRACKING, APPLIED = "argocd.argoproj.io/tracking-id", "kubectl.kubernetes.io/last-applied-configuration"
 # Argo CD can begin to repair a cache while it removes it. The cluster refuses, and it gives up after 5 minutes and some seconds.
 RELEASED = 420
 APPLY = "apply terraform/platform"
@@ -284,10 +285,10 @@ def existing(api):
     """Every Capacity there is: on GitLab's main, in the commit under test and in the cluster."""
     found = []
     for directory in DIRECTORIES:
-        status, text, _ = api.status("GET", f"projects/root%2F{PROJECT}/repository/tree?ref=main&per_page=100&path={directory}")
+        status, text, _ = api.status("GET", f"projects/root%2F{PROJECT}/repository/tree?ref=main&recursive=true&per_page=100&path={directory}")
         if status == 200:
             found += [f"GitLab: {f['path']}" for f in json.loads(text) if f["name"].endswith(".json")]
-    found += [f"HEAD: {f}" for f in run("git", "ls-tree", "--name-only", "HEAD", *(d + "/" for d in DIRECTORIES)).splitlines() if f.endswith(".json")]
+    found += [f"HEAD: {f}" for f in run("git", "ls-tree", "-r", "--name-only", "HEAD", *(d + "/" for d in DIRECTORIES)).splitlines() if f.endswith(".json")]
     kinds = f"namespaces,applications.argoproj.io,{GROUPS}"
     for name in kubectl("get", kinds, "-A", "-o", "name").splitlines():
         if re.search(r"/a2p-(ns|cache|group|redis|pg|mysql|rmq|kafka|att)-", name):
@@ -1970,6 +1971,201 @@ for name, answer in json.load(sys.stdin):
     for error in validator.iter_errors(answer):
         print(f"{name}: {error.json_path}: {error.message}")
 """
+
+
+def placements(stage):
+    """What an operator offers, and in which places. A policy opens it, the file has what it meant when it was asked for, and no later configuration
+    changes what exists. Argo CD installs nothing from a file that a2p would not have written."""
+    of, config, path = Redis(), stage.dir / "config.json", "/capacities"
+    place = {"name": "local-b", "provider": "kubernetes", "environment": "development", "argocd": {"project": "a2p-local-b", "repository": SOURCE, "revision": "main"}}
+    tiny = {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local-b", "local"], "description": "64 MiB, 256 MiB of storage",
+            "settings": {"memory_mib": 64, "storage_mib": 256}}
+    attaching = {"kind": "attachment", "module": "argocd", "placements": ["local-b"], "description": "For services of local-b", "settings": {}}
+    far, near, new, late, x = "redis.e2e-far", "redis.e2e-near", "redis.e2e-new", "redis.e2e-late", "attachment.e2e-att"
+
+    def offers(places, offerings, status=200):
+        stage.config |= {"placements": places, "offerings": offerings}
+        stage.restart(status)
+
+    def wanted(identity, **parameters):
+        kind, name = identity.split(".")
+        return {"kind": kind, "name": name, "parameters": parameters or {"plan": "tiny"}}
+
+    def made(agent, identity, placement, memory):
+        """It is ready, and all that says where and how has the placement, and what the offering meant when it was asked for."""
+        name = identity.split(".")[1]
+        stage.reaches(identity, "ready", agent=agent)
+        shown = [json.loads(line) for line in stage.a2p("show", identity, "--json", command="capacity").splitlines()][-1]
+        application = get("application", f"a2p-redis-{name}", "argocd")
+        found = (shown["placement"], shown["module"], shown["format"], application["metadata"]["annotations"][TRACKING], application["spec"]["project"],
+                 application["spec"]["source"]["helm"]["valuesObject"])
+        check(f"{identity} is in {placement}, with {memory} MiB, and its file has its id", found == (
+            placement, "argocd", 2, f"a2p-placement-{placement}:argoproj.io/Application:argocd/a2p-redis-{name}", {"local": "default"}.get(placement, f"a2p-{placement}"),
+            {"uid": shown["uid"], "name": name, "owner": shown["agent"]["id"], "plan": "tiny", "memoryMiB": memory, "storageMiB": 256}), found)
+        volume = get("persistentvolumeclaim", "data-redis-0", of.namespace(name))["spec"]["resources"]["requests"]["storage"]
+        runs = of.admin(name, "CONFIG", "GET", "maxmemory").split()[-1], volume
+        check("what runs has these numbers", runs == (str(memory << 20), "256Mi"), runs)
+
+    def delivers(what):
+        """The Secret of the attachment opens its service."""
+        data = secret("a2p-ns-e2e-p", "a2p-att-cache")
+        said = shell(of.namespace("e2e-far"), "redis-0", of.LOGIN, data["host"], data["username"], "PING", typed=data["password"])
+        check(f"{what}: the Secret opens the redis", said.endswith("PONG"), said.replace(data["password"], "..."))
+        return data["rotation"]
+
+    say("--- an offering is for those whose policy names it")
+    offers([place], [tiny, attaching])
+    stage.declares("alice", VERSIONS[-1], placements=["local", "local-b"], kinds={"namespace": {}, "redis": {"values": {"plan": ["small", "tiny"]}}, "attachment": {}})
+    stage.declares("bob", VERSIONS[-1], kinds={"redis": {}})
+    writes, kinds = stage.writes(), {agent: stage.call(agent, "GET", "/kinds")[2] for agent in ("alice", "bob")}
+    check("alice reads what it is, bob does not, and nobody reads where", tiny["description"] in kinds["alice"] and "tiny" not in kinds["bob"] and
+          "local-b" not in kinds["alice"] + kinds["bob"], kinds)
+    status, answer, text = stage.call("bob", "POST", path, wanted(near))
+    check("bob, whose policy does not name it, gets limit_exceeded, and does not read where", status == 200 and answer["messages"][0]["code"] == "limit_exceeded" and "local-b" not in text, text)
+    found = stage.outcome("alice", "POST", path, wanted(far, plan="tiny", placement="local"))
+    check("no agent chooses the place", found == "invalid_parameters", found)
+    check("nothing was written", stage.writes() == writes, stage.writes())
+    stage.declares("bob", VERSIONS[-1], kinds={"redis": {"values": {"plan": ["tiny"]}}})
+
+    say("--- the same offering is made where each of them may have it")
+    stage.owner.merge(stage.submit("alice", "POST", path, wanted("namespace.e2e-p", cpu_millicores=500, memory_mib=512, pods=5)))
+    for agent, identity, file in ("alice", far, "capacity/argocd/local-b/redis/e2e-far.json"), ("bob", near, "capacity/argocd/local/redis/e2e-near.json"):
+        number = stage.submit(agent, "POST", path, wanted(identity))
+        files = [f["new_path"] for f in stage.diff(number)]
+        check(f"the merge request has the file {file} alone", files == [file], files)
+        stage.owner.merge(number)
+    made("alice", far, "local-b", 64)
+    made("bob", near, "local", 64)
+    check("a name is one, whatever the place", stage.outcome("bob", "POST", path, wanted(far)) == "name_unavailable")
+    stage.reaches("namespace.e2e-p", "ready")
+    number = stage.submit("alice", "POST", path, wanted(x, service=far, namespace="e2e-p", alias="cache", rotation=1))
+    files = [f["new_path"] for f in stage.diff(number)]
+    check("an attachment goes where its service is", files == ["capacity/argocd/local-b/attachment/e2e-att.json"], files)
+    stage.owner.merge(number)
+    stage.reaches(x, "ready")
+    check("its project lets the chart do its work", delivers("made") == "1")
+
+    say("--- a file that a2p would not have written")
+    there = get("application", "a2p-redis-e2e-far", "argocd")
+    there = {"apiVersion": there["apiVersion"], "kind": there["kind"], "spec": there["spec"],
+             "metadata": {"name": there["metadata"]["name"], "namespace": "argocd", "annotations": {k: there["metadata"]["annotations"][k] for k in (OWNER, TRACKING)}}}
+
+    def tried(change, name="a2p-redis-e2e-none", parent="a2p-placement-local-b"):
+        """What the cluster says of the Application with one change, as Argo CD would apply it. Nothing is made."""
+        forged = json.loads(json.dumps(there))
+        forged["metadata"]["name"] = name
+        forged["metadata"]["annotations"][TRACKING] = f"{parent}:argoproj.io/Application:argocd/{name}"
+        forged["spec"]["source"]["helm"]["valuesObject"]["name"] = "e2e-none"
+        change(forged, forged["spec"], forged["spec"]["source"], forged["spec"]["source"]["helm"]["valuesObject"])
+        forged["metadata"]["annotations"].setdefault(APPLIED, json.dumps(forged, separators=(",", ":")))
+        exists = get("application", name, "argocd")
+        if exists:
+            forged["metadata"]["resourceVersion"] = exists["metadata"]["resourceVersion"]
+        done = subprocess.run(["kubectl", "--context", CONTEXT, "replace" if exists else "create", "--dry-run=server", "-f", "-"], input=json.dumps(forged), text=True, capture_output=True)
+        refusal = re.search(r"ValidatingAdmissionPolicy 'a2p-application' with binding 'a2p-application' denied request: (.*)", done.stderr)
+        return refusal[1] if refusal else done.stderr or "accepted"
+    check("one that differs by its name alone is accepted", tried(lambda *_: None) == "accepted", tried(lambda *_: None))
+    listed, value, member = "are not listed for this placement", "a value that a2p does not give", "a member that a2p does not write"
+    for what, (message, change) in {
+        "another project": (listed, lambda a, spec, source, values: spec.update(project="default")),
+        "a branch": (listed, lambda a, spec, source, values: source.update(targetRevision="a2p/redis/e2e-far")),
+        "another repository": (listed, lambda a, spec, source, values: source.update(repoURL="https://example.com/a2p.git")),
+        "a chart of the platform": (listed, lambda a, spec, source, values: source.update(path="platform/gitlab")),
+        "a second source": (member, lambda a, spec, source, values: spec.update(sources=[source])),
+        "a parameter of Helm": (member, lambda a, spec, source, values: source["helm"].update(parameters=[{"name": "image", "value": "example.com/x"}])),
+        "a rule to ignore differences": (member, lambda a, spec, source, values: spec.update(ignoreDifferences=[{"kind": "Secret", "jsonPointers": ["/data"]}])),
+        "an option of the synchronization": (member, lambda a, spec, source, values: spec["syncPolicy"].update(syncOptions=["Replace=true"])),
+        "an annotation for Argo CD": (member, lambda a, spec, source, values: a["metadata"]["annotations"].update({"argocd.argoproj.io/sync-options": "Force=true"})),
+        "another image": (value, lambda a, spec, source, values: values.update(image="example.com/x")),
+        "a line more in a value": (value, lambda a, spec, source, values: values.update(plan="tiny\n  x: y")),
+        "an object as a value": (value, lambda a, spec, source, values: values.update(plan={"x": "y"})),
+        "the name of another": (value, lambda a, spec, source, values: values.update(name="e2e-near")),
+        "another cluster": ("is for this cluster", lambda a, spec, source, values: spec.update(destination={"server": "https://example.com"})),
+        "another namespace": ("is for this cluster", lambda a, spec, source, values: spec["destination"].update(namespace="kube-system")),
+        "an operation": ("has no operation and no status", lambda a, spec, source, values: a.update(operation={"sync": {"revision": "a2p/redis/e2e-far"}})),
+    }.items():
+        said = tried(change)
+        check(f"with {what} it is refused: {said}", message in said, said)
+    for what, name, parent in ("one of the platform", "a2p-groups", "a2p-placement-local-b"), ("one of another placement", "a2p-redis-e2e-near", "a2p-placement-local-b"), \
+            ("one that nobody delivers", "a2p-redis-e2e-none", ""), ("one of an unknown parent", "a2p-redis-e2e-none", "platform"):
+        said = tried(lambda *_: None, name, parent)
+        check(f"{what} is refused: {said}", "is not one of an agent, or it is that of another placement" in said, said)
+    forged = json.loads(json.dumps(there))
+    forged["metadata"] = {"name": "a2p-redis-e2e-forged", "namespace": "argocd", "annotations": {OWNER: there["metadata"]["annotations"][OWNER]}}
+    forged["spec"]["source"]["helm"]["valuesObject"] |= {"name": "e2e-forged", "image": "example.com/x"}
+    file = f"projects/{stage.project['id']}/repository/files/{urllib.parse.quote('capacity/argocd/local-b/redis/e2e-forged.json', safe='')}"
+    stage.api("POST", file, {"branch": "main", "content": json.dumps(forged, indent=2), "commit_message": "feat: by hand"})
+
+    def said_of_it():
+        operation = get("application", "a2p-placement-local-b", "argocd")["status"].get("operationState", {})
+        return [r.get("message", "") for r in operation.get("syncResult", {}).get("resources", []) if r["name"] == "a2p-redis-e2e-forged"]
+    said = until("Argo CD cannot apply the one that was merged", lambda s: any(value in m for m in s), said_of_it, 180)[-1]
+    check(f"it was merged, and nothing is there: {said[0][-120:]}", get("application", "a2p-redis-e2e-forged", "argocd") is None and get("namespace", "a2p-redis-e2e-forged") is None)
+    stage.reaches(far, "ready")
+    stage.api("DELETE", file, {"branch": "main", "commit_message": "revert: by hand"})
+
+    say("--- the offering means something else, and one waits for its delivery meanwhile")
+    direct, relay = stage.config["gitlab"]["url"], Relay(stage.config["gitlab"]["url"])
+    stage.restart(gitlab={"url": relay.url})
+    relay.breaks("before", "/repository/commits", "e2e-late", lambda: setattr(relay, "down", True))
+    found = stage.outcome("alice", "POST", path, wanted(late))
+    check("GitLab goes away once it is accepted", found == "outcome_unknown", found)
+    larger = tiny | {"settings": tiny["settings"] | {"memory_mib": 96}}
+    offers([place], [larger, attaching], status=503)
+    relay.down = False
+    stage.owner.merge(stage.submit("alice", "POST", path, wanted(new)))
+    made("alice", new, "local-b", 96)
+    made("alice", far, "local-b", 64)
+    made("bob", near, "local", 64)
+
+    say("--- it is offered no more")
+    offers([place], [])
+    for agent, body in ("alice", wanted("redis.e2e-more")), ("bob", wanted("redis.e2e-more")):
+        found = stage.outcome(agent, "POST", path, body)
+        check(f"{agent} gets nothing new: {found}", found == "invalid_parameters", found)
+    number = until("the one that waited is submitted", bool, lambda: [m["iid"] for m in stage.api("GET", f"projects/{stage.project['id']}/merge_requests?state=opened&per_page=100")
+                                                                      if m["source_branch"].startswith("a2p/redis/e2e-late/")], 150)[-1][0]
+    stage.owner.merge(number)
+    made("alice", late, "local-b", 64)
+    stage.owner.merge(stage.submit("alice", "PUT", f"{path}/{x}", {"parameters": {"service": far, "namespace": "e2e-p", "alias": "cache", "rotation": 2}}))
+    stage.reaches(x, "ready")
+    check("what exists can still be changed", delivers("rotated") == "2")
+
+    say("--- a place that has Capacities cannot be taken away")
+    check("the server stops with 0", stage.stop() == 0)
+    config.write_text(json.dumps(stage.config | {"placements": []}))
+    done = subprocess.run([stage.binary, "serve", "--config", str(config)], text=True, capture_output=True, timeout=60)
+    check("without it the server does not start, and says why", done.returncode != 0 and
+          "living Capacities that are in the placement local-b, which the configuration does not have: 4" in done.stderr, (done.returncode, done.stderr))
+
+    say("--- the database is lost: main is all there is")
+    config.write_text(json.dumps(stage.config))
+    alive = {far: ("alice", 64), near: ("bob", 64), new: ("alice", 96), late: ("alice", 64), x: ("alice", 0)}
+
+    def recorded():
+        return sql("SELECT json_agg(json_build_array(kind, name, uid, module, format, placement) ORDER BY kind, name) FROM capacity WHERE ended_at IS NULL")
+    before = recorded()
+    run("scripts/database.sh", "drop", "e2e")
+    run("scripts/database.sh", "create", "e2e")
+    done = subprocess.run([stage.tool, "registry", "import", "--config", str(config), "--database", str(stage.database / "admin.url"), "--apply"], text=True, capture_output=True)
+    check("the import finds each with its id and its place", done.returncode == 0 and recorded() == before, (done.stdout + done.stderr, before, recorded()))
+    for agent, policy in {"alice": {"namespace": {}, "redis": {}, "attachment": {}}, "bob": {"redis": {}}}.items():
+        stage.former.append(stage.tokens[agent])
+        stage.a2p("update", agent, "--owner", "e2e", "--profile", stage.profile(agent), "--policy", stage.policy(kinds=policy))
+        stage.tokens[agent] = stage.a2p("rotate-token", agent)
+        stage.a2p("reactivate", agent)
+    stage.start()
+    for identity, (agent, memory) in alive.items():
+        if memory:
+            made(agent, identity, "local" if identity == near else "local-b", memory)
+
+    say("--- and each can be released, though no policy names the plan or the place any more")
+    released(stage, ("alice", x))
+    released(stage, *((agent, identity) for identity, (agent, memory) in alive.items() if memory), ("alice", "namespace.e2e-p"))
+    offers([], [])
+    say("ok  the place is taken away once nothing is in it")
+    stage.restart(gitlab={"url": direct})
+    relay.server.shutdown()
 
 
 def upgrade(stage):
@@ -3917,7 +4113,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage, "upgrade": upgrade}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage, "placements": placements, "upgrade": upgrade}
 
 
 def main():
