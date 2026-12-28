@@ -48,6 +48,10 @@ func NewRegistry(kinds []*capacity.Kind, modules ...Module) (*Registry, error) {
 			continue
 		}
 		own := r.Directory(k)
+		if own == "." {
+			fail("the files of %s are in the root of the repository", k.Name)
+			continue
+		}
 		for _, other := range kinds { // in their order, for the same message every time
 			if d := directories[other.Name]; d != "" && (strings.HasPrefix(own+"/", d+"/") || strings.HasPrefix(d+"/", own+"/")) {
 				fail("the files of %s are in %s, and those of %s in %s", k.Name, own, other.Name, d)

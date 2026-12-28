@@ -3,6 +3,7 @@
 package runplanetest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,7 +49,7 @@ func Faults(build Build) (faults []string) {
 			fail("the module names %s, which is no kind", name)
 			continue
 		}
-		checkFiles(Of(build(nil, nil), name), d.Kinds, fail)
+		checkFiles(Of(build(nil, nil), name), Of(build(nil, nil), name), d.Kinds, fail)
 		checkEvidence(name, build, fail)
 	}
 	return faults
@@ -86,14 +88,16 @@ func Examples() map[string][]capacity.Parameters {
 // keys of a Secret, is a reference.
 var secretField = regexp.MustCompile(`(?i)"[^"]*(password|passwd|token|secret_?key|private_?key|access_?key)[^"]*"\s*:`)
 
-func checkFiles(k Kind, siblings []string, fail func(string, ...any)) {
+// checkFiles has the module twice: what one of them remembers is not in the file.
+func checkFiles(k, second Kind, siblings []string, fail func(string, ...any)) {
+	long := strings.Repeat("x", 39)
 	if at := k.Path("x"); at != path.Clean(at) || path.IsAbs(at) || strings.HasPrefix(at, "..") || path.Base(at) != "x.json" ||
-		at != k.Module.File(runplane.Order{Kind: k.Kind, Name: "x", Owner: Owner, Parameters: Examples()[k.Name][0]}) || at == k.Path("y") {
+		at != k.Module.File(runplane.Order{Kind: k.Kind, Name: "x", Owner: Owner, Parameters: Examples()[k.Name][0]}) || k.Path(long+"x") == k.Path(long+"y") {
 		fail("%s: the path %s is not <directory>/<name>.json, from the kind and the name alone", k.Name, at)
 	}
 	for _, p := range Examples()[k.Name] {
 		content, err := k.Render("x", Owner, p)
-		again, _ := k.Render("x", Owner, p)
+		again, _ := second.Render("x", Owner, p)
 		if err != nil || !json.Valid(content) || string(again) != string(content) {
 			fail("%s: two files of %v differ, or are no JSON (%v):\n%s", k.Name, p, err, content)
 			continue
@@ -106,53 +110,73 @@ func checkFiles(k Kind, siblings []string, fail func(string, ...any)) {
 			fail("%s: the file or the connection has a field for a credential (%v): %s", k.Name, err, connection)
 		}
 
-		foreign := map[string]string{"nothing": "", "a list": "[]", "an empty object": "{}", "text after it": string(content) + "{}"}
-		foreign["no valid owner"] = strings.ReplaceAll(string(content), Owner, "Alice B")
-		for at, changed := range withAField(content) {
-			foreign["a field added to "+at] = changed
+		added, changed := altered(content)
+		for at, file := range changed {
+			if owner, back, err := k.Parse("x", file); err == nil && owner == Owner && reflect.DeepEqual(back, p) {
+				fail("%s: a file with another %s was read as if nothing had changed", k.Name, at)
+			}
+		}
+		foreign := map[string][]byte{"nothing": nil, "a list": []byte("[]"), "an empty object": []byte("{}"), "text after it": append(slices.Clone(content), "{}"...)}
+		foreign["no valid owner"] = bytes.ReplaceAll(content, []byte(Owner), []byte("Alice B"))
+		for at, file := range added {
+			foreign["a field added to "+at] = file
 		}
 		for _, sibling := range siblings {
 			if other := capacity.Lookup(sibling); other != nil && sibling != k.Name {
-				file, _ := Of(k.Module, sibling).Render("x", Owner, Examples()[sibling][0])
-				foreign["what a "+sibling+" has"] = string(file)
+				foreign["what a "+sibling+" has"], _ = Of(k.Module, sibling).Render("x", Owner, Examples()[sibling][0])
 			}
 		}
 		for what, file := range foreign {
-			if _, _, err := k.Parse("x", []byte(file)); err == nil {
+			owner, back, err := k.Parse("x", file)
+			if err == nil {
 				fail("%s: a file with %s was read", k.Name, what)
+			} else if owner != "" || back != nil {
+				fail("%s: a file with %s was refused, and read as %s %v", k.Name, what, owner, back)
 			}
 		}
-		if _, _, err := k.Parse("y", content); err == nil && strings.Contains(string(content), `"x"`) {
+		if _, _, err := k.Parse("y", content); err == nil && bytes.Contains(content, []byte(k.ResourceName("x"))) {
 			fail("%s: the file of x was read as that of y", k.Name)
 		}
 	}
 	_ = k.Connection("x", nil) // before anything is known of it
 }
 
-// withAField gives the same text with a field more, once for each object in it.
-func withAField(content []byte) map[string]string {
-	changed := map[string]string{}
+// altered gives the same content with a field more, once for each object in it, and with another
+// value, once for each value.
+func altered(content []byte) (added, changed map[string][]byte) {
+	added, changed = map[string][]byte{}, map[string][]byte{}
 	var whole any
 	_ = json.Unmarshal(content, &whole)
-	var walk func(at string, v any)
-	walk = func(at string, v any) {
+	var walk func(at string, v any, set func(any))
+	walk = func(at string, v any, set func(any)) {
+		other := v
 		switch v := v.(type) {
 		case map[string]any:
 			v["added"] = "by hand"
-			text, _ := json.Marshal(whole)
-			changed[at] = string(text)
+			added[at], _ = json.Marshal(whole)
 			delete(v, "added")
 			for name, inner := range v {
-				walk(at+"."+name, inner)
+				walk(at+"."+name, inner, func(other any) { v[name] = other })
 			}
+			return
 		case []any:
 			for i, inner := range v {
-				walk(fmt.Sprintf("%s[%d]", at, i), inner)
+				walk(fmt.Sprintf("%s[%d]", at, i), inner, func(other any) { v[i] = other })
 			}
+			return
+		case string:
+			other = v + "x"
+		case float64:
+			other = v + 1
+		case bool:
+			other = !v
 		}
+		set(other)
+		changed[at], _ = json.Marshal(whole)
+		set(v)
 	}
-	walk("$", whole)
-	return changed
+	walk("$", whole, nil)
+	return added, changed
 }
 
 const planted = "planted-credential"
@@ -187,14 +211,29 @@ func checkEvidence(kind string, build Build, fail func(string, ...any)) {
 			fail("%s: with a cluster that is silent it has no resource, which would be the end of a Capacity", kind)
 		}
 	}
-	if _, status, err := observe(look, &GitLab{}, &Objects{Err: upstream.ErrRefused}); err != nil || status.Phase != capacity.Unknown {
-		fail("%s: refused by the cluster: %+v, %v", kind, status, err)
+	for _, l := range []runplane.Look{look, released} {
+		if _, status, err := observe(l, &GitLab{}, &Objects{Err: upstream.ErrRefused}); err != nil || status.Phase != capacity.Unknown {
+			fail("%s: refused by the cluster, on main %v: %+v, %v", kind, l.OnMain, status, err)
+		}
+		// Without GitLab there is no evidence: the former observation stays.
+		silent := &GitLab{Err: upstream.ErrUnavailable}
+		if _, _, err := observe(l, silent, &Objects{Answer: compared(l.Accepted)}); silent.Asked > 0 && !errors.Is(err, upstream.ErrUnavailable) || silent.Asked > 1 {
+			fail("%s: with a GitLab that is silent, on main %v: %d calls, %v", kind, l.OnMain, silent.Asked, err)
+		}
 	}
-	// Without GitLab there is no evidence: the former observation stays.
-	silent := &GitLab{Err: upstream.ErrUnavailable}
-	if _, _, err := observe(look, silent, &Objects{Answer: compared(look.Accepted)}); silent.Asked > 0 && !errors.Is(err, upstream.ErrUnavailable) || silent.Asked > 1 {
-		fail("%s: with a GitLab that is silent: %d calls, %v", kind, silent.Asked, err)
-	}
+	// A file on main that nobody can read has no owner and no parameters.
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				fail("%s: with a file that cannot be read: panic: %v", kind, p)
+			}
+		}()
+		l := look
+		l.Owner, l.Parameters = "", nil
+		if _, status, err := observe(l, &GitLab{}, &Objects{Answer: compared(l.Accepted)}); err != nil || status.Phase == capacity.Ready {
+			fail("%s: with a file that cannot be read: %+v, %v", kind, status, err)
+		}
+	}()
 	// After a release, what is absent is said to be absent.
 	e, _, err := observe(released, &GitLab{}, &Objects{})
 	if err != nil {
@@ -209,7 +248,7 @@ func checkEvidence(kind string, build Build, fail func(string, ...any)) {
 	for _, l := range []runplane.Look{look, released} {
 		o := &Objects{Answer: compared(look.Accepted)}
 		e, _, err := observe(l, &GitLab{}, o)
-		if said := fmt.Sprintf("%+v %v", e, err); strings.Contains(said, planted) {
+		if said := fmt.Sprintf("%+v %+v %v", e, e.Run, err); strings.Contains(said, planted) {
 			fail("%s: the evidence repeats a credential: %s", kind, said)
 		}
 		for _, at := range o.Asked {

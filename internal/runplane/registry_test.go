@@ -25,6 +25,10 @@ func (f fake) File(o runplane.Order) string {
 	return f.directory + o.Kind.Name + "/" + o.Name + ".json"
 }
 
+type atTheRoot struct{ fake }
+
+func (atTheRoot) File(o runplane.Order) string { return o.Name + ".json" }
+
 // The faults of a registry are all said at once, each on a line, in the same order every time.
 func TestRegistryFaults(t *testing.T) {
 	kinds := []*capacity.Kind{{Name: "one"}, {Name: "two"}, {Name: "three"}}
@@ -60,6 +64,10 @@ func TestRegistryFaults(t *testing.T) {
 				fake{name: "b", contract: current, directory: "files/one/", kinds: []string{"three"}},
 			},
 			want: []string{"the files of three are in files/one/three, and those of one in files/one"},
+		},
+		"no directory": {
+			modules: []runplane.Module{fake{name: "a", contract: current, kinds: []string{"one", "two"}}, atTheRoot{fake{name: "b", contract: current, kinds: []string{"three"}}}},
+			want:    []string{"the files of three are in the root of the repository"},
 		},
 	} {
 		r, err := runplane.NewRegistry(kinds, tt.modules...)

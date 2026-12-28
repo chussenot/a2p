@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -39,7 +40,7 @@ func addLater(t *testing.T) *capacity.Kind {
 	}
 	remove := capacity.Add(&k)
 	added = append(added, func(project *gitlab.Project, cluster *kube.Client) runplane.Module {
-		return laterModule{terraform.New(project, cluster)}
+		return laterModule{terraform.New(project, cluster), cluster}
 	})
 	t.Cleanup(func() {
 		remove()
@@ -48,7 +49,10 @@ func addLater(t *testing.T) *capacity.Kind {
 	return &k
 }
 
-type laterModule struct{ runplane.Module }
+type laterModule struct {
+	runplane.Module
+	cluster runplane.Objects
+}
 
 func (m laterModule) Describe() runplane.Description {
 	d := m.Module.Describe()
@@ -57,6 +61,46 @@ func (m laterModule) Describe() runplane.Description {
 }
 
 func (laterModule) File(o runplane.Order) string { return "platform/later/" + o.Name + ".json" }
+
+// Observe finds one object, at /later/<name>.
+func (m laterModule) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
+	e, err := m.Module.Observe(ctx, l)
+	e.Resources = []capacity.Resource{runplane.NewSight(l, m.cluster).Resource(ctx, "Later", l.ResourceName(), "/later/"+l.Name, &struct{}{}, func() bool { return true })}
+	return e, err
+}
+
+// A kind needs no line in the server: this one has what it needs in the table of kinds and in its module.
+func TestKindWithoutALineInTheServer(t *testing.T) {
+	addLater(t)
+	declare(t, "2026-12-24", "2026-12-25")
+	w := newWorld(t)
+	w.policy("alice", `{"kinds":{"later":{}}}`)
+	if kinds, _ := w.finds("alice"); !slices.Equal(kinds, []string{"later"}) {
+		t.Fatalf("the kinds are %v", kinds)
+	}
+	w.want(w.send("alice", http.MethodPost, capacities, createLater, 1), 202, "")
+	w.wantSeen("requested awaiting_merge", "submitted")
+	w.gitlab.merge(1)
+	w.follow()
+	w.kube.edit(func() { w.kube.objects["/later/x"] = "{}" })
+	w.wantSeen("ready observed", "succeeded")
+	w.want(w.send("alice", http.MethodPut, laterX, changeLater, 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.wantSeen("ready observed", "succeeded, succeeded")
+	if a := w.get("alice", laterX); a.phase() != "ready observed" || !strings.Contains(a.raw, `"size":2`) {
+		t.Errorf("after the change: %s", a.raw)
+	}
+	w.want(w.send("alice", http.MethodPost, laterX+"/release", "", 3), 202, "")
+	w.gitlab.merge(3)
+	w.follow()
+	w.wantSeen("releasing awaiting_provider", "succeeded, succeeded, merged")
+	w.kube.edit(func() { delete(w.kube.objects, "/later/x") })
+	w.wantSeen("released resources_gone ended", "succeeded, succeeded, succeeded")
+	if _, ids := w.finds("alice"); len(ids) != 0 {
+		t.Errorf("after the release: %v", ids)
+	}
+}
 
 // versionOf is the version of the capability that the envelope of an answer names.
 func versionOf(a reply) any {

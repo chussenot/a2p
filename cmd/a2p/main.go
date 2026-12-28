@@ -151,12 +151,7 @@ func serveFrom(ctx context.Context, path string, logs io.Writer) error {
 	if err != nil {
 		return err
 	}
-	project := config.Project()
-	cluster, err := config.Cluster()
-	if err != nil {
-		return err
-	}
-	registry, err := modules(project, cluster)
+	registry, err := modules(nil, nil) // for what they say of themselves
 	if err != nil {
 		return err
 	}
@@ -166,6 +161,14 @@ func serveFrom(ctx context.Context, path string, logs io.Writer) error {
 	}
 	defer pool.Close()
 	if err := store.CheckSchema(ctx, pool); err != nil {
+		return err
+	}
+	project := config.Project()
+	cluster, err := config.Cluster()
+	if err != nil {
+		return err
+	}
+	if registry, err = modules(project, cluster); err != nil {
 		return err
 	}
 	return server.New(config, project, cluster, registry, pool, logs).Run(ctx)

@@ -3,6 +3,7 @@ package runplanetest_test
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -63,6 +64,23 @@ func (m altered) Observe(ctx context.Context, l runplane.Look) (runplane.Evidenc
 	return e, err
 }
 
+// chart is a member that a module adds to each file, and does not compare.
+var chart = regexp.MustCompile(`\{\s*"chart":\s*"[^"]*",`)
+
+func withChart(o runplane.Order, content []byte) []byte {
+	return []byte(strings.Replace(string(content), "{", `{"chart":"`+o.ResourceName()+`",`, 1))
+}
+
+// goneWhen takes what cannot be read for gone.
+func goneWhen(so bool, e runplane.Evidence) runplane.Evidence {
+	for i := range e.Resources {
+		if so {
+			e.Resources[i].State = capacity.Absent
+		}
+	}
+	return e
+}
+
 // Each rule of the conformance test, broken once: a test that finds nothing proves nothing.
 func TestARuleBroken(t *testing.T) {
 	if faults := runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
@@ -81,6 +99,9 @@ func TestARuleBroken(t *testing.T) {
 		"from the kind and the name alone": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.file = func(o runplane.Order) string { return "platform/" + o.Owner + "/" + o.Name + ".json" }
 		},
+		"the path platform/x.json is not": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.file = func(o runplane.Order) string { return "platform/" + o.Name[:min(len(o.Name), 39)] + ".json" }
+		},
 		"two files of": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.render = func(_ runplane.Order, content []byte) []byte {
 				count++
@@ -93,8 +114,35 @@ func TestARuleBroken(t *testing.T) {
 		"a file with a field added to $.parameters was read": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.parse = func(at runplane.Order, _ []byte) (runplane.Order, error) { return at, nil }
 		},
+		"a file with another $.chart was read as if nothing had changed": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.render = withChart
+			m.parse = func(at runplane.Order, content []byte) (runplane.Order, error) {
+				return m.Module.Parse(at, chart.ReplaceAll(content, []byte("{")))
+			}
+		},
+		"a file with an empty object was refused, and read as": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.parse = func(at runplane.Order, content []byte) (runplane.Order, error) {
+				found, err := m.Module.Parse(at, content)
+				if err != nil {
+					found.Owner = runplanetest.Owner
+				}
+				return found, err
+			}
+		},
+		"the file of x was read as that of y": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.render = withChart
+			m.parse = func(at runplane.Order, content []byte) (runplane.Order, error) {
+				return m.Module.Parse(at, chart.ReplaceAll(content, []byte("{")))
+			}
+		},
 		"has a field for a credential": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.connection = map[string]string{"password": "x"}
+		},
+		"with a file that cannot be read: panic": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, l runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				_ = l.Parameters["pods"].(int)
+				return e, err
+			}
 		},
 		"with a cluster that is silent, on main true: 2 calls": func(m *altered, _ *runplanetest.GitLab, o *runplanetest.Objects) {
 			m.observe = func(ctx context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
@@ -108,23 +156,33 @@ func TestARuleBroken(t *testing.T) {
 				return e, err
 			}
 		},
-		"refused by the cluster": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
-			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
-				for i := range e.Resources { // what cannot be read is taken for gone
-					e.Resources[i].State = capacity.Absent
-				}
-				return e, err
+		"refused by the cluster, on main true": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, l runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				return goneWhen(l.OnMain, e), err
 			}
 		},
-		"with a GitLab that is silent": func(m *altered, g *runplanetest.GitLab, _ *runplanetest.Objects) {
+		"refused by the cluster, on main false": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, l runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				return goneWhen(!l.OnMain, e), err
+			}
+		},
+		"with a GitLab that is silent, on main true": func(m *altered, g *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.observe = func(ctx context.Context, _ runplane.Look, e runplane.Evidence, _ error) (runplane.Evidence, error) {
 				_, _ = g.Contains(ctx, "", "")
 				return e, nil
 			}
 		},
+		"with a GitLab that is silent, on main false": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, l runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				if err != nil && !l.OnMain { // what GitLab did not say is taken for done
+					return goneWhen(true, runplane.Evidence{Execution: capacity.Executed, Resources: []capacity.Resource{{}}}), nil
+				}
+				return e, err
+			}
+		},
 		"after a release Namespace a2p-ns-x is different": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.observe = func(_ context.Context, l runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
-				if !l.OnMain && e.Resources[0].State == capacity.Absent {
+				if !l.OnMain && err == nil && e.Resources[0].State == capacity.Absent {
 					e.Resources[0].State = capacity.Different
 				}
 				return e, err
@@ -133,6 +191,14 @@ func TestARuleBroken(t *testing.T) {
 		"the evidence repeats a credential": func(m *altered, _ *runplanetest.GitLab, o *runplanetest.Objects) {
 			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
 				e.Message = o.Answer
+				return e, err
+			}
+		},
+		"the evidence repeats a credential: {Execution:executed": func(m *altered, _ *runplanetest.GitLab, o *runplanetest.Objects) {
+			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				if e.Run != nil {
+					e.Run.URL += o.Answer
+				}
 				return e, err
 			}
 		},

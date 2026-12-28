@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -52,16 +53,39 @@ func TestDirectionOfTheImports(t *testing.T) {
 		// A module may build on another one: Argo CD applies the files of Crossplane.
 		own(module, append([]string{"capacity", "gitlab", "runplane", "upstream"}, modules...)...)
 		for _, path := range imports(t, module) {
-			switch root, _, _ := strings.Cut(path, "/"); {
-			case strings.Contains(root, ".") && !strings.HasPrefix(path, a2p):
-				t.Errorf("%s imports %s: a module needs no dependency", module, path)
-			case root == "net" && path != "net/url", root == "os", root == "syscall", root == "database", root == "plugin", root == "unsafe":
-				t.Errorf("%s imports %s: a module has no way out of its own", module, path)
+			if !strings.HasPrefix(path, a2p) && !slices.Contains(harmless, path) {
+				t.Errorf("%s imports %s: a module has no way out of its own, no clock and no chance, and needs no dependency", module, path)
 			}
 		}
-		usesTypesOnly(t, module)
+		files, _ := filepath.Glob(filepath.Join("..", module, "*.go"))
+		conforms := false
+		for _, file := range files {
+			if parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0); err != nil {
+				t.Fatal(err)
+			} else if strings.HasSuffix(file, "_test.go") {
+				conforms = conforms || callsConformance(parsed)
+			} else {
+				for _, fault := range beyond(parsed) {
+					t.Errorf("%s %s", file, fault)
+				}
+			}
+		}
+		if !conforms {
+			t.Errorf("no test of %s calls runplanetest.Run", module)
+		}
+	}
+	// Else a module could be somewhere that the lines above do not look.
+	for _, path := range imports(t, "../cmd/a2p") {
+		name, ours := strings.CutPrefix(path, a2p)
+		if ours && !slices.Contains(append([]string{"capacity", "gitlab", "kube", "runplane", "server", "store", "ucp"}, modules...), name) {
+			t.Errorf("cmd/a2p imports %s: a module is in internal/runplane", name)
+		}
 	}
 }
+
+// harmless are the packages of Go that a module may import: they reach nothing, and say the same at
+// any time.
+var harmless = []string{"cmp", "context", "encoding/json", "errors", "fmt", "maps", "math/big", "path", "reflect", "regexp", "slices", "strconv", "strings"}
 
 func imports(t *testing.T, pkg string) []string {
 	t.Helper()
@@ -72,36 +96,89 @@ func imports(t *testing.T, pkg string) []string {
 	return p.Imports
 }
 
-// usesTypesOnly reads what a module takes from the packages of the clients: what an answer is made
-// of, never a client. It also finds a module whose tests lack the conformance test.
-func usesTypesOnly(t *testing.T, module string) {
-	t.Helper()
-	files, _ := filepath.Glob(filepath.Join("..", module, "*.go"))
-	conforms := false
-	for _, file := range files {
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
-		if err != nil {
-			t.Fatal(err)
+// beyond says what a file of a module does besides reading through the interfaces it was given: it uses
+// a client, or it looks for one behind such an interface.
+func beyond(file *ast.File) (faults []string) {
+	clients := map[string]bool{} // by the name that the file has for them
+	for _, i := range file.Imports {
+		path, _ := strconv.Unquote(i.Path.Value)
+		name, ours := strings.CutPrefix(path, a2p)
+		if ours && i.Name != nil {
+			faults = append(faults, "calls "+name+" "+i.Name.Name)
 		}
-		ast.Inspect(parsed, func(n ast.Node) bool {
-			s, ok := n.(*ast.SelectorExpr)
-			if !ok {
-				return true
+		clients[path[strings.LastIndex(path, "/")+1:]] = name == "gitlab" || name == "upstream"
+	}
+	values := []string{"string", "int", "bool"}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			from, _ := n.X.(*ast.Ident)
+			if from != nil && (clients[from.Name] && !strings.HasPrefix(n.Sel.Name, "Err") && n.Sel.Name != "Pipeline" ||
+				from.Name == "reflect" && n.Sel.Name != "DeepEqual") {
+				faults = append(faults, "uses "+from.Name+"."+n.Sel.Name)
 			}
-			from, _ := s.X.(*ast.Ident)
-			if from == nil {
-				return true
+		case *ast.TypeAssertExpr:
+			if to, ok := n.Type.(*ast.Ident); !ok || !slices.Contains(values, to.Name) {
+				faults = append(faults, "asserts a type that is no plain value")
 			}
-			used := from.Name + "." + s.Sel.Name
-			conforms = conforms || used == "runplanetest.Run"
-			client := from.Name == "gitlab" || from.Name == "upstream"
-			if client && !strings.HasPrefix(s.Sel.Name, "Err") && used != "gitlab.Pipeline" && !strings.HasSuffix(file, "_test.go") {
-				t.Errorf("%s uses %s: a module reads through the interfaces it was given", file, used)
+		}
+		return true
+	})
+	return faults
+}
+
+// callsConformance looks for the conformance test in a test of the file.
+func callsConformance(file *ast.File) (calls bool) {
+	for _, d := range file.Decls {
+		test, ok := d.(*ast.FuncDecl)
+		if !ok || !strings.HasPrefix(test.Name.Name, "Test") {
+			continue
+		}
+		ast.Inspect(test, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if f, ok := call.Fun.(*ast.SelectorExpr); ok {
+					from, _ := f.X.(*ast.Ident)
+					calls = calls || from != nil && from.Name == "runplanetest" && f.Sel.Name == "Run"
+				}
 			}
 			return true
 		})
 	}
-	if !conforms {
-		t.Errorf("the tests of %s do not call runplanetest.Run", module)
+	return calls
+}
+
+// Each way around the rules, once.
+func TestAWayAround(t *testing.T) {
+	parse := func(body string) *ast.File {
+		file, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\n"+body, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	for body, want := range map[string]string{
+		`import gl "github.com/chussenot/a2p/internal/gitlab"`:                               "calls gitlab gl",
+		`import . "github.com/chussenot/a2p/internal/gitlab"`:                                "calls gitlab .",
+		"import \"github.com/chussenot/a2p/internal/gitlab\"\nvar p = gitlab.New":            "uses gitlab.New",
+		"import \"github.com/chussenot/a2p/internal/upstream\"\nvar c = upstream.HTTPClient": "uses upstream.HTTPClient",
+		`var w = m.(interface{ CreateCommit() })`:                                            "asserts a type that is no plain value",
+		`var w = reflect.ValueOf(m).MethodByName("CreateCommit")`:                            "uses reflect.ValueOf",
+		`var w = m.(writer)`:              "asserts a type that is no plain value",
+		`func f() { switch m.(type) {} }`: "asserts a type that is no plain value",
+		"import \"github.com/chussenot/a2p/internal/gitlab\"\nvar e, p, s = gitlab.ErrUnknownCommit, gitlab.Pipeline{}, v.(string)": "",
+	} {
+		if got := strings.Join(beyond(parse(body)), "\n"); got != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
+	}
+	for body, want := range map[string]bool{
+		`func TestModule(t *testing.T) { runplanetest.Run(t, build) }`: true,
+		`var _ = runplanetest.Run`:                                     false,
+		`func TestModule(t *testing.T) { _ = runplanetest.Run }`:       false,
+		`func helper(t *testing.T) { runplanetest.Run(t, build) }`:     false,
+	} {
+		if callsConformance(parse(body)) != want {
+			t.Errorf("%s: counts as the conformance test: %v", body, !want)
+		}
 	}
 }
