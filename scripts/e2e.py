@@ -241,6 +241,22 @@ class Owner:
             self.api("POST", f"{self.path}/jobs/{job['id']}/retry")
         say("    the owner ran the apply again")
 
+    def canceled(self, number):
+        """Merges, and cancels the apply before a runner takes it: one that is stopped halfway leaves Terraform's state locked."""
+        def applies():
+            return [j for p in self.api("GET", f"{self.path}/pipelines?ref=main&per_page=5") for j in self.api("GET", f"{self.path}/pipelines/{p['id']}/jobs") if j["name"] == APPLY]
+        self.wait_for_main()
+        before = applies()
+        runner = f"runners/{before[0]['runner']['id']}"
+        self.api("PUT", runner, {"paused": True})
+        try:
+            self.merge(number)
+            waiting = until("the apply waits for a runner", bool, lambda: [j for j in applies() if j["id"] > before[0]["id"] and j["status"] == "pending"], 120)[-1]
+            self.api("POST", f"{self.path}/jobs/{waiting[0]['id']}/cancel")
+        finally:
+            self.api("PUT", runner, {"paused": False})
+        say("    the owner canceled the apply")
+
 
 @contextlib.contextmanager
 def refusing(resource, operation, expression):
@@ -297,7 +313,7 @@ class Stage:
         self.dir = Path(tempfile.mkdtemp(prefix="a2p-e2e-"))
         self.log = self.dir / "server.log"
         self.server = self.profiles = None
-        self.renamed, self.binary = False, "dist/a2p"
+        self.renamed, self.binary, self.tool = False, "dist/a2p", "dist/a2p"  # what serves, and what the administrator has
         self.keys, self.kills = [], 0  # kills: those that a call was waiting for
         self.database = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "a2p/database/e2e"
 
@@ -384,7 +400,7 @@ class Stage:
 
     def a2p(self, *arguments, database="admin.url", code=0, command="agent"):
         """An act of the administrator. Returns the output, or the error when it must fail."""
-        done = subprocess.run(["dist/a2p", command, *arguments, "--database", str(self.database / database)], text=True, capture_output=True)
+        done = subprocess.run([self.tool, command, *arguments, "--database", str(self.database / database)], text=True, capture_output=True)
         if done.returncode != code:
             raise AssertionError(f"a2p {command} {" ".join(arguments)}: exit {done.returncode}: {done.stderr}")
         return (done.stderr if code else done.stdout).strip()
@@ -503,6 +519,23 @@ class Stage:
         seen = until(f"{identity} is {phase}", lambda p: p == phase or p.split(" ")[0] == phase and "before" not in p, seen_now, limit)
         say(f"ok  {identity}: {' -> '.join(seen)}")
         return seen[:-1]
+
+    def executed(self, identity, *wanted, agent="alice"):
+        """The records name the executions of its last request: one in each event that concluded it, and the last one in the request."""
+        shown = [json.loads(line) for line in self.a2p("show", identity, "--json", command="capacity").splitlines()][-1]
+        last = shown["requests"][-1]
+
+        def run_of(record):
+            return {k: v for k, v in record.items() if k.startswith("run_")}
+        concluded = [(e["type"], run_of(e["data"])) for e in shown["events"] if e.get("request_id") == last["id"] and e["type"] in ("request.failed", "request.succeeded")]
+        check(f"{identity}: its last request was concluded as {', '.join(wanted)}", [t.removeprefix("request.") for t, _ in concluded] == list(wanted), concluded)
+        check("the request has the execution of its last event", run_of(last) == concluded[-1][1], (last, concluded))
+        for _, ran in concluded:
+            behind = self.api("GET", f"projects/{self.project['id']}/repository/merge_base?refs[]={ran['run_revision']}&refs[]={last['merged_sha']}")
+            check(f"execution {ran['run_id']} worked on a commit that has the request's", behind["id"] == last["merged_sha"], (ran, last))
+        answer = self.call(agent, "GET", f"/capacities/{identity}/history")[2]
+        check("agents do not read it", "run_" not in answer, answer)
+        return shown, [ran for _, ran in concluded]
 
     def writes(self):
         """How many branches and merge requests GitLab has."""
@@ -740,6 +773,25 @@ def terraform(stage):
     stage.owner.apply_again()
     stage.reaches(b, "ready")
 
+    def ran(identity):
+        """Two executions, each as GitLab has it."""
+        shown, both = stage.executed(identity, "failed", "succeeded")
+        check("it says how it is made", (shown["module"], shown["format"]) == ("terraform", 1), shown)
+        for run in both:
+            pipeline = stage.api("GET", f"projects/{stage.project['id']}/pipelines/{run['run_id']}")
+            check(f"pipeline {pipeline['id']} is at its address", run["run_revision"] == pipeline["sha"] and run["run_url"].endswith(f"/pipelines/{pipeline['id']}"), run)
+        check("the second one came later", both[0]["run_ended_at"] < both[1]["run_began_at"] < both[1]["run_ended_at"], both)
+        table = stage.a2p("show", identity, command="capacity")
+        check("an administrator reads both the page and the commit", both[1]["run_url"] in table and both[1]["run_revision"] in table, table)
+    ran(b)
+
+    say("--- an apply that the owner cancels, and runs again")
+    stage.owner.canceled(stage.submit("alice", "PUT", f"/capacities/{a}", {"parameters": {"cpu_millicores": 1000, "memory_mib": 1024, "pods": 7}}))
+    stage.reaches(a, "failed (execution_canceled)")
+    stage.owner.apply_again()
+    stage.reaches(a, "ready")
+    ran(a)
+
     say("--- drift")
     kubectl("patch", "resourcequota", "capacity", "-n", "a2p-ns-e2e-a", "--type=merge", "--patch", '{"spec":{"hard":{"pods":"40"}}}')
     stage.reaches(a, "drifted (differs_from_main)", 90)
@@ -798,6 +850,9 @@ def crossplane(stage):
         check(f"Argo CD's message is reported: {applied['message'][-80:]}", "refused by the end-to-end test" in applied["message"], applied)
     stage.reaches(x, "ready")
     check("GitLab has the new description", in_gitlab("e2e-x")["description"] == "Data people")
+    shown, both = stage.executed(x, "failed", "succeeded")
+    check("it says how it is made", (shown["module"], shown["format"]) == ("crossplane", 1), shown)
+    check("an operation has a time, and no page", all("run_began_at" in run and "run_url" not in run for run in both), both)
 
     say("--- a change that the cluster refuses, and that the owner corrects")
     number = stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": {"description": "Refused"}})
@@ -882,6 +937,8 @@ def argocd(stage):
     stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{x}", {"parameters": {"memory_mib": 64}}))
     stage.reaches(x, "ready")
     check("maxmemory is 64 MiB", redis("e2e-x", "CONFIG", "GET", "maxmemory").split()[1] == "67108864")
+    shown, _ = stage.executed(x, "succeeded")
+    check("it says how it is made", (shown["module"], shown["format"]) == ("argocd", 1), shown)
 
     # Without a pod there is no cache, until Argo CD puts the Deployment back.
     for what, patch in (("another image", '{"spec":{"template":{"spec":{"containers":[{"name":"redis","image":"a2p.invalid/none:1"}]}}}}'),
@@ -1964,7 +2021,13 @@ def upgrade(stage):
     finally:
         run("git", "worktree", "remove", "--force", str(stage.dir / "former"))
     check("the server stops with 0", stage.stop() == 0)
-    stage.binary = str(former)
+    # The database is the one of that version too, and so are its agents.
+    kubectl("exec", "a2p-database-0", "-n", "a2p-database", "--", "psql", "-U", "postgres", "-d", "e2e", "-q", "-v", "ON_ERROR_STOP=1", "-c",
+            "DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION pg_database_owner; GRANT USAGE ON SCHEMA public TO PUBLIC")
+    stage.binary = stage.tool = str(former)
+    stage.a2p("migrate", command="database")
+    for agent in stage.tokens:
+        stage.tokens[agent] = stage.a2p("create", "--name", agent, "--owner", "e2e", "--profile", stage.profile(agent), "--policy", stage.policy())
     stage.start()
     stage.declares("alice", VERSIONS[-1], kinds={i.split(".")[0]: {} for i in wanted}, max_open_changes=len(wanted))
 
@@ -1976,11 +2039,25 @@ def upgrade(stage):
     create(*list(wanted)[:-1])
     create(list(wanted)[-1])  # once what it names is there
 
+    say("--- its database is migrated while it serves")
+    before, stage.tool = {i: show(i) for i in wanted}, this
+    stage.a2p("migrate", command="database")
+    now = {i: show(i) for i in wanted}
+    made_by = {i: (now[i].pop("module"), now[i].pop("format")) for i in wanted}
+    engines = {"namespace": "terraform", "gitlab-group": "crossplane"}
+    check(f"each has the module of its kind: {made_by}", made_by == {i: (engines.get(i.split(".")[0], "argocd"), 1) for i in wanted})
+    check("nothing else has changed", all({**now[i], "observed_at": ""} == {**before[i], "observed_at": ""} for i in wanted), (before, now))
+    wanted["cache.e2e-d"] = {"memory_mib": 32}
+    create("cache.e2e-d")
+    check("the version before goes on, and says nothing of how", (show("cache.e2e-d")["module"], show("cache.e2e-d")["format"]) == ("argocd", 1))
+
     say("--- this version goes on with them")
     becomes("after the upgrade", this)
     for i, parameters in changed.items():
         stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{i}", {"parameters": parameters}))
     settle("ready", wanted)
+    for i in changed:
+        stage.executed(i, "succeeded")
 
     say("--- the version before comes back")
     becomes("after the way back", former)

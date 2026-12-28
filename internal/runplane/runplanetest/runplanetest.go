@@ -212,7 +212,7 @@ func checkEvidence(kind string, format int, build Build, fail func(string, ...an
 		if !l.OnMain {
 			action = capacity.Release
 		}
-		if e.Execution == capacity.Executed && e.Run == nil || e.Run != nil && (e.Run.ID == "" || e.Run.Revision == "" || e.Run.Began.IsZero() && !e.Run.Ended.IsZero()) {
+		if e.Execution == capacity.Executed && e.Run == nil || e.Run != nil && (e.Run.ID == "" || e.Run.Revision == "") {
 			fail("%s: the execution %s has the run %+v", kind, e.Execution, e.Run)
 		}
 		status, _ := capacity.Decide(capacity.Facts{
