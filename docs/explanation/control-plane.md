@@ -18,7 +18,7 @@ flowchart LR
     O[owner] -- "merges or closes" --> G
     G -- "main, every 30 s" --> C[Argo CD]
     G -- "pipeline of main" --> T[Terraform]
-    C --> R[caches]
+    C --> R[caches, services, attachments]
     C --> X[Crossplane] --> L[GitLab groups]
     T --> N[namespaces]
     S -. "reads only" .-> G
@@ -82,6 +82,26 @@ What a thief of each token could do is in [Run the server](../how-to/run-the-ser
 
 An agent is recognised by an id that never changes. Its name, its token and its policy can change without a Capacity changing hands, and the name of a
 revoked agent is not given to another one's history.
+
+## Two planes
+
+The *control plane* decides and records: who asks, what a kind is, whether the policy allows it, how a request reaches `main`, and which phase a set of
+facts amounts to. The *run plane* executes. It is Terraform in GitLab's pipelines, Crossplane and Argo CD, and none of it runs in a2p.
+
+Between them is one *module* for each engine, a package of a2p that knows the engine's format. For a Capacity it gives the path and the content of
+one file, and later the evidence: what the engine did with the file, and the state of each resource. It decides nothing and writes nothing, and the
+control plane makes the phase from the evidence by the same rules for every engine.
+
+| Module | Kinds | Executed by | Read from |
+|---|---|---|---|
+| `terraform` | `namespace` | The pipeline of `main` | GitLab, Kubernetes |
+| `crossplane` | `gitlab-group` | Argo CD, then Crossplane | Kubernetes |
+| `argocd` | `cache`, `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` | Argo CD | Kubernetes |
+
+The contract is the interface `Module` in `internal/runplane`. A kind is added in `internal/capacity` and in the module that executes it. A new engine
+is a new package, one line in `cmd/a2p/modules.go`, and a call of `runplanetest.Run`, the test that every module passes. The program does not start with
+a kind that has no module or two. The reasons are in [ADR-0018](decisions/0018-execution-modules.md), and what comes next in the
+[study](run-plane/index.md).
 
 ## What still holds when something is lost
 

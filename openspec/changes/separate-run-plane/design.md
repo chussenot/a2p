@@ -62,10 +62,10 @@ type Module interface {
 ### What else a module gets
 
 A module is built by `cmd/a2p` with what it reads: small interfaces that `runplane` defines, `Commits` (`Contains`), and in its own package what only it needs, as `Pipelines` and `JobStatus` for Terraform. `*gitlab.Project` and `*kube.Client` satisfy them. That is why
-no module imports the server, and a test gives it a fake of two functions. Modules use the types and errors of `gitlab`, `kube` and `upstream`, so they import these packages; a method that writes is not in the interface they
+no module imports the server, and a test gives it a fake of two functions. Modules use the types and errors of `gitlab` and `upstream`, so they import these packages; a method that writes is not in the interface they
 are given.
 
-"Kubernetes did not answer during this observation, so do not ask again" is state of one `Look`. It moves with `observe` and `live` into a helper of `runplane` that is made for each `Look`.
+"Kubernetes did not answer during this observation, so do not ask again" is state of one `Look`. It moves with `observe` and `live` into a helper of `runplane`, `Sight`, that a module makes for each `Look`.
 
 ## Where things go
 
@@ -81,7 +81,7 @@ are given.
 | `server/cache.go`, `attachment.go`, `delivery.go` | `runplane/argocd` |
 | `server/group.go` | `runplane/crossplane`, with the delivery of `argocd` |
 | `observers` | The registry |
-| `capacity.Lookup(...).Executes` in `store` | A function from the kind to the two sources, which the store gets when it is opened. It needs them where nobody has observed yet: at an acceptance, a decision, an import |
+| `capacity.Lookup(...).Executes` in `store` | `store.Sources`, a function from the kind to the two sources, which the store gets when it is opened and keeps with each connection. It needs them where nobody has observed yet: at an acceptance, a decision, an import |
 
 The table of kinds stays a variable of `capacity`: it is a published contract, compiled in. `capacity.Add` stays for the one test that needs a kind of its own, which then also gives the registry a module.
 
@@ -93,6 +93,13 @@ The texts of kinds name an engine in places ("Argo CD is installing the cache").
 func NewRegistry(kinds []*capacity.Kind, modules ...Module) (*Registry, error)
 func (r *Registry) For(kind string) Module // never nil for a kind that the registry has
 ```
+
+Around `For` it has what the callers would write several times: the path of a file, the directory of a kind, the description, the sources, the connection.
+
+The clients of GitLab and Kubernetes are made by the command (`Config.Project`, `Config.Cluster`), which gives the same ones to the modules and to `server.New`. `registry import` and the commands of an administrator observe nothing: their modules have no client of
+Kubernetes, so these commands do not need its certificate.
+
+The catalog answers without a call (ADR-0017). It gets the registry as an interface with two methods, the description and the connection, so that it cannot observe; its test looks at that interface.
 
 `NewRegistry` returns all faults at once, each on one line. `serve`, `registry import` and `capacity release` use the same constructor, in `cmd/a2p/modules.go`, the one file that names modules.
 
@@ -113,10 +120,11 @@ Going back is the former binary.
 | What | How |
 |---|---|
 | Same files | Golden files of nine kinds, written by the code before the move |
-| Same judgement | The tests of `observe`, `cache`, `group`, `attachment` and `delivery` move with their code: package names change, assertions do not |
-| Same answers | The 23 test files of `server` that stay do not change, except where they call a function that moved |
-| Conformance | `runplanetest.Run(t, module, orders)`, called by each module |
-| Direction | `internal/runplane/imports_test.go` reads the direct imports of each package (`go list -json`) |
+| Same judgement | The tests of `observe`, `cache`, `group`, `attachment` and `delivery` ask the server as an agent does, so they stay in `server` and run with the real modules. No assertion changes, and what 80 of their rows answer is in `internal/server/testdata/observed.json`, written before the move |
+| Same formats | The tests of the files of each kind move to the module that has the format |
+| Same answers | The tests of `server` do not change, except where they call a function that moved |
+| Conformance | `runplanetest.Run`, called by each module with its constructor. A test breaks each of its rules once |
+| Direction | `internal/runplane/imports_test.go` reads the direct imports of each package, what a module takes from the packages of the clients, and whether it calls the conformance test |
 | Everything | `scripts/e2e.sh all` on the merged commit, on the cluster |
 
 ## Risks
