@@ -19,7 +19,7 @@ type Order struct { /* … */ Format int }          // 1 in this change; an offe
 
 type Run struct {
     ID       string    // unique inside its engine
-    URL      string    // empty when it has no page; kept for pipelines, in pipeline_url
+    URL      string    // empty when it has no page
     Revision string    // the commit it worked on
     Began, Ended time.Time // zero while unknown
 }
@@ -38,13 +38,13 @@ Migration `0009_execution_records.sql` only adds, because the former server work
 
 ```sql
 ALTER TABLE capacity ADD module text, ADD format integer CHECK (format > 0); -- both, or none
-ALTER TABLE request ADD run_id text, ADD run_revision text, ADD run_began_at timestamptz, ADD run_ended_at timestamptz;
+ALTER TABLE request ADD run_id text, ADD run_url text, ADD run_revision text, ADD run_began_at timestamptz, ADD run_ended_at timestamptz;
 GRANT INSERT (module, format) ON capacity TO a2p_server;
-GRANT UPDATE (run_id, run_revision, run_began_at, run_ended_at) ON request TO a2p_server;
+GRANT UPDATE (run_id, run_url, run_revision, run_began_at, run_ended_at) ON request TO a2p_server;
 ```
 
 - A Capacity without a module is one of the time when each kind had one: it has the module that made its kind then, in format 1. The former server inserts such rows during a rollout, and the import does for a merge request without a file on `main`, whose record names no module. So neither column can be NOT NULL, and nothing needs to be filled in: the rule is one expression in SQL, in every query that reads a Capacity. It lists the kinds of that time and never changes. It does not ask the registry, so that a program without a module can still name what it lacks.
-- `pipeline_id` and `pipeline_url` stay, and are written for pipelines as today: the API of agents shows them, and the former server writes them.
+- `pipeline_id` and `pipeline_url` stay, and are written for pipelines as today, when the request is concluded: the API of agents shows them, and the former server writes them. The `run_*` are written as soon as the execution is seen, so the address has a column of its own.
 
 Module and format of a Capacity change only when a merged request rewrote its file in another format. This change makes no such request, so the server gets no right to do it.
 

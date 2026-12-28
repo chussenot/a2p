@@ -212,6 +212,9 @@ func checkEvidence(kind string, format int, build Build, fail func(string, ...an
 		if !l.OnMain {
 			action = capacity.Release
 		}
+		if e.Execution == capacity.Executed && e.Run == nil || e.Run != nil && (e.Run.ID == "" || e.Run.Revision == "" || e.Run.Began.IsZero() && !e.Run.Ended.IsZero()) {
+			fail("%s: the execution %s has the run %+v", kind, e.Execution, e.Run)
+		}
 		status, _ := capacity.Decide(capacity.Facts{
 			OnMain: l.OnMain, Action: action, State: capacity.Merged, Execution: e.Execution, ExecutionMessage: e.Message, Resources: e.Resources,
 		})
@@ -307,10 +310,10 @@ func (g *GitLab) Pipelines(context.Context) ([]gitlab.Pipeline, error) {
 	return []gitlab.Pipeline{{ID: 1, SHA: strings.Repeat("a", 40)}}, g.Err
 }
 
-// JobStatus is that of a job that ended well.
-func (g *GitLab) JobStatus(context.Context, gitlab.Pipeline, string) (string, error) {
+// Job ended well.
+func (g *GitLab) Job(context.Context, gitlab.Pipeline, string) (gitlab.Job, error) {
 	g.Asked++
-	return "success", g.Err
+	return gitlab.Job{Status: "success"}, g.Err
 }
 
 // Objects answers a module with the same Answer for every path, and says that there is none without

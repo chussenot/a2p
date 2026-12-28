@@ -27,7 +27,7 @@ type Project struct {
 	path     string
 	username string
 	contains memory[[2]string, bool]
-	jobs     memory[jobOf, string]
+	jobs     memory[jobOf, Job]
 }
 
 // jobOf is a job of a pipeline that has finished at this time: that it is run again changes the time.
@@ -347,30 +347,38 @@ func (p *Project) Pipelines(ctx context.Context) ([]Pipeline, error) {
 	return pipelines, err
 }
 
-// JobStatus returns the status of a job of a pipeline by its name, or "" without such a job.
+// Job is the last run of a job of a pipeline.
+type Job struct {
+	Name     string    `json:"name"`
+	Status   string    `json:"status"`
+	Started  time.Time `json:"started_at"`
+	Finished time.Time `json:"finished_at"`
+}
+
+// Job returns a job of a pipeline by its name, without a status when there is no such job.
 // Of a job that was run again, GitLab lists the last run.
-func (p *Project) JobStatus(ctx context.Context, pipeline Pipeline, name string) (string, error) {
+func (p *Project) Job(ctx context.Context, pipeline Pipeline, name string) (Job, error) {
 	job := jobOf{pipeline.ID, pipeline.UpdatedAt.UnixNano(), name}
-	if status, ok := p.jobs.get(job); ok {
-		return status, nil
+	if known, ok := p.jobs.get(job); ok {
+		return known, nil
 	}
-	status := ""
+	var found Job
 	query := url.Values{}
 	err := pages(query, func() (http.Header, int, error) {
-		var jobs []struct{ Name, Status string }
+		var jobs []Job
 		header, err := p.get(ctx, fmt.Sprintf("/pipelines/%d/jobs", pipeline.ID), query, &jobs)
 		for _, j := range jobs {
-			if j.Name == name && status == "" {
-				status = j.Status
+			if j.Name == name && found.Status == "" {
+				found = j
 			}
 		}
 		return header, len(jobs), err
 	})
 	// One that runs in a pipeline that has finished was started again since that was read.
-	if err == nil && pipeline.finished() && slices.Contains([]string{"", "success", "failed", "canceled", "skipped"}, status) {
-		p.jobs.put(job, status)
+	if err == nil && pipeline.finished() && slices.Contains([]string{"", "success", "failed", "canceled", "skipped"}, found.Status) {
+		p.jobs.put(job, found)
 	}
-	return status, err
+	return found, err
 }
 
 // Commit is a change of one file on a new branch.

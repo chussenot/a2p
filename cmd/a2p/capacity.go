@@ -146,8 +146,8 @@ func printCapacities(stdout io.Writer, all []store.CapacityRecord) error {
 
 func printCapacity(stdout io.Writer, c *store.CapacityRecord) error {
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(w, "id\t%s\nuid\t%s\nagent\t%s, %s, %s\nits owner\t%s\nphase\t%s, %s, since %s\nobserved\t%s\ncreated\t%s\nended\t%s\n",
-		visible(c.ID), visible(c.UID), c.Agent, c.AgentID, c.AgentStatus, c.AgentOwner, dash(c.Phase), dash(c.Reason), stamp(c.PhaseSince),
+	fmt.Fprintf(w, "id\t%s\nuid\t%s\nmodule\t%s, format %d\nagent\t%s, %s, %s\nits owner\t%s\nphase\t%s, %s, since %s\nobserved\t%s\ncreated\t%s\nended\t%s\n",
+		visible(c.ID), visible(c.UID), visible(c.Module), c.Format, c.Agent, c.AgentID, c.AgentStatus, c.AgentOwner, dash(c.Phase), dash(c.Reason), stamp(c.PhaseSince),
 		stamp(c.ObservedAt), stamp(&c.CreatedAt), stamp(c.EndedAt))
 	fmt.Fprintln(w, "\nREQUEST\tAT\tBY\tACTION\tPARAMETERS\tPOLICY\tSTATUS\tREASON\tMERGE REQUEST\tDECIDED\tBY\tCOMMIT\tPIPELINE")
 	for _, r := range c.Requests {
@@ -162,6 +162,12 @@ func printCapacity(stdout io.Writer, c *store.CapacityRecord) error {
 		fmt.Fprintf(w, "%s\t%s\t%s %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", visible(r.ID), stamp(&r.CreatedAt), r.ActorType, visible(r.ActorID), r.Action,
 			dash(parameters), number(r.PolicyVersion), r.Status, dash(r.Reason), number(r.MergeRequest), stamp(r.DecidedAt), dash(r.DecidedBy),
 			dash(r.MergedSHA), number(r.PipelineID))
+	}
+	fmt.Fprintln(w, "\nREQUEST\tEXECUTION\tCOMMIT\tBEGAN\tENDED\tPAGE")
+	for _, r := range c.Requests {
+		if r.RunID != "" {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", visible(r.ID), visible(r.RunID), dash(r.RunRevision), stamp(r.RunBeganAt), stamp(r.RunEndedAt), dash(r.RunURL))
+		}
 	}
 	fmt.Fprintln(w)
 	printEvents(w, c.Events)

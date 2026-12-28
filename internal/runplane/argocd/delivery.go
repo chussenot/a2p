@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
@@ -20,9 +21,11 @@ type parentApplication struct {
 		Conditions     []applicationCondition `json:"conditions"`
 		Resources      []syncedResource       `json:"resources"`
 		OperationState struct {
-			Phase     string `json:"phase"`
-			Message   string `json:"message"`
-			Operation struct {
+			Phase      string    `json:"phase"`
+			Message    string    `json:"message"`
+			StartedAt  time.Time `json:"startedAt"`
+			FinishedAt time.Time `json:"finishedAt"`
+			Operation  struct {
 				Sync struct {
 					Revision string `json:"revision"`
 				} `json:"sync"`
@@ -54,30 +57,31 @@ func applicationPath(name string) string {
 	return "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/" + name
 }
 
-// Delivered reads the execution of a kind that Argo CD applies from GitLab's main, with
+// Delivered adds to the evidence the execution of a kind that Argo CD applies from GitLab's main, with
 // the Application that holds what agents requested, its parent. The file of the Capacity is an
 // object of this kind and namespace, with the name of the Capacity's resources. The Capacity's own entry comes first:
 // the operation is the whole Application's, and the next one can be for somebody else.
 //
 // The table is in the design of add-capacity-crossplane, first match first.
-func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits, parent, kind, namespace string) (capacity.Execution, string, error) {
+func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits, parent, kind, namespace string) (runplane.Evidence, error) {
 	const unknown = "Argo CD does not say whether it applied it."
 	var app parentApplication
 	switch ok, err := s.Get(ctx, applicationPath(parent), &app); {
 	case err != nil:
 		s.Log.Warn("kubernetes", "error", err.Error())
-		return capacity.NotKnown, "Argo CD's Application " + parent + " could not be read.", nil
+		return runplane.Evidence{Execution: capacity.NotKnown, Message: "Argo CD's Application " + parent + " could not be read."}, nil
 	case !ok:
-		return capacity.NotKnown, "Argo CD has no Application " + parent + ".", nil
+		return runplane.Evidence{Execution: capacity.NotKnown, Message: "Argo CD has no Application " + parent + "."}, nil
 	}
 	operation := app.Status.OperationState
 	// Argo CD's own words can name another agent's Capacity: they are for the log.
-	failed := func(own, theirs string) (capacity.Execution, string, error) {
+	var run *runplane.Run
+	failed := func(own, theirs string) (runplane.Evidence, error) {
 		if own == "" {
 			s.Log.Warn("argocd", "application", parent, "message", theirs)
 			own = "Argo CD could not apply what is on main. The owner has its message."
 		}
-		return capacity.NotExecuted, own, nil
+		return runplane.Evidence{Execution: capacity.NotExecuted, Message: own, Run: run}, nil
 	}
 	for _, c := range app.Status.Conditions {
 		if c.Type == "ComparisonError" {
@@ -97,12 +101,29 @@ func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits,
 	compared, known, err := contains(app.Status.Sync.Revision)
 	switch {
 	case err != nil:
-		return "", "", err
+		return runplane.Evidence{}, err
 	case !known:
-		return capacity.NotKnown, unknown, nil
+		return runplane.Evidence{Execution: capacity.NotKnown, Message: unknown}, nil
 	case !compared:
-		return capacity.Awaiting, "Merged. Argo CD has not read it from GitLab yet: it looks every 30 seconds.", nil
+		return runplane.Evidence{Execution: capacity.Awaiting, Message: "Merged. Argo CD has not read it from GitLab yet: it looks every 30 seconds."}, nil
 	}
+	revision, covered := operation.SyncResult.Revision, true
+	if revision == "" {
+		revision = operation.Operation.Sync.Revision
+	}
+	if revision != app.Status.Sync.Revision {
+		if covered, _, err = contains(revision); err != nil {
+			return runplane.Evidence{}, err
+		}
+	}
+	// An operation has no id of its own, and there is none for a commit that changed nothing.
+	run = &runplane.Run{ID: app.Status.Sync.Revision, Revision: app.Status.Sync.Revision}
+	if covered && !operation.StartedAt.IsZero() {
+		run = &runplane.Run{
+			ID: revision + " " + operation.StartedAt.UTC().Format(time.RFC3339), Revision: revision, Began: operation.StartedAt, Ended: operation.FinishedAt,
+		}
+	}
+	applied := runplane.Evidence{Execution: capacity.Executed, Message: "Argo CD applied it.", Run: run}
 	name := s.ResourceName()
 	own := func(entries []syncedResource) *syncedResource {
 		i := slices.IndexFunc(entries, func(e syncedResource) bool {
@@ -115,15 +136,7 @@ func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits,
 	}
 	entry := own(app.Status.Resources)
 	if entry == nil && !s.OnMain || entry != nil && s.OnMain && entry.Status == "Synced" {
-		return capacity.Executed, "Argo CD applied it.", nil
-	}
-	revision := operation.SyncResult.Revision
-	if revision == "" {
-		revision = operation.Operation.Sync.Revision
-	}
-	covered, _, err := contains(revision)
-	if err != nil {
-		return "", "", err
+		return applied, nil
 	}
 	if covered {
 		result := own(operation.SyncResult.Resources)
@@ -131,10 +144,13 @@ func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits,
 		case result != nil && result.Status == "SyncFailed":
 			return failed(result.Message, operation.Message)
 		case operation.Phase == "Succeeded":
-			return capacity.Executed, "Argo CD applied it.", nil
+			return applied, nil
 		case operation.Phase == "Failed" || operation.Phase == "Error":
 			return failed("", operation.Message)
 		}
 	}
-	return capacity.Executing, "Argo CD is applying it.", nil
+	if !covered { // it is about to begin
+		run = nil
+	}
+	return runplane.Evidence{Execution: capacity.Executing, Message: "Argo CD is applying it.", Run: run}, nil
 }

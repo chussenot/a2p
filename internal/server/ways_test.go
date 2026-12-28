@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -164,5 +165,100 @@ func TestImportOfFormats(t *testing.T) {
 		return strings.Contains(s, "main has two files of it, and "+teamAInTwo+" is not looked at")
 	}) {
 		t.Errorf("two files: %q", left)
+	}
+}
+
+// ran is the execution of the oldest request, with the status of that.
+func (w *world) ran() string {
+	w.t.Helper()
+	return w.query(`SELECT concat_ws(' ', status, run_id, ltrim(run_revision, '0'), run_url, to_char(run_began_at AT TIME ZONE 'UTC', 'HH24:MI:SS'), to_char(run_ended_at AT TIME ZONE 'UTC', '"to" HH24:MI:SS'))
+		FROM request ORDER BY created_at LIMIT 1`)
+}
+
+func (w *world) wantRan(want string) {
+	w.t.Helper()
+	w.observe()
+	if got := w.ran(); got != want {
+		w.t.Fatalf("the execution is %q, want %q", got, want)
+	}
+}
+
+// A pipeline fails, the owner runs another one, and then others merge.
+func TestExecutionByAPipeline(t *testing.T) {
+	w := newWorld(t)
+	page := func(n int) string { return fmt.Sprintf("%s/root/a2p/-/pipelines/%d", w.gitlab.URL, n) }
+	w.want(w.create("alice", 1), 202, "")
+	w.wantRan("submitted")
+	w.gitlab.edit(func() { w.gitlab.apply = "running" })
+	w.gitlab.merge(1) // commit 2
+	w.follow()
+	w.wantRan("merged 1 2 " + page(1) + " 10:01:00")
+	if requests, _ := w.past("alice", ""); requests[0]["execution"] != nil {
+		t.Errorf("an agent reads an execution that it did not before: %v", requests[0])
+	}
+	w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "failed" })
+	w.wantRan("failed 1 2 " + page(1) + " 10:01:00 to 10:01:30")
+	w.gitlab.edit(func() { w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{2, w.gitlab.head, "running"}) })
+	w.wantRan("failed 2 2 " + page(2) + " 10:02:00")
+	if requests, _ := w.past("alice", ""); requests[0]["execution"].(map[string]any)["pipeline"] != 1.0 {
+		t.Errorf("an agent reads another execution than before: %v", requests[0])
+	}
+	w.gitlab.edit(func() { w.gitlab.pipelines[1].job = "success" })
+	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
+	const done = "succeeded 2 2 "
+	w.wantRan(done + page(2) + " 10:02:00 to 10:02:30")
+	concluded := "SELECT string_agg(concat_ws(' ', type, data->>'pipeline', data->>'run_id', ltrim(data->>'run_revision', '0'), data->>'run_ended_at'), ', ' ORDER BY id) FROM event WHERE type IN ('request.failed', 'request.succeeded')"
+	if got := w.query(concluded); got != "request.failed 1 1 2 2026-12-24T10:01:30Z, request.succeeded 2 2 2 2026-12-24T10:02:30Z" {
+		t.Errorf("the events are %s", got)
+	}
+
+	w.gitlab.edit(func() { w.gitlab.apply = "success" })
+	events := w.query("SELECT count(*)::text FROM event WHERE capacity_uid = (SELECT uid FROM capacity WHERE name = 'team-a')")
+	for i := range 10 {
+		w.want(w.send("bob", http.MethodPost, capacities, with(fmt.Sprintf("team-%d", i), small), 2+i), 202, "")
+		w.gitlab.merge(2 + i)
+	}
+	w.follow()
+	w.wantRan(done + page(2) + " 10:02:00 to 10:02:30")
+	if after := w.query("SELECT count(*)::text FROM event WHERE capacity_uid = (SELECT uid FROM capacity WHERE name = 'team-a')"); after != events {
+		t.Errorf("%s events, before the merges of others %s", after, events)
+	}
+}
+
+// What Crossplane reconciles and what a chart installs are both applied by an operation of Argo CD.
+func TestExecutionByAnOperation(t *testing.T) {
+	for name, tt := range map[string]struct {
+		argo argo
+		want string
+	}{
+		"of a commit before": {argo{compared: 1, phase: "Succeeded", operation: 1, began: `"2026-12-24T10:00:00Z"`}, "merged"},
+		"not begun":          {argo{compared: 2, own: "OutOfSync", phase: "Succeeded", operation: 1, began: `"2026-12-24T10:00:00Z"`}, "merged"},
+		"under way":          {argo{compared: 3, own: "OutOfSync", phase: "Running", operation: 2, began: `"2026-12-24T10:00:00Z"`}, "merged 2T10:00:00Z 2 10:00:00"},
+		"failed": {argo{compared: 2, own: "OutOfSync", phase: "Failed", operation: 2, began: `"2026-12-24T10:00:00Z"`, ended: `"2026-12-24T10:00:05Z"`},
+			"failed 2T10:00:00Z 2 10:00:00 to 10:00:05"},
+		"done": {argo{compared: 3, own: "Synced", phase: "Succeeded", operation: 3, began: `"2026-12-24T10:00:00Z"`, ended: `"2026-12-24T10:00:05Z"`},
+			"succeeded 3T10:00:00Z 3 10:00:00 to 10:00:05"},
+		"nothing to do for the commit": {argo{compared: 3, own: "Synced", phase: "Succeeded", operation: 1, began: `"2026-12-24T10:00:00Z"`}, "succeeded 3 3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newGroupWorld(t)
+			w.want(w.send("alice", http.MethodPost, capacities, createGroup, 1), 202, "")
+			w.gitlab.merge(1) // commit 2
+			w.gitlab.edit(func() { w.gitlab.head = 3 })
+			w.follow()
+			w.argo(tt.argo)
+			if strings.HasPrefix(tt.want, "succeeded") {
+				w.crossplane("Data team", 1, 1, "True", "True")
+			}
+			w.observe()
+			// Its id is the revision and the time.
+			got := strings.ReplaceAll(strings.ReplaceAll(w.ran(), " 2026-12-24T", "T"), strings.Repeat("0", 39), "")
+			if got != tt.want {
+				t.Errorf("the execution is %q, want %q", got, tt.want)
+			}
+			if a := w.get("alice", data+"/history"); strings.Contains(a.raw, `"execution"`) {
+				t.Errorf("an agent reads what it did not before: %s", a.raw)
+			}
+		})
 	}
 }

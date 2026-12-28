@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -124,7 +125,13 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 	sight.OnMain, sight.Parameters = t.onMain, t.parameters
 	sight.Resources = append(sight.Resources, f.Resources...)
 	if t.run != nil {
-		sight.PipelineID, sight.PipelineURL = t.run.ID, s.reachable(t.run.URL)
+		sight.Run = store.Run{RunID: t.run.ID, RunRevision: t.run.Revision, RunBeganAt: known(t.run.Began), RunEndedAt: known(t.run.Ended)}
+		if t.run.URL != "" {
+			sight.RunURL = s.reachable(t.run.URL)
+		}
+		if f.ExecutionSource == "gitlab" { // what GitLab executes is a pipeline
+			sight.PipelineID, _ = strconv.Atoi(t.run.ID)
+		}
 	}
 
 	answered := t.onMain || t.accepted != ""
@@ -194,4 +201,12 @@ func (s *Server) cameWith(ctx context.Context, o *store.Observed, commit string)
 		}
 	}
 	return recorded, unrecorded, nil
+}
+
+// known is nil for a time that nobody said.
+func known(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }

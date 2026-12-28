@@ -23,9 +23,9 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 3. Executions (a2p-9q2.3)
 
-- [ ] 3.1 `Run` as designed, from the three modules, with the times of jobs and operations
-- [ ] 3.2 Recorded by the observer until the request is concluded; the run in the events that conclude it; `a2p capacity show`
-- [ ] 3.3 The samples of both released versions are unchanged
+- [x] 3.1 `Run` as designed, from the three modules, with the times of jobs and operations
+- [x] 3.2 Recorded by the observer until the request is concluded; the run in the events that conclude it; `a2p capacity show`
+- [x] 3.3 The samples of both released versions are unchanged
 - Files: `internal/runplane/`, `internal/gitlab/`, `internal/store/`, `internal/server/observer.go`, `cmd/a2p/`
 - Requirements: capacity-execution: The execution of a request is recorded; A repeated execution can be seen afterwards; An administrator can follow a request into its engine; capacity-observation: Requests are concluded from evidence
 - Depends on: 2

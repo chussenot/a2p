@@ -176,9 +176,18 @@ type Sight struct {
 	ByHand bool
 	// GitLab has a merge that the registry does not know yet: whose execution was seen is not sure.
 	Unrecorded bool
-	// The pipeline whose job was the evidence, for a kind that Terraform provides.
-	PipelineID  int
-	PipelineURL string
+	// The execution that was the evidence, and the pipeline when it is one.
+	Run
+	PipelineID int
+}
+
+// Run is an execution of a request, as its engine says it. A time that is not known is nil.
+type Run struct {
+	RunID       string     `json:"run_id,omitzero"`
+	RunURL      string     `json:"run_url,omitzero"`
+	RunRevision string     `json:"run_revision,omitzero"` // the commit it worked on
+	RunBeganAt  *time.Time `json:"run_began_at,omitzero"`
+	RunEndedAt  *time.Time `json:"run_ended_at,omitzero"`
 }
 
 // RecordObservation records what a leased observation found, with an event for each difference, and
@@ -368,23 +377,35 @@ func (r *Request) setPhase(ctx context.Context, tx pgx.Tx, s capacity.Status, be
 func (r *Request) conclude(ctx context.Context, tx pgx.Tx, s *Sight) error {
 	done := map[string]string{capacity.Create: capacity.Ready, capacity.Change: capacity.Ready, capacity.Release: capacity.Released}[r.Action]
 	e, status, reason := RequestSucceeded, Succeeded, ""
-	switch {
-	case r.Status != Merged && r.Status != Failed:
+	if r.Status != Merged && r.Status != Failed { // what comes later is of other requests too
 		return nil
+	}
+	if s.RunID != "" {
+		if _, err := tx.Exec(ctx, "UPDATE request SET run_id = $2, run_url = NULLIF($3, ''), run_revision = $4, run_began_at = $5, run_ended_at = $6 WHERE id = $1",
+			r.ID, s.RunID, s.RunURL, s.RunRevision, s.RunBeganAt, s.RunEndedAt); err != nil {
+			return err
+		}
+	}
+	switch {
 	case s.Phase == capacity.Failed:
 		e, status, reason = RequestFailed, Failed, s.Reason
 	case s.Phase != done:
 		return nil
 	}
+	pipelineURL := ""
+	if s.PipelineID != 0 {
+		pipelineURL = s.RunURL
+	}
 	if _, err := tx.Exec(ctx, "UPDATE request SET reason = NULLIF($2, ''), pipeline_id = NULLIF($3, 0), pipeline_url = NULLIF($4, '') WHERE id = $1",
-		r.ID, reason, s.PipelineID, s.PipelineURL); err != nil || r.Status == status {
+		r.ID, reason, s.PipelineID, pipelineURL); err != nil || r.Status == status {
 		return err
 	}
 	return r.move(ctx, tx, status, act{eventType: e, category: lifecycle, data: struct {
 		Reason   string `json:"reason,omitempty"`
 		Pipeline int    `json:"pipeline,omitempty"`
 		URL      string `json:"url,omitempty"`
-	}{reason, s.PipelineID, s.PipelineURL}})
+		Run
+	}{reason, s.PipelineID, pipelineURL, s.Run}})
 }
 
 // project records what follows of an act on a creation without a look: that it waits for the owner,

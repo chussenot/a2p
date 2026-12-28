@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/upstream"
@@ -63,14 +64,17 @@ type Look struct {
 type Evidence struct {
 	Execution capacity.Execution // of the accepted commit, empty when there is none
 	Message   string
-	Run       *Run // what executed it, when the engine has a name for it
+	Run       *Run // which one is meant, nil while there is none
 	Resources []capacity.Resource
 }
 
-// Run is an execution that has an id and a page.
+// Run is an execution of a commit that has the accepted one behind it.
 type Run struct {
-	ID  int
-	URL string
+	ID       string // unique in its engine
+	URL      string // of its page, when it has one
+	Revision string // the commit it worked on
+	// When it began and ended, zero while the engine does not say.
+	Began, Ended time.Time
 }
 
 // Module executes the Capacities of some kinds through one engine.

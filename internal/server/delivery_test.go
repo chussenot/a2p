@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"strings"
@@ -24,6 +25,7 @@ type argo struct {
 	condition         string // an error of the comparison
 	operationsMessage string
 	revision          string // compared, when it is not a commit
+	began, ended      string // the operation, in JSON
 }
 
 func (a argo) json() string {
@@ -42,8 +44,8 @@ func (a argo) json() string {
 		revision = a.revision
 	}
 	return fmt.Sprintf(`{"status":{"conditions":%s,"sync":{"revision":%q},"resources":%s,
-		"operationState":{"phase":%q,"message":%q,"operation":{"sync":{"revision":%q}},"syncResult":{"revision":%q,"resources":%s}}}}`,
-		conditions, revision, entry(a.own, ""), a.phase, a.operationsMessage, sha(a.operation), sha(a.operation), entry(a.result, a.message))
+		"operationState":{"phase":%q,"message":%q,"startedAt":%s,"finishedAt":%s,"operation":{"sync":{"revision":%q}},"syncResult":{"revision":%q,"resources":%s}}}}`,
+		conditions, revision, entry(a.own, ""), a.phase, a.operationsMessage, cmp.Or(a.began, "null"), cmp.Or(a.ended, "null"), sha(a.operation), sha(a.operation), entry(a.result, a.message))
 }
 
 func (w *world) argo(a argo) { w.kube.edit(func() { w.kube.objects[groupsApplication] = a.json() }) }

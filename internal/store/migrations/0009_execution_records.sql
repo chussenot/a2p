@@ -5,9 +5,10 @@ ALTER TABLE capacity
   ADD COLUMN format integer CHECK (format > 0),
   ADD CHECK ((module IS NULL) = (format IS NULL));
 
--- What executed a request, in the words of its engine. The address of a pipeline stays in pipeline_url.
+-- What executed a request, in the words of its engine. The pipeline stays: agents read it in the history.
 ALTER TABLE request
   ADD COLUMN run_id text,
+  ADD COLUMN run_url text,
   ADD COLUMN run_revision text,
   ADD COLUMN run_began_at timestamptz,
   ADD COLUMN run_ended_at timestamptz,
@@ -15,4 +16,4 @@ ALTER TABLE request
   ADD CHECK (isfinite(run_began_at) AND isfinite(run_ended_at));
 
 GRANT INSERT (module, format) ON capacity TO a2p_server;
-GRANT UPDATE (run_id, run_revision, run_began_at, run_ended_at) ON request TO a2p_server;
+GRANT UPDATE (run_id, run_url, run_revision, run_began_at, run_ended_at) ON request TO a2p_server;

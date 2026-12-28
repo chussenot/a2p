@@ -356,7 +356,12 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 	case strings.HasSuffix(path, "/jobs"):
 		for _, p := range g.pipelines {
 			if path == fmt.Sprintf("/pipelines/%d/jobs", p.id) && p.job != "" {
-				return 200, []any{map[string]any{"name": "apply terraform/platform", "status": p.job}}
+				// It began a minute after that of the pipeline before, and took 30 seconds.
+				job := map[string]any{"name": "apply terraform/platform", "status": p.job, "started_at": fmt.Sprintf("2026-12-24T10:%02d:00.5Z", p.id), "finished_at": nil}
+				if p.job != "running" {
+					job["finished_at"] = fmt.Sprintf("2026-12-24T10:%02d:30Z", p.id)
+				}
+				return 200, []any{job}
 			}
 		}
 		return 200, []any{}

@@ -273,6 +273,20 @@ func TestARuleBroken(t *testing.T) {
 				return e, err
 			}
 		},
+		"the execution executed has the run <nil>": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				e.Run = nil
+				return e, err
+			}
+		},
+		"the execution executed has the run &{ID:1 URL: Revision: ": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				if e.Run != nil {
+					e.Run.Revision = ""
+				}
+				return e, err
+			}
+		},
 		"a Secret was read": func(m *altered, _ *runplanetest.GitLab, o *runplanetest.Objects) {
 			m.observe = func(ctx context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
 				_, _ = o.Get(ctx, "/api/v1/namespaces/a2p-ns-x/secrets/x", &struct{}{})

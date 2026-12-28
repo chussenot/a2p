@@ -107,11 +107,12 @@ type Request struct {
 	MergedSHA          string              `json:"merged_sha,omitzero"`
 	PipelineID         int                 `json:"pipeline_id,omitzero"` // whose job made or removed the resources, when Terraform does
 	PipelineURL        string              `json:"pipeline_url,omitzero"`
-	Attempts           int                 `json:"-"` // of delivery, and the proof of the lease
-	Refusals           int                 `json:"-"` // of the merge request
-	RefusedSince       *time.Time          `json:"-"`
-	LastError          string              `json:"last_error,omitzero"`
-	CreatedAt          time.Time           `json:"created_at"`
+	Run
+	Attempts     int        `json:"-"` // of delivery, and the proof of the lease
+	Refusals     int        `json:"-"` // of the merge request
+	RefusedSince *time.Time `json:"-"`
+	LastError    string     `json:"last_error,omitzero"`
+	CreatedAt    time.Time  `json:"created_at"`
 }
 
 // madeBy is the module that made a Capacity. One without it was recorded by a server from before the
@@ -134,7 +135,8 @@ const (
 		r.branch, coalesce(r.commit_sha, '') AS commit_sha, coalesce(r.merge_request, 0) AS merge_request,
 		coalesce(r.merge_request_url, '') AS merge_request_url, r.submitted_at, r.gitlab_updated_at, r.decided_at,
 		coalesce(r.decided_by, '') AS decided_by, coalesce(r.merged_sha, '') AS merged_sha,
-		coalesce(r.pipeline_id, 0) AS pipeline_id, coalesce(r.pipeline_url, '') AS pipeline_url, r.attempts, r.refusals, r.refused_since,
+		coalesce(r.pipeline_id, 0) AS pipeline_id, coalesce(r.pipeline_url, '') AS pipeline_url,
+		coalesce(r.run_id, '') AS run_id, coalesce(r.run_url, '') AS run_url, coalesce(r.run_revision, '') AS run_revision, r.run_began_at, r.run_ended_at, r.attempts, r.refusals, r.refused_since,
 		coalesce(r.last_error, '') AS last_error, r.created_at`
 	requestTables = `request r JOIN capacity c ON c.uid = r.capacity_uid JOIN agent a ON a.id = r.agent_id`
 	requestIsOpen = `r.status IN ('queued', 'submitted')`

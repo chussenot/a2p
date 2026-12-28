@@ -31,6 +31,8 @@ func AgentHistory(ctx context.Context, pool *pgxpool.Pool, agentID, kind, name s
 type CapacityRecord struct {
 	ID          string     `json:"id"`
 	UID         string     `json:"uid"`
+	Module      string     `json:"module"` // that made it, and in which format
+	Format      int        `json:"format"`
 	Agent       string     `json:"agent"` // as it is now, like the rest of it
 	AgentID     string     `json:"agent_id"`
 	AgentOwner  string     `json:"agent_owner"`
@@ -56,7 +58,7 @@ type RequestRecord struct {
 
 func capacities(ctx context.Context, db querier, conditions string, args ...any) ([]CapacityRecord, error) {
 	return collect[CapacityRecord](ctx, db, `
-		SELECT c.kind || '.' || c.name AS id, c.uid, a.name AS agent, a.id AS agent_id, a.owner AS agent_owner, a.status AS agent_status,
+		SELECT c.kind || '.' || c.name AS id, c.uid, `+wayColumns+`, a.name AS agent, a.id AS agent_id, a.owner AS agent_owner, a.status AS agent_status,
 		       coalesce(c.phase, '') AS phase, coalesce(c.reason, '') AS reason, c.phase_since, c.observed_at,
 		       coalesce((SELECT r.id FROM request r WHERE r.capacity_uid = c.uid AND `+requestIsOpen+`), '') AS open_request,
 		       c.created_at, c.ended_at, now() AS now

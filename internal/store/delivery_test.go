@@ -546,7 +546,7 @@ func TestServerCannotForgeRequests(t0 *testing.T) {
 		"request": {
 			"INSERT": of(`id capacity_uid agent_id actor_id action parameters previous_parameters policy_version correlation_id key_digest fingerprint
 				status project_id branch attempts lease_until`),
-			"UPDATE": of("status reason project_id commit_sha attempts lease_until updated_at run_id run_revision run_began_at run_ended_at" + state),
+			"UPDATE": of("status reason project_id commit_sha attempts lease_until updated_at run_id run_url run_revision run_began_at run_ended_at" + state),
 		},
 		"follower": {"INSERT": of("project_id since"), "UPDATE": of("since")},
 	}
@@ -576,7 +576,7 @@ func TestServerCannotForgeRequests(t0 *testing.T) {
 			}
 		}
 	}
-	if columns != 6+10+2+34+4+2 {
+	if columns != 6+10+2+34+5+2 {
 		t.Errorf("%d columns", columns)
 	}
 

@@ -78,7 +78,7 @@ func (module) Connection(runplane.Order) any { return nil }
 func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Evidence, err error) {
 	s := runplane.NewSight(l, m.objects)
 	if l.Accepted != "" {
-		if e.Execution, e.Message, err = argocd.Delivered(ctx, s, m.commits, "a2p-groups", "Group", groupNamespace); err != nil {
+		if e, err = argocd.Delivered(ctx, s, m.commits, "a2p-groups", "Group", groupNamespace); err != nil {
 			return e, err
 		}
 	}
