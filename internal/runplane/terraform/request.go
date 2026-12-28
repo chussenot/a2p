@@ -1,0 +1,91 @@
+package terraform
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+
+	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/runplane"
+)
+
+// Request is the file of a Capacity in format 2: data, which the root module of this version gets as the
+// values of its variable.
+type Request struct {
+	Format int    `json:"format"` // 2
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	// UID is what the state is kept under, and what says that a resource belongs to this Capacity.
+	UID   string `json:"uid"`
+	Owner string `json:"owner"`
+	// Target is where a placement in a cloud is, as a2p knows it, and nil for another one.
+	Target     *Target             `json:"target,omitempty"`
+	Parameters capacity.Parameters `json:"parameters"`
+	Settings   capacity.Parameters `json:"settings"`
+}
+
+// Target is an account, or a project, of a cloud and a region of it.
+type Target struct {
+	Account string `json:"account"`
+	Region  string `json:"region"`
+}
+
+// rootModule is the setting that every offering of this module has: the version of the root module.
+const rootModule = "root_module"
+
+var ownerPattern = regexp.MustCompile(`^agt-[0-9a-f]{32}$`)
+
+// Directory has the files of format 2 of a placement, in one directory for each kind.
+func Directory(placement string) string { return runplane.Root + "/terraform/" + placement + "/" }
+
+// ReadRequest reads the file of a placement at a path of main. With an error, the request has what could be read:
+// Identified says whether it is enough to end the Capacity.
+func ReadRequest(placement, path string, content []byte) (r Request, err error) {
+	if err := capacity.DecodeStrict(content, &r); err != nil {
+		r = Request{}
+		_ = json.Unmarshal(content, &r)
+		return r, err
+	}
+	if err := r.Identified(placement, path); err != nil {
+		return r, err
+	}
+	switch {
+	case r.Format != 2:
+		return r, fmt.Errorf("the file has format %d", r.Format)
+	case r.Target != nil && (r.Target.Account == "" || r.Target.Region == ""):
+		return r, errors.New("the file has half a target")
+	}
+	return r, capacity.Lookup(r.Kind).Fits(r.Parameters)
+}
+
+// Identified says whether the file names one Capacity, its owner and its root module, and is where it belongs.
+func (r Request) Identified(placement, path string) error {
+	switch {
+	case !documentUID.MatchString(r.UID):
+		return errors.New("the file has no uid")
+	case capacity.Lookup(r.Kind) == nil || !capacity.ValidName(r.Name) || path != Directory(placement)+r.Kind+"/"+r.Name+".json":
+		return errors.New("the file is not that of the Capacity which its path names")
+	case !ownerPattern.MatchString(r.Owner):
+		return errors.New("the file has no owner")
+	case r.RootModule() < 1:
+		return errors.New("the file names no version of a root module")
+	}
+	return nil
+}
+
+// RootModule is the version of the root module, and 0 when the file has none.
+func (r Request) RootModule() int {
+	version, _ := r.Settings[rootModule].(int)
+	return version
+}
+
+// Shard is the scheduled job, from 1 to n, that looks at the Capacity: its id is random already.
+func Shard(uid string, n int) int {
+	start, _ := strconv.ParseUint(uid[len("cap-"):][:8], 16, 32)
+	return int(start%uint64(n)) + 1
+}
+
+// IsUID says whether a text has the form of the id of a Capacity.
+func IsUID(text string) bool { return documentUID.MatchString(text) }

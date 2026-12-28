@@ -89,7 +89,7 @@ grep -qE "default: hashicorp/terraform:$terraform_version\$" templates/terraform
 awk '/^  name: terraform-apply$/ {r = 1} r && /accessLevel: ref_protected$/ {ok = 1} /^---/ {r = 0} END {exit !ok}' \
   platform/gitlab-runner/runners.yaml || fail "the runner terraform-apply is not reserved for protected branches"
 # `down` finds what Terraform made by the label of its namespaces.
-[ "$(grep -ch '^resource "kubernetes_namespace' terraform/platform/*.tf | awk '{n += $1} END {print n}')" = \
-  "$(grep -ch '"app.kubernetes.io/managed-by" = "terraform"' terraform/platform/*.tf | awk '{n += $1} END {print n}')" ] ||
-  fail "a namespace in terraform/platform lacks the label app.kubernetes.io/managed-by = terraform"
+[ "$(grep -ch '^resource "kubernetes_namespace' terraform/platform/*.tf terraform/modules/*/*/*/main.tf | awk '{n += $1} END {print n}')" = \
+  "$(grep -ch '"app.kubernetes.io/managed-by" = "terraform"' terraform/platform/*.tf terraform/modules/*/*/*/main.tf | awk '{n += $1} END {print n}')" ] ||
+  fail "a namespace in terraform/ lacks the label app.kubernetes.io/managed-by = terraform"
 echo "terraform_test: ok"

@@ -1,0 +1,296 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/runplane"
+	"github.com/chussenot/a2p/internal/runplane/argocd"
+	"github.com/chussenot/a2p/internal/runplane/crossplane"
+	"github.com/chussenot/a2p/internal/runplane/terraform"
+)
+
+// requests are the files of this program, of every placement.
+const requests = runplane.Root + "/terraform/"
+
+// repository is the clone of the project of requests that a job has, with its whole history.
+type repository struct{ dir string }
+
+func (r repository) git(ctx context.Context, stdin string, args ...string) ([]byte, error) {
+	var out, trouble bytes.Buffer
+	c := exec.CommandContext(ctx, "git", append([]string{"-C", r.dir}, args...)...)
+	c.Stdin, c.Stdout, c.Stderr = strings.NewReader(stdin), &out, &trouble
+	if err := c.Run(); err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(trouble.String()))
+	}
+	return out.Bytes(), nil
+}
+
+// main is the newest commit of main, by its full name: a tag can be called main too.
+func (r repository) main(ctx context.Context) (string, error) {
+	if _, err := r.git(ctx, "", "fetch", "--quiet", "--no-tags", "origin", "+refs/heads/main:refs/a2p/main"); err != nil {
+		return "", err
+	}
+	commit, err := r.git(ctx, "", "rev-parse", "--verify", "refs/a2p/main^{commit}")
+	return strings.TrimSpace(string(commit)), err
+}
+
+// changed are the paths below a directory that differ between two commits.
+func (r repository) changed(ctx context.Context, before, after, dir string) ([]string, error) {
+	out, err := r.git(ctx, "", "diff", "--name-only", "--no-renames", "-z", before, after, "--", dir)
+	return split(out), err
+}
+
+// split takes the names that git ends with a zero.
+func split(out []byte) (names []string) {
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// contents are those of paths at commits, each as "commit:path". What is not there is absent.
+func (r repository) contents(ctx context.Context, objects []string) (map[string][]byte, error) {
+	if len(objects) == 0 {
+		return nil, nil
+	}
+	out, err := r.git(ctx, strings.Join(objects, "\n")+"\n", "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	found := map[string][]byte{}
+	answer := bufio.NewReader(bytes.NewReader(out))
+	for _, object := range objects {
+		head, err := answer.ReadString('\n')
+		if err != nil {
+			return nil, fmt.Errorf("git cat-file stopped before %s: %w", object, err)
+		}
+		if strings.HasSuffix(head, " missing\n") {
+			continue
+		}
+		fields := strings.Fields(head)
+		size, err := strconv.Atoi(fields[len(fields)-1])
+		if err != nil {
+			return nil, fmt.Errorf("git cat-file says %q of %s", head, object)
+		}
+		content := make([]byte, size+1) // with the end of the line that follows
+		if _, err := io.ReadFull(answer, content); err != nil {
+			return nil, err
+		}
+		found[object] = content[:size]
+	}
+	return found, nil
+}
+
+// uidOf is the id that a file of the module terraform states, and empty for another one.
+func uidOf(content []byte) string {
+	var f struct {
+		UID string `json:"uid"`
+	}
+	_ = json.Unmarshal(content, &f)
+	return f.UID
+}
+
+// removal is a file that a commit of main removed, with what was in it before.
+type removal struct {
+	path    string
+	content []byte
+}
+
+// removals are those of the module terraform, the newest first. Only the first parents count: what happened
+// inside a merged branch was never on main.
+func (r repository) removals(ctx context.Context, tip string) ([]removal, error) {
+	out, err := r.git(ctx, "", "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=D", "--no-renames", "--raw", "--no-abbrev", "--format=", "-z", tip, "--", requests)
+	if err != nil {
+		return nil, err
+	}
+	var removals []removal
+	var blobs []string
+	// Each is ":<mode> <mode> <blob before> <blob after> D", then its path.
+	for fields := split(out); len(fields) > 1; fields = fields[2:] {
+		said := strings.Fields(fields[0])
+		if len(said) != 5 || said[4] != "D" {
+			return nil, fmt.Errorf("git log says %q", fields[0])
+		}
+		removals = append(removals, removal{path: fields[1]})
+		blobs = append(blobs, said[2])
+	}
+	contents, err := r.contents(ctx, blobs)
+	if err != nil {
+		return nil, err
+	}
+	for i, blob := range blobs {
+		removals[i].content = contents[blob]
+	}
+	return removals, nil
+}
+
+// replaced says that a commit of main put this Capacity into the file of another one, which would so end
+// without anybody having released it.
+func (r repository) replaced(ctx context.Context, tip, file, uid string) (bool, error) {
+	out, err := r.git(ctx, "", "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--format=%H", tip, "--", file)
+	if err != nil {
+		return false, err
+	}
+	var objects []string
+	for _, commit := range strings.Fields(string(out)) {
+		objects = append(objects, commit+":"+file)
+	}
+	contents, err := r.contents(ctx, objects)
+	if err != nil {
+		return false, err
+	}
+	// From the newest one to where this Capacity came: nothing was there before, or a removal.
+	for _, object := range objects {
+		if former, there := contents[object]; !there {
+			return false, nil
+		} else if uidOf(former) != uid {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// entry is a file of the desired state, of whichever engine.
+type entry struct {
+	path    string
+	content []byte
+	kind    *capacity.Kind
+	name    string
+	uid     string // that of the Capacity, empty in format 1
+	named   []capacity.Reference
+}
+
+// tree is every file of requests at one commit.
+type tree struct {
+	commit  string
+	entries []entry
+}
+
+// modules are those whose files can name a Capacity. They read here and ask nobody.
+var modules = func() *runplane.Registry {
+	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil, nil), crossplane.New(nil, nil), terraform.New(nil, nil))
+	if err != nil {
+		panic(err) // the same for every start: a test finds it
+	}
+	return r
+}()
+
+// tree reads the files of requests at a commit.
+func (r repository) tree(ctx context.Context, commit string) (tree, error) {
+	kinds := map[string]*capacity.Kind{} // by the directory of format 1
+	below := []string{runplane.Root + "/"}
+	for _, k := range capacity.Kinds() {
+		dir := path.Dir(modules.For(k.Name).File(modules.Order(k, "x", capacity.Way{Format: 1, Placement: capacity.Local})))
+		kinds[dir] = k
+		below = append(below, dir+"/")
+	}
+	t := tree{commit: commit}
+	out, err := r.git(ctx, "", append([]string{"ls-tree", "-r", "-z", "--name-only", commit, "--"}, below...)...)
+	if err != nil {
+		return t, err
+	}
+	var objects []string
+	for _, file := range split(out) {
+		if path.Ext(file) != ".json" {
+			continue
+		}
+		e := entry{path: file, name: strings.TrimSuffix(path.Base(file), ".json"), kind: kinds[path.Dir(file)]}
+		if parts := strings.Split(file, "/"); parts[0] == runplane.Root && len(parts) == 5 {
+			e.kind = capacity.Lookup(parts[3])
+		}
+		t.entries = append(t.entries, e)
+		objects = append(objects, commit+":"+file)
+	}
+	contents, err := r.contents(ctx, objects)
+	if err != nil {
+		return t, err
+	}
+	for i := range t.entries {
+		e := &t.entries[i]
+		if e.content = contents[objects[i]]; e.kind != nil {
+			e.read()
+		}
+	}
+	return t, nil
+}
+
+// read asks the module of the file for its Capacity. One that nobody understands names nothing.
+func (e *entry) read() {
+	way := capacity.Way{Module: modules.Describe(e.kind.Name).Name, Format: 1, Placement: capacity.Local}
+	if parts := strings.Split(e.path, "/"); parts[0] == runplane.Root {
+		way = capacity.Way{Module: parts[1], Format: 2, Placement: parts[2]}
+	}
+	var o runplane.Order
+	switch m := modules.Named(way.Module); {
+	case way.Format == 2 && way.Module == "terraform":
+		request, _ := terraform.ReadRequest(way.Placement, e.path, e.content)
+		o.UID, o.Parameters = request.UID, request.Parameters
+	case m != nil:
+		o, _ = m.Parse(modules.Order(e.kind, e.name, way), e.content)
+	}
+	e.uid, e.named = o.UID, e.kind.References(o.Parameters)
+}
+
+// with is the file that has the id, and nil when there is none. That another one is for the same is an error.
+func (t tree) with(uid string) (*entry, error) {
+	for i := range t.entries {
+		if e := &t.entries[i]; e.uid == uid {
+			return e, t.twice([]string{e.path})
+		}
+	}
+	return nil, nil
+}
+
+// twice says which of these files have the id, or the kind and name, of another file.
+func (t tree) twice(paths []string) (faults error) {
+	uids, names := map[string]string{}, map[string]string{}
+	for _, e := range t.entries {
+		for _, said := range []struct {
+			id   string
+			seen map[string]string
+		}{{e.uid, uids}, {id(e), names}} {
+			other := said.seen[said.id]
+			if said.id != "" && other != "" && (slices.Contains(paths, e.path) || slices.Contains(paths, other)) {
+				faults = errors.Join(faults, fmt.Errorf("%s and %s are both for %s", other, e.path, said.id))
+			}
+			said.seen[said.id] = e.path
+		}
+	}
+	return faults
+}
+
+func id(e entry) string {
+	if e.kind == nil {
+		return ""
+	}
+	return capacity.ID(e.kind.Name, e.name)
+}
+
+// user is a file that needs the Capacity: one with its id in it, wherever that is, or one that names it.
+func (t tree) user(uid, kind, name string) string {
+	for _, e := range t.entries {
+		if strings.HasPrefix(e.path, runplane.Root+"/") && bytes.Contains(e.content, []byte(uid)) {
+			return e.path
+		}
+		for _, r := range e.named {
+			if r.Kind != nil && r.Kind.Name == kind && r.Name == name {
+				return e.path
+			}
+		}
+	}
+	return ""
+}
