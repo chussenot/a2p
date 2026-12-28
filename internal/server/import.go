@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -37,7 +38,7 @@ func Import(ctx context.Context, c *Config, project *gitlab.Project, modules *ru
 	}
 	t.Looked = taken.Unexplained
 	for _, id := range slices.Sorted(maps.Keys(t.Looked)) {
-		if t.Files[id], err = s.behind(ctx, id, t.Ways[id], t.Owners[id]); err != nil {
+		if t.Files[id], err = s.behind(ctx, id, t.Ways[id], t.Owners[id], t.UIDs[id]); err != nil {
 			return nil, err
 		}
 		if t.Files[id] == nil {
@@ -57,7 +58,7 @@ var branchID = regexp.MustCompile(`/(req-[0-9a-f]{32})$`)
 // files on main. left has what cannot be trusted.
 func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Takeover, left []string, err error) {
 	project := int64(s.config.GitLab.ProjectID)
-	t = &store.Takeover{ProjectID: project, Since: time.Now(), Files: map[string]*store.Past{}, Ways: map[string]capacity.Way{}, Owners: map[string]string{}}
+	t = &store.Takeover{ProjectID: project, Since: time.Now(), Files: map[string]*store.Past{}, Ways: map[string]capacity.Way{}, Owners: map[string]string{}, UIDs: map[string]string{}, Placements: s.modules.Placements}
 	requests, err := store.AllRequests(ctx, admin)
 	if err != nil {
 		return nil, nil, err
@@ -119,6 +120,11 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 			left = append(left, fmt.Sprintf("merge request %d: its description has no record of a request for its branch", m.Number))
 			continue
 		}
+		if way := (capacity.Way{Module: record.Module, Format: record.Format, Placement: record.Placement}); record.Module != "" && !s.modules.Reads(way) {
+			left = append(left, fmt.Sprintf("merge request %d: %s has format %d of the module %s in the placement %s, which this program and its configuration do not have: it is not imported",
+				m.Number, record.Capacity, way.Format, way.Module, way.Placement))
+			continue
+		}
 		commit, err := s.commitWith(ctx, m.Number, record)
 		if err != nil {
 			return nil, nil, err
@@ -147,9 +153,11 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 	// As the follower meets them.
 	slices.SortStableFunc(t.Known, func(a, b store.Known) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
 
+	looked := map[string]bool{}
 	for _, k := range capacity.Kinds() {
-		module := s.modules.For(k.Name)
 		for _, directory := range s.modules.Directories(k) {
+			looked[directory.Path] = true
+			module := s.modules.Named(directory.Module)
 			files, err := s.gitlab.Files(ctx, directory.Path)
 			if err != nil {
 				return nil, nil, err
@@ -160,7 +168,7 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 					continue
 				}
 				id := capacity.ID(k.Name, name)
-				at := runplane.Order{Kind: k, Name: name, Format: directory.Format}
+				at := s.modules.Order(k, name, directory.Way)
 				content, there, err := s.gitlab.File(ctx, module.File(at))
 				if err != nil {
 					return nil, nil, err
@@ -179,12 +187,54 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 				} else {
 					at.Format = found.Format
 				}
-				t.Ways[id] = capacity.Way{Module: module.Describe().Name, Format: at.Format}
-				t.Owners[id] = found.Owner
+				t.Ways[id] = capacity.Way{Module: directory.Module, Format: at.Format, Placement: directory.Placement}
+				t.Owners[id], t.UIDs[id] = found.Owner, found.UID
 			}
 		}
 	}
-	return t, left, nil
+	placed, err := s.gitlab.Tree(ctx, runplane.Root)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, file := range placed {
+		if !looked[path.Dir(file)] && strings.HasSuffix(file, ".json") {
+			left = append(left, file+" is on main, for a module, a placement or a kind that this program and its configuration do not have: it is not imported")
+		}
+	}
+	return t, append(left, sameUID(t, requests)...), nil
+}
+
+// sameUID takes out of an import the Capacities that claim the id of another one, and says which. One that
+// the registry has keeps it.
+func sameUID(t *store.Takeover, requests []store.Request) (left []string) {
+	claims := map[string][]string{}
+	claim := func(uid, id, owner string) {
+		if who := id + " of " + owner; uid != "" && !slices.Contains(claims[uid], who) {
+			claims[uid] = append(claims[uid], who)
+		}
+	}
+	for _, r := range requests {
+		claim(r.CapacityUID, capacity.ID(r.Kind, r.Name), r.AgentID)
+	}
+	for _, p := range t.Unknown {
+		claim(p.UID, p.Capacity, p.AgentID)
+	}
+	for id, uid := range t.UIDs {
+		claim(uid, id, t.Owners[id])
+	}
+	t.Unknown = slices.DeleteFunc(t.Unknown, func(p store.Past) bool { return len(claims[p.UID]) > 1 })
+	for id, uid := range t.UIDs {
+		if len(claims[uid]) > 1 {
+			delete(t.Files, id)
+		}
+	}
+	for _, uid := range slices.Sorted(maps.Keys(claims)) {
+		if who := claims[uid]; len(who) > 1 {
+			slices.Sort(who)
+			left = append(left, fmt.Sprintf("%s have one id, %s: neither is imported. Remove the file, or close the merge request, that has it wrongly, then import again", strings.Join(who, " and "), uid))
+		}
+	}
+	return left
 }
 
 // commitWith returns the commit of a merge request that has this record, or "" when another one
@@ -208,10 +258,10 @@ func (s *Server) commitWith(ctx context.Context, number int, record capacity.Rec
 // commit with a record. One that came with somebody else's merge request does not count: its
 // author chose the message. One that came with the server's counts when nothing there says that it
 // was put on the branch later; else nobody knows whose the file is. The owner that the file names, if
-// it does, must be that of the record.
-func (s *Server) behind(ctx context.Context, id string, way capacity.Way, owner string) (*store.Past, error) {
+// it does, must be that of the record, and so must the id of the Capacity.
+func (s *Server) behind(ctx context.Context, id string, way capacity.Way, owner, uid string) (*store.Past, error) {
 	k, name := capacity.ParseID(id)
-	commits, err := s.gitlab.FileCommits(ctx, s.modules.Named(way.Module).File(runplane.Order{Kind: k, Name: name, Format: way.Format}))
+	commits, err := s.gitlab.FileCommits(ctx, s.modules.Named(way.Module).File(s.modules.Order(k, name, way)))
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +283,7 @@ func (s *Server) behind(ctx context.Context, id string, way capacity.Way, owner 
 		}
 		// A file from before the registry has a name, which another agent can have by now: it never agrees
 		// with a record that has an id.
-		if owner != "" && owner != cmp.Or(record.AgentID, record.Agent) {
+		if owner != "" && owner != cmp.Or(record.AgentID, record.Agent) || uid != record.UID {
 			return nil, nil
 		}
 		p := &store.Past{Record: record, CommitSHA: c.ID, MergeRequest: store.MergeRequest{

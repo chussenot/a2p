@@ -35,7 +35,7 @@ func New(p Pipelines, o runplane.Objects) runplane.Module { return module{p, o} 
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "terraform", Contract: 1, Format: 1, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
+		Name: "terraform", Contract: 2, Format: 1, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
 	}
 }
 
@@ -44,6 +44,9 @@ type file struct {
 	Owner      string              `json:"owner"`
 	Parameters capacity.Parameters `json:"parameters"`
 }
+
+// CheckOffering has nothing to check: the module makes what the code offers, and names no provider.
+func (module) CheckOffering(capacity.Offering, []capacity.Placement) []error { return nil }
 
 func (module) File(o runplane.Order) string { return "terraform/platform/capacity/" + o.Name + ".json" }
 

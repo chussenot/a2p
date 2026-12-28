@@ -1,6 +1,7 @@
 package capacity
 
 import (
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"slices"
@@ -25,6 +26,17 @@ type Offering struct {
 }
 
 func (o Offering) String() string { return "offering " + strings.TrimSuffix(o.Kind+"."+o.Plan, ".") }
+
+// Settings are what a2p decided about a Capacity beside its parameters. They are recorded when a request is
+// accepted and written into the file, from which a change takes them: a configuration that changes meanwhile
+// changes no Capacity. What the code offers has none.
+type Settings struct {
+	Offering Parameters `json:"offering,omitempty"`
+	// Placement is what the placement says to the module, which alone reads it.
+	Placement jsontext.Value `json:"placement,omitempty"`
+	// Service is the id of the Capacity that an attachment names: another one can have the name later.
+	Service string `json:"service,omitempty"`
+}
 
 // Offers are all the ways to get something: the plans of the code, in Local, and what an operator
 // declared.

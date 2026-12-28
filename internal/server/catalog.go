@@ -38,7 +38,7 @@ type catalog struct {
 type spoken interface {
 	Describe(kind string) runplane.Description
 	Engine(module string) string
-	Connection(module string, o runplane.Order) any
+	Connection(w capacity.Way, o runplane.Order) any
 }
 
 // catalogTurns leaves most connections of the pool to the agents, whatever readers ask.
@@ -211,7 +211,7 @@ func (c *catalog) entryOf(o *store.Observed) (catalogEntry, bool) {
 	}
 	e := catalogEntry{
 		ID: capacity.ID(k.Name, o.Name), Kind: k.Name, Name: o.Name, Owner: catalogOwner{o.AgentID, o.AgentName}, Provisioner: c.modules.Engine(o.Module),
-		Parameters: parameters, OnMain: onMain, Connection: c.modules.Connection(o.Module, runplane.Order{Kind: k, Name: o.Name, Format: o.Format, Owner: o.AgentID, Parameters: parameters}), DependsOn: []string{},
+		Parameters: parameters, OnMain: onMain, Connection: connectionOf(c.modules, k, o, parameters), DependsOn: []string{},
 		MergeRequest: o.Latest().MergeRequestURL,
 	}
 	e.Phase, e.Reason = phaseOf(o)

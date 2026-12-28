@@ -222,7 +222,7 @@ func (s *Server) submit(ctx context.Context, w *write) (*store.Request, bool, er
 // complete makes an attempt for a request that is still queued, once nobody else is at it.
 func (s *Server) complete(ctx context.Context, w *write, r *store.Request) {
 	for r.Status == store.Queued {
-		leased, err := store.Lease(ctx, s.database, int64(s.config.GitLab.ProjectID), r.ID, s.modules.Formats())
+		leased, err := store.Lease(ctx, s.database, int64(s.config.GitLab.ProjectID), r.ID, s.modules.Ways())
 		if err != nil {
 			w.log.Warn("upstream", "error", databaseError(err).Error())
 			return
@@ -312,19 +312,24 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 	if r, err := w.replay(ctx, s); r != nil || err != nil {
 		return r, false, err
 	}
-	if w.action != capacity.Release {
-		if err := w.checkPolicy(); err != nil {
-			return nil, false, err
-		}
-	}
-	if w.action == capacity.Create {
-		if err := s.checkReferences(ctx, w); err != nil {
-			return nil, false, err
-		}
-	}
 	latest, err := store.LatestRequest(ctx, s.database, w.kind.Name, w.name)
 	if err != nil {
 		return nil, false, databaseError(err)
+	}
+	a := store.Acceptance{
+		Agent: w.agent, Kind: w.kind.Name, Name: w.name, Action: w.action,
+		Keys: w.digests(), Fingerprint: w.fingerprint, CorrelationID: w.call.id, ProjectID: int64(s.config.GitLab.ProjectID), Seen: latest,
+	}
+	if w.action != capacity.Release {
+		if err := s.checkPolicy(w, latest); err != nil {
+			return nil, false, err
+		}
+		a.Parameters = w.parameters
+	}
+	if w.action == capacity.Create {
+		if err := s.place(ctx, w, &a); err != nil {
+			return nil, false, err
+		}
 	}
 	if w.action != capacity.Create && (latest == nil || latest.AgentID != w.agent.ID) {
 		former, err := store.OwnCapacity(ctx, s.database, w.agent.ID, w.kind.Name, w.name)
@@ -336,17 +341,12 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 		}
 		return nil, false, errNotFound
 	}
-	a := store.Acceptance{
-		Agent: w.agent, Kind: w.kind.Name, Name: w.name, Action: w.action, Parameters: w.parameters,
-		Keys: w.digests(), Fingerprint: w.fingerprint, CorrelationID: w.call.id, ProjectID: int64(s.config.GitLab.ProjectID), Seen: latest,
-	}
 	t := targetOf(w.kind, w.name, latest)
 	if latest != nil && !s.modules.Reads(t.way) { // also for a creation: whether the name is free, nobody can say here
 		return nil, false, errUnreadable
 	}
 	if w.action == capacity.Create {
-		t.way = s.modules.Way(w.kind.Name)
-		a.Way = t.way
+		t.way = capacity.Way{Module: a.Module, Format: a.Format, Placement: a.Placement.Name}
 	}
 	if t.state != capacity.Open { // the store refuses an open one, whatever main has
 		if err := s.readFile(ctx, w.log, t); err != nil {
@@ -359,36 +359,72 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 		} else if err := w.checkFile(t); err != nil {
 			return nil, false, err
 		} else {
-			a.Previous = t.parameters
+			a.Previous, a.Settings = t.parameters, t.settings
 		}
 	}
 	r, accepted, err := store.Accept(ctx, s.database, a)
 	return r, accepted, databaseError(err)
 }
 
+// place decides how and where a creation is made: by the offering of what the agent asks for, in the first of
+// its placements that the policy lists, or where the service is that it names. The transaction finds out when
+// the policy, or one of the references, is not the same any more.
+func (s *Server) place(ctx context.Context, w *write, a *store.Acceptance) error {
+	service, err := s.checkReferences(ctx, w, a)
+	if err != nil {
+		return err
+	}
+	var offering capacity.Offering
+	var offered bool
+	if service != nil {
+		offering, offered = s.modules.At(w.kind, service.Placement)
+		a.Placement = s.modules.Placements[service.Placement]
+	} else {
+		plan, _ := w.parameters["plan"].(string)
+		offering, a.Placement, offered = s.modules.Choose(w.kind, plan, w.agent.Policy)
+	}
+	if !offered { // a kind without plans: checkPolicy has seen those of the others
+		return errForbidden
+	}
+	way := s.modules.Way(offering, a.Placement.Name)
+	if a.Module, a.Format = way.Module, way.Format; !offering.Declared {
+		return nil
+	}
+	a.Settings = &capacity.Settings{Offering: offering.Settings, Placement: a.Placement.Modules[offering.Module]}
+	if service != nil {
+		a.Settings.Service = service.CapacityUID
+	}
+	return nil
+}
+
 // checkReferences reads on main the files of what a creation names, as the file of a Capacity
 // that is changed is read: each must be there, with the id of the agent as its owner. It comes
 // after the policy and before the name's availability, and the store asks the registry in the
-// transaction. The first refusal alone is reported.
-func (s *Server) checkReferences(ctx context.Context, w *write) error {
+// transaction. The first refusal alone is reported. The service is that of an attachment, else nil.
+func (s *Server) checkReferences(ctx context.Context, w *write, a *store.Acceptance) (service *store.Request, err error) {
+	a.Named = map[string]string{}
 	for _, reference := range w.kind.References(w.parameters) {
 		latest, err := store.LatestRequest(ctx, s.database, reference.Kind.Name, reference.Name)
 		if err != nil {
-			return databaseError(err)
+			return nil, databaseError(err)
 		}
-		t := targetOf(reference.Kind, reference.Name, latest)
-		if latest == nil {
-			t.way = s.modules.Way(reference.Kind.Name)
+		if latest == nil { // whatever main has: there is no id of it
+			return nil, notYours(reference.Parameter)
 		}
 		// A file that is not one of a Capacity has no owner.
+		t := targetOf(reference.Kind, reference.Name, latest)
 		if err := s.readFile(ctx, w.log, t); err != nil {
-			return err
+			return nil, err
 		}
 		if t.owner != w.agent.ID {
-			return notYours(reference.Parameter)
+			return nil, notYours(reference.Parameter)
+		}
+		a.Named[reference.Parameter] = latest.CapacityUID
+		if reference.Kind.Attachable {
+			service = latest
 		}
 	}
-	return nil
+	return service, nil
 }
 
 // notYours refuses what an attachment names: one message whether it does not exist, is another
@@ -450,12 +486,26 @@ func (w *write) refusal(r *store.Refused) error {
 	return errNotFound
 }
 
-func (w *write) checkPolicy() error {
+func (s *Server) checkPolicy(w *write, latest *store.Request) error {
 	policy, ok := w.agent.Policy.Kinds[w.kind.Name]
 	if !ok {
 		return errForbidden
 	}
-	parameters, problems := w.kind.Check(w.raw)
+	plans, values := s.modules.Plans(w.kind), policy.Values
+	if w.action == capacity.Create {
+		values = map[string][]string{}
+		maps.Copy(values, policy.Values)
+		offered, _ := s.modules.Parameters(w.kind, w.agent.Policy)
+		for _, p := range offered {
+			if p.Name == "plan" { // those in a placement that the policy opens
+				values[p.Name] = p.Values
+			}
+		}
+	} else if latest != nil && latest.AgentID == w.agent.ID { // a plan that nobody offers any more is still that of what exists
+		plan, _ := targetOf(w.kind, w.name, latest).parameters["plan"].(string)
+		plans = append(plans, plan)
+	}
+	parameters, problems := w.kind.Check(w.raw, plans...)
 	if len(problems) == 0 && w.action == capacity.Create {
 		problems = w.kind.CheckName(w.name, parameters)
 	}
@@ -463,16 +513,25 @@ func (w *write) checkPolicy() error {
 		return invalid(problems...)
 	}
 	w.parameters = parameters
-	if problems := append(w.kind.OverLimit(parameters, policy.Max), w.kind.NotAllowed(parameters, policy.Values)...); len(problems) > 0 {
+	if problems := append(w.kind.OverLimit(parameters, policy.Max), w.kind.NotAllowed(parameters, values)...); len(problems) > 0 {
 		return refuseAll("limit_exceeded", problems)
 	}
 	return nil
 }
 
-// nameIsFree keeps a name from passing to an agent with what is left under it.
+// nameIsFree keeps a name from passing to an agent with what is left under it. It is taken by a file of the
+// kind in any placement.
 func (s *Server) nameIsFree(ctx context.Context, w *write, t *target) (bool, error) {
 	if t.onMain {
 		return false, nil
+	}
+	for _, d := range s.modules.Directories(w.kind) {
+		if d.Way == t.way { // that one was read
+			continue
+		}
+		if _, there, err := s.gitlab.File(ctx, s.modules.Named(d.Module).File(s.modules.Order(w.kind, w.name, d.Way))); there || err != nil {
+			return false, err
+		}
 	}
 	f, err := s.facts(ctx, w.log, t)
 	if err != nil {

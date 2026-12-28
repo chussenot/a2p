@@ -9,11 +9,12 @@ import (
 	"github.com/chussenot/a2p/internal/runplane"
 )
 
-// format is how the files of a kind are made and read.
+// format is how the files of a kind are made and read. Format 2 has the same Application, and says besides
+// which Capacity it is of, and what was decided for it.
 type format struct {
-	directory string
+	directory string // of the files of format 1
 	render    func(runplane.Order) application
-	parse     func(content []byte) (owner string, p capacity.Parameters, err error)
+	parse     func(at runplane.Order, content []byte) (runplane.Order, error)
 	// connection is that of a kind which has one.
 	connection func(runplane.Order) any
 }
@@ -85,28 +86,28 @@ func newApplication(o runplane.Order, chart string, values any) application {
 	a.Metadata.Annotations = map[string]string{capacity.OwnerAnnotation: o.Owner}
 	// Argo CD removes what the Application installed before the Application itself.
 	a.Metadata.Finalizers = []string{"resources-finalizer.argocd.argoproj.io"}
-	a.Spec.Project = "default"
-	a.Spec.Source = source{RepoURL: "http://gitlab.gitlab.svc/root/a2p.git", TargetRevision: "main", Path: "platform/" + chart}
+	a.Spec.Project = ofTheCode.Project
+	a.Spec.Source = source{RepoURL: ofTheCode.Repository, TargetRevision: ofTheCode.Revision, Path: "platform/" + chart}
 	a.Spec.Source.Helm.ValuesObject, _ = json.Marshal(values) // strings and whole numbers: it cannot fail
 	a.Spec.Destination.Server = "https://kubernetes.default.svc"
 	a.Spec.SyncPolicy.Automated.Prune, a.Spec.SyncPolicy.Automated.SelfHeal = true, true
 	return a
 }
 
-// parseApplication reads the owner and the values of such a file. ReadBack then compares the whole
-// file with the one a2p writes for them.
-func parseApplication(content []byte, values any) (owner string, err error) {
-	var a application
+// parseApplication reads such a file with its values. ReadBack then compares the whole file with the one
+// a2p writes for what was found.
+func parseApplication(content []byte, values any) (a application, err error) {
 	if err = capacity.DecodeStrict(content, &a); err == nil {
 		err = capacity.DecodeStrict(a.Spec.Source.Helm.ValuesObject, values)
 	}
-	return a.Metadata.Annotations[capacity.OwnerAnnotation], err
+	return a, err
 }
 
 // chartValues are those a2p gives the chart of a cache or of a service. A kind with plans gives the
 // name of the plan and its settings, those that its plans have, so that the chart needs no table; a
 // cache has neither a plan nor storage.
 type chartValues struct {
+	UID            string `json:"uid,omitempty"` // from format 2 on
 	Name           string `json:"name"`
 	Owner          string `json:"owner"`
 	Plan           string `json:"plan,omitempty"`
@@ -121,10 +122,11 @@ var cache = format{
 		memory, _ := o.Parameters["memory_mib"].(int)
 		return newApplication(o, "cache", chartValues{Name: o.Name, Owner: o.Owner, MemoryMiB: memory})
 	},
-	parse: func(content []byte) (string, capacity.Parameters, error) {
+	parse: func(at runplane.Order, content []byte) (runplane.Order, error) {
 		var v chartValues
-		owner, err := parseApplication(content, &v)
-		return owner, capacity.Parameters{"memory_mib": v.MemoryMiB}, err
+		a, err := parseApplication(content, &v)
+		at.Owner, at.Parameters = a.Metadata.Annotations[capacity.OwnerAnnotation], capacity.Parameters{"memory_mib": v.MemoryMiB}
+		return at, err
 	},
 }
 
@@ -143,19 +145,31 @@ func service(kind string, port int) format {
 		render: func(o runplane.Order) application {
 			v := chartValues{Name: o.Name, Owner: o.Owner}
 			v.Plan, _ = o.Parameters["plan"].(string)
-			if i := slices.IndexFunc(o.Kind.Plans, func(plan capacity.Plan) bool { return plan.Name == v.Plan }); i >= 0 {
+			if o.Format > 1 {
+				v.UID = o.UID
+				if o.Settings != nil {
+					v.MemoryMiB, _ = o.Settings.Offering["memory_mib"].(int)
+					v.StorageMiB, _ = o.Settings.Offering["storage_mib"].(int)
+					v.MaxConnections, _ = o.Settings.Offering["max_connections"].(int)
+				}
+			} else if i := slices.IndexFunc(o.Kind.Plans, func(plan capacity.Plan) bool { return plan.Name == v.Plan }); i >= 0 {
 				plan := o.Kind.Plans[i]
 				v.MemoryMiB, v.StorageMiB, v.MaxConnections = plan.MemoryMiB, plan.StorageMiB, plan.MaxConnections
 			}
 			return newApplication(o, kind, v)
 		},
-		parse: func(content []byte) (string, capacity.Parameters, error) {
+		parse: func(at runplane.Order, content []byte) (runplane.Order, error) {
 			var v chartValues
-			owner, err := parseApplication(content, &v)
-			if k := capacity.Lookup(kind); err == nil && !slices.ContainsFunc(k.Plans, func(plan capacity.Plan) bool { return plan.Name == v.Plan }) {
+			a, err := parseApplication(content, &v)
+			at.Owner, at.Parameters = a.Metadata.Annotations[capacity.OwnerAnnotation], capacity.Parameters{"plan": v.Plan}
+			switch k := capacity.Lookup(kind); {
+			case err != nil:
+			case at.Format > 1:
+				at, err = decided(at, a, v.UID, "", v)
+			case !slices.ContainsFunc(k.Plans, func(plan capacity.Plan) bool { return plan.Name == v.Plan }):
 				err = fmt.Errorf("a2p has no settings for the plan %q", v.Plan)
 			}
-			return owner, capacity.Parameters{"plan": v.Plan}, err
+			return at, err
 		},
 		connection: func(o runplane.Order) any {
 			return address{Host: kind + "." + o.ResourceName() + ".svc", Port: port}
@@ -166,6 +180,8 @@ func service(kind string, port int) format {
 // attachmentValues are those a2p gives the chart of an attachment. The service is the name
 // alone, with its kind and its namespace as a2p names it: the chart has no table of prefixes.
 type attachmentValues struct {
+	UID              string `json:"uid,omitempty"`        // from format 2 on, like the next one
+	ServiceUID       string `json:"serviceUid,omitempty"` // of the service that is meant: another one can have its name later
 	Name             string `json:"name"`
 	Owner            string `json:"owner"`
 	ServiceKind      string `json:"serviceKind"`
@@ -199,6 +215,9 @@ var attachment = format{
 		v.Namespace, _ = o.Parameters["namespace"].(string)
 		v.Alias, _ = o.Parameters["alias"].(string)
 		v.Rotation, _ = o.Parameters["rotation"].(int)
+		if o.Format > 1 && o.Settings != nil {
+			v.UID, v.ServiceUID = o.UID, o.Settings.Service
+		}
 		a := newApplication(o, "attachment", v)
 		// Argo CD adds the two of the job that drops the user, and a2p-attachments removes
 		// what the file does not have: without them here, the user would stay.
@@ -209,10 +228,15 @@ var attachment = format{
 		a.Spec.SyncPolicy.Retry = retry
 		return a
 	},
-	parse: func(content []byte) (string, capacity.Parameters, error) {
+	parse: func(at runplane.Order, content []byte) (runplane.Order, error) {
 		var v attachmentValues
-		owner, err := parseApplication(content, &v)
-		return owner, capacity.Parameters{"service": capacity.ID(v.ServiceKind, v.Service), "namespace": v.Namespace, "alias": v.Alias, "rotation": v.Rotation}, err
+		a, err := parseApplication(content, &v)
+		at.Owner = a.Metadata.Annotations[capacity.OwnerAnnotation]
+		at.Parameters = capacity.Parameters{"service": capacity.ID(v.ServiceKind, v.Service), "namespace": v.Namespace, "alias": v.Alias, "rotation": v.Rotation}
+		if err == nil && at.Format > 1 {
+			at, err = decided(at, a, v.UID, v.ServiceUID, chartValues{})
+		}
+		return at, err
 	},
 	connection: func(o runplane.Order) any {
 		ns, _ := o.Parameters["namespace"].(string)

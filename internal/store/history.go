@@ -33,6 +33,7 @@ type CapacityRecord struct {
 	UID         string     `json:"uid"`
 	Module      string     `json:"module"` // that made it, and in which format
 	Format      int        `json:"format"`
+	Placement   string     `json:"placement"`
 	Agent       string     `json:"agent"` // as it is now, like the rest of it
 	AgentID     string     `json:"agent_id"`
 	AgentOwner  string     `json:"agent_owner"`

@@ -75,7 +75,7 @@ func TestCapacityCommands(t *testing.T) {
 		}
 		r, _, err := store.Accept(t.Context(), server, store.Acceptance{
 			Agent: agents[owner], Kind: "namespace", Name: "team-a", Action: action, Parameters: parameters, Previous: previous,
-			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), CorrelationID: fmt.Sprint("ticket-", n), ProjectID: 7, Seen: seen, NameIsFree: true, Way: capacity.Way{Module: "terraform", Format: 1},
+			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), CorrelationID: fmt.Sprint("ticket-", n), ProjectID: 7, Seen: seen, NameIsFree: true, Module: "terraform", Format: 1, Placement: capacity.Placement{Name: "local", Provider: "kubernetes"},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -97,7 +97,7 @@ func TestCapacityCommands(t *testing.T) {
 	observe := func(phase, reason string) {
 		t.Helper()
 		storetest.Exec(t, db.URL, "UPDATE capacity SET next_observation_at = now() WHERE ended_at IS NULL")
-		o, err := store.LeaseObservation(t.Context(), server, formats(t))
+		o, err := store.LeaseObservation(t.Context(), server, ways(t))
 		if err != nil || o == nil {
 			t.Fatal(o, err)
 		}
@@ -139,7 +139,7 @@ func TestCapacityCommands(t *testing.T) {
 	if out := ok("capacity", "list", "--json"); !strings.Contains(out, `"open_request":"`+request+`"`) || strings.Count(out, "\n") != 1 {
 		t.Errorf("list --json = %s", out)
 	}
-	release, err := store.Lease(t.Context(), server, 7, "", formats(t))
+	release, err := store.Lease(t.Context(), server, 7, "", ways(t))
 	if err != nil || release == nil || release.ID != request {
 		t.Fatal(release, err)
 	}
@@ -192,7 +192,7 @@ func TestCapacityCommands(t *testing.T) {
 		"which pipeline":              first.PipelineID == 21 && first.PipelineURL != "" && second.PipelineID == 22,
 		"which execution": first.RunID == "21" && first.RunURL == "https://gitlab.example/p" && first.RunRevision == "sha-of-main" && first.RunBeganAt.Equal(began) &&
 			first.RunEndedAt == nil && second.RunID == "22",
-		"how it is made":      c.Module == "terraform" && c.Format == 1,
+		"how it is made":      c.Module == "terraform" && c.Format == 1 && c.Placement == "local",
 		"when it was ready":   len(reached(capacity.Ready)) == 2,
 		"degraded or drifted": len(reached(capacity.Degraded)) == 1 && len(reached(capacity.Drifted)) == 1,
 		"who released it": third.Action == capacity.Release && third.ActorType == "administrator" && third.ActorID == db.AdminName && third.ID == request &&
@@ -204,7 +204,7 @@ func TestCapacityCommands(t *testing.T) {
 		}
 	}
 	out = ok("capacity", "show", "namespace.team-a")
-	for _, want := range []string{"Team alice", "administrator " + db.AdminName, `{"pods":9}`, "jane", "sha-3", "resources_gone", "request.accepted", all[1].UID, "terraform, format 1", "sha-of-main", "https://gitlab.example/p"} {
+	for _, want := range []string{"Team alice", "administrator " + db.AdminName, `{"pods":9}`, "jane", "sha-3", "resources_gone", "request.accepted", all[1].UID, "terraform, format 1\n", "placement  local", "sha-of-main", "https://gitlab.example/p"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show has no %q:\n%s", want, out)
 		}
@@ -321,16 +321,19 @@ func TestCapacityReleaseInUse(t *testing.T) {
 		t.Fatal(agents, err)
 	}
 	n := 0
+	uids := map[string]string{}
 	accept := func(kind, name string, p capacity.Parameters, state capacity.ChangeState) {
 		t.Helper()
 		n++
 		r, _, err := store.Accept(t.Context(), server, store.Acceptance{
 			Agent: &agents[0], Kind: kind, Name: name, Action: capacity.Create, Parameters: p,
-			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), ProjectID: 7, NameIsFree: true, Way: capacity.Way{Module: "terraform", Format: 1},
+			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), ProjectID: 7, NameIsFree: true, Module: "terraform", Format: 1, Placement: capacity.Placement{Name: "local", Provider: "kubernetes"},
+			Named: map[string]string{"service": uids["redis"], "namespace": uids["namespace"]},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
+		uids[kind] = r.CapacityUID
 		at := time.Date(2026, 12, 25, 10, n, 0, 0, time.UTC)
 		for i, state := range []capacity.ChangeState{capacity.Open, state} { // submitted, then decided or not
 			if _, err := store.RecordDecisions(t.Context(), server, 7, time.Time{}, store.MergeRequest{

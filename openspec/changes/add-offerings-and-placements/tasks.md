@@ -13,8 +13,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. Configuration and registry (a2p-m38.2)
 
-- [ ] 2.1 The two members of the configuration; every fault with its message
-- [ ] 2.2 The registry with several modules for a kind, and its checks of offerings, placements, directories and of what connects to a service
+- [x] 2.1 The two members of the configuration; every fault with its message
+- [x] 2.2 The registry with several modules for a kind, and its checks of offerings, placements, directories and of what connects to a service
 - Files: `internal/server/config.go`, `internal/runplane/registry.go`, `cmd/a2p/`
 - Requirements: capacity-offerings: Placements are declared; Offerings are declared; run-plane: A kind can have several modules; The registry is checked before the server listens
 - Depends on: 1, record-executions 3
@@ -22,9 +22,9 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 3. Acceptance, record and import (a2p-m38.3)
 
-- [ ] 3.1 Migration `0010`; the choice, the settings and the identity of the placement in the transaction; work handed out by placement; kinds and refusals as specified; the administrator's output
-- [ ] 3.2 A removed offering, a missing placement, a name taken at another path, the placement of an attachment
-- [ ] 3.3 The record with module, placement, format and `uid`; an import, which keeps the `uid`, from paths and from merge requests
+- [x] 3.1 Migration `0010`; the choice, the settings and the identity of the placement in the transaction; work handed out by placement; kinds and refusals as specified; the administrator's output
+- [x] 3.2 A removed offering, a missing placement, a name taken at another path, the placement of an attachment
+- [x] 3.3 The record with module, placement, format and `uid`; an import, which keeps the `uid`, from paths and from merge requests
 - Files: `internal/store/`, `internal/server/{write,catalog,import}.go`, `cmd/a2p/`
 - Requirements: run-plane: Work is handed out by placement too; capacity-offerings: The name of a placement stands for one place; A file states what its offering meant; The control plane chooses the placement; An agent does not see where; An offering ends in an orderly way; An attachment is where its service is; Git alone gives back the placement; capacity-lifecycle: Desired state is the file on main; capacity-redis: Parameters of a redis; capacity-postgresql: Parameters of a postgresql; capacity-mysql: Parameters of a mysql; capacity-rabbitmq: Parameters of a rabbitmq; capacity-kafka: Parameters of a kafka
 - Depends on: 2
@@ -32,10 +32,10 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. Format 2 of the module argocd (a2p-m38.4)
 
-- [ ] 4.1 Project, repository, revision and settings from the order; read back from the file, and kept by a change
-- [ ] 4.2 `platform/`: the parent Application, two projects, the scripts that know the parents
+- [x] 4.1 Project, repository, revision and settings from the order; read back from the file, and kept by a change
+- [ ] 4.2 `platform/`: a parent Application for each placement, two projects, the scripts that know the parents
 - [ ] 4.3 The admission policy on Applications with its lists of sources and of values, tried with every golden file, with each forbidden member and with a name of the platform
-- Files: `internal/runplane/argocd/`, `internal/capacity/record.go`, `platform/apps/`, `platform/projects/`, `scripts/{platform,gitlab,platform_test}.sh`
+- Files: `internal/runplane/argocd/`, `internal/capacity/record.go`, `platform/apps/`, `platform/a2p/`, `capacity/`, `scripts/{platform,gitlab,platform_test}.sh`
 - Requirements: capacity-offerings: A file states what its offering meant; A requested Application is what a2p would have written; gitops-source: GitLab is Argo CD's only source; capacity-attachment: File of an attachment; capacity-redis: File of a redis; capacity-postgresql: File of a postgresql; capacity-mysql: File of a mysql; capacity-rabbitmq: File of a rabbitmq; capacity-kafka: File of a kafka
 - Depends on: 3
 - Proof: `mise run check`

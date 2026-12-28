@@ -294,7 +294,11 @@ func (k *Kind) NotAllowed(p Parameters, values map[string][]string) []Problem {
 	for _, d := range k.Parameters {
 		allowed, listed := values[d.Name]
 		if v, ok := p[d.Name].(string); ok && listed && !slices.Contains(allowed, v) {
-			problems = append(problems, Problem{"$.parameters." + d.Name, fmt.Sprintf("%s is limited to %s for this agent", d.Name, strings.Join(allowed, ", "))})
+			limit := strings.Join(allowed, ", ")
+			if limit == "" {
+				limit = "nothing"
+			}
+			problems = append(problems, Problem{"$.parameters." + d.Name, fmt.Sprintf("%s is limited to %s for this agent", d.Name, limit)})
 		}
 	}
 	return problems

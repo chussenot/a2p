@@ -29,6 +29,12 @@ type Record struct {
 	AgentID    string     `json:"agent_id,omitempty"`
 	RequestID  string     `json:"request_id,omitempty"`
 	Parameters Parameters `json:"parameters,omitempty"`
+	// How and where the Capacity is made, and its id, when this is not as the code has it: a path says the
+	// first three, but only once it is on main.
+	Module    string `json:"module,omitempty"`
+	Placement string `json:"placement,omitempty"`
+	Format    int    `json:"format,omitempty"`
+	UID       string `json:"uid,omitempty"`
 	// A request has the digests of its key and its content, or the login of the administrator who
 	// made it instead of the agent.
 	Request       string `json:"request,omitempty"`
@@ -58,6 +64,7 @@ func digest(parts ...[]byte) string {
 var (
 	digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	loginPattern  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$`)
+	uidPattern    = regexp.MustCompile(`^cap-[0-9a-f]{32}$`)
 	idsPattern    = regexp.MustCompile(`^agt-[0-9a-f]{32} req-[0-9a-f]{32}$`)
 )
 
@@ -102,6 +109,10 @@ func (r Record) valid() error {
 		return errors.New("no such agent")
 	case r.AgentID+r.RequestID != "" && !idsPattern.MatchString(r.AgentID+" "+r.RequestID):
 		return errors.New("malformed id")
+	case r.Module+r.Placement+r.UID != "" || r.Format != 0:
+		if !wordPattern.MatchString(r.Module) || !wordPattern.MatchString(r.Placement) || r.Format < 2 || !uidPattern.MatchString(r.UID) || r.RequestID == "" {
+			return errors.New("not a way to make a Capacity")
+		}
 	case r.Administrator != "":
 		if !ValidAdministrator(r.Administrator) || r.Action != Release || r.RequestID == "" || r.Request+r.Fingerprint != "" {
 			return errors.New("not a release by an administrator")

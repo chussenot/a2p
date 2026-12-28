@@ -20,7 +20,7 @@ func New(c runplane.Commits, o runplane.Objects) runplane.Module { return module
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "crossplane", Contract: 1, Format: 1, Engine: "crossplane", Applied: "argocd", Available: "crossplane", Kinds: []string{"gitlab-group"},
+		Name: "crossplane", Contract: 2, Format: 1, Engine: "crossplane", Applied: "argocd", Available: "crossplane", Kinds: []string{"gitlab-group"},
 	}
 }
 
@@ -51,6 +51,9 @@ type file struct {
 		} `json:"forProvider"`
 	} `json:"spec"`
 }
+
+// CheckOffering has nothing to check: the module makes what the code offers, and names no provider.
+func (module) CheckOffering(capacity.Offering, []capacity.Placement) []error { return nil }
 
 func (module) File(o runplane.Order) string { return "platform/a2p-groups/" + o.Name + ".json" }
 

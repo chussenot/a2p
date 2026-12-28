@@ -66,7 +66,7 @@ A change and a release take what was recorded. An offering that is gone, or a po
 **A kind that goes where its service is.** An `attachment` is made in the placement of its service, and nothing is chosen. It still has an offering, which says what the operator decides about it there: module and settings. So such a kind can have one offering per placement and module, and the one of the service's placement is taken. The code has that of `local`. When there are two, the kind says which: an `access` (`add-object-storage-on-aws`) goes by the module of its service, an `attachment` has one module only. A placement that offers a kind which is connected in this way
 must have one, or the server does not start: otherwise its services could be made and not be used. Its namespace can be of any placement in the same cluster. A policy opens such a kind by its name; the placement was opened with the service.
 
-A name is free when it is free at every path that a configured module and placement can give the kind, the one of format 1 included; that is one listing of the tree of `main` for a creation. Resources of two Capacities cannot collide, because a kind and name exist once in all placements. For everything after the creation the recorded path is read, and no other.
+A name is free when it is free at every path that a configured module and placement can give the kind, the one of format 1 included; that is one read for each of them at a creation. Resources of two Capacities cannot collide, because a kind and name exist once in all placements. For everything after the creation the recorded path is read, and no other.
 
 ## What is recorded
 
@@ -76,11 +76,13 @@ A rollout that is merged while a change waits meets it in Git, which merges line
 ## Module and file
 
 ```go
-type Order struct { /* … */ UID string; Placement capacity.Placement; Settings map[string]any; Service *Ref }
-type Ref struct { Kind, Name, UID, Plan string } // the service of an attachment, as recorded; its placement is the order's
+type Order struct { /* … */ UID string; Placement capacity.Placement; Settings *capacity.Settings }
+type Settings struct { Offering Parameters; Placement jsontext.Value; Service string } // what was decided beside the parameters, nil for what the code offers
 type Description struct { /* … */ Providers map[string][]string } // for each kind: of the placements in which it can make it
-type Module interface { /* … */ CheckOffering(capacity.Offering, []capacity.Placement) error }
+type Module interface { /* … */ CheckOffering(capacity.Offering, []capacity.Placement) []error }
 ```
+
+`Settings.Placement` is the member of the placement that has the name of the module, as the operator wrote it: the module alone reads it. `Settings.Service` is the `uid` of the service of an attachment. `Order.Placement` comes without the members of the modules, so that a module cannot take today's configuration for what was recorded.
 
 - Format 2 of `argocd`: the Application of today, in the project, cluster, repository and revision of the placement, with the settings of the offering as values. `Parse` reads plan, settings, repository and revision *from the file* and checks their form, instead of
   comparing them with a table: so a changed offering makes no file unreadable. The rest is still compared whole.
@@ -94,17 +96,22 @@ A name stays unique per kind over all placements, because `redis.orders` is an i
 
 ## Platform
 
-`platform/apps/a2p-local-b.yaml` applies `capacity/argocd/local-b/`, recursively, in the project `a2p-requests`, which allows Applications in the namespace `argocd` only. Each of these belongs to the project `a2p-local-b`, which allows the namespaces `a2p-*`, and what the charts of services
-install, and no cluster role. That is stricter than the project `default` of today, whose Capacities stay as they are.
+`platform/apps/a2p-placement-local-b.yaml` applies `capacity/argocd/local-b/`, recursively, in the project `a2p-requests`, which allows Applications in the namespace `argocd` only. Each of these belongs to the project `a2p-local-b`, which allows the namespaces that the charts of services make and those of agents, what these charts
+install, and no cluster role. That is stricter than the project `default` of today, whose Capacities stay as they are. `a2p-placement-local` does the same for `capacity/argocd/local/`, whose Applications are in `default` as long as the configuration does not declare `local`.
 
-An Application in the namespace `argocd` can name any project, any repository, a branch, and values of its own. A merged file could so point at a branch that a stolen token can push to later, without a merge. Review is not enough against that. An admission policy fails closed on every Application but the platform's own. A name does not make one: a requested file can choose its name, and Argo CD would then overwrite the platform's. The platform's own are those that have a listed name *and* whose annotation `argocd.argoproj.io/tracking-id`, which Argo CD writes itself, says that the platform's root Application delivered them. The root itself, which `scripts/platform.sh` applies, is known by its name and by having no such annotation: a requested file with its name would get the one of its parent. Argo CD's option `FailOnSharedResource` is not used: one file with a taken name would stop the whole parent, and so every agent of the placement.
+The parents of format 1 go to the project `a2p-requests` too. In `default`, a merged file in `platform/a2p-redis/` could hold any object of the cluster, a cluster role included, and a policy on Applications would not see it.
+
+An Application in the namespace `argocd` can name any project, any repository, a branch, and values of its own. A merged file could so point at a branch that a stolen token can push to later, without a merge. Review is not enough against that. An admission policy fails closed on every Application but the platform's own. A name does not make one: a requested file can choose its name, and Argo CD would then overwrite the platform's. The platform's own are those whose annotation `argocd.argoproj.io/tracking-id`, which Argo CD writes over that of any file, says that the platform's root Application delivered them. The root itself, which `scripts/platform.sh` applies, is known by its name and by having no such annotation: a requested file with its name would get the one of its parent. The same annotation says which placement any other one is of, and an Application does not change it: so no placement takes over what another has. Argo CD's option `FailOnSharedResource` is not used: one file with a taken name would stop the whole parent, and so every agent of the placement.
 For the others:
 
-- its project is the one of its placement, or `default` for the directories of format 1;
-- its source is one, `spec.source`, whose repository, path and revision are among those that the parameter object of the policy lists for the project. `platform/` has that object: a2p's configuration does not decide it;
+- its project, repository, revision and chart are together among those that the parameter object of the policy lists for its parent. `platform/` has that object: a2p's configuration does not decide it;
+- its name is that of the chart's Applications with the value `name`;
 - of the source, only `helm.valuesObject` may be there: no `parameters`, `values`, `fileParameters`, `plugin`, `kustomize`, `directory`, nor `spec.sources`;
-- the keys of `valuesObject` are among those that the parameter object lists for the chart, and none is an image, a command or a right: those are constants of a chart that is made for format 2. Otherwise a file could keep the chart and replace what it runs;
-- its destination is the cluster itself and a namespace that begins with `a2p-`.
+- the keys of `valuesObject` are among those that the parameter object lists for the chart, and none is an image, a command or a right: those are constants of a chart that is made for format 2. Otherwise a file could keep the chart and replace what it runs. Each value is a whole number or one word, because the charts write it into their manifests: a line break would add to them;
+- its destination is the cluster itself, without a namespace, as a2p writes it: the chart knows the namespace;
+- the file has no `operation`, which would synchronize another revision, no `status`, and no annotation that changes how Argo CD applies it.
+
+The policy does not look at an Application that is being deleted, nor at what Argo CD notes in one: only at a new one and at a change of what a file says. So a list that gets shorter stops no Capacity that exists.
 
 Applications of format 1 satisfy the same rules today, so the policy covers them too: that is checked on the golden files.
 

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
 	"github.com/chussenot/a2p/internal/kube"
 )
@@ -30,6 +31,10 @@ type Config struct {
 	Kubernetes Kubernetes `json:"kubernetes"`
 	Database   Database   `json:"database"`
 	LogLevel   slog.Level `json:"log_level"`
+
+	// Placements and Offerings add to what the code offers. The registry of modules checks them.
+	Placements []capacity.Placement `json:"placements"`
+	Offerings  []capacity.Offering  `json:"offerings"`
 
 	// Agents is where the agents were before the registry: only to say what to do.
 	Agents jsontext.Value `json:"agents"`

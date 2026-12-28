@@ -3,6 +3,7 @@ package runplane
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -10,13 +11,16 @@ import (
 	"github.com/chussenot/a2p/internal/capacity"
 )
 
-// Registry has the modules, and the one that makes the new Capacities of each kind.
-type Registry struct{ kinds, names map[string]Module }
+// Registry has the modules, and what can be made with them and where.
+type Registry struct {
+	*capacity.Offers
+	kinds, names map[string]Module
+}
 
-// NewRegistry gives each kind its module. It fails with every fault at once, each on a line: the
-// program that has such modules must not start.
-func NewRegistry(kinds []*capacity.Kind, modules ...Module) (*Registry, error) {
-	r := &Registry{map[string]Module{}, map[string]Module{}}
+// NewRegistry gives each kind its module, and checks what a configuration declares beside what the code
+// offers. It fails with every fault at once, each on a line: the program must not start with one.
+func NewRegistry(kinds []*capacity.Kind, placements []capacity.Placement, declared []capacity.Offering, modules ...Module) (*Registry, error) {
+	r := &Registry{kinds: map[string]Module{}, names: map[string]Module{}}
 	var faults []error
 	fail := func(format string, args ...any) { faults = append(faults, fmt.Errorf(format, args...)) }
 
@@ -45,69 +49,159 @@ func NewRegistry(kinds []*capacity.Kind, modules ...Module) (*Registry, error) {
 			}
 		}
 	}
-	type taken struct{ kind, directory string }
-	var directories []taken
 	for _, k := range kinds {
 		if r.kinds[k.Name] == nil {
 			fail("%s has no module", k.Name)
-			continue
-		}
-		for _, own := range r.Directories(k) {
-			if own.Path == "." {
-				fail("the files of %s are in the root of the repository", k.Name)
-				continue
-			}
-			for _, d := range directories {
-				if d.kind != k.Name && (strings.HasPrefix(own.Path+"/", d.directory+"/") || strings.HasPrefix(d.directory+"/", own.Path+"/")) {
-					fail("the files of %s are in %s, and those of %s in %s", k.Name, own.Path, d.kind, d.directory)
-				}
-			}
-			directories = append(directories, taken{k.Name, own.Path})
 		}
 	}
+	var err error
+	if r.Offers, err = capacity.NewOffers(func(kind string) string { return r.Describe(kind).Name }, placements, declared); err != nil {
+		faults = append(faults, err)
+	}
+	for _, p := range placements {
+		for _, name := range slices.Sorted(maps.Keys(p.Modules)) {
+			if r.names[name] == nil {
+				fail("placement %q: %q is neither a member of a placement nor a module", p.Name, name)
+			}
+		}
+	}
+	for _, o := range r.Offerings {
+		if !o.Declared {
+			continue
+		}
+		for _, err := range r.fits(o) {
+			fail("%s: %w", o, err)
+		}
+	}
+	faults = append(faults, r.overlaps(kinds)...)
 	return r, errors.Join(faults...)
 }
 
-// For is the module that makes the new Capacities of a kind, and nil when there is no such kind.
+// fits says why the module of an offering cannot make it in all its placements.
+func (r *Registry) fits(o capacity.Offering) []error {
+	m := r.names[o.Module]
+	if m == nil {
+		return []error{fmt.Errorf("there is no module %q", o.Module)}
+	}
+	var places []capacity.Placement
+	for _, name := range o.Placements {
+		p, ok := r.Placements[name]
+		if !ok {
+			continue // that is a fault of its own
+		}
+		if !serves(m, o.Kind, p) {
+			return []error{fmt.Errorf("the module %s cannot make a %s in %s, a placement of the provider %s", o.Module, o.Kind, name, p.Provider)}
+		}
+		places = append(places, p)
+	}
+	return m.CheckOffering(o, places)
+}
+
+// serves says whether a module can make a kind in a placement. In the first format every kind is made in
+// Local alone.
+func serves(m Module, kind string, p capacity.Placement) bool {
+	d := m.Describe()
+	return d.Format > 1 && slices.Contains(d.Providers[kind], p.Provider)
+}
+
+// overlaps are the directories that two kinds, modules or placements would share.
+func (r *Registry) overlaps(kinds []*capacity.Kind) (faults []error) {
+	type taken struct {
+		kind string
+		Directory
+	}
+	var before []taken
+	for _, k := range kinds {
+		for _, own := range r.Directories(k) {
+			if own.Path == "." {
+				faults = append(faults, fmt.Errorf("the files of %s are in the root of the repository", k.Name))
+				continue
+			}
+			for _, d := range before {
+				same := d.kind == k.Name && d.Module == own.Module && d.Placement == own.Placement
+				if !same && (strings.HasPrefix(own.Path+"/", d.Path+"/") || strings.HasPrefix(d.Path+"/", own.Path+"/")) {
+					faults = append(faults, fmt.Errorf("the files of %s by the module %s in %s are in %s, and those of %s by %s in %s are in %s",
+						k.Name, own.Module, own.Placement, own.Path, d.kind, d.Module, d.Placement, d.Path))
+				}
+			}
+			before = append(before, taken{k.Name, own})
+		}
+	}
+	return faults
+}
+
+// For is the module that makes what the code offers of a kind, and nil when there is no such kind.
 func (r *Registry) For(kind string) Module { return r.kinds[kind] }
 
 // Named is the module of this name, or nil: that of a Capacity that exists.
 func (r *Registry) Named(module string) Module { return r.names[module] }
 
-// Way is how a new Capacity of a kind is made. A module gets a second format with something that needs
-// it, and that says when.
-func (r *Registry) Way(kind string) capacity.Way {
-	return capacity.Way{Module: r.For(kind).Describe().Name, Format: 1}
-}
-
-// Formats has the newest format of each module.
-func (r *Registry) Formats() map[string]int {
-	formats := map[string]int{}
-	for name, m := range r.names {
-		formats[name] = m.Describe().Format
+// Way is how a new Capacity is made by an offering in a placement. What the code offers has the files that
+// it always had.
+func (r *Registry) Way(o capacity.Offering, placement string) capacity.Way {
+	w := capacity.Way{Module: o.Module, Format: 1, Placement: placement}
+	if o.Declared {
+		w.Format = r.Named(o.Module).Describe().Format
 	}
-	return formats
+	return w
 }
 
-// Reads says whether a Capacity that was made in this way can be read. A newer a2p can have made one that
-// cannot.
-func (r *Registry) Reads(w capacity.Way) bool { return w.Format <= r.Formats()[w.Module] }
+// Ways are those in which this program can make and read a Capacity.
+func (r *Registry) Ways() capacity.Ways {
+	w := capacity.Ways{Formats: map[string]int{}, Placements: slices.Sorted(maps.Keys(r.Placements))}
+	for name, m := range r.names {
+		w.Formats[name] = m.Describe().Format
+	}
+	return w
+}
 
-// Directory has the files of a kind that have this format, or an older one with the same place.
+// Reads says whether the Capacity that was made in this way can be read. A newer a2p can have made one that
+// cannot, or one with another configuration.
+func (r *Registry) Reads(w capacity.Way) bool {
+	_, placed := r.Placements[w.Placement]
+	return placed && r.has(w)
+}
+
+// has says whether a module has the format. The placement does not matter for what a module says of itself,
+// and an administrator's command does not know those of the configuration.
+func (r *Registry) has(w capacity.Way) bool {
+	m := r.Named(w.Module)
+	return m != nil && w.Format <= m.Describe().Format
+}
+
+// Order is what every question about a Capacity that was made in this way begins with.
+func (r *Registry) Order(k *capacity.Kind, name string, w capacity.Way) Order {
+	p := r.Placements[w.Placement]
+	p.Name, p.Modules = w.Placement, nil
+	return Order{Kind: k, Name: name, Format: w.Format, Placement: p}
+}
+
+// Directory has the files of a kind that one module makes in one placement, in this format or in an older one
+// with the same place.
 type Directory struct {
-	Path   string
-	Format int
+	Path string
+	capacity.Way
 }
 
 // Directories are all that can have files of a kind.
 func (r *Registry) Directories(k *capacity.Kind) (all []Directory) {
-	m := r.For(k.Name)
-	for format := 1; format <= m.Describe().Format; format++ {
-		at := path.Dir(m.File(Order{Kind: k, Name: "x", Format: format}))
-		if i := slices.IndexFunc(all, func(d Directory) bool { return d.Path == at }); i >= 0 {
-			all[i].Format = format
-		} else {
-			all = append(all, Directory{at, format})
+	for _, module := range slices.Sorted(maps.Keys(r.names)) {
+		m := r.names[module]
+		for format := 1; format <= m.Describe().Format; format++ {
+			for _, placement := range slices.Sorted(maps.Keys(r.Placements)) {
+				p := r.Placements[placement]
+				if format == 1 && (placement != capacity.Local || r.Describe(k.Name).Name != module) || format > 1 && !serves(m, k.Name, p) {
+					continue
+				}
+				own := Directory{path.Dir(m.File(r.Order(k, "x", capacity.Way{Module: module, Format: format, Placement: placement}))), capacity.Way{Module: module, Format: format, Placement: placement}}
+				if i := slices.IndexFunc(all, func(d Directory) bool {
+					return d.Path == own.Path && d.Module == module && d.Placement == placement
+				}); i >= 0 {
+					all[i].Format = format
+				} else {
+					all = append(all, own)
+				}
+			}
 		}
 	}
 	return all
@@ -125,7 +219,7 @@ func (r *Registry) Describe(kind string) Description {
 // Sources are those of the conditions Applied and Available of a Capacity that was made in this way. When
 // it cannot be read, all that is known of it is what GitLab says of its requests.
 func (r *Registry) Sources(w capacity.Way) (applied, available string, readable bool) {
-	if !r.Reads(w) {
+	if !r.has(w) {
 		return "gitlab", "gitlab", false
 	}
 	d := r.Named(w.Module).Describe()
@@ -141,10 +235,13 @@ func (r *Registry) Engine(module string) string {
 	return module
 }
 
-// Connection is where a Capacity of this module is used from, and nil when its format cannot be read.
-func (r *Registry) Connection(module string, o Order) any {
-	if !r.Reads(capacity.Way{Module: module, Format: o.Format}) {
+// Connection is where a Capacity that was made in this way is used from, and nil when its format cannot be
+// read. The order lacks the format and the placement only.
+func (r *Registry) Connection(w capacity.Way, o Order) any {
+	if !r.has(w) {
 		return nil
 	}
-	return r.Named(module).Connection(o)
+	made := r.Order(o.Kind, o.Name, w)
+	o.Format, o.Placement = made.Format, made.Placement
+	return r.Named(w.Module).Connection(o)
 }

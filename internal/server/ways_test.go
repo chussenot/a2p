@@ -18,7 +18,7 @@ type twoFormats struct{ runplane.Module }
 
 func (m twoFormats) Describe() runplane.Description {
 	d := m.Module.Describe()
-	d.Format = 2
+	d.Format, d.Providers = 2, map[string][]string{"namespace": {"kubernetes"}}
 	return d
 }
 

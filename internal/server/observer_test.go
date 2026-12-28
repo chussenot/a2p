@@ -887,9 +887,9 @@ func (broken) Observe(context.Context, runplane.Look) (runplane.Evidence, error)
 func panicking(t *testing.T) *runplane.Registry {
 	var all []runplane.Module
 	for _, kind := range []string{"namespace", "gitlab-group", "cache"} { // one of each module
-		all = append(all, broken{modules(nil, nil).For(kind)})
+		all = append(all, broken{ofTheCode().For(kind)})
 	}
-	r, err := runplane.NewRegistry(capacity.Kinds(), all...)
+	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, all...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -146,8 +146,8 @@ func printCapacities(stdout io.Writer, all []store.CapacityRecord) error {
 
 func printCapacity(stdout io.Writer, c *store.CapacityRecord) error {
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(w, "id\t%s\nuid\t%s\nmodule\t%s, format %d\nagent\t%s, %s, %s\nits owner\t%s\nphase\t%s, %s, since %s\nobserved\t%s\ncreated\t%s\nended\t%s\n",
-		visible(c.ID), visible(c.UID), visible(c.Module), c.Format, c.Agent, c.AgentID, c.AgentStatus, c.AgentOwner, dash(c.Phase), dash(c.Reason), stamp(c.PhaseSince),
+	fmt.Fprintf(w, "id\t%s\nuid\t%s\nmodule\t%s, format %d\nplacement\t%s\nagent\t%s, %s, %s\nits owner\t%s\nphase\t%s, %s, since %s\nobserved\t%s\ncreated\t%s\nended\t%s\n",
+		visible(c.ID), visible(c.UID), visible(c.Module), c.Format, visible(c.Placement), c.Agent, c.AgentID, c.AgentStatus, c.AgentOwner, dash(c.Phase), dash(c.Reason), stamp(c.PhaseSince),
 		stamp(c.ObservedAt), stamp(&c.CreatedAt), stamp(c.EndedAt))
 	fmt.Fprintln(w, "\nREQUEST\tAT\tBY\tACTION\tPARAMETERS\tPOLICY\tSTATUS\tREASON\tMERGE REQUEST\tDECIDED\tBY\tCOMMIT\tPIPELINE")
 	for _, r := range c.Requests {

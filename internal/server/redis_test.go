@@ -319,7 +319,7 @@ func TestConnectionCameWithTheLaterVersion(t *testing.T) {
 // directory of the kind, which has the name of that directory: platform/apps/ makes it so.
 func TestParentApplications(t *testing.T) {
 	for _, k := range capacity.Kinds() {
-		if modules(nil, nil).Describe(k.Name).Applied != "argocd" {
+		if ofTheCode().Describe(k.Name).Applied != "argocd" {
 			continue
 		}
 		directory := withModule(k.Name).Directory()

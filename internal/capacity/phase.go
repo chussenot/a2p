@@ -15,10 +15,18 @@ const (
 	Unknown      = "unknown"
 )
 
-// Way is how a Capacity is made: by which module of the run plane, and in which format of its file.
+// Way is how a Capacity is made: by which module of the run plane, in which format of its file, and in
+// which placement.
 type Way struct {
-	Module string
-	Format int
+	Module    string
+	Format    int
+	Placement string
+}
+
+// Ways are those that a program can read: the formats of each module up to this one, in these placements.
+type Ways struct {
+	Formats    map[string]int `json:"formats"`
+	Placements []string       `json:"placements"`
 }
 
 // Execution is what the system that applies main did with the accepted revision. Its values

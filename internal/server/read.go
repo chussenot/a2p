@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"slices"
 	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
@@ -22,6 +21,7 @@ import (
 type target struct {
 	kind   *capacity.Kind
 	name   string
+	uid    string
 	way    capacity.Way
 	agent  string // the id of the owner, empty when there is no request
 	action string // of the latest request, empty when there is none
@@ -32,6 +32,7 @@ type target struct {
 	// From the file, or from the latest request when there is none. Nil when a2p does not
 	// understand the file.
 	parameters capacity.Parameters
+	settings   *capacity.Settings
 	// From the facts: the last commit of the file, and the execution that was the evidence.
 	accepted string
 	run      *runplane.Run
@@ -42,7 +43,7 @@ func targetOf(k *capacity.Kind, name string, latest *store.Request) *target {
 	if latest == nil {
 		return t
 	}
-	t.way = latest.Way
+	t.uid, t.way, t.settings = latest.CapacityUID, latest.Way, latest.Settings
 	t.agent, t.action, t.merged, t.parameters = latest.AgentID, latest.Action, latest.MergedSHA, latest.Parameters
 	if t.action == capacity.Release {
 		t.parameters = latest.PreviousParameters
@@ -59,38 +60,41 @@ func targetOf(k *capacity.Kind, name string, latest *store.Request) *target {
 }
 
 // order is what a module is asked about.
-func (t *target) order() runplane.Order {
-	return runplane.Order{Kind: t.kind, Name: t.name, Format: t.way.Format, Owner: t.owner, Parameters: t.parameters}
+func (s *Server) order(t *target) runplane.Order {
+	o := s.modules.Order(t.kind, t.name, t.way)
+	o.UID, o.Owner, o.Parameters, o.Settings = t.uid, t.owner, t.parameters, t.settings
+	return o
 }
 
-// errUnreadable is the answer about a Capacity that a newer server made, in a way that this one does not
-// have: another server can answer, or this one once it is replaced.
-var errUnreadable = fmt.Errorf("the module or the format of the Capacity is of a newer a2p: %w", upstream.ErrUnavailable)
+// errUnreadable is the answer about a Capacity that a newer server made, or one with a newer configuration, in
+// a way that this one does not have: another server can answer, or this one once it is replaced.
+var errUnreadable = fmt.Errorf("the module, the format or the placement of the Capacity is of a newer a2p: %w", upstream.ErrUnavailable)
 
 // readFile comes after the latest request was read: a merge between the two is then seen as an
-// open change of a file on main, never as a release. A file with the id of another agent is not that
-// of the Capacity: nobody may see, change or remove it as their own.
+// open change of a file on main, never as a release. A file with the id of another agent, or of another
+// Capacity, is not that of the Capacity: nobody may see, change or remove it as their own.
 func (s *Server) readFile(ctx context.Context, log *slog.Logger, t *target) error {
 	if !s.modules.Reads(t.way) {
 		return errUnreadable
 	}
 	module := s.modules.Named(t.way.Module)
-	path := module.File(t.order())
+	at := s.modules.Order(t.kind, t.name, t.way)
+	path := module.File(at)
 	content, ok, err := s.gitlab.File(ctx, path)
 	if err != nil {
 		return err
 	}
 	if t.onMain = ok; ok {
-		asked := t.parameters
-		found, err := module.Parse(runplane.Order{Kind: t.kind, Name: t.name, Format: t.way.Format}, content)
-		if t.owner, t.parameters = found.Owner, found.Parameters; err != nil {
+		asked, settled := t.parameters, t.settings
+		found, err := module.Parse(at, content)
+		if t.owner, t.parameters, t.settings = found.Owner, found.Parameters, found.Settings; err != nil {
 			log.Warn("a file on main is not one of a Capacity", "path", path, "error", err.Error())
 		}
-		if t.agent != "" && capacity.IsAgentID(t.owner) && t.owner != t.agent {
-			log.Warn("a file on main is of another agent than its Capacity", "path", path, "owner", t.owner)
-			t.parameters = nil
+		if t.agent != "" && (capacity.IsAgentID(t.owner) && t.owner != t.agent || found.UID != "" && found.UID != t.uid) {
+			log.Warn("a file on main is of another agent or another Capacity than its Capacity", "path", path, "owner", t.owner, "uid", found.UID)
+			t.parameters, t.settings = nil, nil
 			if t.action == capacity.Create && t.state == capacity.Open {
-				t.onMain, t.parameters = false, asked
+				t.onMain, t.parameters, t.settings = false, asked, settled
 			}
 		}
 	}
@@ -105,7 +109,7 @@ func (s *Server) facts(ctx context.Context, log *slog.Logger, t *target) (capaci
 	if t.accepted, err = s.acceptedRevision(ctx, t); err != nil {
 		return f, err
 	}
-	e, err := s.modules.Named(t.way.Module).Observe(ctx, runplane.Look{Order: t.order(), OnMain: t.onMain, Accepted: t.accepted, Log: log})
+	e, err := s.modules.Named(t.way.Module).Observe(ctx, runplane.Look{Order: s.order(t), OnMain: t.onMain, Accepted: t.accepted, Log: log})
 	if err != nil {
 		return f, err
 	}
@@ -117,7 +121,7 @@ func (s *Server) facts(ctx context.Context, log *slog.Logger, t *target) (capaci
 // one. git does not list a commit that a merge made invisible, so that of the latest request
 // counts too.
 func (s *Server) acceptedRevision(ctx context.Context, t *target) (string, error) {
-	listed, err := s.gitlab.LastCommit(ctx, s.modules.Named(t.way.Module).File(t.order()))
+	listed, err := s.gitlab.LastCommit(ctx, s.modules.Named(t.way.Module).File(s.order(t)))
 	if err != nil || t.merged == "" {
 		return listed, err
 	}
@@ -201,21 +205,15 @@ func mergeabilityOf(m *gitlab.MergeRequest) string {
 func (s *Server) listKinds(_ context.Context, r request) (answer, error) {
 	kinds := []any{}
 	for _, k := range capacity.Kinds() {
-		policy, ok := r.agent.Policy.Kinds[k.Name]
-		if !ok || !k.In(r.call.version) {
+		parameters, offered := s.modules.Parameters(k, r.agent.Policy)
+		if !offered || !k.In(r.call.version) {
 			continue
 		}
 		// What 2026-12-25 added is absent from an answer of a former version.
 		added := r.call.version >= ucp.Version20261225
-		parameters := slices.Clone(k.Parameters)
-		for i, p := range parameters {
-			if limit, ok := policy.Max[p.Name]; ok {
-				parameters[i].Maximum = min(p.Maximum, limit)
-			}
-			if allowed, listed := policy.Values[p.Name]; !added {
+		for i := range parameters {
+			if !added {
 				parameters[i].Values, parameters[i].Immutable = nil, false
-			} else if listed { // those that remain, in the order of the kind
-				parameters[i].Values = slices.DeleteFunc(slices.Clone(p.Values), func(v string) bool { return !slices.Contains(allowed, v) })
 			}
 		}
 		described := map[string]any{
@@ -227,6 +225,11 @@ func (s *Server) listKinds(_ context.Context, r request) (answer, error) {
 		kinds = append(kinds, described)
 	}
 	return answer{status: http.StatusOK, body: map[string]any{"kinds": kinds}}, nil
+}
+
+// connectionOf is where a Capacity is used from, or nil.
+func connectionOf(modules spoken, k *capacity.Kind, o *store.Observed, p capacity.Parameters) any {
+	return modules.Connection(o.Way, runplane.Order{Kind: k, Name: o.Name, UID: o.UID, Owner: o.AgentID, Parameters: p, Settings: o.Latest().Settings})
 }
 
 // lastSeen is what was observed of the file on main, or what the latest request says of it when
@@ -318,7 +321,7 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 		body["change"] = change
 	}
 	// A reference, whatever the phase. It came with 2026-12-25.
-	if connection := s.modules.Connection(o.Module, runplane.Order{Kind: k, Name: name, Format: o.Format, Owner: r.agent.ID, Parameters: parameters}); connection != nil && r.call.version >= ucp.Version20261225 {
+	if connection := connectionOf(s.modules, k, o, parameters); connection != nil && r.call.version >= ucp.Version20261225 {
 		body["connection"] = connection
 	}
 	return answer{status: http.StatusOK, body: map[string]any{"capacity": body}}, nil

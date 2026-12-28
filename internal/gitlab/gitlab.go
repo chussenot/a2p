@@ -169,6 +169,21 @@ func (p *Project) Files(ctx context.Context, directory string) ([]string, error)
 	return names, err
 }
 
+// Tree returns the paths of all the files under a directory of main.
+func (p *Project) Tree(ctx context.Context, directory string) ([]string, error) {
+	entries, err := list[struct{ Path, Type string }](ctx, p, "/repository/tree", url.Values{"ref": {mainBranch}, "path": {directory}, "recursive": {"true"}})
+	if errors.Is(err, upstream.ErrNotFound) {
+		return nil, nil
+	}
+	var paths []string
+	for _, e := range entries {
+		if e.Type == "blob" {
+			paths = append(paths, e.Path)
+		}
+	}
+	return paths, err
+}
+
 // ErrUnknownCommit means that GitLab does not have the commit.
 var ErrUnknownCommit = errors.New("GitLab does not have this commit")
 

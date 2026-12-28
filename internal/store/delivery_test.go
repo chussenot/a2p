@@ -18,7 +18,7 @@ import (
 
 func (t *requestTest) lease(server *pgxpool.Pool, projectID int64, id string) *store.Request {
 	t.Helper()
-	r, err := store.Lease(t.Context(), server, projectID, id, formats)
+	r, err := store.Lease(t.Context(), server, projectID, id, ways)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestLease(t0 *testing.T) {
 	taken := make([]*store.Request, 20)
 	at(20, func(i int) {
 		var err error
-		if taken[i], err = store.Lease(t.Context(), []*pgxpool.Pool{t.server, t.other}[i%2], project, "", formats); err != nil {
+		if taken[i], err = store.Lease(t.Context(), []*pgxpool.Pool{t.server, t.other}[i%2], project, "", ways); err != nil {
 			t.Error(err)
 		}
 	})
@@ -197,7 +197,7 @@ func TestGiveUp(t0 *testing.T) {
 func TestStates(t0 *testing.T) {
 	t := newRequestTest(t0)
 	lease := func(r *store.Request) error {
-		_, err := store.Lease(t.Context(), t.server, project, r.ID, formats)
+		_, err := store.Lease(t.Context(), t.server, project, r.ID, ways)
 		return err
 	}
 	commit := func(r *store.Request) error { return store.RecordCommit(t.Context(), t.server, r, "c0") }
@@ -541,14 +541,15 @@ func TestServerCannotForgeRequests(t0 *testing.T) {
 	}
 	state := " merge_request merge_request_url gitlab_updated_at submitted_at decided_at decided_by merged_sha pipeline_id pipeline_url refusals refused_since next_attempt_at last_error"
 	may := map[string]map[string]map[string]bool{
-		"capacity": {"INSERT": of("uid kind name agent_id module format"), "UPDATE": of(`ended_at phase reason phase_since observation observed_at next_observation_at
+		"capacity": {"INSERT": of("uid kind name agent_id module format placement"), "UPDATE": of(`ended_at phase reason phase_since observation observed_at next_observation_at
 			observation_lease_until observation_number observation_failures observation_error`)},
 		"request": {
 			"INSERT": of(`id capacity_uid agent_id actor_id action parameters previous_parameters policy_version correlation_id key_digest fingerprint
-				status project_id branch attempts lease_until`),
+				status project_id branch attempts lease_until settings`),
 			"UPDATE": of("status reason project_id commit_sha attempts lease_until updated_at run_id run_url run_revision run_began_at run_ended_at" + state),
 		},
-		"follower": {"INSERT": of("project_id since"), "UPDATE": of("since")},
+		"follower":  {"INSERT": of("project_id since"), "UPDATE": of("since")},
+		"placement": {"INSERT": of("name provider account region")},
 	}
 	columns := 0
 	for table, rights := range may {
@@ -576,7 +577,7 @@ func TestServerCannotForgeRequests(t0 *testing.T) {
 			}
 		}
 	}
-	if columns != 6+10+2+34+5+2 {
+	if columns != 6+10+2+1+34+5+1+2+5 {
 		t.Errorf("%d columns", columns)
 	}
 

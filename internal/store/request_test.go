@@ -58,7 +58,7 @@ func (t *requestTest) ask(agent *store.Agent, action, name string) store.Accepta
 	}
 	a := store.Acceptance{
 		Agent: agent, Kind: "namespace", Name: name, Action: action, Keys: [][]byte{sum(fmt.Sprint("key", t.keys))}, Fingerprint: sum(action + name),
-		CorrelationID: fmt.Sprint("correlation-", t.keys), ProjectID: project, Seen: seen, NameIsFree: true, Way: capacity.Way{Module: "terraform", Format: 1},
+		CorrelationID: fmt.Sprint("correlation-", t.keys), ProjectID: project, Seen: seen, NameIsFree: true, Module: "terraform", Format: 1, Placement: local,
 	}
 	if action != capacity.Release {
 		a.Parameters = capacity.Parameters{"cpu_millicores": 500, "size": "small"}
@@ -535,7 +535,7 @@ func TestWaiting(t0 *testing.T) {
 		if _, err := tx.Exec(t.Context(), "SELECT FROM request FOR UPDATE"); err != nil {
 			return err
 		}
-		second, err := store.Lease(t.Context(), t.other, project, "", formats)
+		second, err := store.Lease(t.Context(), t.other, project, "", ways)
 		if second != nil {
 			t.Errorf("leased what another one is taking: %+v", second)
 		}

@@ -16,7 +16,7 @@ import (
 )
 
 // restorable are the tables of a backup that change after it.
-var restorable = []string{"agent", "credential", "credential_use", "policy", "capacity", "request", "follower", "event"}
+var restorable = []string{"agent", "credential", "credential_use", "policy", "capacity", "request", "follower", "event", "placement"}
 
 func (w *world) backup() {
 	w.t.Helper()

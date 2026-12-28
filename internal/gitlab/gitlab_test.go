@@ -136,6 +136,8 @@ func TestReads(t *testing.T) {
 			switch {
 			case q.Get("ref") != "main" || q.Get("path") != "dir":
 				w.WriteHeader(http.StatusNotFound)
+			case q.Get("recursive") == "true":
+				fmt.Fprint(w, `[{"name":"sub","path":"dir/sub","type":"tree"},{"name":"a.json","path":"dir/a.json","type":"blob"},{"name":"c.json","path":"dir/sub/c.json","type":"blob"}]`)
 			case q.Get("page") == "2":
 				fmt.Fprint(w, `[{"name":"b.json","type":"blob"}]`)
 			default:
@@ -227,6 +229,12 @@ func TestReads(t *testing.T) {
 	}
 	if names, err := p.Files(ctx, "none"); err != nil || len(names) != 0 {
 		t.Errorf("Files of nothing: %v, %v", names, err)
+	}
+	if paths, err := p.Tree(ctx, "dir"); err != nil || !slices.Equal(paths, []string{"dir/a.json", "dir/sub/c.json"}) {
+		t.Errorf("Tree: %v, %v", paths, err)
+	}
+	if paths, err := p.Tree(ctx, "none"); err != nil || len(paths) != 0 {
+		t.Errorf("Tree of nothing: %v, %v", paths, err)
 	}
 	if ms, err := p.MergeRequests(ctx); err != nil || len(ms) != 2 || ms[0].Number != 1 || ms[1].Number != 2 {
 		t.Errorf("MergeRequests: %v, %v", ms, err)

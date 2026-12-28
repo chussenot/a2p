@@ -269,9 +269,9 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 		return 200, list
 	case path == "/repository/tree":
 		list := []any{map[string]any{"name": "README.md", "type": "blob"}, map[string]any{"name": "old.json", "type": "tree"}}
-		for _, name := range slices.Sorted(maps.Keys(g.files)) {
-			if name, ok := strings.CutPrefix(name, q.Get("path")+"/"); ok && q.Get("ref") == "main" {
-				list = append(list, map[string]any{"name": name, "type": "blob"})
+		for _, file := range slices.Sorted(maps.Keys(g.files)) {
+			if name, ok := strings.CutPrefix(file, q.Get("path")+"/"); ok && q.Get("ref") == "main" && (q.Get("recursive") == "true" || !strings.Contains(name, "/")) {
+				list = append(list, map[string]any{"name": name[strings.LastIndex(name, "/")+1:], "path": file, "type": "blob"})
 			}
 		}
 		if len(list) == 2 {
@@ -798,7 +798,10 @@ func (w *world) start() *Server {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	registry := modules(project, cluster)
+	registry, err := modules(c, project, cluster)
+	if err != nil {
+		w.t.Fatal(err)
+	}
 	pool, err := store.Open(w.t.Context(), c.Database.URLFile, registry.Sources)
 	if err != nil {
 		w.t.Fatal(err)
@@ -811,13 +814,18 @@ func (w *world) start() *Server {
 var added []func(*gitlab.Project, *kube.Client) runplane.Module
 
 // modules are those of the program, which cmd/a2p names, and those that a test added.
-func modules(project *gitlab.Project, cluster *kube.Client) *runplane.Registry {
+func modules(c *Config, project *gitlab.Project, cluster *kube.Client) (*runplane.Registry, error) {
 	all := []runplane.Module{argocd.New(project, cluster), crossplane.New(project, cluster), terraform.New(project, cluster)}
 	for _, module := range added {
 		m := module(project, cluster)
 		all = append(slices.DeleteFunc(all, func(other runplane.Module) bool { return other.Describe().Name == m.Describe().Name }), m)
 	}
-	r, err := runplane.NewRegistry(capacity.Kinds(), all...)
+	return runplane.NewRegistry(capacity.Kinds(), c.Placements, c.Offerings, all...)
+}
+
+// ofTheCode has the modules with what the code offers.
+func ofTheCode() *runplane.Registry {
+	r, err := modules(&Config{}, nil, nil)
 	if err != nil {
 		panic(err)
 	}
@@ -825,12 +833,12 @@ func modules(project *gitlab.Project, cluster *kube.Client) *runplane.Registry {
 }
 
 func sources(w capacity.Way) (applied, available string, readable bool) {
-	return modules(nil, nil).Sources(w)
+	return ofTheCode().Sources(w)
 }
 
 // withModule is a kind whose files a test asks for.
 func withModule(kind string) runplanetest.Kind {
-	return runplanetest.Of(modules(nil, nil).For(kind), kind)
+	return runplanetest.Of(ofTheCode().For(kind), kind)
 }
 
 type reply struct {

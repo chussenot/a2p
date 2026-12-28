@@ -140,7 +140,7 @@ func LivingCapacities(ctx context.Context, pool *pgxpool.Pool, agentID string) (
 
 // LeaseObservation takes the Capacity that is due first for one observation, or returns nil when
 // none is that the program can read, as for Lease. Its requests are read after the observation began.
-func LeaseObservation(ctx context.Context, pool *pgxpool.Pool, formats map[string]int) (*Observed, error) {
+func LeaseObservation(ctx context.Context, pool *pgxpool.Pool, ways capacity.Ways) (*Observed, error) {
 	taken, err := collect[Observed](ctx, pool, `
 		WITH c AS (
 		  UPDATE capacity SET observation_lease_until = now() + $1::interval, observation_number = observation_number + 1
@@ -149,23 +149,23 @@ func LeaseObservation(ctx context.Context, pool *pgxpool.Pool, formats map[strin
 		                   AND observation_number < 1000000000000 -- as in the CHECK
 		                 ORDER BY next_observation_at LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED)
 		  RETURNING *)
-		SELECT `+observedColumns+` FROM c JOIN agent a ON a.id = c.agent_id`, lease, formats)
+		SELECT `+observedColumns+` FROM c JOIN agent a ON a.id = c.agent_id`, lease, ways)
 	if err != nil || len(taken) == 0 {
 		return nil, err
 	}
 	return &taken[0], taken[0].readRequests(ctx, pool)
 }
 
-// Unread counts the living Capacities of a module and a format.
+// Unread counts the living Capacities of a module, a format and a placement.
 type Unread struct {
 	capacity.Way
 	Capacities int
 }
 
-// Unreadable returns those that a program with these formats, the newest of each module, cannot read.
-func Unreadable(ctx context.Context, pool *pgxpool.Pool, formats map[string]int) ([]Unread, error) {
+// Unreadable returns those that a program cannot read.
+func Unreadable(ctx context.Context, pool *pgxpool.Pool, ways capacity.Ways) ([]Unread, error) {
 	return collect[Unread](ctx, pool, "SELECT "+wayColumns+", count(*) AS capacities FROM capacity c WHERE c.ended_at IS NULL AND ("+readable(1)+
-		") IS NOT TRUE GROUP BY 1, 2 ORDER BY 1, 2", formats)
+		") IS NOT TRUE GROUP BY 1, 2, 3 ORDER BY 1, 2, 3", ways)
 }
 
 // Sight is what an observation found.
