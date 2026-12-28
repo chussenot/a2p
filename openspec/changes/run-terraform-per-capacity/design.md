@@ -1,0 +1,208 @@
+# Design
+
+Decision: [ADR-0020](../../../docs/explanation/decisions/0020-terraform-per-capacity.md). Facts about Terraform and GitLab: [Engines and clouds](../../../docs/explanation/run-plane/clouds.md#terraform).
+
+## The file
+
+`capacity/terraform/<placement>/<kind>/<name>.json`:
+
+```json
+{"format": 2, "kind": "namespace", "name": "team-a", "uid": "cap-…", "owner": "agt-…",
+ "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, "settings": {"root_module": 1}}
+```
+
+`uid` is the id of the Capacity (`add-offerings-and-placements`); another one of the same name later has another. It is what the state is kept under, and resources whose name must be unique in the world have a part of it in their name. The import takes it from the file, so it survives the loss of the database. `root_module` is the number of the root module's version, a setting that every offering of this module has. The image has every version that is in use, and one that was used never changes. So a new image changes no Capacity, and a new version reaches one by a commit that changes its file. The request is not in the file, because the
+same Capacity must give the same bytes: the commit has it.
+
+## The program
+
+`a2p-terraform` is written in Go, in this repository, so that the document it writes and the one the module reads are one type. It gets nothing from the branch but JSON files:
+
+| Command | Job | Identity | For |
+|---|---|---|---|
+| `plan` | Merge request | plan | The files that differ from `main`. Prints Terraform's plan. Writes nothing |
+| `apply` | Push to `main` | apply | The files that the push changed, each as it is on the *newest* `main`. In a pipeline that a person started, which has no push: every file |
+| `finish` | Schedule on `main` | apply | States without a file: it goes on with each release that has not ended, and writes a document for all, those that ended long ago too |
+| `refresh` | Schedule on `main` | plan | Every file of `main` |
+
+What it must know of a placement, which is the backend, the provider's settings and the roles, is in `placements.json` of the pipelines project. It has no secret, and a2p's token cannot read it.
+
+For one Capacity, `apply` does:
+
+1. **Read.** `git fetch origin refs/heads/main`, by its full name, because a tag can be called `main` too. `git ls-tree` says whether the file is there. If it is, read it and check it with the types of a2p. If it is not, or has another `uid`, find the merged commit that removed the file *with this `uid`*, and read its last version from the parent of that commit. No such commit: an error, and nothing is destroyed. So neither a failed `git` command nor a `main` that was restored from an old backup looks like a release.
+2. **Write.** An empty directory gets `main.tf.json`, whose text does not depend on the request but for the source of the root module, `/modules/<provider>/<kind>/<root_module>`, and the key of the backend, which is the `uid`; two outputs, `capacity` with kind and name, and later `ended`; `terraform.tfvars.json` with the values; and the lock file of the image. Terraform does not evaluate values in the second file. Tried with 1.17.3: `${file("…")}` stays text there, and is evaluated in the arguments of a module.
+3. **Ask.** When the state does not have a resource that `find` names (see [the root module](#a-root-module)), ask the provider. If it exists there, with this `uid` and in this placement, an `import` block takes it over in the next step: a job that was killed, or a state that was lost, left it. With another `uid`, or in another account, the execution fails.
+4. **Plan.** `terraform init -plugin-dir=/providers -lockfile=readonly`, `terraform plan -out`. While the file is on `main`, the plan is refused when it would delete or replace a resource of `data`, or make one again that the state has known and somebody deleted.
+5. **Look again.** Fetch `main` once more. When the file is not the one of step 1, begin again.
+6. **Apply the plan**, with `-lock-timeout=10m`. A lock that is older than a job can live, by the limit in the job's definition, belongs to a job that was killed, and is released. Terraform refuses a plan when the state has changed since: "Saved plan is stale". Then begin again, at most five times.
+7. **Compare.** `terraform plan -out`, `terraform show -json`: from `resource_changes`, *no-op* is `matching`, *update* and *replace* are `different`, *create* is `absent`; *delete*, which is what a resource gives that is still there after a release, is `different`; from the output `health` of the root module, the health of each resource.
+8. **Write** `evidence/<kind>/<name>.json` for what was applied last. The plan files are removed. Then the next Capacity, whatever happened.
+
+The job's exit code is that of the worst. Artifacts are kept `when: always`, 30 days, readable by developers of the project.
+
+`plan` does steps 1 to 4 without `main`'s second look. A state of the backend `kubernetes` that does not exist yet would be written by a mere plan, which the plan identity may not do: the program looks for the state's Secret first, and plans a creation with an empty local state.
+
+`refresh` does 1 to 4 and 7 with `-lock=false`, and changes nothing. Its jobs are named `refresh 1/4` and so on; a Capacity belongs to the one that a hash of its id gives.
+
+### A root module
+
+`root.json` says what the program has to know of it:
+
+```json
+{"data": ["aws_s3_bucket.this"], "forget": ["aws_s3_bucket_versioning.this"], "prepare": false,
+ "loss": "The bucket is removed once it is empty. No object is deleted."}
+```
+
+- `data`: what holds something that cannot be made again. Such a resource is made once in the life of a Capacity. When it was lost, the way out is a release and another Capacity, whose owner then knows that it is empty. A change that would replace it is another Capacity too.
+- `forget`: settings that end with their resource. If they were destroyed, they would go first, and a resource that the provider refuses to delete would stay without them.
+- `prepare`: the module is applied once more before a release, with its variable `releasing` set. That is for a lock against deletion, which has to be off before a resource can be removed.
+- `loss`: a text that the plan job prints for a removal, whoever wrote the merge request.
+
+Beside it, the directory `find` has a configuration of data sources only. Its output says which of the module's resources exist at the provider by their name, each with its `uid` and its account. It is asked by listing, because reading one that does not exist is an error with some providers, and an error must not look like absence. Tried: `terraform import` of a namespace that does not exist fails in the
+same step as any fault of the provider, with a message about a missing identity.
+
+### A release
+
+`main.tf.json` has the backend and the provider, no module, and a `removed` block with `destroy = false` for each address of `forget`. Tried: the plan says *forget* for the setting and *delete* for its resource. When the state has nothing left and `find` finds nothing of this `uid`, the output `ended` is written into the state, in a last apply. Tried: a state can have outputs and no resource. So the end is a fact that is kept,
+under a key that no other Capacity ever gets, and it does not depend on an artifact:
+
+| Case | What the job finds | Result |
+|---|---|---|
+| Released before it was ever applied, or its file was always refused | No state, and the provider has nothing | `ended` |
+| State lost | No state, and the provider has it | Taken over, removed, `ended` |
+| Creation killed, then released | A state that lacks a resource which exists | The same |
+| Job killed after the removal, before its document | An empty state without `ended` | The next `finish` asks and writes it |
+| The provider refuses | The state still has it | `failed`; `finish` tries again each day and writes a new document, so that the reason stays fresh |
+| Job of a creation, run again after the release | `ended` | Nothing |
+
+`finish` names in its log what is left and does not fail for it: one full bucket is no fault of the others. A release that waits for something, such as objects that expire, ends in this way without a person.
+
+### Why the newest `main`
+
+| Case | With the pipeline's commit | With the newest `main` |
+|---|---|---|
+| Two merges, the later pipeline ends first | The earlier one puts the old value back | Both apply the newest |
+| Retry of an old job | An old value comes back | Converges |
+| Released since | The resource is made again | Destroys, or finds nothing |
+| Two jobs at the same time | The slower one wins | The second look, or the stale plan, sends the older one back to step 1 |
+
+The evidence states the revision that was read, which contains that of the pipeline. `Run.Revision` is that one.
+
+## The document
+
+```json
+{"schema": 1, "capacity": "namespace.team-a", "module": "terraform", "placement": "local", "revision": "<commit of main>",
+ "action": "apply", "outcome": "succeeded", "ended": false, "began_at": "…", "ended_at": "…",
+ "resources": [{"type": "kubernetes_namespace_v1", "name": "this", "state": "matching", "health": "working"}], "message": ""}
+```
+
+- `ended` is that of the state. Only a document with it says that a release is over.
+- `message` is the *summary* of the first error of `terraform … -json`, at most 300 characters, never its detail: details can quote configuration.
+- `health` is `working`, `pending` or `broken`. A root module decides it from what the provider reports, for a resource that can exist and not work, such as a database. Without that output, a resource that exists works.
+- No attribute of a resource is in it. A test applies a root module with a sensitive variable and output, and searches for the value.
+- a2p refuses a document with an unknown schema or member, of another Capacity, or of more than 64 KiB: the execution is then `execution_unknown`, with a line in the log.
+
+## How a2p finds it
+
+Three places can have the newest evidence for a Capacity, and no other: the pipeline of the push that has the accepted commit; the last one that a person started afterwards; and the last scheduled one that ended, there in `refresh` while the file is on `main` and in `finish` once it is gone. The module reads them. A document counts when it is of this `uid` and read a revision with the accepted commit; one of `refresh` only when it also began after the
+last apply of this Capacity ended, because one that ran beside it saw half of the work. The latest one of those that count is taken. The name of the job follows from the Capacity's id, so this takes at most seven calls an observation: pipelines, three lists of jobs, three artifacts.
+
+| What there is | Execution |
+|---|---|
+| No pipeline of `main` contains the commit | `awaiting_execution` |
+| Its apply job waits | `awaiting_execution` |
+| It runs | `executing` |
+| It ended, and the document says `succeeded` | Executed |
+| It ended, and the document says `failed` | Not executed, with its message |
+| It ended without a document for the Capacity | From the job: `execution_failed` or `execution_canceled`. A job that succeeded without one is `execution_unknown` |
+| It failed, and a later `refresh` finds everything `matching`, or a later `finish` says `ended` | Executed: it is as `main` says, however it came |
+| It failed, and a later `refresh` finds a difference | Not executed, as before: what failed is not a drift |
+| It succeeded, and a later `refresh` finds a difference | Executed, and the resources decide: `drifted` |
+
+For `namespace` the resources are read live, as today: the server has that right, and the phase is then seconds old. The document is read too, and a difference between both is a line in the log. For a cloud the document is all there is.
+
+## Age
+
+`Evidence.At` is the time of the oldest part that was not read live; a module that reads all live leaves it out. The configuration of a placement has `terraform.evidence_max_age`, from 10 minutes to 7 days, by default 26 hours for a daily refresh. A document that says `ended` does not age: what is gone stays gone, and a2p may have been away when it was written.
+
+| | Meaning | Reason |
+|---|---|---|
+| Observation older than 3 minutes | a2p did not look | `observation_stale` |
+| Evidence older than its maximum | a2p looked, and the last word of the engine is too old | `evidence_stale` |
+
+`observed_at` of the API is the time of the evidence, so an agent sees the honest one of both.
+
+## The pipeline out of reach
+
+The project `root/a2p` gets the setting `ci_config_path: .gitlab-ci.yml@root/a2p-pipelines`. Its file includes the template for `terraform/platform`, and the jobs above. Pipeline variables: nobody may override them. Tags of `root/a2p`: nobody may make them. GitLab cancels a waiting pipeline when a newer commit arrives, by default (read in the database of our 19.7). An apply does only what its push changed, so a canceled one would be a merge that nobody carries out: the setting is off, and the file says `workflow:auto_cancel:on_new_commit: none`.
+
+GitLab starts a pipeline only for a user who can read the project of its file, and a2p's account is a service account, which GitLab treats as external. So it becomes a Reporter of `a2p-pipelines`. Its token is limited to `root/a2p`, so with the token nobody reads or writes there.
+
+A plan of `terraform/platform` runs the code of a branch, by ADR-0005. It is written by people, and a2p's account has no reason to propose any: the job is not made for its merge requests (a rule on `GITLAB_USER_LOGIN`, which cannot be overridden). The variable says who started the pipeline, not who wrote the commit. So with a stolen token of a2p, a commit on another person's open branch runs with the plan identity of this
+cluster once that person starts a pipeline there, as today. That identity can only read, and states hold no secret; no job of that kind has a token for a cloud. The documentation says so.
+
+**Runners** serve `root/a2p` only and are locked to it. Those of today serve every project of the instance, so that whoever can make a project can use the identity that applies. The provider for GitLab has runners of a project.
+
+`platform/` in the pipelines project comes from this repository: `scripts/gitlab.sh push` pushes both.
+
+### One audience per placement and command
+
+The project in the token must be the one whose job runs. GitLab's `project_id` is not that: in a pipeline for a merge request between forks it is the project of the branch, so somebody could run a job of their own in a fork and get a token with the number of `root/a2p`. `job_project_id` is, since GitLab 19.5 (read in the source of our 19.7), and `root/a2p` allows no forks.
+
+Every job on `main` has the same `sub` in its identity token, so `sub` alone would let a job of one placement take the role of another, and the refresh take the role that applies. GitLab lets the *definition of the job* name the audience, and a cloud can test it: each job gets `aud: a2p:<placement>:<plan|apply>`. Because definitions are out of
+reach of a2p and of branches, and a runner gets only the jobs with its tags, a runner of one placement never sees a token for another. The change for each cloud tests both claims.
+
+What this does not separate: whoever controls GitLab itself, or can write to `a2p-pipelines`, controls all placements whose roles trust them. The documentation says so. Two parts of a company that must not trust one GitLab need two installations.
+
+## Security
+
+| Attempt | Stopped by |
+|---|---|
+| A branch changes the jobs | The file is in another project |
+| A branch adds a provider or an `external` data source | Nothing of the branch but JSON is read; providers come from the image; `init` has no network |
+| A branch of a2p's account changes `terraform/platform` | No plan job is made for that account |
+| A JSON file with a Terraform expression, `${…}` | It is in `terraform.tfvars.json`, which Terraform does not evaluate; and the text pattern of parameters has no `$` |
+| Another project of the same GitLab uses the runners | They are locked to `root/a2p` |
+| A tag called `main` | The branch is fetched by its full name; tags are protected |
+| A file that names another Capacity's state | The state is that of the `uid`. A file with the `uid` of another Capacity finds a state whose output `capacity` or whose owner is not its own, and is refused |
+| An old merge request is opened again and merged after its name had another owner | It has its own `uid`, so another state; what exists under the name has another `uid` and is not touched |
+| A job of a fork asks for a token of the project | The trust names the project whose job runs |
+| An agent reads evidence of another | It has no account in GitLab; a2p shows only its own |
+| The plan identity reads a state with a secret | No secret is in a state: write-only arguments, a rule for root modules, and a test per module that searches the state |
+
+RBAC on the cluster: the state Secrets are in the namespace `terraform`. The plan identity reads them, the apply identity writes them and nothing else changed.
+
+## Failure and recovery
+
+| What | Seen as | Recovery |
+|---|---|---|
+| One malformed file | `failed` for that one | Another request, or a corrected file |
+| Job killed | `failed`; the lock may remain | The owner runs the job again. After the limit of a job it releases the lock, and takes over what exists |
+| State lost | `drifted` at the next refresh, which finds nothing in the state | The owner starts a pipeline: it takes over what exists |
+| What holds data was deleted by hand | `drifted`; an apply is refused | A release and a new request. Nothing is made again in silence |
+| Under the name exists something else | `failed`, with a message | A person looks. Nothing is changed |
+| GitLab loses artifacts | Evidence ages, then `unknown` | The next refresh, or `finish` |
+| GitLab is restored from a backup | Files that came later are gone, without a commit that removed them | Nothing is destroyed. The files are put back |
+
+There is no job that takes a name or an address from a person: nobody can override variables, and nothing above needs it.
+
+## Migration and compatibility
+
+- Without an offering for `namespace` in the configuration nothing changes: format 1, shared state, today's job. The local platform declares one, so new namespaces have format 2.
+- A living namespace of format 1 stays so until it is released: moving a resource between states needs `import` and `state rm`, for no gain.
+- Both formats have the same resources, so attachments and answers are the same.
+- Way back: remove the offering; new namespaces are of format 1 again. The module keeps reading format 2.
+
+## Tests
+
+The program against real Terraform and the resource `terraform_data`, without a cluster: apply, change, removal with something to forget, failure of one of two, a sensitive value, a killed process with a lock that is too old, a resource that exists without a state, an expression with the check of files switched off, a tag called `main`, a `git` that fails, and two applies of which the slower one read `main` first. Conformance for format 2. The table of executions, row by row. Cluster: the scenario `terraform`.
+
+## Acceptance
+
+1. Two namespaces of two agents merged together: one has a file that the cluster refuses. The other is `ready`; the first is `failed` with the message.
+2. Pipelines of two merges for one namespace, in the wrong order and at the same time: the newest values stay.
+3. A creation and its release are merged before the first job runs; a state is deleted before a release; a job is killed after it made the namespace. Each Capacity ends as `released`, or becomes `ready`, without a person doing more than starting a job.
+4. A branch of a2p's account with another `.gitlab-ci.yml`, and an `external` data source both beside a request and in `terraform/platform`: nothing of it runs. Its merge request has the pipeline of the pipelines project.
+5. A quota edited by hand is `different` in the next refresh's document, and for a2p at once.
+6. The refresh is stopped: after the maximum age a namespace *whose live reading was switched off by the test's configuration* is `unknown` with `evidence_stale`.
+7. A namespace of format 1 from before lives, is changed and released beside all this.

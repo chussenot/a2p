@@ -6,7 +6,7 @@ audience: contributors
 
 # ADR-0016: A new field needs a new version of the capability, and the former one is still served
 
-Status: Accepted. Extends [ADR-0008](0008-acp-boundary.md).
+Status: Accepted. Extends [ADR-0008](0008-acp-boundary.md). Extended by [ADR-0023](0023-engine-neutral-capability.md).
 
 ## Context
 
