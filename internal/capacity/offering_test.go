@@ -1,0 +1,225 @@
+package capacity
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// moduleOf stands for the registry of modules.
+func moduleOf(kind string) string {
+	if kind == "namespace" {
+		return "terraform"
+	}
+	return "argocd"
+}
+
+// The placements and offerings of the design, with one of a cloud.
+const declared = `{
+  "placements": [
+    {"name": "local-b", "provider": "kubernetes", "environment": "development", "argocd": {"project": "a2p-local-b"}},
+    {"name": "aws-eu", "provider": "aws", "account": "123456789012", "region": "eu-west-1", "residency": "eu", "environment": "production"}
+  ],
+  "offerings": [
+    {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local-b", "local"], "description": "64 MiB, 256 MiB of storage", "settings": {"memory_mib": 64, "storage_mib": 256}},
+    {"kind": "attachment", "module": "argocd", "placements": ["local-b"], "description": "For services of local-b"}
+  ]
+}`
+
+func offers(t *testing.T, configuration string) (*Offers, error) {
+	t.Helper()
+	var c struct {
+		Placements []Placement `json:"placements"`
+		Offerings  []Offering  `json:"offerings"`
+	}
+	if err := json.Unmarshal([]byte(configuration), &c, json.RejectUnknownMembers(true)); err != nil {
+		t.Fatal(err)
+	}
+	return NewOffers(moduleOf, c.Placements, c.Offerings)
+}
+
+func policy(t *testing.T, content string) *Policy {
+	t.Helper()
+	p, err := ParsePolicy([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Without a configuration there is what the code has, in local.
+func TestOffersOfTheCode(t *testing.T) {
+	o, err := offers(t, `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, offering := range o.Offerings {
+		if offering.Declared || !reflect.DeepEqual(offering.Placements, []string{Local}) || offering.Module != moduleOf(offering.Kind) {
+			t.Errorf("%+v", offering)
+		}
+		got = append(got, offering.Kind+"/"+offering.Plan)
+	}
+	want := "namespace/ gitlab-group/ cache/ redis/small redis/medium postgresql/small postgresql/medium mysql/small mysql/medium " +
+		"rabbitmq/small rabbitmq/medium kafka/small kafka/medium attachment/"
+	if strings.Join(got, " ") != want {
+		t.Errorf("got  %s\nwant %s", strings.Join(got, " "), want)
+	}
+	// What an agent reads of a kind is what the kind says.
+	all := policy(t, `{"kinds": {"redis": {}, "namespace": {}, "attachment": {}}}`)
+	for _, k := range Kinds() {
+		parameters, ok := o.Parameters(k, all)
+		if _, named := all.Kinds[k.Name]; ok != named || ok && fmt.Sprintf("%+v", parameters) != fmt.Sprintf("%+v", k.Parameters) {
+			t.Errorf("%s: %v, %+v", k.Name, ok, parameters)
+		}
+	}
+}
+
+// Each row of the table of the design: who may use what.
+func TestChoose(t *testing.T) {
+	o, err := offers(t, declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A declared offering of a kind without plans takes the place of that of the code.
+	replaced, err := offers(t, `{"placements": [{"name": "local-b", "provider": "kubernetes", "environment": "development"}],
+		"offerings": [{"kind": "namespace", "module": "terraform", "placements": ["local-b"]}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		offers             *Offers
+		kind, plan, policy string
+		want               string // no placement when it is refused
+	}{
+		"the code's plan, no lists":                     {o, "redis", "small", `{"kinds": {"redis": {}}}`, Local},
+		"the code's plan, listed":                       {o, "redis", "small", `{"kinds": {"redis": {"values": {"plan": ["small"]}}}}`, Local},
+		"the code's plan, another one listed":           {o, "redis", "small", `{"kinds": {"redis": {"values": {"plan": ["tiny"]}}}}`, ""},
+		"the code's plan, without local":                {o, "redis", "small", `{"placements": ["local-b"], "kinds": {"redis": {}}}`, ""},
+		"the code's plan, kind not named":               {o, "redis", "small", `{"kinds": {"kafka": {}}}`, ""},
+		"a declared plan, listed, no placements":        {o, "redis", "tiny", `{"kinds": {"redis": {"values": {"plan": ["tiny"]}}}}`, Local},
+		"a declared plan, listed, first placement":      {o, "redis", "tiny", `{"placements": ["local", "local-b"], "kinds": {"redis": {"values": {"plan": ["tiny"]}}}}`, "local-b"},
+		"a declared plan, listed, second placement":     {o, "redis", "tiny", `{"placements": ["local"], "kinds": {"redis": {"values": {"plan": ["tiny"]}}}}`, Local},
+		"a declared plan, listed, no allowed placement": {o, "redis", "tiny", `{"placements": ["locla"], "kinds": {"redis": {"values": {"plan": ["tiny"]}}}}`, ""},
+		"a declared plan, not listed, in local too":     {o, "redis", "tiny", `{"placements": ["local", "local-b"], "kinds": {"redis": {}}}`, ""},
+		"a declared plan, kind not named":               {o, "redis", "tiny", `{"placements": ["local-b"], "kinds": {"kafka": {}}}`, ""},
+		"a plan that nothing offers":                    {o, "redis", "huge", `{"kinds": {"redis": {"values": {"plan": ["huge"]}}}}`, ""},
+		"without plans, the code's":                     {o, "cache", "", `{"kinds": {"cache": {}}}`, Local},
+		"without plans, the code's, without local":      {o, "cache", "", `{"placements": ["local-b"], "kinds": {"cache": {}}}`, ""},
+		"without plans, declared, placement listed":     {replaced, "namespace", "", `{"placements": ["local-b"], "kinds": {"namespace": {}}}`, "local-b"},
+		"without plans, declared, placement not listed": {replaced, "namespace", "", `{"kinds": {"namespace": {}}}`, ""},
+	} {
+		offering, placement, ok := c.offers.Choose(Lookup(c.kind), c.plan, policy(t, c.policy))
+		if ok != (c.want != "") || placement.Name != c.want || ok && (offering.Kind != c.kind || offering.Plan != c.plan) {
+			t.Errorf("%s: %+v in %q, %v", name, offering, placement.Name, ok)
+		}
+	}
+}
+
+// An attachment goes where its service is, whatever placements a policy lists.
+func TestOfferingOfAnAttachment(t *testing.T) {
+	o, err := offers(t, declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for placement, isDeclared := range map[string]bool{Local: false, "local-b": true} {
+		if offering, ok := o.At(Attachment, placement); !ok || offering.Declared != isDeclared {
+			t.Errorf("%s: %+v, %v", placement, offering, ok)
+		}
+	}
+	if _, ok := o.At(Attachment, "aws-eu"); ok {
+		t.Error("an attachment is offered where nobody offers one")
+	}
+	if _, ok := o.Parameters(Attachment, policy(t, `{"placements": ["aws-eu"], "kinds": {"attachment": {}}}`)); !ok {
+		t.Error("the kind is opened by its name, and the agent does not see it")
+	}
+}
+
+// An agent reads the plans that it can have, and nothing of the others.
+func TestParametersOfAnAgent(t *testing.T) {
+	o, err := offers(t, declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := Lookup("redis")
+	for content, want := range map[string][]string{
+		`{"kinds": {"redis": {}}}`:                                                         {"small", "medium"},
+		`{"placements": ["local", "local-b"], "kinds": {"redis": {}}}`:                     {"small", "medium"},
+		`{"kinds": {"redis": {"values": {"plan": ["tiny", "medium"]}}}}`:                   {"medium", "tiny"},
+		`{"placements": ["local-b"], "kinds": {"redis": {"values": {"plan": ["tiny"]}}}}`:  {"tiny"},
+		`{"placements": ["local-b"], "kinds": {"redis": {"values": {"plan": ["small"]}}}}`: nil,
+		`{"kinds": {"kafka": {}}}`:                                                         nil,
+	} {
+		parameters, ok := o.Parameters(k, policy(t, content))
+		if ok != (want != nil) || ok && !reflect.DeepEqual(parameters[0].Values, want) {
+			t.Errorf("%s: %+v, %v", content, parameters, ok)
+		}
+		tiny := strings.HasSuffix(content, `"tiny"]}}}}`) || strings.Contains(content, `"tiny", `)
+		if ok && (strings.HasSuffix(parameters[0].Description, "tiny: 64 MiB, 256 MiB of storage.") != tiny || (parameters[0].Minimum == 4) != tiny) {
+			t.Errorf("%s: %+v", content, parameters[0])
+		}
+	}
+	if !reflect.DeepEqual(k.Parameters[0].Values, []string{"small", "medium"}) || !reflect.DeepEqual(o.Plans(k), []string{"tiny"}) {
+		t.Errorf("the kind has changed, %v, or the plans that are added are %v", k.Parameters[0].Values, o.Plans(k))
+	}
+}
+
+// Every fault of a configuration has its message, and all of them are stated at once.
+func TestFaultsOfOffers(t *testing.T) {
+	placement := func(member string) string { return `{"placements": [{` + member + `}]}` }
+	offering := func(member string) string {
+		return `{"placements": [{"name": "local-b", "provider": "kubernetes", "environment": "development"}], "offerings": [` + member + `]}`
+	}
+	for configuration, want := range map[string]string{
+		placement(`"name": "a", "provider": "aws", "account": "123456789012", "residency": "eu", "environment": "production"`):                                                                        `placement "a": region must have`,
+		placement(`"name": "a", "provider": "aws", "account": "123456789012", "region": "eu-west-1", "environment": "production"`):                                                                    `placement "a": residency must have`,
+		placement(`"name": "a", "provider": "aws", "account": "acme", "region": "eu-west-1", "residency": "eu", "environment": "production"`):                                                         `placement "a": account is not one of aws`,
+		placement(`"name": "a", "provider": "gcp", "account": "123456789012", "region": "europe-west1", "residency": "eu", "environment": "production"`):                                              `placement "a": account is not one of gcp`,
+		placement(`"name": "a", "provider": "azure", "environment": "production"`):                                                                                                                    `placement "a": provider must be`,
+		placement(`"name": "a", "provider": "kubernetes"`):                                                                                                                                            `placement "a": environment must have`,
+		placement(`"name": "a", "provider": "kubernetes", "region": "eu-west-1", "environment": "production"`):                                                                                        `placement "a": only a cloud has`,
+		placement(`"name": "A", "provider": "kubernetes", "environment": "production"`):                                                                                                               `placement "A": name must have`,
+		placement(`"name": "local", "provider": "aws", "account": "123456789012", "region": "eu-west-1", "residency": "eu", "environment": "x"`):                                                      `placement "local": its provider is kubernetes`,
+		placement(`"name": "a", "provider": "kubernetes", "environment": "x"}, {"name": "a", "provider": "kubernetes", "environment": "x"`):                                                           `placement "a" is declared twice`,
+		offering(`{"kind": "queue", "placements": ["local"]}`):                                                                                                                                        `offering queue: there is no such kind`,
+		offering(`{"kind": "redis", "plan": "small", "description": "x", "placements": ["local"]}`):                                                                                                   `offering redis.small: this plan is in the code`,
+		offering(`{"kind": "redis", "plan": "Tiny", "description": "x", "placements": ["local"]}`):                                                                                                    `offering redis.Tiny: plan must have`,
+		offering(`{"kind": "redis", "description": "x", "placements": ["local"]}`):                                                                                                                    `offering redis: plan must have`,
+		offering(`{"kind": "redis", "plan": "tiny", "placements": ["local"]}`):                                                                                                                        `offering redis.tiny has no description`,
+		offering(`{"kind": "redis", "plan": "tiny", "description": "x"}`):                                                                                                                             `offering redis.tiny has no placements`,
+		offering(`{"kind": "redis", "plan": "tiny", "description": "x", "placements": ["locla"]}`):                                                                                                    `offering redis.tiny: there is no placement "locla"`,
+		offering(`{"kind": "redis", "plan": "tiny", "description": "x", "placements": ["local", "local"]}`):                                                                                           `offering redis.tiny names the placement local twice`,
+		offering(`{"kind": "redis", "plan": "tiny", "description": "x", "placements": ["local"], "settings": {"key": "` + strings.Repeat("x", 65) + `"}}`):                                            `offering redis.tiny: the setting key has more than 64`,
+		offering(`{"kind": "redis", "plan": "tiny", "description": "x", "placements": ["local"]}, {"kind": "redis", "plan": "tiny", "module": "other", "description": "x", "placements": ["local"]}`): `offering redis.tiny is declared twice`,
+		offering(`{"kind": "namespace", "plan": "tiny", "placements": ["local"]}`):                                                                                                                    `offering namespace.tiny: namespace has no plans`,
+		offering(`{"kind": "attachment", "module": "argocd", "placements": ["local"]}, {"kind": "attachment", "module": "argocd", "placements": ["local-b", "local"]}`):                               `offering attachment is declared twice`,
+		// Services that could be made there and not be used.
+		offering(`{"kind": "redis", "plan": "tiny", "description": "x", "placements": ["local-b"]}`): `offering redis.tiny: redis could be made in local-b and not be used, for nothing offers an attachment there`,
+	} {
+		_, err := offers(t, configuration)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%s:\n%v\nwant %s", configuration, err, want)
+		}
+	}
+	_, err := offers(t, `{"placements": [{"name": "a", "provider": "azure", "environment": "x"}], "offerings": [{"kind": "queue"}]}`)
+	if err == nil || strings.Count(err.Error(), "\n") != 1 {
+		t.Errorf("two faults: %v", err)
+	}
+	// An attachment by another module in the same placement is another way to use a service.
+	if _, err := offers(t, offering(`{"kind": "attachment", "module": "argocd", "placements": ["local-b"]}, {"kind": "attachment", "module": "other", "placements": ["local-b"]}`)); err != nil {
+		t.Error(err)
+	}
+}
+
+// What a policy names beside the code is said to whoever sets it.
+func TestForeign(t *testing.T) {
+	p := policy(t, `{"placements": ["locla"], "kinds": {"redis": {"values": {"plan": ["small", "tiny"]}}, "namespace": {}}}`)
+	if !reflect.DeepEqual(p.Foreign(), []string{"redis.tiny"}) || !reflect.DeepEqual(p.Opened(), []string{"locla"}) {
+		t.Errorf("%v, %v", p.Foreign(), p.Opened())
+	}
+	if p := policy(t, `{"kinds": {"cache": {}}}`); p.Foreign() != nil || !reflect.DeepEqual(p.Opened(), []string{Local}) {
+		t.Errorf("%v, %v", p.Foreign(), p.Opened())
+	}
+}

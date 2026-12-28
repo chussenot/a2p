@@ -480,12 +480,24 @@ func TestListedValues(t *testing.T) {
 			t.Errorf("%s: %v, %v", body, p, problems)
 		}
 	}
-	// The owner of main may go beyond a range, not beyond the list: a2p has no settings for another plan.
+	// A plan that a configuration adds is accepted when it is given, and the message names none of them.
+	if p, problems := k.Check(raw(t, `{"plan": "huge", "size": 1}`), "huge"); len(problems) > 0 || p["plan"] != "huge" {
+		t.Errorf("a plan of the configuration: %v, %v", p, problems)
+	}
+	if _, problems := k.Check(raw(t, `{"plan": "hug", "size": 1}`), "huge"); len(problems) != 1 || !strings.HasSuffix(problems[0].Content, "tiny, large, or another one that is listed for you") {
+		t.Errorf("no plan, beside one of the configuration: %v", problems)
+	}
+	// The owner of main may go beyond a range. Which plans there are, only the reader of a file knows.
 	if err := k.Fits(Parameters{"plan": "large", "size": 500}); err != nil {
 		t.Errorf("a file beyond the range: %v", err)
 	}
-	if err := k.Fits(Parameters{"plan": "huge", "size": 1}); err == nil {
-		t.Error("a file with a plan that is not listed was read")
+	if err := k.Fits(Parameters{"plan": "huge", "size": 1}); err != nil {
+		t.Errorf("a plan of a configuration: %v", err)
+	}
+	for _, plan := range []any{"Huge!", "../x", "", 5} {
+		if err := k.Fits(Parameters{"plan": plan, "size": 1}); err == nil {
+			t.Errorf("%v was taken for a plan", plan)
+		}
 	}
 }
 

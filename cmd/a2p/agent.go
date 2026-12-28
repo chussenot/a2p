@@ -52,6 +52,7 @@ func agent(args []string, stdout, stderr io.Writer) int {
 				return err
 			}
 			fmt.Fprintf(stderr, "created %s, %s\n", created.Name, created.ID)
+			printOpened(stderr, a.Policy)
 			return printToken("agent", token, stdout, stderr)
 		}
 	case "list":
@@ -102,6 +103,9 @@ func agent(args []string, stdout, stderr io.Writer) int {
 				return nil
 			}
 			fmt.Fprintf(stdout, "updated %s\n", names[0])
+			if changes.Policy != nil {
+				printOpened(stdout, changes.Policy)
+			}
 			return nil
 		}
 	case "rotate-token":
@@ -189,6 +193,15 @@ func readPolicy(path string) (*capacity.Policy, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return p, nil
+}
+
+// printOpened says what a policy opens that only the configuration of a server knows: nothing here can
+// tell a typing error from a name of that file.
+func printOpened(w io.Writer, p *capacity.Policy) {
+	fmt.Fprintf(w, "placements: %s\n", strings.Join(p.Opened(), ", "))
+	for _, plan := range p.Foreign() {
+		fmt.Fprintf(w, "%s is not a plan of a2p itself: it opens something only where a configuration offers it\n", plan)
+	}
 }
 
 // formerAgents reads the agents of a configuration of a2p serve from before the registry. The

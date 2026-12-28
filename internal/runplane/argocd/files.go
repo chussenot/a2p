@@ -2,6 +2,7 @@ package argocd
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/chussenot/a2p/internal/capacity"
@@ -151,6 +152,9 @@ func service(kind string, port int) format {
 		parse: func(content []byte) (string, capacity.Parameters, error) {
 			var v chartValues
 			owner, err := parseApplication(content, &v)
+			if k := capacity.Lookup(kind); err == nil && !slices.ContainsFunc(k.Plans, func(plan capacity.Plan) bool { return plan.Name == v.Plan }) {
+				err = fmt.Errorf("a2p has no settings for the plan %q", v.Plan)
+			}
 			return owner, capacity.Parameters{"plan": v.Plan}, err
 		},
 		connection: func(o runplane.Order) any {

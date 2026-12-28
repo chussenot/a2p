@@ -4,8 +4,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. Offerings and placements in the domain (a2p-m38.1)
 
-- [ ] 1.1 Types, checks and the choice; the plans of the code as offerings of `local`
-- [ ] 1.2 The policy: `placements`, declared plans, one test per row of the design's table
+- [x] 1.1 Types, checks and the choice; the plans of the code as offerings of `local`
+- [x] 1.2 The policy: `placements`, declared plans, one test per row of the design's table
 - Files: `internal/capacity/{offering,placement,plan,policy}.go`
 - Requirements: capacity-offerings: Placements are declared; Offerings are declared; The control plane chooses the placement; agent-access: A policy opens placements; A policy lists the values an agent may use
 - Depends on: separate-run-plane 5

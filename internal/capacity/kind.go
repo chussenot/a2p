@@ -168,21 +168,27 @@ func ParseID(id string) (*Kind, string) {
 func (k *Kind) ResourceName(name string) string { return "a2p-" + k.Prefix + "-" + name }
 
 // Fits checks what was read back from GitLab. Not the ranges: the owner of main may go beyond what
-// an agent can ask for.
+// an agent can ask for. Nor whether the plan exists: it can be of a configuration, and who reads the
+// settings of a file knows.
 func (k *Kind) Fits(p Parameters) error {
+	var plans []string
+	if plan, _ := p[planName].(string); wordPattern.MatchString(plan) {
+		plans = append(plans, plan)
+	}
 	raw := map[string]json.RawMessage{}
 	for key, value := range p {
 		raw[key], _ = json.Marshal(value)
 	}
-	if _, problems := k.check(raw, false); len(problems) > 0 {
+	if _, problems := k.check(raw, false, plans); len(problems) > 0 {
 		return fmt.Errorf("%s: %s", problems[0].Path, problems[0].Content)
 	}
 	return nil
 }
 
-// Check validates the parameters of a request: all of them, and nothing else.
-func (k *Kind) Check(raw map[string]json.RawMessage) (Parameters, []Problem) {
-	return k.check(raw, true)
+// Check validates the parameters of a request: all of them, and nothing else. plans are those that the
+// kind has beside those of the code.
+func (k *Kind) Check(raw map[string]json.RawMessage, plans ...string) (Parameters, []Problem) {
+	return k.check(raw, true, plans)
 }
 
 // CheckName returns what is wrong with the name of a Capacity with these parameters, which
@@ -196,7 +202,7 @@ func (k *Kind) CheckName(name string, p Parameters) []Problem {
 	return nil
 }
 
-func (k *Kind) check(raw map[string]json.RawMessage, ranges bool) (Parameters, []Problem) {
+func (k *Kind) check(raw map[string]json.RawMessage, ranges bool, plans []string) (Parameters, []Problem) {
 	p := Parameters{}
 	var problems []Problem
 	fail := func(name, format string, args ...any) {
@@ -224,8 +230,12 @@ func (k *Kind) check(raw map[string]json.RawMessage, ranges bool) (Parameters, [
 			switch n := utf8.RuneCountInString(v); {
 			case err != nil || d.Type != "string":
 				fail(d.Name, "%s must be a whole number", d.Name)
-			case len(d.Values) > 0 && !slices.Contains(d.Values, v):
-				// Also for a file of main: a2p knows nothing of a value that is not listed.
+			case slices.Contains(d.Values, v):
+			case d.Name == planName && slices.Contains(plans, v):
+			case d.Name == planName && len(plans) > 0:
+				// Not which ones the configuration added: this agent may have no right to them.
+				fail(d.Name, "%s must be one of: %s, or another one that is listed for you", d.Name, strings.Join(d.Values, ", "))
+			case len(d.Values) > 0 || d.Name == planName:
 				fail(d.Name, "%s must be one of: %s", d.Name, strings.Join(d.Values, ", "))
 			case ranges && (n < d.Minimum || n > d.Maximum):
 				fail(d.Name, "%s must have %d to %d characters", d.Name, d.Minimum, d.Maximum)

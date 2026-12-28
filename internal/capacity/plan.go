@@ -25,7 +25,7 @@ var redisPlans = []Plan{
 // A change cannot change it: the claim of a volume does not shrink, and not every storage
 // class can make one larger.
 func planParameter(plans []Plan) Parameter {
-	p := Parameter{Name: "plan", Type: "string", Required: true, Minimum: len(plans[0].Name), Immutable: true}
+	p := Parameter{Name: planName, Type: "string", Required: true, Minimum: len(plans[0].Name), Immutable: true}
 	var sizes []string
 	for _, plan := range plans {
 		p.Values = append(p.Values, plan.Name)
