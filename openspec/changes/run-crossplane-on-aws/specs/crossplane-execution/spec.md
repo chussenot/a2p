@@ -32,7 +32,7 @@ Crossplane SHALL set back what a chart states when it was changed in the cloud, 
 - **THEN** the history of the Capacity has the event, and `Available` has a message that says that it was made again
 
 ### Requirement: A release ends when the cloud has deleted
-A Capacity SHALL be `released` only when its Application and its managed resources are gone, and the cluster has the proof, written after them, that it removed them. That nothing is there SHALL NOT be proof. While the cloud refuses, the phase SHALL be `failed` with `release_failed` and its message, and what protects the data SHALL stay.
+A Capacity SHALL be `released` only when its Application and its managed resources are gone, and the cluster has the proof that it had all of them, managed by the provider, and removed them. That nothing is there SHALL NOT be proof. While the cloud refuses, the phase SHALL be `failed` with `release_failed` and its message, and what protects the data SHALL stay.
 
 #### Scenario: Storage that is not empty
 - **WHEN** the release of a storage with objects is merged
@@ -46,12 +46,16 @@ A Capacity SHALL be `released` only when its Application and its managed resourc
 - **WHEN** a release is merged while a new cluster has the namespace of the placement and not yet the provider's definitions
 - **THEN** the phase is never `released` before the resources were taken over and removed
 
+#### Scenario: Cluster that the cloud does not trust yet
+- **WHEN** a new cluster has the managed resources, AWS refuses its provider, and a release is merged
+- **THEN** the phase is `failed` or `releasing` until AWS trusts it, the bucket and the grants are as they were, and nothing says that they ended
+
 #### Scenario: Provider away
 - **WHEN** the provider does not run while a release is applied
 - **THEN** the phase is `releasing` until it is back, never `released`
 
 ### Requirement: One namespace, one configuration, one role per placement
-Each placement SHALL have a namespace with one provider configuration that takes the role of that placement. There SHALL be no configuration for the whole cluster. What agents request SHALL be able to install only the listed kinds of managed resource, in that namespace, and neither a configuration nor a Secret. Only the provider SHALL be able to get the token by which the role is taken, and nothing SHALL run in that namespace.
+Each placement SHALL have a namespace with one provider configuration that takes the role of that placement. There SHALL be no configuration for the whole cluster. What agents request SHALL be able to install only the listed kinds of managed resource in that namespace, and the jobs of the charts in another one that has no role; neither a configuration nor a Secret. Only the provider SHALL be able to get the token by which the role is taken, and nothing SHALL run in that namespace.
 
 #### Scenario: File with another configuration
 - **WHEN** a file on `main` holds a provider configuration, a Secret or an object of another namespace

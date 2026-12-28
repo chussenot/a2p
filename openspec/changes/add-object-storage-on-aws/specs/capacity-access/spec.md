@@ -68,10 +68,6 @@ Whoever wrote the file of an access, the engine SHALL refuse it unless the files
 - **WHEN** the request for an access was rejected, the service was released and requested by another agent, and the first merge request is opened again and merged
 - **THEN** nothing is granted
 
-#### Scenario: Service removed by hand
-- **WHEN** a merge request that a2p did not make removes the file of a storage that an access on `main` names
-- **THEN** its plan fails, and when it is merged nothing is removed and the execution is `failed`
-
 ### Requirement: A grant does not follow a namespace to another agent
 The creation of a namespace SHALL be refused with `name_unavailable` while a living access of another agent names it. An access whose namespace is gone or has another owner SHALL be `drifted`, with a message that says so.
 
@@ -82,3 +78,7 @@ The creation of a namespace SHALL be refused with `name_unavailable` while a liv
 #### Scenario: Namespace that came to another agent without a2p
 - **WHEN** a file that gives this namespace to another agent is merged by hand
 - **THEN** the access is `drifted` at the next observation, and the documentation tells the platform to remove it
+
+#### Scenario: Grant that ends before its namespace
+- **WHEN** an access is released and its namespace lives on
+- **THEN** the access is `released`

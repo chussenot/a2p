@@ -11,7 +11,7 @@ For a service that a cloud provides, the job that delivers the credential SHALL 
 
 #### Scenario: Right after the service
 - **WHEN** a service is on `main` and is still being made, and its owner requests an attachment
-- **THEN** the request is accepted, the attachment is `provisioning`, and it is `ready` within 5 minutes after the service is
+- **THEN** the request is accepted, the attachment is `reconciling` while its job waits, and it is `ready` within 5 minutes after the service is
 
 #### Scenario: Another database of the account
 - **WHEN** the identity of the job reads the administrator's secret of a database that a2p did not make
@@ -22,11 +22,15 @@ For a service that a cloud provides, the job that delivers the credential SHALL 
 - **THEN** the cloud refuses
 
 ### Requirement: A job outside the cluster checks the owner
-Before it reads a secret, the job for a service that a cloud provides SHALL compare the `uid` and the owner that the cloud has for the service with those of the attachment, and the owner of the agent's namespace too. When one differs, it SHALL fail and change nothing. This SHALL NOT depend on a2p.
+Before it reads a secret, the job for a service that a cloud provides SHALL compare the `uid` and the owner that the cloud has for the service with those of the attachment, and the owner of the agent's namespace too. When one differs, it SHALL fail and change nothing. The job that ends an attachment SHALL compare the service only. This SHALL NOT depend on a2p.
 
 #### Scenario: Database of another agent
 - **WHEN** a file that attaches the database of one agent to the namespace of another is merged by hand
 - **THEN** no user is made, no Secret is written, and the attachment is not `ready`
+
+#### Scenario: Namespace that went first
+- **WHEN** an attachment is released after its namespace was removed by hand
+- **THEN** its user is dropped from the database, and it is `released`
 
 #### Scenario: Name that another agent has now
 - **WHEN** a rejected attachment is opened again and merged after its database was released and another agent has that name
@@ -66,3 +70,18 @@ The cluster SHALL refuse to create or change a Secret, a ServiceAccount, a Role,
 #### Scenario: Service that came to another agent
 - **WHEN** a rejected attachment is reopened and merged after its service was released and another agent has that name
 - **THEN** Kubernetes refuses its ServiceAccount, Role and Job in the service's namespace, and no user is made
+
+### Requirement: File of an attachment
+The desired state SHALL be `platform/a2p-attachments/<name>.json`, or if declared `capacity/argocd/<placement>/attachment/<name>.json`: an Argo CD Application `a2p-att-<name>` of the chart `platform/attachment`, or `attachment-managed` for a service outside the cluster. Its values SHALL be name, owner, service, both namespaces, alias and rotation, if declared both ids too. It SHALL have the owner as an annotation, three finalizers, at most 5 retries of a synchronization, and no credential.
+
+#### Scenario: Finalizers in the file
+- **WHEN** `a2p-attachments` has synchronized an attachment, and the attachment is released
+- **THEN** the job that ends it runs: without the finalizers in the file, the parent removes those that Argo CD adds, and the user would stay
+
+#### Scenario: Execution
+- **WHEN** the file of an attachment is merged
+- **THEN** the Application of its directory, `a2p-attachments` or that of the placement, delivers it, and the rules of execution of a cache apply with that Application
+
+#### Scenario: Beside the platform's Applications
+- **WHEN** an attachment is requested, rotated and released
+- **THEN** no Application but the one that delivers it and its own changes, and the Application of the service does not change

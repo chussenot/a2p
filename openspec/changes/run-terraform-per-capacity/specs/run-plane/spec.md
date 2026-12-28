@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Evidence has a time
-A module SHALL say when its evidence was true, if it did not read it live. It SHALL take the newest evidence whose revision contains the accepted one, and SHALL NOT combine resources from evidence of different times.
+A module SHALL say when its evidence was true, if it did not read it live. It SHALL take the newest evidence whose revision contains the accepted one, and SHALL NOT combine two documents. What it reads live beside a document SHALL count as of the time of the observation.
 
 #### Scenario: Refresh after an apply
 - **WHEN** a refresh ended after the apply that made a Capacity

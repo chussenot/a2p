@@ -33,8 +33,8 @@ Estimates before a merge are not built: an infracost-like job in the pipeline ca
 | Loss | Expected | Measured |
 |---|---|---|
 | A cluster with Crossplane | Cloud resources go on; a new cluster takes them over from `main` | Time until all are `ready` |
-| A state | Restored from the version before; nothing is made twice | Time; the plan is empty |
-| A runner during an apply | Unlocked, imported, applied | Time, by someone who follows the page |
+| A state | The next apply takes over what exists; nothing is made twice | Time; the plan is empty |
+| A runner during an apply | The job is run again: it releases the old lock and takes over what exists | Time, by someone who follows the page |
 | Trust in GitLab's keys changed | Executions fail, workloads go on | Time until the new keys are trusted |
 | A role of a placement is stolen | Trust is removed; sessions end | Minutes until the last session is refused |
 | a2p's database | Restore and import | Time; what is missing |

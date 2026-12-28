@@ -17,7 +17,7 @@ Decisions: [ADR-0020](../../../docs/explanation/decisions/0020-terraform-per-cap
 
 References, `in_use` and their refusals are those of an attachment, with the same code. Two living grants for the same service, namespace and ServiceAccount are refused with `invalid_parameters`: their roles would add up. The placement and the module of a grant are those of its service: the operator declares an offering of `access` for each placement and module that offers a storage, `{"kind": "access", "module": "terraform-aws", "placements": ["aws-dev-eu"], "settings": {"root_module": 1}}`, and the server does not start without it (`add-offerings-and-placements`). `Order.Service` has the service's `uid`, and so has the file.
 
-**A namespace that changes hands.** A grant names a ServiceAccount in a namespace, and a namespace can be taken off `main` by hand, after which its name is free. Whoever got it would have the grant. So a creation of a namespace is refused while a living `access` names it, and the module reads the namespace, live, in each observation of an `access`: another owner, or none, makes the grant `different`, and so `drifted`, until the platform removes it.
+**A namespace that changes hands.** A grant names a ServiceAccount in a namespace, and a namespace can be taken off `main` by hand, after which its name is free. Whoever got it would have the grant. So a creation of a namespace is refused while a living `access` names it, and the module reads the namespace, live, in each observation of an `access`: another owner, or none, makes the grant `different`, and so `drifted`, until the platform removes it. It counts only while the file of the grant is on `main`: a grant can end while its namespace lives.
 
 Buckets are named `a2p-os-<name>-<uid12>`, and roles `a2p-acc-<name>-<uid12>`, where `uid12` is the first 12 hexadecimal digits of the `uid`, after `cap-`. The longest name has 60 characters, of the 63 that a bucket can have. So a later Capacity of the same name never meets what a former one left. Names of buckets are shared by all accounts in the world, and this one can be read in the merge request before the bucket exists. Somebody who takes it
 in their own account stops one request, and gets nothing: the execution finds a bucket that is not in the account of the placement or has another `uid`, and fails.
@@ -45,7 +45,7 @@ an error can be undone with. Every statement has the conditions `aws:SecureTrans
 
 ### A release
 
-The bucket has no `force_destroy`. S3 refuses to delete one with objects, versions or delete markers: the phase is `failed` with `release_failed`, and the message says that the storage is not empty. `release.json` of the root module forgets all settings, so that the bucket keeps its protection and its expiry rule while it waits.
+The bucket has no `force_destroy`. S3 refuses to delete one with objects, versions or delete markers: the phase is `failed` with `release_failed`, and the message says that the storage is not empty. The root module forgets all settings (`root.json`), so that the bucket keeps its protection and its expiry rule while it waits.
 
 A release is refused while an `access` names the storage, by a2p at the acceptance and by `a2p-terraform` for a merge request that a2p did not make. So afterwards no workload can delete anything. How it gets empty:
 
@@ -63,7 +63,7 @@ The merge request of the release says both.
 | Two OIDC providers | GitLab's issuer; the cluster's issuer |
 | State bucket | Versioned, encrypted, private, native locks (`use_lockfile`, which is off by default), for the two roles only |
 | Role `a2p-plan` | Trusts jobs of the requests' project, on any branch, with the audience `a2p:<placement>:plan`. Reads configuration of the kinds of resource, and the state. May read no object of an agent's bucket and no secret |
-| Role `a2p-apply` | Trusts protected `main` of that project with the audience `a2p:<placement>:apply`. Creates and changes buckets named `a2p-os-*` and roles under the path `/a2p/<placement>/`, only with the boundary. No bucket policy, no user, no key, no other service |
+| Role `a2p-apply` | Trusts protected `main` of that project with the audience `a2p:<placement>:apply`. Creates and changes buckets named `a2p-os-*` and roles under the path `/a2p/<placement>/`, only with the boundary, and only in its own account (`aws:ResourceAccount`). No bucket policy, no user, no key, no other service |
 | Policy `a2p-boundary` | The most that any role made by a2p can do: the object actions above on `a2p-os-*`, from the account itself |
 
 `a2p-apply` cannot change the boundary, itself, the providers or the state bucket's policy.
@@ -71,7 +71,7 @@ The merge request of the release says both.
 **What it can do if it is taken over.** It writes the trust policies of the roles it makes, and AWS has no condition that limits those. So it can make a role that somebody outside trusts, and through it read and write every bucket of this placement: the boundary limits which data, not to whom. This is the limit of least privilege here, and the reason for one account per trust domain. Where the
 account is in an organisation, a resource control policy that refuses principals from outside closes it; `prepare-production` asks for it.
 
-GitLab's token: a self-managed GitLab gives AWS `sub` and `aud` only, so the project puts `job_project_id`, `ref_type`, `ref` and `ref_protected` into `sub`, and the definition of each job names its placement and command in `aud` (`run-terraform-per-capacity`, which also says why `project_id` is not enough). The trust policy of `a2p-apply` tests both for the exact value; that of `a2p-plan` tests the audience for the exact value, and of `sub` the project only. If AWS cannot reach the issuer, both documents of it are published in a bucket and GitLab names that address as its issuer; the same is done for the
+GitLab's token: a self-managed GitLab gives AWS `sub` and `aud` only, so the project puts `job_project_id`, `ref_type`, `ref` and `ref_protected` into `sub`, and the definition of each job names its placement and command in `aud` (`run-terraform-per-capacity`, which also says why `project_id` is not enough). The trust policy of `a2p-apply` tests both for the exact value; that of `a2p-plan` tests the audience for the exact value, and of `sub` the project only, by a pattern that ends with the separator after the number, because `4*` would be project 40 too. If AWS cannot reach the issuer, both documents of it are published in a bucket and GitLab names that address as its issuer; the same is done for the
 cluster's keys. The bootstrap takes the addresses as variables.
 
 ## Identities at work

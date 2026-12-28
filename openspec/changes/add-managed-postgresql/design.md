@@ -53,9 +53,9 @@ at the acceptance beyond what is read today, that the service is on `main`.
 The job of today runs beside the pod of the service. This one runs in `a2p-jobs-<placement>`, a namespace without the ServiceAccount of Crossplane (`run-crossplane-on-aws`):
 
 1. It takes the identity of the placement for attachments, `a2p-attach`, by its ServiceAccount: describe databases and read the administrators' secrets of those that a2p made, nothing else.
-2. It checks the owner. The tags of the database must have the `uid` of the service and the owner of the attachment, and the agent's namespace the annotation with the same owner. Otherwise it ends as failed, before it has read a secret. In the cluster an admission policy does this by the namespace of the service (`capacity-attachment`, "Objects of an attachment stay with its owner"). Here the job runs in a namespace that belongs to no agent, so the
-   policy leaves out the namespaces for jobs, and the job has to look.
-3. It waits for the database, at most 40 minutes: an attachment can be requested right after its service.
+2. It waits for the database, at most 40 minutes: an attachment can be requested right after its service.
+3. It checks the owner. The tags of the database must have the `uid` of the service and the owner of the attachment, and the agent's namespace the annotation with the same owner. Otherwise it ends as failed, before it has read a secret. In the cluster an admission policy does this by the namespace of the service (`capacity-attachment`, "Objects of an attachment stay with its owner"). Here the job runs in a namespace that belongs to no agent, so the
+   policy leaves out the namespaces for jobs, and the job has to look. The job that ends an attachment compares the database only: its user must go also when the agent's namespace went first.
 4. It connects with TLS, makes or alters the user, and drops it on a release, with the SQL of today.
 5. It writes the Secret into the agent's namespace, as today.
 
@@ -70,15 +70,15 @@ The Secret gets the certificate authority under the key `ca.crt`, and `url` has 
 
 1. The release is refused while attachments exist, by a2p at the acceptance and by `a2p-terraform` for a merge request that a2p did not make: a file on `main` that names the database stops its removal, before the lock is taken off.
 2. The merge request says: the database stops; its backups stay as many days as the plan states; a restore is made by the platform. The plan job says the same, whoever wrote the merge request.
-3. The job applies the last version of the file once more with `releasing = true` (`release.json`, `prepare`), which takes the protection off: the provider's own, and on Cloud SQL Terraform's too, which is in the state.
-4. It removes the instance. RDS keeps the automated backups (`delete_automated_backups = false`) and removes them itself after their days; no final snapshot, which nobody would remove. RDS writes its transaction logs away every five minutes, so the backups can lack the last rows at that moment. Agents could write until their last attachment ended, which was before the release was merged. So the program waits until the latest time that RDS can restore to is later than that merge, at most 15 minutes, and otherwise fails, to be tried again by `finish`. Cloud SQL makes a final backup with an expiry
+3. The job applies the last version of the file once more with `releasing = true` (`prepare` in `root.json`), which takes the protection off: the provider's own, and on Cloud SQL Terraform's too, which is in the state.
+4. It removes the instance. RDS keeps the automated backups (`delete_automated_backups = false`) and removes them itself after their days; no final snapshot, which nobody would remove. RDS writes its transaction logs away every five minutes, so the backups can lack the last rows at that moment. Agents could write until their last attachment ended, which was before the release was merged. So the program waits until the latest time that RDS can restore to is later than that merge, at most 15 minutes, and otherwise fails, to be tried again by `finish`. It waits for an instance that is available only: one that is stopped or broken writes nothing, and its backups would never move on. Cloud SQL makes a final backup with an expiry
    of the same days.
 5. On Cloud SQL, the database `app` and its users are resources of their own, which Terraform would delete *before* the instance and so before the final backup. They have `deletion_policy = "ABANDON"` from the beginning, and are in `forget`.
 6. If the removal fails, the lock against deletion stays off, encryption and network stay as they are, and the phase is `failed` with `release_failed`; `finish` tries again the next day. If the release is taken back instead, the next apply turns the lock on again, as the file says.
 
 ## Restore
 
-By the platform, as a procedure: a new Capacity whose file has the setting `restore_from`, written by a person in a merge request, which the module accepts and an offering cannot have. It is the `uid` of the source. `a2p-terraform` looks for the last file of that `uid` in the history of `main` and refuses one of another owner, so that a wrong line gives nobody the rows of somebody else. Attachments are requested again. The scenario does it twice per cloud: from a living database to a minute, and from one that was released.
+By the platform, as a procedure: a new Capacity whose file has the setting `restore_from`, written by a person in a merge request, which the module accepts and an offering cannot have. It is the `uid` of the source. `a2p-terraform` reads the owner in the output `capacity` of the source's state, which outlives its end, and refuses another one, so that a wrong line gives nobody the rows of somebody else. Attachments are requested again. The scenario does it twice per cloud: from a living database to a minute, and from one that was released.
 
 ## Failure
 

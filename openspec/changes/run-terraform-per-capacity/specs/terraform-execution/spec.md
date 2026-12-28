@@ -69,6 +69,10 @@ An execution SHALL bring a Capacity to what the newest `main` says, whatever com
 - **WHEN** `main` cannot be read during an apply
 - **THEN** the execution fails and nothing is removed
 
+#### Scenario: Another id in the same file
+- **WHEN** a commit changes only the `uid` in a file
+- **THEN** its plan and its apply fail, and the former Capacity is as it was
+
 #### Scenario: Main restored from a backup
 - **WHEN** `main` is set back to a commit from before a Capacity was made, under a name that was used and released before
 - **THEN** the schedule removes nothing of it
@@ -141,7 +145,7 @@ The file of a Capacity SHALL name the version of its root module. A version that
 - **THEN** its execution fails with a message that says so, and nothing is changed or removed
 
 ### Requirement: The end needs proof
-`released` SHALL need a document that says that this Capacity ended. The program SHALL write that only when its state has nothing left and the provider, asked by name, has nothing that belongs to it. A state that is missing or empty SHALL NOT be enough. The end SHALL be kept with the state, and each scheduled run SHALL publish it again.
+`released` SHALL need a document that says that this Capacity ended. The program SHALL write that only when its state has nothing left and the provider, asked by name, has nothing that belongs to it. A state that is missing or empty SHALL NOT be enough. The end SHALL be kept with the state, under the `uid`, and each scheduled run SHALL publish it again under the `uid`.
 
 #### Scenario: State lost before the release was applied
 - **WHEN** the state of a Capacity is lost, and its release is merged and executed
@@ -150,6 +154,14 @@ The file of a Capacity SHALL name the version of its root module. A version that
 #### Scenario: Never applied
 - **WHEN** a creation and its release are both merged before a job looked at the first, or the file was refused by every job
 - **THEN** the release ends as `released`, and the name is free
+
+#### Scenario: Name used twice
+- **WHEN** a Capacity ended, a later one with its kind and name is released, and the provider refuses
+- **THEN** the phase of the later one is `failed`, whatever is still published about the former one, and the name is not free
+
+#### Scenario: File put back after the end
+- **WHEN** a person puts the file of a Capacity that ended back on `main`
+- **THEN** its execution fails with a message that says so, and nothing is made
 
 #### Scenario: Killed before it said so
 - **WHEN** the job of a release is killed after it removed everything
@@ -160,11 +172,15 @@ The file of a Capacity SHALL name the version of its root module. A version that
 - **THEN** the phase is `released`
 
 ### Requirement: What an interrupted execution left is taken over
-When a resource of a Capacity exists at the provider and is not in its state, an execution SHALL take it over if it has the `uid` of the Capacity and is in its placement. Otherwise the execution SHALL fail and change nothing. This SHALL need no input of a person but the start of a job.
+When a resource of a Capacity exists at the provider and is not in its state, an execution SHALL take it over if it has the `uid` and the owner of the Capacity and is in its placement. Otherwise the execution SHALL fail and change nothing. This SHALL need no input of a person but the start of a job.
 
 #### Scenario: Job killed during an apply
 - **WHEN** the pod of the job is killed after the namespace was made and before the state was written, and the owner runs the job again after the limit of a job
 - **THEN** the Capacity is `ready`, nothing was made twice, and no other was touched
+
+#### Scenario: File with the id of another Capacity
+- **WHEN** a merged file has the `uid` of a namespace of another agent
+- **THEN** its execution fails, and that namespace keeps its owner
 
 #### Scenario: Something else has the name
 - **WHEN** a namespace with the name of the Capacity exists without its `uid`
@@ -180,3 +196,17 @@ While the file of a Capacity is on `main`, an execution SHALL NOT delete or repl
 #### Scenario: Version that would replace it
 - **WHEN** a new version of a root module would replace the resource
 - **THEN** the plan on the merge request fails, and so does the apply if it is merged
+
+### Requirement: What is in use is not removed
+While a file on `main` names a Capacity as its service or its namespace, the plan and the apply of its removal SHALL fail with a message that says which one, and remove nothing. This SHALL NOT depend on a2p, which refuses such a release already when it is requested.
+
+#### Scenario: Removed by hand while it is used
+- **WHEN** a merge request that a2p did not make removes the file of a namespace that an attachment on `main` names
+- **THEN** its plan fails, and when it is merged the namespace stays and the execution is `failed`, until the attachment is released and the next schedule ends it
+
+### Requirement: The place is the one that was meant
+The file of a Capacity in a cloud SHALL state account and region. Before it plans or removes anything, the program SHALL compare them with what the pipelines know of the placement and with the account that its identity has, and SHALL fail when one differs.
+
+#### Scenario: Wrong line about a placement
+- **WHEN** the pipelines' list of placements gives one the account or the region of another, and a release is merged
+- **THEN** the execution fails with a message that names both, nothing is removed, and the phase is not `released`

@@ -12,7 +12,8 @@ Decision: [ADR-0019](../../../docs/explanation/decisions/0019-offerings-and-plac
   ],
   "offerings": [
     {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local-b", "local"],
-     "description": "64 MiB, 256 MiB of storage", "settings": {"memory_mib": 64, "storage_mib": 256}}
+     "description": "64 MiB, 256 MiB of storage", "settings": {"memory_mib": 64, "storage_mib": 256}},
+    {"kind": "attachment", "module": "argocd", "placements": ["local-b"], "description": "For services of local-b", "settings": {}}
   ]
 }
 ```
@@ -62,14 +63,14 @@ At the acceptance, in the transaction: the offering for kind and plan; its place
 
 A change and a release take what was recorded. An offering that is gone, or a policy that lost the placement, does not stop a change of what exists or its release: the policy is asked for the kind and the limits, as today.
 
-**A kind that goes where its service is.** An `attachment` is made in the placement of its service, and nothing is chosen. It still has an offering, which says what the operator decides about it there: module and settings. So such a kind can have one offering per placement, and the one of the service's placement is taken. The code has that of `local`. A placement that offers a kind which is connected in this way
+**A kind that goes where its service is.** An `attachment` is made in the placement of its service, and nothing is chosen. It still has an offering, which says what the operator decides about it there: module and settings. So such a kind can have one offering per placement and module, and the one of the service's placement is taken. The code has that of `local`. When there are two, the kind says which: an `access` (`add-object-storage-on-aws`) goes by the module of its service, an `attachment` has one module only. A placement that offers a kind which is connected in this way
 must have one, or the server does not start: otherwise its services could be made and not be used. Its namespace can be of any placement in the same cluster. A policy opens such a kind by its name; the placement was opened with the service.
 
 A name is free when it is free at every path that a configured module and placement can give the kind, the one of format 1 included; that is one listing of the tree of `main` for a creation. Resources of two Capacities cannot collide, because a kind and name exist once in all placements. For everything after the creation the recorded path is read, and no other.
 
 ## What is recorded
 
-A request is accepted now and delivered later, perhaps by another server and after the configuration changed. So the acceptance records, in its transaction, all that the file will say: the placement with the Capacity, and with the *request* the settings that its offering has now, or for a change those of the file on `main`. Delivery renders from the record and never looks at an offering; so does what a released Capacity says of its remains.
+A request is accepted now and delivered later, perhaps by another server and after the configuration changed. So the acceptance records, in its transaction, all that the file will say: the placement with the Capacity, and with the *request* what offering and placement put into the file now, which is the settings, the project, the repository and the revision; for a change or a release, those of the file on `main`. Delivery renders from the record and never looks at an offering; so does what a released Capacity says of its remains.
 A rollout that is merged while a change waits meets it in Git, which merges line by line or reports a conflict.
 
 ## Module and file
@@ -77,7 +78,7 @@ A rollout that is merged while a change waits meets it in Git, which merges line
 ```go
 type Order struct { /* … */ UID string; Placement capacity.Placement; Settings map[string]any; Service *Ref }
 type Ref struct { Kind, Name, UID, Plan string } // the service of an attachment, as recorded; its placement is the order's
-type Description struct { /* … */ Providers []string } // of the placements that it can serve
+type Description struct { /* … */ Providers map[string][]string } // for each kind: of the placements in which it can make it
 type Module interface { /* … */ CheckOffering(capacity.Offering, []capacity.Placement) error }
 ```
 
@@ -86,7 +87,7 @@ type Module interface { /* … */ CheckOffering(capacity.Offering, []capacity.Pl
 - What is observed is compared with the file on `main`, not with the offering.
 - A change that an agent requests keeps the settings and the revision that the file has: an agent changes its parameters, never what the platform decided. New settings reach a Capacity that exists by a reviewed rollout only (`operate-control-plane`).
 - `uid` is the id that a2p gives a Capacity when it accepts its creation; another one of the same name later has another. In format 2 it is a value of the file, with that of the service for an attachment, so that an import finds both.
-- The record in the commit and in the merge request gets `module`, `placement` and `format` when they are not those of the code, so that an import can tell them for a Capacity that is not on `main`. A record of a plan that the code does not know is read, not dropped: its plan is checked for its form only.
+- The record in the commit and in the merge request gets `module`, `placement`, `format` and `uid` when they are not those of the code, so that an import can tell them for a Capacity that is not on `main`. The import takes the `uid` from the file or from there, and makes a new one only for format 1: with another `uid`, no state and no proof of an end would be found again. A record of a plan that the code does not know is read, not dropped: its plan is checked for its form only.
 - The path has the module, so that two modules never share a directory, and the placement, so that one parent Application, one `AppProject` and later one role have exactly one directory.
 
 A name stays unique per kind over all placements, because `redis.orders` is an identity.
@@ -96,8 +97,8 @@ A name stays unique per kind over all placements, because `redis.orders` is an i
 `platform/apps/a2p-local-b.yaml` applies `capacity/argocd/local-b/`, recursively, in the project `a2p-requests`, which allows Applications in the namespace `argocd` only. Each of these belongs to the project `a2p-local-b`, which allows the namespaces `a2p-*`, and what the charts of services
 install, and no cluster role. That is stricter than the project `default` of today, whose Capacities stay as they are.
 
-An Application in the namespace `argocd` can name any project, any repository, a branch, and values of its own. A merged file could so point at a branch that a stolen token can push to later, without a merge. Review is not enough against that. An admission policy fails closed on every Application but the platform's own. A name does not make one: a requested file can choose its name, and Argo CD would then overwrite the platform's. The platform's own are those that have a listed name *and* whose annotation `argocd.argoproj.io/tracking-id`, which Argo CD writes itself, says that the platform's root Application delivered them. The parents of requests have the
-sync option `FailOnSharedResource=true`. For the others:
+An Application in the namespace `argocd` can name any project, any repository, a branch, and values of its own. A merged file could so point at a branch that a stolen token can push to later, without a merge. Review is not enough against that. An admission policy fails closed on every Application but the platform's own. A name does not make one: a requested file can choose its name, and Argo CD would then overwrite the platform's. The platform's own are those that have a listed name *and* whose annotation `argocd.argoproj.io/tracking-id`, which Argo CD writes itself, says that the platform's root Application delivered them. The root itself, which `scripts/platform.sh` applies, is known by its name and by having no such annotation: a requested file with its name would get the one of its parent. Argo CD's option `FailOnSharedResource` is not used: one file with a taken name would stop the whole parent, and so every agent of the placement.
+For the others:
 
 - its project is the one of its placement, or `default` for the directories of format 1;
 - its source is one, `spec.source`, whose repository, path and revision are among those that the parameter object of the policy lists for the project. `platform/` has that object: a2p's configuration does not decide it;
@@ -115,7 +116,7 @@ Applications of format 1 satisfy the same rules today, so the policy covers them
 | An agent asks for a plan of a placement it may not use | Policy, before anything is written; the message does not name the placement |
 | Someone adds a placement or a plan to the configuration | No policy has it |
 | A merged file installs something else, follows a branch, or gives the chart another image | Admission on the Application and the keys of its values; `AppProject` on what it installs; review |
-| A merged file takes the name of one of the platform's Applications | Admission, by who delivered it; the parent refuses a shared resource |
+| A merged file takes the name of one of the platform's Applications | Admission, by who delivered it |
 | The configuration gives an old placement a new account | The recorded identity of the placement |
 | A setting that holds a credential | The module knows its settings by name and type; none is free text of more than 64 characters |
 

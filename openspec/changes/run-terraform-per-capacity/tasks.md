@@ -17,7 +17,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - [ ] 2.2 The table of releases in the design, row by row; failure of one, two applies at the same time, settings to forget, a lock that is too old, a resource with another `uid`, one that was deleted by hand, a replacement, a `git` that fails, a tag called `main`, an expression, a sensitive value, a killed process
 - [ ] 2.3 The root module of a namespace with its `root.json` and `find`, and a test that searches its state for secrets
 - Files: `cmd/a2p-terraform/`, `terraform/modules/local/namespace/`, `mise.toml`
-- Requirements: terraform-execution: One state per Capacity; New versions of a root module change nothing by themselves; An execution converges on the newest main; A release that has not ended is tried again; An execution publishes evidence; The end needs proof; What exists is looked at on a schedule; What an interrupted execution left is taken over; What holds data is made once
+- Requirements: terraform-execution: One state per Capacity; New versions of a root module change nothing by themselves; An execution converges on the newest main; A release that has not ended is tried again; An execution publishes evidence; The end needs proof; What exists is looked at on a schedule; What an interrupted execution left is taken over; What holds data is made once; What is in use is not removed; The place is the one that was meant
 - Depends on: 1
 - Proof: `mise run check`
 

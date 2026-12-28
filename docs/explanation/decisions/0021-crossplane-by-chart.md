@@ -22,7 +22,7 @@ observe, change and release them. A bucket needs about six managed resources.
 - **An `AppProject` per placement** limits what a requested file can install to the listed kinds in that namespace.
 - **Admission makes a requested file data.** An Application could name any chart and revision. A policy that fails closed lets a requested one name only the repository, the chart, the revision and the project that the platform allows, and the values that the chart lists. Images are constants of the chart, because its jobs check who owns what.
 - **Settings of a bucket are not deleted, they end with it.** Their objects have no `Delete` in their management policies, so that a bucket that S3 refuses to delete stays private, encrypted and with its expiry.
-- **The end is written down.** After the managed resources are gone, a hook of Argo CD writes that into the cluster, and only then a2p says `released`. That nothing is there is no proof: a cluster that was built again has nothing either.
+- **The end is written down.** A job writes into the cluster that it had all managed resources, and another one, after they are gone, that they ended. Only then a2p says `released`. That nothing is there is no proof: a cluster that was built again has nothing either.
 - **A cluster serves one environment.** One provider process can take the role of each of its placements, so production is not beside the rest.
 - **Only the packages and definitions that are used** are installed and activated.
 

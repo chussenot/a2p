@@ -26,7 +26,7 @@ that ServiceAccount and has the rights of `a2p-apply`, without the state bucket.
 
 If this source does not work as documented, which task 1 tries first: the provider's own role may only assume the roles of placements. The isolation between placements of one cluster is then the provider's, not the cloud's, and the documentation says so.
 
-Only the platform writes a `ProviderConfig`. The `AppProject` of a placement allows the eight kinds of the charts in this one namespace, the check's job in the namespace for jobs, and nothing else.
+Only the platform writes a `ProviderConfig`. The `AppProject` of a placement allows the eight kinds of the charts in this one namespace, the jobs of the charts in the namespace for jobs, and nothing else.
 
 ## Evidence
 
@@ -45,21 +45,29 @@ What the file means for `spec.forProvider` is in Go, as for `gitlab-group` today
 
 - **A bucket that was made again.** When someone deletes a bucket, Crossplane makes an empty one, and everything is `ready`. The module puts the creation time of the external resource among the evidence, `crossplane.io/external-create-succeeded`. When it changes without a request, the event `capacity.observed` of that look says `recreated` in its data, which needs no new type, and the
   message of `Available` says so until the next change.
+- **The namespace of a grant.** For an `access`, the module also reads the owner of the namespace that it names, live, as with Terraform (`add-object-storage-on-aws`).
 - **Paused.** An object with the annotation `crossplane.io/paused` is Broken, "paused by the platform", as nothing keeps its promise.
 
 A drift that Crossplane corrects between two observations is not seen, and is in the cloud's audit log. The documentation says so.
 
 ## Release
 
-The file goes; the parent removes the Application; its finalizer removes the managed resources in the foreground; each keeps its own finalizer until AWS has deleted what it stands for. Then Argo CD runs a `PostDelete` hook, as it does for attachments today: a job that writes the ConfigMap `a2p-ended-<uid>` into `a2p-jobs-<placement>`.
+The file goes; the parent removes the Application; its finalizer removes the managed resources in the foreground; each keeps its own finalizer until AWS has deleted what it stands for. Then Argo CD runs a `PostDelete` hook, as it does for attachments today.
 
-**That ConfigMap is the proof of the end.** That nothing is there proves nothing: a cluster that was built again after the merge of a release, or that never got to the creation, has neither Application nor managed resources, though nobody told AWS to delete anything. `released` needs the Application and the managed resources gone *and* the ConfigMap there. a2p reads it by its name. They stay: a hundred bytes for a Capacity that was.
+**That nothing is there proves nothing.** A cluster that was built again after the merge of a release has neither Application nor managed resources, though nobody told AWS to delete anything. And two facts from the source of both programs make the hook alone too little: Argo CD runs it as soon as it finds no object, also when there never was one, for example because the provider's definitions were missing; and Crossplane sets its finalizer only after it could read the resource in AWS, so an object that was never read vanishes at
+once while its bucket lives. So the proof has three parts:
 
-When the parent has carried out the removal and there is no proof, the phase is `failed` with `release_failed`, and the message says that this cluster never had the Capacity. The platform puts the file back with a commit on `main`, waits until the resources took over what exists, and removes it again.
+1. The chart states Crossplane's finalizer, `finalizer.managedresource.crossplane.io`, on each managed resource. Then none can go before the provider has seen that AWS has nothing.
+2. A job in each synchronisation reads the managed resources of the chart, and when all are there with their finalizer, writes the ConfigMap `a2p-<uid>` into `a2p-jobs-<placement>`: `made`, with kind, name and owner. It fails when the ConfigMap is there for another kind, name or owner.
+3. The `PostDelete` job turns `made` into `ended`. Without `made` it writes nothing, says so and ends well: if it failed, the Application would stay, and nobody could begin again.
+
+`released` needs the Application and the managed resources gone *and* the ConfigMap that says `ended` for this kind and name. a2p reads it by its name. They stay: a hundred bytes for a Capacity that was.
+
+When the parent has carried out the removal and there is no proof, the phase is `failed` with `release_failed`, and the message says that this cluster never had the Capacity whole. The platform puts the file back with a commit on `main`, waits until the resources took over what exists, and removes it again. A file that the cluster refused from the beginning cannot be put back: for that one the platform looks into the account for the name, and writes the ConfigMap itself.
 
 A full bucket keeps `Bucket` in deletion with `Synced=False`. That is a refusal of the cloud, so the evidence is an execution that failed, and the phase is `failed` with `release_failed`, as with Terraform. Crossplane goes on trying by itself, and the release ends when the bucket is empty.
 
-**An absent file is a deletion here**, while Terraform needs a commit that removed it. If GitLab is restored to an older `main`, Argo CD would revoke newer grants and delete newer empty buckets. So the procedure for a restore of GitLab stops Argo CD's controller first, and compares `main` with a2p's registry before it starts again; `scripts/gitlab.sh`, which refuses to push an empty directory today, covers `capacity/`.
+**An absent file is a deletion here**, while Terraform needs a commit that removed it. There is also no plan that could refuse. So when somebody removes the file of a storage by hand while a grant names it, an empty bucket goes and a full one is refused by AWS; the grant then names a bucket whose name nobody gets again. If GitLab is restored to an older `main`, Argo CD would revoke newer grants and delete newer empty buckets. So the procedure for a restore of GitLab stops Argo CD's controller first, and compares `main` with a2p's registry before it starts again; `scripts/gitlab.sh`, which refuses to push an empty directory today, covers `capacity/`.
 
 ## Failure and recovery
 
@@ -67,10 +75,10 @@ A full bucket keeps `Bucket` in deletion with `Synced=False`. That is a refusal 
 |---|---|---|
 | The provider's pod is down | Conditions stay as they were. The provider's own health is not seen by this | An alert of the platform, `prepare-production` |
 | AWS refuses | `degraded` with the message | Rights are corrected; the provider tries again by itself |
-| The cluster is lost | `unknown` | A new cluster, `main`; the objects have their external names from the chart and take over what exists. They can only find a bucket of the same Capacity, because the name has a part of its `uid`. a2p compares the account in the ARN that the provider reports with the placement's |
+| The cluster is lost | `unknown` | A new cluster, `main`; the objects have their external names from the chart and take over what exists. They can only find a bucket of the same Capacity, because the name has a part of its `uid`. An ARN of a bucket does not say its account, so the role has the condition `aws:ResourceAccount` in each statement: AWS refuses it a bucket of somebody else, which is then an error and never `ready` |
 | The cluster is lost with a release under way | `failed`, no proof of the end | The file is put back, then removed |
 | etcd is restored to an earlier time | Capacities that were made since are made again and take over what exists; releases since are carried out again | None. Proofs that were lost concern releases that a2p has recorded as ended |
-| A release is reverted while its bucket is in deletion | The object cannot be saved: Kubernetes ends it once the bucket is empty, and Argo CD makes it again, empty | The bucket's objects are safe as long as there are some. The platform removes the finalizer of the object, without deletion in AWS, and Argo CD makes the object that takes the bucket over |
+| A release is reverted while its bucket is in deletion | The object cannot be saved: Kubernetes ends it once the bucket is empty, and Argo CD makes it again, empty | The bucket's objects are safe as long as there are some. The platform removes the finalizer of the object, without deletion in AWS, and Argo CD makes the object that takes the bucket over and says `made` again |
 | An object removed by hand from the cluster | Argo CD makes it again; meanwhile the provider deletes the bucket if it is empty | As for a bucket deleted by hand |
 
 ## The same request, two engines
@@ -80,7 +88,7 @@ The scenario has one list of steps, and runs it with an offering bound to each e
 ## Security
 
 **Owner of a grant.** Terraform's program refuses an access whose service or namespace is not there with the same owner. Here a job of the chart of an access does it, before Argo CD synchronises anything (a `PreSync` hook, with an image that the chart names): it reads the Application of the storage and the namespace, and fails unless both exist, have the owner of the access, and the storage's bucket is the one that the access names. It runs in a namespace
-for such jobs, `a2p-jobs-<placement>`, where no role of a cloud can be had, with `get` on Applications and namespaces. An admission policy could compare owners, and could not require that something exists. A file cannot leave the job out, because admission pins the chart and its revision.
+for such jobs, `a2p-jobs-<placement>`, where no role of a cloud can be had, with `get` on Applications and namespaces. The two jobs that write the ConfigMap have another ServiceAccount, with `get` on the managed kinds in the namespace of the placement, and `get`, `create` and `update` on ConfigMaps in this one. An admission policy could compare owners, and could not require that something exists. A file cannot leave the job out, because admission pins the chart and its revision.
 
 A second policy that somebody put on a granted role by hand is found by Terraform and not by Crossplane, whose `Role` does not list what it did not make. Only an administrator of the account can do that. The documentation says so.
 
@@ -90,7 +98,8 @@ Beside the table of `add-object-storage-on-aws`, which this engine must pass too
 |---|---|
 | A requested Application with a `ProviderConfig`, a `Secret` or another namespace | `AppProject` |
 | A managed resource that names the `ProviderConfig` of another placement | It is namespaced |
-| a2p reads a connection Secret | It has `get` on the managed kinds only |
+| A merged file has the `uid` of another Capacity, and another owner | For one that this cluster made, the ConfigMap. For one that Terraform made, only the check of all files in the merge request (`run-terraform-per-capacity`) and the review: Crossplane takes over what has the name and compares no owner. The documentation says so |
+| a2p reads a connection Secret | It has `get` on the managed kinds, and on ConfigMaps in the namespaces for jobs, only |
 | A pod of the cluster asks for the placement's ServiceAccount token | RBAC: only the provider may, by name |
 
 ## Migration and compatibility

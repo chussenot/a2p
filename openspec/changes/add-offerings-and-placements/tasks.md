@@ -24,7 +24,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [ ] 3.1 Migration `0010`; the choice, the settings and the identity of the placement in the transaction; work handed out by placement; kinds and refusals as specified; the administrator's output
 - [ ] 3.2 A removed offering, a missing placement, a name taken at another path, the placement of an attachment
-- [ ] 3.3 The record with module, placement and format; an import from paths and from merge requests
+- [ ] 3.3 The record with module, placement, format and `uid`; an import, which keeps the `uid`, from paths and from merge requests
 - Files: `internal/store/`, `internal/server/{write,catalog,import}.go`, `cmd/a2p/`
 - Requirements: run-plane: Work is handed out by placement too; capacity-offerings: The name of a placement stands for one place; A file states what its offering meant; The control plane chooses the placement; An agent does not see where; An offering ends in an orderly way; An attachment is where its service is; Git alone gives back the placement; capacity-lifecycle: Desired state is the file on main; capacity-redis: Parameters of a redis; capacity-postgresql: Parameters of a postgresql; capacity-mysql: Parameters of a mysql; capacity-rabbitmq: Parameters of a rabbitmq; capacity-kafka: Parameters of a kafka
 - Depends on: 2

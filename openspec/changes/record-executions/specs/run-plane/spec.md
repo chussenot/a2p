@@ -21,8 +21,8 @@ At the start, a2p SHALL check that the registry has the module of every living C
 - **THEN** the server starts
 
 ### Requirement: A server works on what it can read
-A server SHALL take a delivery or an observation only of a Capacity whose module and format its registry has. It SHALL leave the others as they are, for a server that can. What agents read of such a Capacity SHALL be what was last recorded.
+A server SHALL take a delivery or an observation only of a Capacity whose module and format its registry has. It SHALL leave the others as they are, for a server that can. What agents read of such a Capacity SHALL be what was last recorded. A change or a release of it SHALL be answered with 503 `upstream_unavailable` and a time to try again, and change nothing.
 
 #### Scenario: Two servers of different versions
 - **WHEN** a newer server accepted a Capacity in a format that an older one, which runs beside it, does not have
-- **THEN** the older one neither delivers nor observes it, its phase does not change by the older one, and the newer one brings it to `ready`
+- **THEN** the older one neither delivers nor observes it, its phase does not change by the older one, the newer one brings it to `ready`, and a release that reaches the older one is answered with 503 and accepted by the newer one

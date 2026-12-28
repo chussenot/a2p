@@ -21,7 +21,7 @@ The server SHALL record provider, account and region of a placement with the fir
 - **THEN** the server exits with 1 and names the placement
 
 ### Requirement: Offerings are declared
-The configuration SHALL be able to declare offerings: a kind, its plan if it has plans, a module, settings that this module knows, placements that it serves, and a description. For a kind without plans it SHALL replace that of the code, for new Capacities only. Two with the same kind and plan, a plan of the code, or an unknown name SHALL prevent the start; a kind that goes where its service is can have one per placement.
+The configuration SHALL be able to declare offerings: a kind, its plan if it has plans, a module, settings that this module knows, placements that it serves, and a description. For a kind without plans it SHALL replace that of the code, for new Capacities only. Two with the same kind and plan, a plan of the code, or an unknown name SHALL prevent the start; a kind that goes where its service is can have one per placement and module.
 
 #### Scenario: Setting that the module does not know
 - **WHEN** an offering has the setting `memory_mb`
@@ -110,7 +110,7 @@ The cluster SHALL refuse an Application of a request whose project, repository, 
 - **THEN** the cluster refuses it
 
 ### Requirement: Git alone gives back the placement
-The path of a file SHALL be enough to know its module, placement, kind and name. An import into an empty database SHALL record them. For one that is not on `main`, the record of its merge request SHALL say them. A file in a directory of a module or placement that is not configured SHALL be named and SHALL NOT be imported.
+The path of a file SHALL be enough to know its module, placement, kind and name. An import into an empty database SHALL record them. Its id SHALL be that of the file. For one that is not on `main`, the record of its merge request SHALL say all of them. A file in a directory of a module or placement that is not configured SHALL be named and SHALL NOT be imported.
 
 #### Scenario: Database lost
 - **WHEN** the database is lost and the import is applied

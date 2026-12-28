@@ -259,7 +259,7 @@ Built once at startup, by `cmd/a2p`, from modules that are compiled in and offer
 what is wrong:
 
 1. every module has a name of its own and speaks this version of the contract;
-2. every offering names a kind, a module that executes it, and placements of that module's provider;
+2. every offering names a kind, a module that executes it, and placements of a provider for which that module has the kind;
 3. every kind of the code has a module; a placement whose services are connected by an `attachment` or an `access` offers that kind too;
 4. no two pairs of module and placement write to the same directory, and none to a directory inside another's;
 5. every *living* Capacity of the database has its module and its placement. Removing a module or a placement that still has Capacities is an error at startup, not at the next observation. Removing an *offering* is not: what exists goes on, and nothing new is made.
@@ -342,6 +342,7 @@ modules, no table of operations beside `request`.
 | A runner, during an apply | The state up to its last save, and its lock | The job is run again: it releases a lock that no job can hold any more, and takes over what exists. The Capacity is `failed` until then, not lost |
 | Terraform's state of one Capacity | The resource and every other Capacity | The next execution asks the provider, and takes over what has the `uid` of the Capacity. Nothing else is touched, because a state has one Capacity |
 | Crossplane or its cluster | Cloud resources, which it only stops correcting | Rebuild and apply `main`: objects with the same external names adopt what exists. The phase is `unknown` meanwhile. What was being released has no file any more, and the new cluster has no proof of its end: it is `failed`, and is put back and released again |
+| The pipelines' list of placements, by a wrong line | Everything | Each file states its account and region, and an execution that finds others fails |
 | GitLab, restored from a backup | Everything | Terraform destroys nothing without a commit that removed the file. Argo CD would: it is stopped until `main` was compared with the registry |
 | Credentials of a cloud | Resources and workloads | Executions fail, Capacities keep their last state until their evidence is too old |
 | An account | What is elsewhere | Its placement is `unknown`; no Capacity is moved |

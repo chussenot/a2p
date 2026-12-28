@@ -9,7 +9,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - [ ] 1.3 A release with rows that were written last, and a restore from what it left
 - [ ] 1.4 `evidence.md` in this change: for each point the command, the date and what the cloud answered, without numbers of accounts
 - Files: `openspec/changes/add-managed-postgresql/{design,evidence}.md`, `terraform/bootstrap/`
-- Requirements: capacity-attachment: Attachment to a service outside the cluster; capacity-postgresql: The address of a managed postgresql; The end of a managed postgresql
+- Requirements: capacity-attachment: File of an attachment; Attachment to a service outside the cluster; capacity-postgresql: The address of a managed postgresql; The end of a managed postgresql
 - Depends on: add-object-storage-on-aws 6, add-object-storage-on-gcp 4, human managed-database-network
 - Proof: `test -s openspec/changes/add-managed-postgresql/evidence.md && openspec validate add-managed-postgresql --strict`
 

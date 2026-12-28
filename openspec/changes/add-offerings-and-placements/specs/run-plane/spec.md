@@ -3,10 +3,10 @@
 ## ADDED Requirements
 
 ### Requirement: A kind can have several modules
-Which module makes a new Capacity SHALL depend on its offering only. The registry SHALL check that a module executes the kind of each of its offerings, serves the provider of each of their placements and accepts their settings, and that no two pairs of module and placement write to one directory.
+Which module makes a new Capacity SHALL depend on its offering only. The registry SHALL check that a module executes the kind of each of its offerings, serves for this kind the provider of each of their placements and accepts their settings, and that no two pairs of module and placement write to one directory.
 
 #### Scenario: Module and provider do not fit
-- **WHEN** an offering binds the module `argocd` to a placement of the provider `aws`
+- **WHEN** an offering binds the kind `redis` and the module `argocd` to a placement of the provider `aws`
 - **THEN** the program exits with 1 and names the offering, the module and the placement
 
 #### Scenario: Kind that nothing offers
@@ -18,7 +18,7 @@ Which module makes a new Capacity SHALL depend on its offering only. The registr
 - **THEN** the program exits with 1 and names `local-b` and `attachment`
 
 ### Requirement: Work is handed out by placement too
-A server SHALL deliver and observe only Capacities whose placement its configuration has.
+A server SHALL deliver, observe, change and release only Capacities whose placement its configuration has, and answer for the others as it does for a module that it does not have.
 
 #### Scenario: Configuration that is not everywhere yet
 - **WHEN** a request for a new placement was accepted by a server that has it, and another server was not restarted yet

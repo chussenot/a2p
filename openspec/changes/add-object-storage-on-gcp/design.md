@@ -14,7 +14,7 @@ A bucket has all its settings in one resource: uniform access, public access pre
 Settings of an offering: `expire_noncurrent_days` from 1 to 365; `soft_delete_days` from 7 to 90. Google allows 0; an offering does not, because a writer can delete versions here (see [Access](#access)).
 
 - **Name**: as on AWS, `a2p-os-<name>-<uid12>`. Names are global here too, and a name says nothing about the project. Google's provider for Crossplane adopts a bucket of that name in *any* project that lets it (read in its source: it only records the number of the project). Somebody who reads the merge request could make it first and get the agent's objects. So the number of the project and the label with the `uid` are part of the evidence: a bucket
-  without the placement's number is `failed`, never `ready`, and the job that checks a grant refuses it too, as `find` does for Terraform.
+  without the placement's number is `failed`, never `ready`, and the job that checks a grant refuses it too, for which it gets `get` on `Bucket`, as `find` does for Terraform.
 - **Soft delete** keeps deleted objects, and the bucket itself, for its days. A release is `released` when the bucket is deleted; `remains` says that Google keeps it for these days, and until when.
 - **An absent location** would mean the multi-region `US`. The module refuses an offering whose placement has no region, and states it in each file.
 

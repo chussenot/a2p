@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A namespace with a state of its own
-When an offering of the configuration binds the kind `namespace` to the module `terraform` and a placement, the desired state of a new namespace SHALL be `capacity/terraform/<placement>/namespace/<name>.json`, executed as `terraform-execution` says, with the same three resources, names, labels and annotations. Namespaces of `terraform/platform/capacity` SHALL stay there until they are released, and be changed there.
+When an offering of the configuration binds the kind `namespace` to the module `terraform` and a placement, the desired state of a new namespace SHALL be `capacity/terraform/<placement>/namespace/<name>.json`, executed as `terraform-execution` says, with the same three resources, names, labels and annotations, and the `uid` as one more annotation of the namespace. Namespaces of `terraform/platform/capacity` SHALL stay there until they are released, and be changed there.
 
 #### Scenario: Both formats side by side
 - **WHEN** a namespace from before and a new one of the same agent are inspected, changed, attached to and released

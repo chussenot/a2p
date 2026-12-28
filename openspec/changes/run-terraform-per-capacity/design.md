@@ -11,6 +11,8 @@ Decision: [ADR-0020](../../../docs/explanation/decisions/0020-terraform-per-capa
  "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, "settings": {"root_module": 1}}
 ```
 
+For a cloud it also has `target`, the account and the region of the placement as a2p knows it.
+
 `uid` is the id of the Capacity (`add-offerings-and-placements`); another one of the same name later has another. It is what the state is kept under, and resources whose name must be unique in the world have a part of it in their name. The import takes it from the file, so it survives the loss of the database. `root_module` is the number of the root module's version, a setting that every offering of this module has. The image has every version that is in use, and one that was used never changes. So a new image changes no Capacity, and a new version reaches one by a commit that changes its file. The request is not in the file, because the
 same Capacity must give the same bytes: the commit has it.
 
@@ -20,23 +22,23 @@ same Capacity must give the same bytes: the commit has it.
 
 | Command | Job | Identity | For |
 |---|---|---|---|
-| `plan` | Merge request | plan | The files that differ from `main`. Prints Terraform's plan. Writes nothing |
+| `plan` | Merge request | plan | The files that differ from `main`. Prints Terraform's plan. Writes nothing. Checks all files under `capacity/` for a `uid`, or a kind and name, that is there twice |
 | `apply` | Push to `main` | apply | The files that the push changed, each as it is on the *newest* `main`. In a pipeline that a person started, which has no push: every file |
-| `finish` | Schedule on `main` | apply | States without a file: it goes on with each release that has not ended, and writes a document for all, those that ended long ago too |
+| `finish` | Schedule on `main` | apply | Every `uid` whose file a commit took off `main`, by its history: it goes on with each release that has not ended, whether or not there is a state, and writes a document for all, those that ended long ago too. A state without such a commit is named in the log and not touched |
 | `refresh` | Schedule on `main` | plan | Every file of `main` |
 
-What it must know of a placement, which is the backend, the provider's settings and the roles, is in `placements.json` of the pipelines project. It has no secret, and a2p's token cannot read it.
+What it must know of a placement, which is the backend, the provider's settings and the roles, is in `placements.json` of the pipelines project. It has no secret, and a2p's token cannot read it. Before anything else, the program compares the file's `target` with the account and the region there, and with the account that its identity really has. Otherwise a wrong line in `placements.json` would look like a place in which nothing exists: a release would be said to have ended, and a file that stays would get a second, empty database.
 
 For one Capacity, `apply` does:
 
-1. **Read.** `git fetch origin refs/heads/main`, by its full name, because a tag can be called `main` too. `git ls-tree` says whether the file is there. If it is, read it and check it with the types of a2p. If it is not, or has another `uid`, find the merged commit that removed the file *with this `uid`*, and read its last version from the parent of that commit. No such commit: an error, and nothing is destroyed. So neither a failed `git` command nor a `main` that was restored from an old backup looks like a release.
-2. **Write.** An empty directory gets `main.tf.json`, whose text does not depend on the request but for the source of the root module, `/modules/<provider>/<kind>/<root_module>`, and the key of the backend, which is the `uid`; two outputs, `capacity` with kind and name, and later `ended`; `terraform.tfvars.json` with the values; and the lock file of the image. Terraform does not evaluate values in the second file. Tried with 1.17.3: `${file("…")}` stays text there, and is evaluated in the arguments of a module.
-3. **Ask.** When the state does not have a resource that `find` names (see [the root module](#a-root-module)), ask the provider. If it exists there, with this `uid` and in this placement, an `import` block takes it over in the next step: a job that was killed, or a state that was lost, left it. With another `uid`, or in another account, the execution fails.
+1. **Read.** `git fetch origin refs/heads/main`, by its full name, because a tag can be called `main` too. `git ls-tree` says whether the file is there. If it is, read it and check it with the types of a2p. If it is not, or a later file is there with another `uid`, find the merged commit that *deleted* the file with this `uid`, and read its last version from the parent of that commit. No such commit: an error, and nothing is destroyed. So neither a failed `git` command nor a `main` that was restored from an old backup looks like a release. A commit that only changes the `uid` in a file is refused by `plan` and `apply`, because it would be the silent end of one Capacity. So is a file whose `uid`, or whose kind and name, a second file under `capacity/` has, whichever engine it is for.
+2. **Write.** An empty directory gets `main.tf.json`, whose text does not depend on the request but for the source of the root module, `/modules/<provider>/<kind>/<root_module>`, and the key of the backend, which is the `uid`; two outputs, `capacity` with kind, name and owner, and later `ended`; `terraform.tfvars.json` with the values; and the lock file of the image. Terraform does not evaluate values in the second file. Tried with 1.17.3: `${file("…")}` stays text there, and is evaluated in the arguments of a module.
+3. **Ask.** When the state does not have a resource that `find` names (see [the root module](#a-root-module)), ask the provider. If it exists there, with this `uid`, this owner and in this placement, an `import` block takes it over in the next step: a job that was killed, or a state that was lost, left it. With another `uid`, another owner, or in another account, the execution fails. A file on `main` whose state says `ended` fails too: a Capacity ends once, and whoever puts its file back needs a new request.
 4. **Plan.** `terraform init -plugin-dir=/providers -lockfile=readonly`, `terraform plan -out`. While the file is on `main`, the plan is refused when it would delete or replace a resource of `data`, or make one again that the state has known and somebody deleted.
 5. **Look again.** Fetch `main` once more. When the file is not the one of step 1, begin again.
 6. **Apply the plan**, with `-lock-timeout=10m`. A lock that is older than a job can live, by the limit in the job's definition, belongs to a job that was killed, and is released. Terraform refuses a plan when the state has changed since: "Saved plan is stale". Then begin again, at most five times.
 7. **Compare.** `terraform plan -out`, `terraform show -json`: from `resource_changes`, *no-op* is `matching`, *update* and *replace* are `different`, *create* is `absent`; *delete*, which is what a resource gives that is still there after a release, is `different`; from the output `health` of the root module, the health of each resource.
-8. **Write** `evidence/<kind>/<name>.json` for what was applied last. The plan files are removed. Then the next Capacity, whatever happened.
+8. **Write** `evidence/<uid>.json` for what was applied last. The plan files are removed. Then the next Capacity, whatever happened.
 
 The job's exit code is that of the worst. Artifacts are kept `when: always`, 30 days, readable by developers of the project.
 
@@ -58,10 +60,12 @@ The job's exit code is that of the worst. Artifacts are kept `when: always`, 30 
 - `prepare`: the module is applied once more before a release, with its variable `releasing` set. That is for a lock against deletion, which has to be off before a resource can be removed.
 - `loss`: a text that the plan job prints for a removal, whoever wrote the merge request.
 
-Beside it, the directory `find` has a configuration of data sources only. Its output says which of the module's resources exist at the provider by their name, each with its `uid` and its account. It is asked by listing, because reading one that does not exist is an error with some providers, and an error must not look like absence. Tried: `terraform import` of a namespace that does not exist fails in the
+Beside it, the directory `find` has a configuration of data sources only. Its output says which of the module's resources exist at the provider by their name, each with its `uid`, its owner and its account. What cannot carry a `uid`, such as one member of a bucket's policy, is found by what it consists of, which has the name of a resource that does. It is asked by listing, because reading one that does not exist is an error with some providers, and an error must not look like absence. Tried: `terraform import` of a namespace that does not exist fails in the
 same step as any fault of the provider, with a message about a missing identity.
 
 ### A release
+
+First the program looks whether a file on `main` names the Capacity as its service or its namespace. Then nothing is removed, and the message says which one.
 
 `main.tf.json` has the backend and the provider, no module, and a `removed` block with `destroy = false` for each address of `forget`. Tried: the plan says *forget* for the setting and *delete* for its resource. When the state has nothing left and `find` finds nothing of this `uid`, the output `ended` is written into the state, in a last apply. Tried: a state can have outputs and no resource. So the end is a fact that is kept,
 under a key that no other Capacity ever gets, and it does not depend on an artifact:
@@ -71,6 +75,7 @@ under a key that no other Capacity ever gets, and it does not depend on an artif
 | Released before it was ever applied, or its file was always refused | No state, and the provider has nothing | `ended` |
 | State lost | No state, and the provider has it | Taken over, removed, `ended` |
 | Creation killed, then released | A state that lacks a resource which exists | The same |
+| Never applied, and the job of the release failed before it wrote a state | Its file is in the history of `main` | The next `finish` ends it |
 | Job killed after the removal, before its document | An empty state without `ended` | The next `finish` asks and writes it |
 | The provider refuses | The state still has it | `failed`; `finish` tries again each day and writes a new document, so that the reason stays fresh |
 | Job of a creation, run again after the release | `ended` | Nothing |
@@ -91,11 +96,12 @@ The evidence states the revision that was read, which contains that of the pipel
 ## The document
 
 ```json
-{"schema": 1, "capacity": "namespace.team-a", "module": "terraform", "placement": "local", "revision": "<commit of main>",
+{"schema": 1, "uid": "cap-…", "capacity": "namespace.team-a", "module": "terraform", "placement": "local", "revision": "<commit of main>",
  "action": "apply", "outcome": "succeeded", "ended": false, "began_at": "…", "ended_at": "…",
  "resources": [{"type": "kubernetes_namespace_v1", "name": "this", "state": "matching", "health": "working"}], "message": ""}
 ```
 
+- `uid` names the document, because a name can have had several Capacities, and `finish` writes one for each. A document of another `uid` than the one that a2p has recorded says nothing about it.
 - `ended` is that of the state. Only a document with it says that a release is over.
 - `message` is the *summary* of the first error of `terraform … -json`, at most 300 characters, never its detail: details can quote configuration.
 - `health` is `working`, `pending` or `broken`. A root module decides it from what the provider reports, for a resource that can exist and not work, such as a database. Without that output, a resource that exists works.
@@ -178,7 +184,7 @@ RBAC on the cluster: the state Secrets are in the namespace `terraform`. The pla
 |---|---|---|
 | One malformed file | `failed` for that one | Another request, or a corrected file |
 | Job killed | `failed`; the lock may remain | The owner runs the job again. After the limit of a job it releases the lock, and takes over what exists |
-| State lost | `drifted` at the next refresh, which finds nothing in the state | The owner starts a pipeline: it takes over what exists |
+| State lost | Nothing, if all is as `main` says: the refresh asks the provider, finds everything with its `uid`, and says so in its log | None. The next apply takes it over into a new state |
 | What holds data was deleted by hand | `drifted`; an apply is refused | A release and a new request. Nothing is made again in silence |
 | Under the name exists something else | `failed`, with a message | A person looks. Nothing is changed |
 | GitLab loses artifacts | Evidence ages, then `unknown` | The next refresh, or `finish` |
