@@ -45,7 +45,7 @@ state, in format 1, as long as it lives. New ones get a state of their own, in f
 | Catalog `v1` and Backstage | Unchanged; what is new is `v2`, when somebody needs it |
 | Database | Migrations only add, and take no right away. A new column may be empty: the former server does not fill it, and the program says what that means. So the server of the version before goes on working while the new ones start. One that needs a newer schema refuses an older one, as today |
 
-**Way back.** Phase A: the former binary, as nothing else changed. From `record-executions` on: the former binary too, because it works on the new schema, as long as no Capacity is in a module, format or placement that it does not know; otherwise the backup taken before. An offering: remove the line. What was made by it goes on, nothing new is made. A placement or a module cannot be removed while Capacities use it.
+**Way back.** Phase A: the former binary, as nothing else changed. From `record-executions` on: the former binary too, because it works on the new schema, as long as no Capacity is in a module, format or placement that it does not know; otherwise the backup taken before. What the former server concludes has no execution of its own in the record: while both run, and after a way back, `a2p capacity show` can name an earlier execution of such a request, or one without an end. Nothing repairs this afterwards; the pipeline of the history is right. An offering: remove the line. What was made by it goes on, nothing new is made. A placement or a module cannot be removed while Capacities use it.
 
 ## Proof
 

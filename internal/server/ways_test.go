@@ -66,7 +66,9 @@ func TestTwoVersions(t *testing.T) {
 		f()
 		w.server = older
 	}
-	recorded := func() string { return w.seen() + " " + w.query("SELECT coalesce(observation::text, '') FROM capacity") }
+	recorded := func() string {
+		return w.seen() + " " + w.query("SELECT concat_ws(' ', observation_number, observation_failures, observation_error, observation) FROM capacity")
+	}
 	// leavesAlone fails when the older one does anything with the Capacity, whatever is due.
 	leavesAlone := func(phase string) {
 		t.Helper()
@@ -225,6 +227,11 @@ func TestExecutionByAPipeline(t *testing.T) {
 	}
 }
 
+// deployed is an entry of an Application's history: the commit of this number, synchronised as many minutes after nine.
+func deployed(commit int) string {
+	return fmt.Sprintf(`{"revision":%q,"deployStartedAt":"2026-12-24T09:%02d:00Z","deployedAt":"2026-12-24T09:%02d:05Z"},`, sha(commit), commit, commit)
+}
+
 // What Crossplane reconciles and what a chart installs are both applied by an operation of Argo CD.
 func TestExecutionByAnOperation(t *testing.T) {
 	for name, tt := range map[string]struct {
@@ -239,8 +246,15 @@ func TestExecutionByAnOperation(t *testing.T) {
 		"done": {argo{compared: 3, own: "Synced", phase: "Succeeded", operation: 3, began: `"2026-12-24T10:00:00Z"`, ended: `"2026-12-24T10:00:05Z"`},
 			"succeeded 3T10:00:00Z 3 10:00:00 to 10:00:05"},
 		"nothing to do for the commit": {argo{compared: 3, own: "Synced", phase: "Succeeded", operation: 1, began: `"2026-12-24T10:00:00Z"`}, "succeeded 3 3"},
+		"done, and then one for others failed": {argo{compared: 3, own: "Synced", phase: "Failed", operation: 3, began: `"2026-12-24T10:00:00Z"`, ended: `"2026-12-24T10:00:05Z"`,
+			history: deployed(1) + deployed(2)}, "succeeded 2T09:02:00Z 2 09:02:00 to 09:02:05"},
+		"done, while one for others runs": {argo{compared: 3, own: "Synced", phase: "Running", operation: 3, began: `"2026-12-24T10:00:00Z"`, history: deployed(2)},
+			"succeeded 2T09:02:00Z 2 09:02:00 to 09:02:05"},
+		"done by the one under way": {argo{compared: 3, own: "Synced", phase: "Running", operation: 3, began: `"2026-12-24T10:00:00Z"`, history: deployed(1)},
+			"succeeded 3T10:00:00Z 3 10:00:00"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			tt.argo.history = "[" + strings.TrimSuffix(tt.argo.history, ",") + "]"
 			w := newGroupWorld(t)
 			w.want(w.send("alice", http.MethodPost, capacities, createGroup, 1), 202, "")
 			w.gitlab.merge(1) // commit 2

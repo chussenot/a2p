@@ -35,6 +35,11 @@ type parentApplication struct {
 				Resources []syncedResource `json:"resources"`
 			} `json:"syncResult"`
 		} `json:"operationState"`
+		History []struct { // the operations that succeeded, the oldest first
+			Revision        string    `json:"revision"`
+			DeployStartedAt time.Time `json:"deployStartedAt"`
+			DeployedAt      time.Time `json:"deployedAt"`
+		} `json:"history"`
 	} `json:"status"`
 }
 
@@ -118,10 +123,11 @@ func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits,
 	}
 	// An operation has no id of its own, and there is none for a commit that changed nothing.
 	run = &runplane.Run{ID: app.Status.Sync.Revision, Revision: app.Status.Sync.Revision}
+	runOf := func(revision string, began, ended time.Time) *runplane.Run {
+		return &runplane.Run{ID: revision + " " + began.UTC().Format(time.RFC3339), Revision: revision, Began: began, Ended: ended}
+	}
 	if covered && !operation.StartedAt.IsZero() {
-		run = &runplane.Run{
-			ID: revision + " " + operation.StartedAt.UTC().Format(time.RFC3339), Revision: revision, Began: operation.StartedAt, Ended: operation.FinishedAt,
-		}
+		run = runOf(revision, operation.StartedAt, operation.FinishedAt)
 	}
 	applied := runplane.Evidence{Execution: capacity.Executed, Message: "Argo CD applied it.", Run: run}
 	name := s.ResourceName()
@@ -136,6 +142,16 @@ func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits,
 	}
 	entry := own(app.Status.Resources)
 	if entry == nil && !s.OnMain || entry != nil && s.OnMain && entry.Status == "Synced" {
+		if n := len(app.Status.History); covered && operation.Phase != "Succeeded" && n > 0 { // the operation is of others, an earlier one did it
+			last := app.Status.History[n-1]
+			did, _, err := contains(last.Revision)
+			if err != nil {
+				return runplane.Evidence{}, err
+			}
+			if did {
+				applied.Run = runOf(last.Revision, last.DeployStartedAt, last.DeployedAt)
+			}
+		}
 		return applied, nil
 	}
 	if covered {
