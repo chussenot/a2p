@@ -185,6 +185,7 @@ func TestCatalogOfTwoAgents(t *testing.T) {
 
 	// The kinds are those of the table, whatever an agent may request: alice has one.
 	later := addLater(t)
+	w.server = w.start()
 	kinds := w.catalog(token, catalogOfKinds)
 	w.want(kinds, 200, "")
 	list := kinds.body["kinds"].([]any)
@@ -192,7 +193,7 @@ func TestCatalogOfTwoAgents(t *testing.T) {
 		t.Fatalf("kinds: %s", kinds.raw)
 	}
 	for i, k := range capacity.Kinds() {
-		want := map[string]any{"name": k.Name, "description": k.Description, "provisioner": k.Provisioner, "attachable": k.Attachable}
+		want := map[string]any{"name": k.Name, "description": k.Description, "provisioner": modules(nil, nil).For(k.Name).Describe().Engine, "attachable": k.Attachable}
 		if !reflect.DeepEqual(list[i], want) {
 			t.Errorf("the kind %s is %v", k.Name, list[i])
 		}
@@ -572,10 +573,14 @@ func TestCatalogAsksNobody(t *testing.T) {
 	w.ready()
 	w.follow()
 	w.wantPhase("ready observed")
-	// Its handlers have the database and nothing of a system that could be called.
+	// Its handlers have the database and nothing of a system that could be called: not even through
+	// the modules, of which they have the two methods that make no call.
+	if methods := reflect.TypeFor[spoken](); methods.NumMethod() != 2 || methods.Method(0).Name != "Connection" || methods.Method(1).Name != "Describe" {
+		t.Errorf("the catalog can ask the modules for more: %v", methods)
+	}
 	for i := range reflect.TypeFor[catalog]().NumField() {
 		field := reflect.TypeFor[catalog]().Field(i)
-		if !slices.Contains([]string{"*pgxpool.Pool", "time.Duration", "chan struct {}"}, field.Type.String()) {
+		if !slices.Contains([]string{"*pgxpool.Pool", "time.Duration", "chan struct {}", "server.spoken"}, field.Type.String()) {
 			t.Errorf("the catalog has %s, a %s", field.Name, field.Type)
 		}
 	}

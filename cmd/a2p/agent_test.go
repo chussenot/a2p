@@ -92,7 +92,7 @@ func TestAgentCommands(t *testing.T) {
 	if code, _, stderr := a2p(t, db.AdminFile, "database", "migrate"); code != 0 {
 		t.Fatal(stderr)
 	}
-	server, err := store.Open(t.Context(), db.ServerFile)
+	server, err := store.Open(t.Context(), db.ServerFile, sources)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestAgentImport(t *testing.T) {
 		}
 	}
 
-	server, err := store.Open(t.Context(), db.ServerFile)
+	server, err := store.Open(t.Context(), db.ServerFile, sources)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/store"
 )
 
@@ -377,7 +376,7 @@ func observedHistory(t *testing.T, seed uint64) {
 			t.Log(w.query("SELECT coalesce(string_agg(concat_ws(' ', id, type, right(request_id, 4), right(capacity_uid, 4), previous_state, new_state, data->>'reason'), E'\\n' ORDER BY id), '') FROM event WHERE category <> 'administration'"))
 		}
 	}()
-	k := capacity.Lookup("namespace")
+	k := withModule("namespace")
 	apply := func() { // Terraform brings the cluster to main
 		var content string
 		var there bool

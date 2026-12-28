@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/store/storetest"
 	"github.com/chussenot/a2p/internal/ucp"
 )
@@ -414,9 +415,10 @@ func TestFileThatIsNoCapacity(t *testing.T) {
 		w.want(w.send("alice", http.MethodPost, capacities, fmt.Sprintf(`{"kind":%q,"name":"team-a","parameters":%s}`, k.Name, examples[k.Name]), 1), 202, "")
 		w.gitlab.merge(1)
 		w.follow()
-		good := w.gitlab.files[k.Path("team-a")]
+		file := withModule(k.Name).Path("team-a")
+		good := w.gitlab.files[file]
 		for _, content := range []string{"", "[]", `{"owner":"` + w.id("alice") + `"}`, strings.Replace(good, w.id("alice"), w.id("bob"), 1)} {
-			w.gitlab.edit(func() { w.gitlab.files[k.Path("team-a")] = content })
+			w.gitlab.edit(func() { w.gitlab.files[file] = content })
 			w.observe()
 			got := w.query("SELECT concat_ws(' ', phase, reason, CASE WHEN ended_at IS NOT NULL THEN 'ended' END) FROM capacity WHERE kind = $1", k.Name)
 			if strings.HasPrefix(got, "ready") || strings.HasPrefix(got, "released") ||
@@ -875,18 +877,36 @@ func TestProjectOutOfSight(t *testing.T) {
 	}
 }
 
+// A module that panics whenever it is asked for evidence.
+type broken struct{ runplane.Module }
+
+func (broken) Observe(context.Context, runplane.Look) (runplane.Evidence, error) {
+	panic("a fault of the module")
+}
+
+func panicking(t *testing.T) *runplane.Registry {
+	var all []runplane.Module
+	for _, kind := range []string{"namespace", "gitlab-group", "cache"} { // one of each module
+		all = append(all, broken{modules(nil, nil).For(kind)})
+	}
+	r, err := runplane.NewRegistry(capacity.Kinds(), all...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 // Whoever took a Capacity off the list of those that are due does not stop the others.
 func TestObserverPanics(t *testing.T) {
 	w := newWorld(t)
 	w.want(w.create("alice", 1), 202, "")
-	k := observers["namespace"]
-	observers["namespace"] = observer{}
-	defer func() { observers["namespace"] = k }()
+	whole := w.server.modules
+	w.server.modules = panicking(t)
 	w.gitlab.merge(1)
 	if found, err := w.server.observeNext(t.Context()); err == nil || found {
 		t.Errorf("%v, %v", found, err)
 	}
-	observers["namespace"] = k
+	w.server.modules = whole
 	w.observe()
 	if got := w.seen(); got != "drifted differs_from_main" {
 		t.Errorf("the phase is %s", got)

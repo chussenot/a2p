@@ -11,6 +11,10 @@ import (
 	"testing"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/kube"
+	"github.com/chussenot/a2p/internal/runplane"
+	"github.com/chussenot/a2p/internal/runplane/terraform"
 	"github.com/chussenot/a2p/internal/ucp"
 )
 
@@ -23,8 +27,8 @@ const (
 
 // addLater puts a kind of the tests' own in the table until the test ends: one that came with
 // 2026-12-25, and has more than a redis to check. It can be attached, and has a plan with listed values, which
-// cannot be changed, and a size. It is requested, written and observed like a namespace, whose
-// directory it shares. Not for a test that runs beside others.
+// cannot be changed, and a size. Its module executes it like a namespace, in a directory of its own.
+// A server that starts afterwards has both. Not for a test that runs beside others.
 func addLater(t *testing.T) *capacity.Kind {
 	t.Helper()
 	k := *capacity.Lookup("namespace")
@@ -34,13 +38,25 @@ func addLater(t *testing.T) *capacity.Kind {
 		{Name: "size", Type: "integer", Required: true, Minimum: 1, Maximum: 9, Description: "Its size."},
 	}
 	remove := capacity.Add(&k)
-	observers[k.Name] = observers["namespace"]
+	added = append(added, func(project *gitlab.Project, cluster *kube.Client) runplane.Module {
+		return laterModule{terraform.New(project, cluster)}
+	})
 	t.Cleanup(func() {
 		remove()
-		delete(observers, k.Name)
+		added = nil
 	})
 	return &k
 }
+
+type laterModule struct{ runplane.Module }
+
+func (m laterModule) Describe() runplane.Description {
+	d := m.Module.Describe()
+	d.Name, d.Kinds = "later", []string{"later"}
+	return d
+}
+
+func (laterModule) File(o runplane.Order) string { return "platform/later/" + o.Name + ".json" }
 
 // versionOf is the version of the capability that the envelope of an answer names.
 func versionOf(a reply) any {

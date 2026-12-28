@@ -12,6 +12,7 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/upstream"
 )
@@ -135,7 +136,7 @@ func (s *Server) deliver(ctx context.Context, log *slog.Logger, r *store.Request
 // attempt can follow one that was cut off at any point: the table is in the design of
 // add-request-registry.
 func (s *Server) attempt(ctx context.Context, log *slog.Logger, r *store.Request) error {
-	record, commit, err := written(r)
+	record, commit, err := s.written(r)
 	if err != nil {
 		return err
 	}
@@ -220,7 +221,7 @@ func errUnknownKind(kind string) error {
 }
 
 // written returns what GitLab gets for a request.
-func written(r *store.Request) (capacity.Record, gitlab.Commit, error) {
+func (s *Server) written(r *store.Request) (capacity.Record, gitlab.Commit, error) {
 	record := capacity.Record{
 		Capacity: capacity.ID(r.Kind, r.Name), Kind: r.Kind, Name: r.Name, Action: r.Action,
 		Agent: r.AgentName, AgentID: r.AgentID, RequestID: r.ID, Parameters: r.Parameters,
@@ -238,12 +239,12 @@ func written(r *store.Request) (capacity.Record, gitlab.Commit, error) {
 	commit := gitlab.Commit{
 		Branch: r.Branch, Message: record.CommitMessage(), AuthorName: author, AuthorEmail: email,
 		Action: map[string]string{capacity.Create: "create", capacity.Change: "update", capacity.Release: "delete"}[r.Action],
-		Path:   k.Path(r.Name),
+		Path:   s.modules.File(k, r.Name),
 	}
 	if r.Action == capacity.Release {
 		return record, commit, nil
 	}
-	content, err := k.Render(r.Name, r.AgentID, r.Parameters)
+	content, err := s.modules.For(k.Name).Render(runplane.Order{Kind: k, Name: r.Name, Owner: r.AgentID, Parameters: r.Parameters})
 	commit.Content = string(content)
 	return record, commit, err
 }
@@ -311,7 +312,7 @@ func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (*gitlab.Li
 	if k == nil {
 		return nil, errUnknownKind(r.Kind)
 	}
-	commits, err := s.gitlab.FileCommits(ctx, k.Path(r.Name))
+	commits, err := s.gitlab.FileCommits(ctx, s.modules.File(k, r.Name))
 	for _, c := range commits {
 		if !capacity.IsCommitOf(c.Message, r.ID) {
 			continue

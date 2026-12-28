@@ -1,6 +1,7 @@
 // Package server is a2p serve: the HTTP server through which agents discover, request,
 // inspect, change and release Capacity. Its state is in the database: the
-// agents and what they requested. GitLab and Kubernetes are read for each call.
+// agents, what they requested and what was last observed. A background observes GitLab and the
+// engines, through the modules of the run plane; a write reads GitLab too.
 package server
 
 import (
@@ -15,6 +16,9 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/kube"
 )
 
 // Config is the configuration file. docs/reference/cli.md describes it.
@@ -126,6 +130,16 @@ func checkURL(address string, schemes ...string) error {
 		return fmt.Errorf("%q must be %s://host[:port], without a path", address, strings.Join(schemes, " or "))
 	}
 	return nil
+}
+
+// Project is the client of GitLab that the server and its modules share.
+func (c *Config) Project() *gitlab.Project {
+	return gitlab.New(c.GitLab.URL, c.GitLab.ProjectID, c.GitLab.Username, c.GitLab.TokenFile)
+}
+
+// Cluster is the client of Kubernetes that the server and its modules share.
+func (c *Config) Cluster() (*kube.Client, error) {
+	return kube.New(c.Kubernetes.URL, c.Kubernetes.CAFile, c.Kubernetes.TokenFile)
 }
 
 // loopback says whether only this machine can reach the server.

@@ -151,7 +151,16 @@ func serveFrom(ctx context.Context, path string, logs io.Writer) error {
 	if err != nil {
 		return err
 	}
-	pool, err := store.Open(ctx, config.Database.URLFile)
+	project := config.Project()
+	cluster, err := config.Cluster()
+	if err != nil {
+		return err
+	}
+	registry, err := modules(project, cluster)
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, config.Database.URLFile, registry.Sources)
 	if err != nil {
 		return err
 	}
@@ -159,11 +168,7 @@ func serveFrom(ctx context.Context, path string, logs io.Writer) error {
 	if err := store.CheckSchema(ctx, pool); err != nil {
 		return err
 	}
-	s, err := server.New(config, pool, logs)
-	if err != nil {
-		return err
-	}
-	return s.Run(ctx)
+	return server.New(config, project, cluster, registry, pool, logs).Run(ctx)
 }
 
 func database(args []string, stdout, stderr io.Writer) int {
@@ -218,7 +223,12 @@ func registry(args []string, stdout, stderr io.Writer) int {
 		if err := store.CheckSchema(ctx, pool); err != nil {
 			return err
 		}
-		taken, err := server.Import(ctx, config, pool, named, *apply)
+		project := config.Project()
+		modules, err := modules(project, nil) // nothing is observed
+		if err != nil {
+			return err
+		}
+		taken, err := server.Import(ctx, config, project, modules, pool, named, *apply)
 		if err != nil {
 			return err
 		}
@@ -262,11 +272,18 @@ func parse(flags *flag.FlagSet, args []string) ([]string, error) {
 func administer(file string, stderr io.Writer, f func(context.Context, *pgxpool.Pool) error) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	pool, err := store.OpenAdmin(ctx, file)
-	if err == nil {
+	err := func() error {
+		registry, err := modules(nil, nil) // for what they say of themselves
+		if err != nil {
+			return err
+		}
+		pool, err := store.OpenAdmin(ctx, file, registry.Sources)
+		if err != nil {
+			return err
+		}
 		defer pool.Close()
-		err = f(ctx, pool)
-	}
+		return f(ctx, pool)
+	}()
 	if err != nil {
 		fmt.Fprintf(stderr, "a2p: %v\n", err)
 		return 1

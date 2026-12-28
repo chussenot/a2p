@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/chussenot/a2p/internal/capacity"
 )
 
 const (
@@ -160,7 +158,7 @@ func TestGroupLifecycle(t *testing.T) {
 	w.group("requested awaiting_merge")
 	w.gitlab.merge(1)
 	content := w.gitlab.files["platform/a2p-groups/data.json"]
-	if owner, p, err := capacity.Lookup("gitlab-group").Parse("data", []byte(content)); err != nil || owner != w.id("alice") || p["description"] != "Data team" {
+	if owner, p, err := withModule("gitlab-group").Parse("data", []byte(content)); err != nil || owner != w.id("alice") || p["description"] != "Data team" {
 		t.Errorf("%v: %s", err, content)
 	}
 	w.argo(argo{compared: 1})

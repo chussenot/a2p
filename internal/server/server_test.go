@@ -198,7 +198,7 @@ func TestRequestID(t *testing.T) {
 
 func TestPanic(t *testing.T) {
 	w := newWorld(t)
-	w.server.kube = nil
+	w.server.modules = panicking(t)
 	w.want(w.create("alice", 1), 500, "internal_error")
 	if len(w.logs.lines(t, "panic")) != 1 {
 		t.Error("the panic is not logged")

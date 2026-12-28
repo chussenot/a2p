@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/ucp"
 )
@@ -23,12 +24,20 @@ import (
 // UCP-Agent header, no envelope, and a version of its own (docs/catalog/v1).
 const catalogPrefix = "/catalog/v1"
 
-// catalog answers readers (ADR-0017). It has the database and nothing else: no client of GitLab
-// or Kubernetes, so that no answer of it can cost them a call, and no way to write.
+// catalog answers readers (ADR-0017). It has the database, and of the modules only what they say
+// without a call: no way to GitLab or Kubernetes, so that no answer of it can cost them a call, and no
+// way to write.
 type catalog struct {
 	database      *pgxpool.Pool
+	modules       spoken
 	databaseLimit time.Duration // for the database to answer
 	turns         chan struct{} // one for each call that may use the database at once
+}
+
+// spoken is what the registry of modules says without a call.
+type spoken interface {
+	Describe(kind string) runplane.Description
+	Connection(runplane.Order) any
 }
 
 // catalogTurns leaves most connections of the pool to the agents, whatever readers ask.
@@ -37,8 +46,8 @@ const catalogTurns = 2
 // routes adds the two operations: GET only. Every other method is refused by methods, before
 // the token is looked at, and every other path by the mux.
 func (c *catalog) routes(mux *http.ServeMux) {
-	mux.Handle(catalogPrefix+"/capacities", methods{http.MethodGet: c.read(catalogCapacities)})
-	mux.Handle(catalogPrefix+"/kinds", methods{http.MethodGet: c.read(catalogKinds)})
+	mux.Handle(catalogPrefix+"/capacities", methods{http.MethodGet: c.read(c.capacities)})
+	mux.Handle(catalogPrefix+"/kinds", methods{http.MethodGet: c.read(c.kinds)})
 }
 
 var (
@@ -112,11 +121,11 @@ type catalogKind struct {
 	Attachable  bool   `json:"attachable"`
 }
 
-// catalogKinds gives every kind of the table, whatever an agent may request.
-func catalogKinds(context.Context, pgx.Tx, url.Values) (any, error) {
+// kinds gives every kind of the table, whatever an agent may request.
+func (c *catalog) kinds(context.Context, pgx.Tx, url.Values) (any, error) {
 	kinds := []catalogKind{}
 	for _, k := range capacity.Kinds() {
-		kinds = append(kinds, catalogKind{k.Name, k.Description, k.Provisioner, k.Attachable})
+		kinds = append(kinds, catalogKind{k.Name, k.Description, c.modules.Describe(k.Name).Engine, k.Attachable})
 	}
 	return map[string]any{"kinds": kinds}, nil
 }
@@ -148,9 +157,9 @@ const (
 	catalogMaxLimit = 500
 )
 
-// catalogCapacities gives one page of the living Capacities of every agent. The cursor is the
+// capacities gives one page of the living Capacities of every agent. The cursor is the
 // id of the last one of the page before, so that a traversal gives an id once at most.
-func catalogCapacities(ctx context.Context, tx pgx.Tx, q url.Values) (any, error) {
+func (c *catalog) capacities(ctx context.Context, tx pgx.Tx, q url.Values) (any, error) {
 	limit, kind, name := catalogLimit, "", ""
 	if q.Has("limit") {
 		n, err := strconv.Atoi(q.Get("limit"))
@@ -179,7 +188,7 @@ func catalogCapacities(ctx context.Context, tx pgx.Tx, q url.Values) (any, error
 	}
 	entries := []catalogEntry{}
 	for i := range living {
-		if e, listed := catalogEntryOf(&living[i]); listed {
+		if e, listed := c.entryOf(&living[i]); listed {
 			entries = append(entries, e)
 		}
 	}
@@ -187,10 +196,10 @@ func catalogCapacities(ctx context.Context, tx pgx.Tx, q url.Values) (any, error
 	return body, nil
 }
 
-// catalogEntryOf says of a living Capacity what an inspection in the latest version of the
+// entryOf says of a living Capacity what an inspection in the latest version of the
 // capability says to its owner, whatever version that owner negotiated: the same parameters,
 // phase and reason. What such an inspection answers not_found is not listed.
-func catalogEntryOf(o *store.Observed) (catalogEntry, bool) {
+func (c *catalog) entryOf(o *store.Observed) (catalogEntry, bool) {
 	k := capacity.Lookup(o.Kind)
 	if k == nil || len(o.Requests) == 0 {
 		return catalogEntry{}, false
@@ -200,8 +209,8 @@ func catalogEntryOf(o *store.Observed) (catalogEntry, bool) {
 		return catalogEntry{}, false
 	}
 	e := catalogEntry{
-		ID: capacity.ID(k.Name, o.Name), Kind: k.Name, Name: o.Name, Owner: catalogOwner{o.AgentID, o.AgentName}, Provisioner: k.Provisioner,
-		Parameters: parameters, OnMain: onMain, Connection: k.Connection(o.Name, parameters), DependsOn: []string{},
+		ID: capacity.ID(k.Name, o.Name), Kind: k.Name, Name: o.Name, Owner: catalogOwner{o.AgentID, o.AgentName}, Provisioner: c.modules.Describe(k.Name).Engine,
+		Parameters: parameters, OnMain: onMain, Connection: c.modules.Connection(runplane.Order{Kind: k, Name: o.Name, Owner: o.AgentID, Parameters: parameters}), DependsOn: []string{},
 		MergeRequest: o.Latest().MergeRequestURL,
 	}
 	e.Phase, e.Reason = phaseOf(o)

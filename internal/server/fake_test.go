@@ -26,6 +26,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/kube"
+	"github.com/chussenot/a2p/internal/runplane"
+	"github.com/chussenot/a2p/internal/runplane/argocd"
+	"github.com/chussenot/a2p/internal/runplane/crossplane"
+	"github.com/chussenot/a2p/internal/runplane/runplanetest"
+	"github.com/chussenot/a2p/internal/runplane/terraform"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/store/storetest"
 )
@@ -349,7 +356,7 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 	case strings.HasSuffix(path, "/jobs"):
 		for _, p := range g.pipelines {
 			if path == fmt.Sprintf("/pipelines/%d/jobs", p.id) && p.job != "" {
-				return 200, []any{map[string]any{"name": applyJob, "status": p.job}}
+				return 200, []any{map[string]any{"name": "apply terraform/platform", "status": p.job}}
 			}
 		}
 		return 200, []any{}
@@ -642,7 +649,7 @@ func newWorld(t *testing.T) *world {
 		w.gitlab.URL, w.path("gitlab"), w.kube.URL, w.path("ca"), w.path("kube"), w.database.ServerFile)
 
 	var err error
-	if w.admin, err = store.OpenAdmin(t.Context(), w.database.AdminFile); err != nil {
+	if w.admin, err = store.OpenAdmin(t.Context(), w.database.AdminFile, sources); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.admin.Close)
@@ -781,16 +788,41 @@ func (w *world) start() *Server {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	pool, err := store.Open(w.t.Context(), c.Database.URLFile)
+	project := c.Project()
+	cluster, err := c.Cluster()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	registry := modules(project, cluster)
+	pool, err := store.Open(w.t.Context(), c.Database.URLFile, registry.Sources)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	w.t.Cleanup(pool.Close)
-	s, err := New(c, pool, w.logs)
-	if err != nil {
-		w.t.Fatal(err)
+	return New(c, project, cluster, registry, pool, w.logs)
+}
+
+// added are the modules that a test has beside those of the program.
+var added []func(*gitlab.Project, *kube.Client) runplane.Module
+
+// modules are those of the program, which cmd/a2p names, and those that a test added.
+func modules(project *gitlab.Project, cluster *kube.Client) *runplane.Registry {
+	all := []runplane.Module{argocd.New(project, cluster), crossplane.New(project, cluster), terraform.New(project, cluster)}
+	for _, module := range added {
+		all = append(all, module(project, cluster))
 	}
-	return s
+	r, err := runplane.NewRegistry(capacity.Kinds(), all...)
+	if err != nil {
+		panic(err)
+	}
+	return r
+}
+
+func sources(kind string) (applied, available string) { return modules(nil, nil).Sources(kind) }
+
+// withModule is a kind whose files a test asks for.
+func withModule(kind string) runplanetest.Kind {
+	return runplanetest.Of(modules(nil, nil).For(kind), kind)
 }
 
 type reply struct {

@@ -103,7 +103,7 @@ func TestReferencesOfAnotherAgent(t *testing.T) {
 // name's availability; a rotation and a release read neither.
 func TestReferencesOnMain(t *testing.T) {
 	w := newAttachmentWorld(t)
-	service, namespace := capacity.Lookup("redis").Path("orders"), capacity.Lookup("namespace").Path("team-a")
+	service, namespace := withModule("redis").Path("orders"), withModule("namespace").Path("team-a")
 	files := func() (string, string) {
 		return w.gitlab.files[service], w.gitlab.files[namespace]
 	}
@@ -133,7 +133,7 @@ func TestReferencesOnMain(t *testing.T) {
 	}
 	put(service, redis)
 	// A file from before the registry: its owner is the name of the agent, not its id.
-	former, err := capacity.Lookup("namespace").Render("team-a", "alice", capacity.Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5})
+	former, err := withModule("namespace").Render("team-a", "alice", capacity.Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestReleaseOfAServiceReopened(t *testing.T) {
 	w.state(1, "opened")
 	w.gitlab.merge(1) // commit 3
 	w.follow()
-	if _, there := w.gitlab.files[capacity.Lookup("redis").Path("orders")]; there {
+	if _, there := w.gitlab.files[withModule("redis").Path("orders")]; there {
 		t.Fatal("the file of the service is on main")
 	}
 	if got := w.query("SELECT r.status FROM request r JOIN capacity c ON c.uid = r.capacity_uid WHERE c.kind = 'redis' AND c.name = 'orders' AND r.action = 'release'"); got != "merged" {

@@ -29,7 +29,7 @@ func TestWhatIsWritten(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
 	c := w.gitlab.files["terraform/platform/capacity/team-a.json"]
-	if owner, p, err := capacity.Lookup("namespace").Parse("team-a", []byte(c)); err != nil || owner != w.id("alice") || p["pods"] != 5 {
+	if owner, p, err := withModule("namespace").Parse("team-a", []byte(c)); err != nil || owner != w.id("alice") || p["pods"] != 5 {
 		t.Errorf("file: %s", c)
 	}
 	w.want(w.change("alice", 2), 202, "")

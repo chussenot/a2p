@@ -25,6 +25,7 @@ import (
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
 	"github.com/chussenot/a2p/internal/kube"
+	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/ucp"
 	"github.com/chussenot/a2p/internal/upstream"
@@ -43,6 +44,7 @@ type Server struct {
 	log      *slog.Logger
 	gitlab   *gitlab.Project
 	kube     *kube.Client
+	modules  *runplane.Registry
 	profiles *ucp.Resolver
 	routes   http.Handler
 	catalog  *catalog // for readers, apart: it has the database only
@@ -56,19 +58,16 @@ type Server struct {
 	ready   map[string]string
 }
 
-// New prepares a server with the registry in database. It logs JSON lines to
-// logs.
-func New(c *Config, database *pgxpool.Pool, logs io.Writer) (*Server, error) {
-	k, err := kube.New(c.Kubernetes.URL, c.Kubernetes.CAFile, c.Kubernetes.TokenFile)
-	if err != nil {
-		return nil, err
-	}
+// New prepares a server with the registry in database. The modules execute every kind, with the same
+// clients. It logs JSON lines to logs.
+func New(c *Config, project *gitlab.Project, cluster *kube.Client, modules *runplane.Registry, database *pgxpool.Pool, logs io.Writer) *Server {
 	s := &Server{
 		config:   c,
 		database: database,
 		log:      slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: c.LogLevel})),
-		gitlab:   gitlab.New(c.GitLab.URL, c.GitLab.ProjectID, c.GitLab.Username, c.GitLab.TokenFile),
-		kube:     k,
+		gitlab:   project,
+		kube:     cluster,
+		modules:  modules,
 		profiles: ucp.NewResolver(c.loopback()),
 
 		requestLimit:  45 * time.Second,
@@ -87,13 +86,13 @@ func New(c *Config, database *pgxpool.Pool, logs io.Writer) (*Server, error) {
 	mux.Handle(prefix+"/capacities/{id}", methods{http.MethodGet: s.operation("", s.inspect), http.MethodPut: s.operation(capacity.Change, s.change)})
 	mux.Handle(prefix+"/capacities/{id}/history", methods{http.MethodGet: s.operation("", s.history)})
 	mux.Handle(prefix+"/capacities/{id}/release", methods{http.MethodPost: s.operation(capacity.Release, s.release)})
-	s.catalog = &catalog{database: database, databaseLimit: s.databaseLimit, turns: make(chan struct{}, catalogTurns)}
+	s.catalog = &catalog{database: database, modules: modules, databaseLimit: s.databaseLimit, turns: make(chan struct{}, catalogTurns)}
 	s.catalog.routes(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, &ucp.Error{Status: http.StatusNotFound, Code: "not_found", Content: "There is no such path."})
 	})
 	s.routes = mux
-	return s, nil
+	return s
 }
 
 // httpServer bounds what a client can take of the server. The time to write covers the work

@@ -10,8 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/chussenot/a2p/internal/capacity"
 )
 
 func TestKinds(t *testing.T) {
@@ -532,28 +530,5 @@ func TestMergeDuringARead(t *testing.T) {
 	}
 	if b.then != nil || w.listed("alice") != "" {
 		t.Error("nothing happened during the read")
-	}
-}
-
-func TestQuantity(t *testing.T) {
-	for _, tt := range []struct {
-		a, b string
-		same bool
-	}{
-		{"2000m", "2", true}, {"1024Mi", "1Gi", true}, {"1", "1000m", true}, {"1k", "1000", true}, {"1e3", "1k", true},
-		{"0.5Gi", "512Mi", true}, {"1M", "1Mi", false}, {"2", "3", false}, {"", "", false}, {"x", "x", false}, {"1.2.3", "1.2.3", false},
-		{"1e999", "1", false}, {"-1", "-1", false}, {"1000000000n", "1", true}, {"1E", "1e18", true},
-	} {
-		if got := sameQuantity(tt.a, tt.b); got != tt.same {
-			t.Errorf("%s and %s: %v", tt.a, tt.b, got)
-		}
-	}
-}
-
-func TestEveryKindIsObserved(t *testing.T) {
-	for _, k := range capacity.Kinds() {
-		if observers[k.Name].execution == nil || observers[k.Name].resources == nil {
-			t.Errorf("nothing observes %s", k.Name)
-		}
 	}
 }

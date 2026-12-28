@@ -16,6 +16,6 @@ var rabbitmq = service(Kind{
 		"It is one pod with one volume and no backup, and a full volume stops the service until an operator enlarges or empties it. " +
 		"A pod that does not start shows as reconciling until it starts or the rabbitmq is released.",
 	Attachable: true,
-	secretKeys: []string{"host", "port", "username", "password", "vhost", "url", "rotation"},
+	SecretKeys: []string{"host", "port", "username", "password", "vhost", "url", "rotation"},
 	Loss:       "the rabbitmq, its queues, its messages, its volume and its users: nothing of them can be restored",
-}, 5672, rabbitmqPlans)
+}, rabbitmqPlans)
