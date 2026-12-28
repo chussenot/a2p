@@ -109,10 +109,9 @@ func (r Record) valid() error {
 		return errors.New("no such agent")
 	case r.AgentID+r.RequestID != "" && !idsPattern.MatchString(r.AgentID+" "+r.RequestID):
 		return errors.New("malformed id")
-	case r.Module+r.Placement+r.UID != "" || r.Format != 0:
-		if !wordPattern.MatchString(r.Module) || !wordPattern.MatchString(r.Placement) || r.Format < 2 || !uidPattern.MatchString(r.UID) || r.RequestID == "" {
-			return errors.New("not a way to make a Capacity")
-		}
+	case (r.Module+r.Placement+r.UID != "" || r.Format != 0) &&
+		(!wordPattern.MatchString(r.Module) || !wordPattern.MatchString(r.Placement) || r.Format < 2 || !uidPattern.MatchString(r.UID) || r.RequestID == ""):
+		return errors.New("not a way to make a Capacity")
 	case r.Administrator != "":
 		if !ValidAdministrator(r.Administrator) || r.Action != Release || r.RequestID == "" || r.Request+r.Fingerprint != "" {
 			return errors.New("not a release by an administrator")

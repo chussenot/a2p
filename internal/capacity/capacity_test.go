@@ -144,6 +144,23 @@ func TestRecord(t *testing.T) {
 			t.Errorf("a record with %s is valid", name)
 		}
 	}
+	placed := record()
+	placed.Module, placed.Placement, placed.Format, placed.UID = "argocd", "local-b", 2, "cap-"+strings.Repeat("a", 32)
+	if got, ok := ParseCommitMessage(placed.CommitMessage()); !ok || !reflect.DeepEqual(got, placed) {
+		t.Errorf("of a placement: %+v, %v", got, ok)
+	}
+	for name, change := range map[string]func(*Record){
+		"no digest":        func(r *Record) { r.Request = "zz" },
+		"no fingerprint":   func(r *Record) { r.Fingerprint = "" },
+		"an administrator": func(r *Record) { r.Administrator, r.Request, r.Fingerprint = "jane", "", "" },
+		"half a way":       func(r *Record) { r.UID = "" },
+	} {
+		r := placed
+		change(&r)
+		if _, ok := ParseCommitMessage(r.CommitMessage()); ok {
+			t.Errorf("a record of a placement with %s is valid", name)
+		}
+	}
 	former := record()
 	former.AgentID, former.RequestID = "", ""
 	line := `{"capacity":"namespace.team-a","kind":"namespace","name":"team-a","action":"create","agent":"alice","parameters":{"cpu_millicores":500,"memory_mib":512,"pods":5},"request":"` +

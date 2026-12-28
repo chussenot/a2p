@@ -207,6 +207,64 @@ func TestNameInAnotherPlacement(t *testing.T) {
 	w.wantWrites(0)
 }
 
+// Whatever goes wrong, an agent does not read where its Capacity is. The log has it.
+func TestTroubleInAPlacement(t *testing.T) {
+	w := newPlacementWorld(t)
+	w.want(w.send("alice", http.MethodPost, capacities, createTiny, 1), 202, "")
+	w.gitlab.merge(1)
+	w.follow()
+	s := w.placed("local-b")
+	reads := func(what string) {
+		t.Helper()
+		before := len(w.logs.String())
+		w.observe()
+		a := w.get("alice", redisX)
+		if strings.Contains(a.raw, "local-b") {
+			t.Errorf("%s: the agent reads %s", what, a.raw)
+		}
+		if !strings.Contains(w.logs.String()[before:], "local-b") {
+			t.Errorf("%s: it is not in the log", what)
+		}
+	}
+	reads("no Application of the placement")
+	w.kube.fail(500)
+	reads("no answer")
+	w.kube.fail(0)
+	refused := "application destination server and namespace do not match any of the allowed destinations in project 'a2p-local-b'"
+	conditions := `[{"type":"InvalidSpecError","message":"` + refused + `"}]`
+	w.kube.edit(func() {
+		w.kube.objects[applicationPath(parentOfB)] = `{"status":{"conditions":` + conditions + `,"sync":{"revision":""}}}`
+	})
+	reads("the project refuses all of them")
+	if a := w.get("alice", redisX); a.phase() != "failed execution_failed" {
+		t.Errorf("an Application that Argo CD will never apply is %s", a.raw)
+	}
+	w.delivers(applicationPath(parentOfB), "a2p-redis-x", 2, "Synced")
+	s.installed("Unknown", "Unknown", func(object string) string {
+		return strings.Replace(object, `"status":{`, `"status":{"conditions":`+conditions+`,`, 1)
+	})
+	reads("the project refuses this one")
+}
+
+// A name goes to somebody else, in another placement, only when what had it is gone where it was.
+func TestNameLeavesAPlacement(t *testing.T) {
+	w := newPlacementWorld(t)
+	w.policy("bob", mayTiny)
+	w.want(w.send("alice", http.MethodPost, capacities, createTiny, 1), 202, "")
+	w.gitlab.merge(1)
+	w.follow()
+	s := w.installedIn("local-b", 2)
+	s.read("ready observed")
+	w.want(w.send("alice", http.MethodPost, redisX+"/release", "", 2), 202, "")
+	w.gitlab.merge(2)
+	w.kube.edit(func() { delete(w.kube.objects, s.object()) })
+	s.namespace("")
+	w.delivers(applicationPath("a2p-placement-local"), "a2p-redis-other", w.gitlab.head, "Synced")
+	w.want(w.send("bob", http.MethodPost, capacities, createTiny, 3), 200, "name_unavailable") // the parent of local-b has not read it
+	w.delivers(applicationPath(parentOfB), "a2p-redis-x", w.gitlab.head, "")
+	w.want(w.send("bob", http.MethodPost, capacities, createTiny, 4), 202, "")
+}
+
 // The file of a Capacity has its id. One with another id is not of the Capacity, though the agent is the same.
 func TestFileOfAnotherCapacity(t *testing.T) {
 	w := newPlacementWorld(t)
@@ -223,6 +281,8 @@ func TestFileOfAnotherCapacity(t *testing.T) {
 		t.Errorf("the agent reads %s", a.raw)
 	}
 	w.want(w.send("alice", http.MethodPost, redisX+"/release", "", 2), 200, "not_found")
+	w.owns("alice", "namespace", "team-a", capacity.Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5})
+	w.want(w.send("alice", http.MethodPost, capacities, strings.Replace(createAttachment, "redis.orders", "redis.x", 1), 3), 200, "invalid_parameters")
 }
 
 // Git alone gives back where each Capacity is, and its id: from a file on main, and from a merge request.

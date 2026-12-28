@@ -141,14 +141,15 @@ jq -e '
   fail "platform/a2p/attachments.yaml does not keep the objects of an attachment with its owner, or lets a removed attachment be made again"
 
 # An Application of an agent is only what a2p would have written: a policy that is closed, also when what it
-# compares with is not there, and that leaves out what is being deleted and what the root delivered, no name alone.
+# compares with is not there, and that leaves out what the root delivered, no name alone, and nothing that is being deleted.
 # What it refuses is tried on the cluster (scripts/e2e.py, placements).
 jq -e '
   map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-application"))[0].spec as $p |
   $p.failurePolicy == "Fail" and
   $p.matchConstraints.resourceRules == [{apiGroups: ["argoproj.io"], apiVersions: ["*"], operations: ["CREATE", "UPDATE"], resources: ["applications"]}] and
-  ($p.matchConditions | map(.expression)) == ["!has(object.metadata.deletionTimestamp)",
-    "oldObject == null || object.spec != oldObject.spec || object.metadata.?annotations != oldObject.metadata.?annotations",
+  ($p.matchConditions | map(.expression)) == ["oldObject == null || object.spec != oldObject.spec || " +
+      "[\u0027a2p.chussenot.github.io/owner\u0027, \u0027argocd.argoproj.io/tracking-id\u0027, \u0027kubectl.kubernetes.io/last-applied-configuration\u0027].exists(name, " +
+      "object.metadata.?annotations[?name].orValue(\u0027\u0027) != oldObject.metadata.?annotations[?name].orValue(\u0027\u0027))",
     "object.metadata.?annotations[?\u0027argocd.argoproj.io/tracking-id\u0027].orValue(\u0027\u0027) != " +
       "(object.metadata.name == \u0027platform\u0027 ? \u0027\u0027 : \u0027platform:argoproj.io/Application:argocd/\u0027 + object.metadata.name)"] and
   (map(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "a2p-application"))[0].spec) == {policyName: "a2p-application",
@@ -165,11 +166,23 @@ done
 # What agents asked for is an Application, and what one installs in a placement has no right for the whole cluster.
 jq -e 'map(select(.kind == "AppProject")) | (map(select(.metadata.name == "a2p-requests"))[0].spec | has("clusterResourceWhitelist") | not) and
   map(select(.metadata.name == "a2p-requests"))[0].spec.namespaceResourceWhitelist == [{group: "argoproj.io", kind: "Application"}] and
+  (map(select(.metadata.name == "a2p-groups"))[0].spec | has("clusterResourceWhitelist") | not) and
+  map(select(.metadata.name == "a2p-groups"))[0].spec.namespaceResourceWhitelist == [{group: "groups.gitlab.m.crossplane.io", kind: "Group"}] and
   all(.[]; .metadata.namespace == "argocd" and .spec.sourceRepos == ["http://gitlab.gitlab.svc/root/a2p.git"] and
-    all(.spec.destinations[]; .server == "https://kubernetes.default.svc" and (.namespace == "argocd" or (.namespace | test("^a2p-[a-z]+-\\*$")))) and
+    all(.spec.destinations[]; .server == "https://kubernetes.default.svc") and
+    (.metadata.name as $project | [.spec.destinations[].namespace] | if $project == "a2p-requests" then . == ["argocd"]
+      elif $project == "a2p-groups" then . == ["a2p-groups"] else .[0] == "" and all(.[1:][]; test("^a2p-[a-z]+-\\*$")) end) and
     all(.spec.clusterResourceWhitelist // [] | .[]; .kind == "Namespace" and (.name | test("^a2p-[a-z]+-\\*$"))) and
-    (.metadata.name == "a2p-requests" or all(.spec.namespaceResourceWhitelist[]; .group != "argoproj.io" and .kind != "*" and .group != "*")))
-' <<<"$rights" >/dev/null || fail "platform/a2p/projects.yaml allows more than Applications to requests, or more than the charts to a placement"
+    ((.metadata.name | IN("a2p-requests", "a2p-groups")) or all(.spec.namespaceResourceWhitelist[]; .group != "argoproj.io" and .kind != "*" and .group != "*")))
+' <<<"$rights" >/dev/null || fail "platform/a2p/projects.yaml allows more than Applications or groups to requests, or more than the charts to a placement"
+# Argo CD does nothing for an Application whose own destination its project does not allow, and says so in its status only.
+for app in platform/apps/*.yaml; do
+  project="$(sed -n 's/^  project: //p' "$app")"
+  [ "$project" = default ] ||
+    jq -e --arg project "$project" --arg to "$(sed -n '/^  destination:/,/^  [a-z]*:$/s/^    namespace: //p' "$app" | head -1)" \
+      'map(select(.kind == "AppProject" and .metadata.name == $project))[0].spec.destinations | any(.namespace == $to)' <<<"$rights" >/dev/null ||
+    fail "$app has a destination that its project $project does not allow"
+done
 
 # What agents requested is of one kind per directory, and nothing else is beside it.
 for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-mysql/Application a2p-rabbitmq/Application a2p-kafka/Application \
@@ -182,8 +195,9 @@ for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2
   for setting in 'prune: true' 'selfHeal: true' 'allowEmpty: true' 'refresh: true' 'limit: 20'; do
     grep -qE "^ +$setting\$" "$app" || fail "$app lacks '$setting'"
   done
-  # A file with something else than an Application would be installed with every right.
-  [ "${requests#*/}" != Application ] || grep -qx '  project: a2p-requests' "$app" || fail "$app is not in the project a2p-requests"
+  # A file with something else would be installed with every right.
+  if [ "${requests#*/}" = Application ]; then project=a2p-requests; else project=a2p-groups; fi
+  grep -qx "  project: $project" "$app" || fail "$app is not in the project $project"
 done
 # Each placement has one Application, for one directory, and is known to the policy of the Applications.
 for app in platform/apps/a2p-placement-*.yaml; do
@@ -1874,7 +1888,7 @@ for placed in tiny stuck; do
   echo "application.argoproj.io/a2p-att-$placed" >"$tmp/placed"
   platform down || fail "down with an attachment in a placement: $(tail -3 "$tmp/out")"
   if called "patch application a2p-placement-local "; then fail "down stops a placement that the cluster does not have"; fi
-  [ "$(line 'patch application a2p-placement-local-b --type merge --patch {"spec":{"syncPolicy":null}}')" -lt "$(line "delete application.argoproj.io/a2p-att-$placed ")" ] &&
+  [ "$(line 'patch application a2p-placement-local-b --type merge --patch {"operation":null,"spec":{"syncPolicy":null}}')" -lt "$(line "delete application.argoproj.io/a2p-att-$placed ")" ] &&
     [ "$(line "delete application.argoproj.io/a2p-att-$placed ")" -lt "$(line "delete application a2p-placement-local-b ")" ] ||
     fail "down does not end the attachments of a placement before it removes their services"
   [ "$(grep -c "patch application.argoproj.io/a2p-att-" "$tmp/calls")" = "$([ "$placed" = tiny ] && echo 0 || echo 1)" ] ||

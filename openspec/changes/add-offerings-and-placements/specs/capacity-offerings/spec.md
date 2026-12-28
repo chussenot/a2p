@@ -105,6 +105,10 @@ The cluster SHALL refuse an Application of a request whose project, repository, 
 - **WHEN** a merged file has an Application with the revision of an unprotected branch, or with a second source
 - **THEN** the cluster refuses it, Argo CD reports the refusal, and nothing of it is installed
 
+#### Scenario: Application that is being deleted
+- **WHEN** a file was removed, and before its Application has ended a merged file gives it another source, or it had a finalizer that is not one of Argo CD's
+- **THEN** the cluster refuses the change, and the finalizer already when the Application is made
+
 #### Scenario: Another project
 - **WHEN** a file under the placement `local-b` names the project `default`
 - **THEN** the cluster refuses it

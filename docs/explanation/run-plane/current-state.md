@@ -109,7 +109,7 @@ So the baseline is not whole: `gitops` and `attribution` have to pass with the c
 |---|---|
 | Code, platform and desired state are one repository, `root/a2p`, over plain HTTP | Whoever can write one could write the others. The desired state needs a project of its own |
 | Charts are read from `main` | A change of a chart reaches every instance at once |
-| Argo CD's project `default` | It allows any object in any namespace of any cluster. What agents requested in the placement `local`, and the groups, are still in it. A declared placement has an `AppProject` that lists what it may install |
+| Argo CD's project `default` | It allows any object in any namespace of any cluster. What agents requested in the placement `local` is still in it. A declared placement has an `AppProject` that lists what it may install |
 | One cluster, `kubernetes.default.svc` | Argo CD's other destinations are not modelled |
 | NetworkPolicy has no effect | Here a password is the only protection. A real cluster must have it, and the charts must then ship policies |
 | The storage class does not enforce sizes | One full service can stop a node |

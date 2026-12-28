@@ -93,17 +93,18 @@ branch that somebody changes later, without another merge, or give a chart anoth
   be together in the list for that directory. It has only the values that a2p gives this chart, each a whole number or one word, and the name that belongs to them. It installs into this
   cluster, and has no member that a2p does not write. Nor can it take over the Application of another directory. When the list is missing, everything is refused.
 - **The project `a2p-requests`** holds these directories, and lets them have Applications only. In Argo CD's project `default`, where they were before, a merged file could hold a
-  right for the whole cluster, which a policy on Applications does not see.
+  right for the whole cluster, which a policy on Applications does not see. The project `a2p-groups` does the same for the directory of the groups.
 - **A project for each declared placement**, such as `a2p-local-b`, limits what its Applications install: the kinds of object that the charts have, in the namespaces that they make
   and those of agents. The Applications of `local` are still in `default`: there the charts alone decide that.
 
 The lists are in [`platform/a2p/applications.yaml`](../../platform/a2p/applications.yaml), not in the configuration of a2p. So a configuration that names another repository installs
-nothing. A list that gets shorter stops nothing that runs, but from then on Argo CD cannot apply a change of it.
+nothing. A list that gets shorter stops nothing that runs, but from then on Argo CD cannot apply a change of it. Without the ConfigMap, the cluster refuses every change of an Application,
+the platform's own included, so Argo CD cannot put it back: apply the file by hand.
 
 This does not cover everything:
 
-- The file of a `gitlab-group` or of a `namespace` is not an Application. The directory of the groups is still in the project `default`, and only review stands between it and the cluster.
-  A file of a namespace is checked by Terraform's code, and its plan shows what it does.
+- The file of a `gitlab-group` or of a `namespace` is not an Application. A file of a group can hold a group with any values, and only review sees them. A file of a namespace is checked by
+  Terraform's code, and its plan shows what it does.
 - A merged change of `platform/` can change the policy itself. A request of a2p has one file, in a directory of requests: look at the list of files first.
 
 ## Two planes

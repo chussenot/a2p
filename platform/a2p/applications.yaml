@@ -1,4 +1,4 @@
-# An Application of an agent (platform/a2p-*/, capacity/argocd/) is only what a2p would have written. An
+# An Application of an agent (platform/a2p-*/ but the groups, capacity/argocd/) is only what a2p would have written. An
 # Application decides what is installed, from where and with which rights, and Argo CD believes every one in its
 # namespace: a merged file could follow a branch, or give a chart another image. `a2p serve` compares the files
 # with its own, and this holds when a file comes without it.
@@ -48,13 +48,14 @@ spec:
         operations: [CREATE, UPDATE]
         resources: [applications]
   matchConditions:
-    # It installs nothing any more, and has to be able to end.
-    - name: lives
-      expression: "!has(object.metadata.deletionTimestamp)"
-    # Not what Argo CD notes in it at every round. What was accepted once stays so when the lists above change.
+    # Not what Argo CD notes in it at every round, nor a refresh. What was accepted once stays so when the lists above
+    # change, and can end: Argo CD then takes off its finalizers alone. One that is being deleted is no exception,
+    # because Argo CD still carries out an operation in it.
     - name: says-something-new
       expression: >-
-        oldObject == null || object.spec != oldObject.spec || object.metadata.?annotations != oldObject.metadata.?annotations
+        oldObject == null || object.spec != oldObject.spec ||
+        ['a2p.chussenot.github.io/owner', 'argocd.argoproj.io/tracking-id', 'kubectl.kubernetes.io/last-applied-configuration'].exists(name,
+        object.metadata.?annotations[?name].orValue('') != oldObject.metadata.?annotations[?name].orValue(''))
     # The platform's own are what its root (platform/root.yaml) delivers, by the annotation that Argo CD writes over
     # that of any file, and the root itself, which nothing delivers. A name alone proves nothing.
     - name: not-of-the-platform
@@ -91,7 +92,9 @@ spec:
         variables.source.?helm.orValue({}).all(member, member == 'valuesObject') &&
         object.spec.?syncPolicy.orValue({}).all(member, member in ['automated', 'retry']) &&
         object.metadata.annotations.all(name, name in ['a2p.chussenot.github.io/owner', 'argocd.argoproj.io/tracking-id',
-        'argocd.argoproj.io/refresh', 'kubectl.kubernetes.io/last-applied-configuration'])
+        'argocd.argoproj.io/refresh', 'argocd.argoproj.io/refresh-timestamp', 'kubectl.kubernetes.io/last-applied-configuration']) &&
+        object.metadata.?finalizers.orValue([]).all(name, name in ['resources-finalizer.argocd.argoproj.io',
+        'post-delete-finalizer.argocd.argoproj.io', 'post-delete-finalizer.argocd.argoproj.io/cleanup'])
       message: this Application has a member that a2p does not write
     # An operation in a file would synchronize another revision, and a status would lie about what was done. Argo CD
     # writes both into the object, and never into what it applied.

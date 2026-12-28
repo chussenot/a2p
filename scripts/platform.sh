@@ -227,7 +227,7 @@ end_attachments() {
   for app in "${requested[@]}"; do
     [[ "$app" == a2p-placement-* ]] || continue
     left="$(k -n argocd get application "$app" --ignore-not-found -o name)"
-    [ -z "$left" ] || k -n argocd patch application "$app" --type merge --patch '{"spec":{"syncPolicy":null}}' >/dev/null
+    [ -z "$left" ] || k -n argocd patch application "$app" --type merge --patch '{"operation":null,"spec":{"syncPolicy":null}}' >/dev/null
   done
   if k -n argocd delete application a2p-attachments --ignore-not-found --timeout=180s; then
     left="$(attachments)"

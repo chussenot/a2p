@@ -187,7 +187,7 @@ func TestDeclared(t *testing.T) {
 			`offering redis.tiny: there is no placement "nowhere"`, `offering redis.tiny: there is no module "c"`}},
 		"module and provider do not fit": {placements: []capacity.Placement{cloud}, offerings: offered("b", size, "cloud"), older: 1, other: map[string][]string{"redis": {"gcp"}}, want: []string{
 			"offering redis.tiny: redis could be made in cloud and not be used, for nothing offers an attachment there",
-			"offering redis.tiny: the module b cannot make a redis in cloud, a placement of the provider aws"}},
+			"offering redis.tiny: the module b cannot make the kind redis in cloud, a placement of the provider aws"}},
 		"a member that is no module": {placements: []capacity.Placement{{Name: "b", Provider: "kubernetes", Environment: "test", Modules: map[string]jsontext.Value{"cluster": nil, "a": nil}}},
 			want: []string{`placement "b": "cluster" is neither a member of a placement nor a module`}},
 		"one directory for two modules": {older: 1, other: both, want: []string{

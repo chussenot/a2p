@@ -94,5 +94,8 @@ func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Eviden
 	} else {
 		e.Resources = m.resources(ctx, s)
 	}
+	for i := range e.Resources {
+		e.Resources[i].Message = withoutPlace(s, e.Resources[i].Message)
+	}
 	return e, nil
 }

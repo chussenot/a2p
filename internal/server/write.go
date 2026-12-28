@@ -345,15 +345,16 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 	if latest != nil && !s.modules.Reads(t.way) { // also for a creation: whether the name is free, nobody can say here
 		return nil, false, errUnreadable
 	}
-	if w.action == capacity.Create {
-		t.way = capacity.Way{Module: a.Module, Format: a.Format, Placement: a.Placement.Name}
+	way := capacity.Way{Module: a.Module, Format: a.Format, Placement: a.Placement.Name} // of a creation
+	if latest == nil {
+		t.way = way
 	}
 	if t.state != capacity.Open { // the store refuses an open one, whatever main has
 		if err := s.readFile(ctx, w.log, t); err != nil {
 			return nil, false, err
 		}
 		if w.action == capacity.Create {
-			if a.NameIsFree, err = s.nameIsFree(ctx, w, t); err != nil {
+			if a.NameIsFree, err = s.nameIsFree(ctx, w, t, way); err != nil {
 				return nil, false, err
 			}
 		} else if err := w.checkFile(t); err != nil {
@@ -416,7 +417,7 @@ func (s *Server) checkReferences(ctx context.Context, w *write, a *store.Accepta
 		if err := s.readFile(ctx, w.log, t); err != nil {
 			return nil, err
 		}
-		if t.owner != w.agent.ID {
+		if t.owner != w.agent.ID || t.parameters == nil { // the file can be of another Capacity of the agent
 			return nil, notYours(reference.Parameter)
 		}
 		a.Named[reference.Parameter] = latest.CapacityUID
@@ -520,8 +521,9 @@ func (s *Server) checkPolicy(w *write, latest *store.Request) error {
 }
 
 // nameIsFree keeps a name from passing to an agent with what is left under it. It is taken by a file of the
-// kind in any placement.
-func (s *Server) nameIsFree(ctx context.Context, w *write, t *target) (bool, error) {
+// kind in any placement, and by what the last Capacity of this name left where that one was. Where the new one will
+// be, nothing may have its name either.
+func (s *Server) nameIsFree(ctx context.Context, w *write, t *target, way capacity.Way) (bool, error) {
 	if t.onMain {
 		return false, nil
 	}
@@ -533,14 +535,25 @@ func (s *Server) nameIsFree(ctx context.Context, w *write, t *target) (bool, err
 			return false, err
 		}
 	}
-	f, err := s.facts(ctx, w.log, t)
-	if err != nil {
-		return false, err
+	places := []*target{t}
+	if t.way != way {
+		elsewhere := targetOf(w.kind, w.name, nil)
+		elsewhere.way = way
+		places = append(places, elsewhere)
 	}
-	for _, resource := range f.Resources {
-		if resource.State == capacity.Unread {
-			return false, resource.Err
+	for _, place := range places {
+		f, err := s.facts(ctx, w.log, place)
+		if err != nil {
+			return false, err
+		}
+		for _, resource := range f.Resources {
+			if resource.State == capacity.Unread {
+				return false, resource.Err
+			}
+		}
+		if !capacity.NameIsFree(f) {
+			return false, nil
 		}
 	}
-	return capacity.NameIsFree(f), nil
+	return true, nil
 }

@@ -38,7 +38,7 @@ Every placement of the provider `kubernetes` is in the cluster that a2p reads. I
 | `settings` | Checked by the module |
 | `description` | Added to the parameter `plan` that an agent reads |
 
-The plans of the code are offerings too, of `local`, by the module of today, in format 1. Their names keep their meaning: a declared offering cannot be called `small` or `medium` where the code has these. For `namespace` and `attachment`, which have no plans, a declared one takes the place of the code's, for new Capacities. `cache` and `gitlab-group` cannot be declared: their modules have no format with a placement for them, and nothing needs one.
+The plans of the code are offerings too, of `local`, by the module of today, in format 1. Their names keep their meaning: a declared offering cannot be called `small` or `medium` where the code has these. For `namespace` and `attachment`, which have no plans, a declared one takes the place of the code's, for new Capacities. A `namespace` can be declared once its module has a format with a placement for it (`run-terraform-per-capacity`). `cache` and `gitlab-group` cannot be declared: their modules have no format with a placement for them, and nothing needs one.
 
 An offering that is taken out of the configuration gives nothing new and disturbs nothing that exists: the file has all that its Capacity needs. So there is no second way to close one.
 
@@ -54,7 +54,7 @@ An offering that is taken out of the configuration gives nothing new and disturb
 {"max_open_changes": 5, "placements": ["local", "local-b"], "kinds": {"redis": {"values": {"plan": ["small", "tiny"]}}}}
 ```
 
-`a2p agent policy` does not know the server's configuration, so it cannot refuse a placement that does not exist. Such a name opens nothing. The command prints the placements of the policy, so that a typing error can be seen. A plan that the code does not know can no longer be refused by the command for the same reason: it
+`a2p agent update --policy` does not know the server's configuration, so it cannot refuse a placement that does not exist. Such a name opens nothing. The command prints the placements of the policy, so that a typing error can be seen. A plan that the code does not know can no longer be refused by the command for the same reason: it
 says "not a plan of a2p itself", and sets it.
 
 ## Choice
@@ -99,7 +99,9 @@ A name stays unique per kind over all placements, because `redis.orders` is an i
 `platform/apps/a2p-placement-local-b.yaml` applies `capacity/argocd/local-b/`, recursively, in the project `a2p-requests`, which allows Applications in the namespace `argocd` only. Each of these belongs to the project `a2p-local-b`, which allows the namespaces that the charts of services make and those of agents, what these charts
 install, and no cluster role. That is stricter than the project `default` of today, whose Capacities stay as they are. `a2p-placement-local` does the same for `capacity/argocd/local/`, whose Applications are in `default` as long as the configuration does not declare `local`.
 
-The parents of format 1 go to the project `a2p-requests` too. In `default`, a merged file in `platform/a2p-redis/` could hold any object of the cluster, a cluster role included, and a policy on Applications would not see it.
+Its destination names the namespace `argocd`, and the project `a2p-local-b` allows a destination without a namespace, which is what a2p writes: Argo CD does nothing for an Application whose own destination its project does not allow, and says so in its status only.
+
+The parents of format 1 go to the project `a2p-requests` too, and that of the groups to `a2p-groups`, which allows groups of GitLab in their namespace. In `default`, a merged file in `platform/a2p-redis/` could hold any object of the cluster, a cluster role included, and a policy on Applications would not see it.
 
 An Application in the namespace `argocd` can name any project, any repository, a branch, and values of its own. A merged file could so point at a branch that a stolen token can push to later, without a merge. Review is not enough against that. An admission policy fails closed on every Application but the platform's own. A name does not make one: a requested file can choose its name, and Argo CD would then overwrite the platform's. The platform's own are those whose annotation `argocd.argoproj.io/tracking-id`, which Argo CD writes over that of any file, says that the platform's root Application delivered them. The root itself, which `scripts/platform.sh` applies, is known by its name and by having no such annotation: a requested file with its name would get the one of its parent. The same annotation says which placement any other one is of, and an Application does not change it: so no placement takes over what another has. Argo CD's option `FailOnSharedResource` is not used: one file with a taken name would stop the whole parent, and so every agent of the placement.
 For the others:
@@ -109,9 +111,10 @@ For the others:
 - of the source, only `helm.valuesObject` may be there: no `parameters`, `values`, `fileParameters`, `plugin`, `kustomize`, `directory`, nor `spec.sources`;
 - the keys of `valuesObject` are among those that the parameter object lists for the chart, and none is an image, a command or a right: those are constants of a chart that is made for format 2. Otherwise a file could keep the chart and replace what it runs. Each value is a whole number or one word, because the charts write it into their manifests: a line break would add to them;
 - its destination is the cluster itself, without a namespace, as a2p writes it: the chart knows the namespace;
+- it has no finalizer but those of Argo CD. One of its own would keep it there after its file is gone, and Argo CD carries out an operation also in an Application that is being deleted. So such a one is compared like any other;
 - the file has no `operation`, which would synchronize another revision, no `status`, and no annotation that changes how Argo CD applies it.
 
-The policy does not look at an Application that is being deleted, nor at what Argo CD notes in one: only at a new one and at a change of what a file says. So a list that gets shorter stops no Capacity that exists.
+The policy does not look at what Argo CD notes in an Application, nor at a refresh or at the end of one: only at a new one and at a change of what a file says. So a list that gets shorter stops no Capacity that exists.
 
 Applications of format 1 satisfy the same rules today, so the policy covers them too: that is checked on the golden files.
 

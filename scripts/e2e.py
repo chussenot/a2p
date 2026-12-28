@@ -2057,14 +2057,25 @@ def placements(stage):
         forged["metadata"]["annotations"][TRACKING] = f"{parent}:argoproj.io/Application:argocd/{name}"
         forged["spec"]["source"]["helm"]["valuesObject"]["name"] = "e2e-none"
         change(forged, forged["spec"], forged["spec"]["source"], forged["spec"]["source"]["helm"]["valuesObject"])
+        return applied(forged)
+
+    def applied(forged):
         forged["metadata"]["annotations"].setdefault(APPLIED, json.dumps(forged, separators=(",", ":")))
-        exists = get("application", name, "argocd")
+        exists = get("application", forged["metadata"]["name"], "argocd")
         if exists:
             forged["metadata"]["resourceVersion"] = exists["metadata"]["resourceVersion"]
         done = subprocess.run(["kubectl", "--context", CONTEXT, "replace" if exists else "create", "--dry-run=server", "-f", "-"], input=json.dumps(forged), text=True, capture_output=True)
         refusal = re.search(r"ValidatingAdmissionPolicy 'a2p-application' with binding 'a2p-application' denied request: (.*)", done.stderr)
         return refusal[1] if refusal else done.stderr or "accepted"
     check("one that differs by its name alone is accepted", tried(lambda *_: None) == "accepted", tried(lambda *_: None))
+    written = {}
+    for file in sorted(Path("internal/capacity/testdata/files/platform").glob("a2p-*/*.json")):
+        one = json.loads(file.read_text())
+        if one["kind"] == "Application":
+            one["metadata"]["annotations"][TRACKING] = f"{file.parent.name}:argoproj.io/Application:argocd/{one['metadata']['name']}"
+            written[str(file)] = applied(one)
+    refused = {file: said for file, said in written.items() if said != "accepted"}
+    check(f"so are the {len(written)} that a2p writes for the plans of the code", len(written) > 20 and not refused, refused)
     listed, value, member = "are not listed for this placement", "a value that a2p does not give", "a member that a2p does not write"
     for what, (message, change) in {
         "another project": (listed, lambda a, spec, source, values: spec.update(project="default")),
@@ -2075,6 +2086,7 @@ def placements(stage):
         "a parameter of Helm": (member, lambda a, spec, source, values: source["helm"].update(parameters=[{"name": "image", "value": "example.com/x"}])),
         "a rule to ignore differences": (member, lambda a, spec, source, values: spec.update(ignoreDifferences=[{"kind": "Secret", "jsonPointers": ["/data"]}])),
         "an option of the synchronization": (member, lambda a, spec, source, values: spec["syncPolicy"].update(syncOptions=["Replace=true"])),
+        "a finalizer that keeps it": (member, lambda a, spec, source, values: a["metadata"].update(finalizers=["resources-finalizer.argocd.argoproj.io", "example.com/keep"])),
         "an annotation for Argo CD": (member, lambda a, spec, source, values: a["metadata"]["annotations"].update({"argocd.argoproj.io/sync-options": "Force=true"})),
         "another image": (value, lambda a, spec, source, values: values.update(image="example.com/x")),
         "a line more in a value": (value, lambda a, spec, source, values: values.update(plan="tiny\n  x: y")),

@@ -90,7 +90,7 @@ func (r *Registry) fits(o capacity.Offering) []error {
 			continue // that is a fault of its own
 		}
 		if !serves(m, o.Kind, p) {
-			return []error{fmt.Errorf("the module %s cannot make a %s in %s, a placement of the provider %s", o.Module, o.Kind, name, p.Provider)}
+			return []error{fmt.Errorf("the module %s cannot make the kind %s in %s, a placement of the provider %s", o.Module, o.Kind, name, p.Provider)}
 		}
 		places = append(places, p)
 	}
