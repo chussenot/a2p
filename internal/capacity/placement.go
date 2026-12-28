@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"regexp"
+	"time"
 )
 
 // Local is the placement that always exists: the cluster that a2p reads.
@@ -28,8 +29,21 @@ type Placement struct {
 	Region      string `json:"region,omitempty"`
 	Residency   string `json:"residency,omitempty"`
 	Environment string `json:"environment"` // a word for people and labels
+	// EvidenceMaxAge is how old the word of an engine may be about what a2p cannot read itself, as "26h".
+	EvidenceMaxAge string `json:"evidence_max_age,omitempty"`
 	// Modules has, by the name of a module, what this one needs to know of the place. Nobody else reads it.
 	Modules map[string]jsontext.Value `json:",embed"`
+}
+
+// The bounds of a maximum age, and the one of a placement that does not say it: enough for a look a day.
+const leastMaxAge, mostMaxAge, defaultMaxAge = 10 * time.Minute, 7 * 24 * time.Hour, 26 * time.Hour
+
+// MaxAge is how old evidence may be before nothing can be said from it.
+func (p Placement) MaxAge() time.Duration {
+	if age, err := time.ParseDuration(p.EvidenceMaxAge); err == nil {
+		return age
+	}
+	return defaultMaxAge
 }
 
 // check returns what is wrong with a declared placement.
@@ -44,6 +58,11 @@ func (p Placement) check() (faults []error) {
 	}
 	word("name", p.Name)
 	word("environment", p.Environment)
+	if p.EvidenceMaxAge != "" {
+		if age, err := time.ParseDuration(p.EvidenceMaxAge); err != nil || age < leastMaxAge || age > mostMaxAge {
+			fail("evidence_max_age must be a time from 10m to 168h, as 26h")
+		}
+	}
 	account, known := providers[p.Provider]
 	switch {
 	case !known:

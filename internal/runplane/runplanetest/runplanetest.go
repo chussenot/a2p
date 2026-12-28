@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
@@ -242,6 +243,9 @@ func checkEvidence(as func(runplane.Module, string) Kind, kind string, build Bui
 		}
 		if e.Execution == capacity.Executed && e.Run == nil || e.Run != nil && (e.Run.ID == "" || e.Run.Revision == "") {
 			fail("%s: the execution %s has the run %+v", kind, e.Execution, e.Run)
+		}
+		if e.At.After(time.Now()) { // it would never get old
+			fail("%s: the evidence is of %s, which is to come", kind, e.At)
 		}
 		status, _ := capacity.Decide(capacity.Facts{
 			OnMain: l.OnMain, Action: action, State: capacity.Merged, Execution: e.Execution, ExecutionMessage: e.Message, Resources: e.Resources,

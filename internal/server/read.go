@@ -34,8 +34,9 @@ type target struct {
 	parameters capacity.Parameters
 	settings   *capacity.Settings
 	// From the facts: the last commit of the file, and the execution that was the evidence.
-	accepted string
-	run      *runplane.Run
+	accepted   string
+	run        *runplane.Run
+	evidenceAt time.Time
 }
 
 func targetOf(k *capacity.Kind, name string, latest *store.Request) *target {
@@ -114,6 +115,8 @@ func (s *Server) facts(ctx context.Context, log *slog.Logger, t *target) (capaci
 		return f, err
 	}
 	t.run, f.Execution, f.ExecutionMessage, f.Resources = e.Run, e.Execution, e.Message, e.Resources
+	t.evidenceAt, f.EvidenceAt = e.At, e.At
+	f.EvidenceOld = !e.At.IsZero() && time.Since(e.At) > s.modules.Placements[t.way.Placement].MaxAge()
 	return f, nil
 }
 
@@ -315,7 +318,7 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 	body := map[string]any{
 		"id": capacity.ID(k.Name, name), "kind": k.Name, "name": name, "owner": r.agent.Name, "provisioner": s.modules.Engine(o.Module),
 		"phase": phase, "reason": reason, "conditions": conditions,
-		"parameters": parameters, "resources": resources, "observed_at": timestamp(o.ObservedAt),
+		"parameters": parameters, "resources": resources, "observed_at": timestamp(o.TrueAt()),
 	}
 	if change := describeChange(o); change != nil {
 		body["change"] = change

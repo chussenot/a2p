@@ -1,5 +1,10 @@
 package capacity
 
+import (
+	"fmt"
+	"time"
+)
+
 // Phases of a Capacity.
 const (
 	Requested    = "requested"
@@ -101,6 +106,11 @@ type Facts struct {
 
 	Resources       []Resource
 	AvailableSource string
+
+	// EvidenceAt is when an engine wrote down what it found, zero when all of it was read for this request.
+	// EvidenceOld says that its placement does not allow this age.
+	EvidenceAt  time.Time
+	EvidenceOld bool
 }
 
 // Condition is one of the three facts behind a phase, with the system it comes from.
@@ -126,8 +136,20 @@ func Decide(f Facts) (Status, bool) {
 	if phase == "" {
 		return Status{}, false
 	}
-	return Status{phase, reason, []Condition{accepted(f), applied(f, reason), available(f, phase, reason, message)}}, true
+	s := Status{phase, reason, []Condition{accepted(f), applied(f, reason), available(f, phase, reason, message)}}
+	if f.EvidenceOld && phase != Requested && phase != Rejected { // which rest on GitLab alone
+		s.Phase, s.Reason = Unknown, evidenceStale
+		for i, c := range s.Conditions[1:] {
+			s.Conditions[i+1].Status, s.Conditions[i+1].Reason = "Unknown", evidenceStale
+			s.Conditions[i+1].Message = fmt.Sprintf("The last evidence is of %s. It was %s then, with the reason %s: %s", f.EvidenceAt.UTC().Format(time.RFC3339), c.Status, c.Reason, c.Message)
+		}
+	}
+	return s, true
 }
+
+// evidenceStale is the reason of a phase that nobody can tell: a2p looked, and the last word of the engine is
+// too old.
+const evidenceStale = "evidence_stale"
 
 func decide(f Facts) (phase, reason, message string) {
 	exists, matching, wanted, unread := 0, 0, 0, false
@@ -238,7 +260,7 @@ func available(f Facts, phase, reason, message string) Condition {
 // resource was read. A removal that was not executed keeps the name: its resources, or a
 // creation still queued, would go to the next owner.
 func NameIsFree(f Facts) bool {
-	if f.OnMain || f.State == Open {
+	if f.OnMain || f.State == Open || f.EvidenceOld {
 		return false
 	}
 	for _, r := range f.Resources {

@@ -33,6 +33,8 @@ type Observation struct {
 	Request      string `json:"request,omitempty"`
 	Plan         string `json:"plan,omitempty"`
 	Mergeability string `json:"mergeability,omitempty"`
+	// EvidenceAt is when an engine wrote down what was read, nil when everything was read live.
+	EvidenceAt *time.Time `json:"evidence_at,omitempty"`
 }
 
 // Observed is a Capacity as it was last seen.
@@ -226,6 +228,15 @@ const staleAfter = 3 * time.Minute
 // Stale says whether what was seen is too old to be said of a Capacity that lives.
 func (o *Observed) Stale() bool {
 	return o.EndedAt == nil && o.Seen != nil && o.Now.Sub(o.ObservedAt) > staleAfter
+}
+
+// TrueAt is when that was true which is said of a Capacity: when it was observed, or, when an engine wrote it
+// down before, when it did.
+func (o *Observed) TrueAt() time.Time {
+	if o.Seen != nil && o.Seen.EvidenceAt != nil && o.Seen.EvidenceAt.Before(o.ObservedAt) {
+		return *o.Seen.EvidenceAt
+	}
+	return o.ObservedAt
 }
 
 func (o *Observed) record(ctx context.Context, tx pgx.Tx, began time.Time, s *Sight) error {

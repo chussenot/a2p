@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/runplane"
@@ -319,6 +320,12 @@ func TestARuleBroken(t *testing.T) {
 				if e.Run != nil {
 					e.Run.Revision = ""
 				}
+				return e, err
+			}
+		},
+		"the evidence is of": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				e.At = time.Now().Add(time.Hour)
 				return e, err
 			}
 		},

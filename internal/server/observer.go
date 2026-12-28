@@ -122,7 +122,7 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 		status.Conditions[i].Message = strings.ReplaceAll(status.Conditions[i].Message, "\x00", "")
 	}
 	sight.Phase, sight.Reason, sight.Conditions = status.Phase, status.Reason, status.Conditions
-	sight.OnMain, sight.Parameters = t.onMain, t.parameters
+	sight.OnMain, sight.Parameters, sight.EvidenceAt = t.onMain, t.parameters, known(t.evidenceAt)
 	sight.Resources = append(sight.Resources, f.Resources...)
 	if t.run != nil {
 		sight.Run = store.Run{RunID: t.run.ID, RunRevision: t.run.Revision, RunBeganAt: known(t.run.Began), RunEndedAt: known(t.run.Ended)}

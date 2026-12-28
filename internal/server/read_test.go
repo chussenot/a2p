@@ -7,9 +7,15 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/kube"
+	"github.com/chussenot/a2p/internal/runplane"
+	"github.com/chussenot/a2p/internal/runplane/terraform"
 )
 
 func TestKinds(t *testing.T) {
@@ -363,6 +369,65 @@ func TestReadsAskNobody(t *testing.T) {
 	for _, id := range []string{"other.team-a", "namespace.Team", "namespace", "namespace.a%2Fb"} {
 		w.want(w.get("alice", capacities+"/"+id), 200, "not_found")
 	}
+}
+
+// datedModule is Terraform, when it read all that it knows in what somebody wrote down at a time.
+type datedModule struct {
+	runplane.Module
+	at *time.Time
+}
+
+func (m datedModule) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
+	e, err := m.Module.Observe(ctx, l)
+	e.At = *m.at
+	return e, err
+}
+
+// What an engine wrote down counts as long as the placement allows, and an answer says how old it is.
+func TestDatedEvidence(t *testing.T) {
+	var at time.Time
+	added = append(added, func(project *gitlab.Project, cluster *kube.Client) runplane.Module {
+		return datedModule{terraform.New(project, cluster), &at}
+	})
+	t.Cleanup(func() { added = nil })
+	w := newWorld(t)
+	token := w.reader("backstage")
+	w.ready()
+	w.follow()
+	ago := func(age time.Duration, phase string) {
+		t.Helper()
+		at = time.Now().Add(-age)
+		w.wantPhase(phase)
+		said := w.get("alice", teamA).capacity()["observed_at"]
+		if want := timestamp(at); said != want || w.entry(token, "namespace.team-a")["observed_at"] != want {
+			t.Errorf("%v: the owner reads %v and the catalog %v, want %s", age, said, w.entry(token, "namespace.team-a")["observed_at"], want)
+		}
+	}
+	ago(3*time.Hour, "ready observed")
+	ago(27*time.Hour, "unknown evidence_stale")
+	c := w.get("alice", teamA).capacity()["conditions"].([]any)
+	if first, last := c[0].(map[string]any), c[2].(map[string]any); first["status"] != "True" || last["status"] != "Unknown" ||
+		!strings.Contains(last["message"].(string), "It was True then, with the reason observed") {
+		t.Errorf("conditions: %v", c)
+	}
+	ago(3*time.Hour, "ready observed")
+
+	// Another age is allowed, from the next start on.
+	w.offers(`{"name":"local","provider":"kubernetes","environment":"development","evidence_max_age":"48h"}`, "")
+	ago(27*time.Hour, "ready observed")
+	ago(49*time.Hour, "unknown evidence_stale")
+
+	// It proves no end either.
+	w.want(w.release("alice", 2), 202, "")
+	w.gitlab.merge(2)
+	w.kube.remove()
+	w.follow()
+	ago(49*time.Hour, "unknown evidence_stale")
+	if n := w.query("SELECT count(*)::text FROM capacity WHERE ended_at IS NULL"); n != "1" {
+		t.Error("a Capacity ended by evidence that is too old")
+	}
+	at = time.Time{}
+	w.wantPhase("released resources_gone")
 }
 
 // Three minutes without an observation: a2p does not know any more, and says what it knew.

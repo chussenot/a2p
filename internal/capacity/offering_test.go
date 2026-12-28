@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // moduleOf stands for the registry of modules.
@@ -166,6 +167,15 @@ func TestParametersOfAnAgent(t *testing.T) {
 	}
 }
 
+func TestMaxAge(t *testing.T) {
+	for said, want := range map[string]time.Duration{"": 26 * time.Hour, "10m": 10 * time.Minute, "168h": 168 * time.Hour} {
+		p := Placement{Name: "a", Provider: "kubernetes", Environment: "x", EvidenceMaxAge: said}
+		if faults := p.check(); len(faults) > 0 || p.MaxAge() != want {
+			t.Errorf("%q: %v, %v", said, p.MaxAge(), faults)
+		}
+	}
+}
+
 // Every fault of a configuration has its message, and all of them are stated at once.
 func TestFaultsOfOffers(t *testing.T) {
 	placement := func(member string) string { return `{"placements": [{` + member + `}]}` }
@@ -180,6 +190,9 @@ func TestFaultsOfOffers(t *testing.T) {
 		placement(`"name": "a", "provider": "azure", "environment": "production"`):                                                                                                                    `placement "a": provider must be`,
 		placement(`"name": "a", "provider": "kubernetes"`):                                                                                                                                            `placement "a": environment must have`,
 		placement(`"name": "a", "provider": "kubernetes", "region": "eu-west-1", "environment": "production"`):                                                                                        `placement "a": only a cloud has`,
+		placement(`"name": "a", "provider": "kubernetes", "environment": "x", "evidence_max_age": "9m59s"`):                                                                                           `placement "a": evidence_max_age must be a time from 10m to 168h`,
+		placement(`"name": "a", "provider": "kubernetes", "environment": "x", "evidence_max_age": "169h"`):                                                                                            `placement "a": evidence_max_age must be`,
+		placement(`"name": "a", "provider": "kubernetes", "environment": "x", "evidence_max_age": "a day"`):                                                                                           `placement "a": evidence_max_age must be`,
 		placement(`"name": "A", "provider": "kubernetes", "environment": "production"`):                                                                                                               `placement "A": name must have`,
 		placement(`"name": "local", "provider": "aws", "account": "123456789012", "region": "eu-west-1", "residency": "eu", "environment": "x"`):                                                      `placement "local": its provider is kubernetes`,
 		placement(`"name": "a", "provider": "kubernetes", "environment": "x"}, {"name": "a", "provider": "kubernetes", "environment": "x"`):                                                           `placement "a" is declared twice`,

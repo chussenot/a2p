@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func raw(t *testing.T, s string) map[string]json.RawMessage {
@@ -310,6 +311,27 @@ func TestDecide(t *testing.T) {
 	}
 	if _, ok := Decide(Facts{}); ok {
 		t.Error("1: an unknown Capacity was found")
+	}
+	// The word of an engine that is too old proves nothing, neither that something works nor that it is gone.
+	for _, tt := range tests {
+		tt.facts.EvidenceAt, tt.facts.EvidenceOld = time.Date(2026, 12, 24, 10, 6, 0, 0, time.UTC), true
+		s, _ := Decide(tt.facts)
+		onGitLab := tt.phase == Requested || tt.phase == Rejected
+		if onGitLab && s.Phase != tt.phase || !onGitLab && (s.Phase != Unknown || s.Reason != "evidence_stale") {
+			t.Errorf("%s, with old evidence: %s, %s", tt.name, s.Phase, s.Reason)
+		}
+		if s.Conditions[0].Status != tt.accepted {
+			t.Errorf("%s, with old evidence: %+v", tt.name, s.Conditions[0])
+		}
+		for i, was := range []string{tt.applied, tt.available} {
+			c := s.Conditions[i+1]
+			if !onGitLab && (c.Status != "Unknown" || c.Reason != "evidence_stale" || !strings.HasPrefix(c.Message, "The last evidence is of 2026-12-24T10:06:00Z. It was "+was+" then, with the reason ")) {
+				t.Errorf("%s, with old evidence: %+v", tt.name, c)
+			}
+		}
+		if NameIsFree(tt.facts) {
+			t.Errorf("%s: a name is free by old evidence", tt.name)
+		}
 	}
 	if s, _ := Decide(on(Executed, with(Broken, "refused by GitLab"))); s.Conditions[2].Message != "refused by GitLab" {
 		t.Errorf("the provider's message is lost: %+v", s.Conditions[2])

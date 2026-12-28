@@ -4,8 +4,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. The document and its age (a2p-3u7.1)
 
-- [ ] 1.1 The type of the document in `internal/runplane/terraform`, strict to read; its schema in the reference
-- [ ] 1.2 `Evidence.At`, the maximum age of a placement, `evidence_stale`, `observed_at`; the conformance test covers dated evidence
+- [x] 1.1 The type of the document in `internal/runplane/terraform`, strict to read
+- [x] 1.2 `Evidence.At`, the maximum age of a placement, `evidence_stale`, `observed_at`; the conformance test covers dated evidence
 - Files: `internal/runplane/`, `internal/capacity/phase.go`, `internal/store/observe.go`, `internal/server/{observer,read,config}.go`
 - Requirements: run-plane: Evidence has a time; capacity-observation: Age is visible; capacity-lifecycle: Ready needs evidence of what exists; Dated evidence; Conditions name their source; Release ends when the resources are gone
 - Depends on: record-executions 3, add-offerings-and-placements 2
@@ -50,7 +50,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 6. Documentation, review and archive (a2p-3u7.6)
 
-- [ ] 6.1 `docs-curator`: the program, the document, how to write a root module, ADR-0005 and `providing-resources.md`
+- [ ] 6.1 `docs-curator`: the program, the document and its members, how to write a root module, ADR-0005 and `providing-resources.md`
 - [ ] 6.2 A fresh reviewer tries to run code or to read another state from a branch; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: terraform-execution: all; run-plane: all; capacity-namespace: all; capacity-lifecycle: all; capacity-observation: all; agent-access: all

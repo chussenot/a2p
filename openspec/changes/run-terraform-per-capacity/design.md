@@ -129,7 +129,7 @@ For `namespace` the resources are read live, as today: the server has that right
 
 ## Age
 
-`Evidence.At` is the time of the oldest part that was not read live; a module that reads all live leaves it out. The configuration of a placement has `terraform.evidence_max_age`, from 10 minutes to 7 days, by default 26 hours for a daily refresh. A document that says `ended` does not age: what is gone stays gone, and a2p may have been away when it was written.
+`Evidence.At` is the time of the oldest part that was not read live; a module that reads all live leaves it out. A placement of the configuration has `evidence_max_age`, from `10m` to `168h`, by default `26h` for a daily refresh. It is a member of the placement and not of `terraform`, because the control plane compares it, by one rule for every module. A document that says `ended` does not age: what is gone stays gone, and a2p may have been away when it was written.
 
 | | Meaning | Reason |
 |---|---|---|

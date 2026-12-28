@@ -222,7 +222,7 @@ func (c *catalog) entryOf(o *store.Observed) (catalogEntry, bool) {
 		e.Parameters = capacity.Parameters{}
 	}
 	if o.Seen != nil { // else nobody has looked yet
-		e.ObservedAt = timestamp(o.ObservedAt)
+		e.ObservedAt = timestamp(o.TrueAt())
 	}
 	for _, named := range k.References(parameters) {
 		if named.Kind != nil && capacity.ValidName(named.Name) {
