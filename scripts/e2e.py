@@ -2066,7 +2066,7 @@ def placements(stage):
             forged["metadata"]["resourceVersion"] = exists["metadata"]["resourceVersion"]
         done = subprocess.run(["kubectl", "--context", CONTEXT, "replace" if exists else "create", "--dry-run=server", "-f", "-"], input=json.dumps(forged), text=True, capture_output=True)
         refusal = re.search(r"ValidatingAdmissionPolicy 'a2p-application' with binding 'a2p-application' denied request: (.*)", done.stderr)
-        return refusal[1] if refusal else done.stderr or "accepted"
+        return "accepted" if done.returncode == 0 else refusal[1] if refusal else done.stderr  # with 0 it is a warning
     check("one that differs by its name alone is accepted", tried(lambda *_: None) == "accepted", tried(lambda *_: None))
     written = {}
     for file in sorted(Path("internal/capacity/testdata/files/platform").glob("a2p-*/*.json")):
