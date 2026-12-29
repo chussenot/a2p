@@ -227,7 +227,7 @@ func TestServiceKind(t *testing.T) {
 			kinds := s.get("alice", "/v1/kinds")
 			s.want(kinds, 200, "")
 			kind := kindOf(kinds, tt.kind)
-			if kind == nil || kind["provisioner"] != "argocd" || len(kind["parameters"].([]any)) != 1 || (kind["attachable"] == true) != s.kind.Attachable {
+			if kind == nil || kind["provisioner"] != "argocd" || len(kind["parameters"].([]any)) != 1 || (kind["attachable"] == true) != (s.kind.ConnectsBy == "attachment") {
 				t.Fatalf("%s for alice: %s", tt.kind, kinds.raw)
 			}
 			plan := kind["parameters"].([]any)[0].(map[string]any)

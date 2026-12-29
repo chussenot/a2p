@@ -20,9 +20,13 @@ import (
 
 // place is what the pipelines know of a placement. It is not in the project of requests, and has no secret.
 type place struct {
-	Provider  string `json:"provider"`
-	Account   string `json:"account"`
-	Region    string `json:"region"`
+	Provider string `json:"provider"`
+	Account  string `json:"account"`
+	Region   string `json:"region"`
+	// Roles are those of the account of AWS that a job takes with its identity token, for plan and for apply.
+	Roles map[string]string `json:"roles"`
+	// Workloads is what a root module has to know of the pods that may use a Capacity, such as who issues their tokens.
+	Workloads object `json:"workloads"`
 	Terraform struct {
 		// Backend keeps one state for each Capacity: {uid} in it becomes the id.
 		Backend json.RawMessage `json:"backend"`
@@ -49,6 +53,8 @@ type job struct {
 	command   string
 	placement string
 	place     place
+	module    string // of a2p, whose files these are
+	directory string // where they are
 	repo      repository
 	modules   string
 	providers string
@@ -56,6 +62,7 @@ type job struct {
 	jobLimit  time.Duration // how long a job can live
 	lockWait  time.Duration // how long it waits for the lock of another one
 	log       io.Writer
+	env       []string // of Terraform, beside that of the job
 	// stateExists asks the cluster for the Secret of a state.
 	stateExists func(ctx context.Context, namespace, name string) (bool, error)
 
@@ -102,23 +109,36 @@ func (j *job) wants(uid string) (w wish, err error) {
 	w.revision = j.tree.commit
 	file, err := j.tree.with(uid)
 	if err != nil {
-		w.request, _ = terraform.ReadRequest(j.placement, file.path, file.content)
+		w.request, _ = terraform.ReadRequest(j.directory, file.path, file.content)
 		return w, err
 	}
 	// The id of a Capacity has one path for ever: the first one that main had it at. A copy that came later, and was
 	// removed, changes nothing.
-	var origin string
-	var removed []byte // what was there when it was last removed
+	var origin, first string
+	var last, removed []byte // what it said last, and that when it was removed
 	for _, c := range slices.Backward(j.history) {
 		if origin == "" && c.after.uid == uid {
 			origin = c.path
 		}
-		if c.path == origin && c.after.content == nil && c.before.uid == uid {
-			removed = c.before.content
+		if c.path != origin {
+			continue
+		}
+		if c.before.content == nil {
+			first = ""
+		}
+		if first == "" {
+			first = c.after.uid
+		}
+		if c.after.uid == uid {
+			last = c.after.content
+		}
+		// Whatever was in the file at the end: it is that of the first one which it had.
+		if c.after.content == nil && (c.before.uid == uid || first == uid) {
+			removed = last
 		}
 	}
 	if file != nil {
-		if w.request, err = terraform.ReadRequest(j.placement, file.path, file.content); err != nil {
+		if w.request, err = terraform.ReadRequest(j.directory, file.path, file.content); err != nil {
 			return w, fmt.Errorf("%s: %w", file.path, err)
 		}
 		if origin != file.path {
@@ -139,14 +159,17 @@ func (j *job) wants(uid string) (w wish, err error) {
 		if owner != uid {
 			return w, fmt.Errorf("%s was the file of another Capacity: remove that one first", file.path)
 		}
-		return w, nil
+		if j.command == "refresh" { // it says what is there, whoever may have it
+			return w, nil
+		}
+		return w, j.tree.owns(w.request, j.directory)
 	}
 	if removed == nil {
 		return w, fmt.Errorf("main has no file of %s, and no commit that removed one: nothing is done", uid)
 	}
 	w.release = true
-	w.request, _ = terraform.ReadRequest(j.placement, origin, removed)
-	if err := w.request.Identified(j.placement, origin); err != nil {
+	w.request, _ = terraform.ReadRequest(j.directory, origin, removed)
+	if err := w.request.Identified(j.directory, origin); err != nil {
 		return w, fmt.Errorf("%s, which was removed: %w", origin, err)
 	}
 	if user := j.tree.user(uid, w.request.Kind, w.request.Name); user != "" {
@@ -210,7 +233,7 @@ func (j *job) handle(ctx context.Context, uid string) error {
 
 func (j *job) write(uid string, w wish, r result, began time.Time, fault error) error {
 	d := terraform.Document{
-		Schema: 1, UID: uid, Capacity: w.id(), Module: "terraform", Placement: j.placement, Revision: w.revision, Action: j.command,
+		Schema: 1, UID: uid, Capacity: w.id(), Module: j.module, Placement: j.placement, Revision: w.revision, Action: j.command,
 		Outcome: "succeeded", Ended: r.ended, BeganAt: began.UTC(), EndedAt: time.Now().UTC(), Resources: r.resources,
 	}
 	if d.Resources == nil {
@@ -370,7 +393,7 @@ func (j *job) find(ctx context.Context, m root, values object) (found map[string
 
 func (j *job) workspace() (workspace, func(), error) {
 	dir, err := os.MkdirTemp("", "a2p-terraform-")
-	return workspace{dir, j.providers, j.jobLimit, j.lockWait, j.log}, func() { _ = os.RemoveAll(dir) }, err
+	return workspace{dir, j.providers, j.jobLimit, j.lockWait, j.log, j.env}, func() { _ = os.RemoveAll(dir) }, err
 }
 
 // execution is the work on one Capacity, in one workspace.
@@ -386,6 +409,7 @@ type execution struct {
 	lost    []string // what is of this Capacity and not in the state
 	foreign []string // what has a name of this Capacity and is not of it
 	imports []object
+	ending  bool // a release has begun, and what the state lacks can be what it removed
 }
 
 // carry brings one Capacity to what main says, or looks at it, and says what is there afterwards.
@@ -405,6 +429,7 @@ func (j *job) carry(ctx context.Context, w *wish) (r result, err error) {
 		"resource_name": capacity.Lookup(w.request.Kind).ResourceName(w.request.Name),
 		"placement":     j.placement, "account": j.place.Account, "region": j.place.Region,
 		"parameters": w.request.Parameters, "settings": w.request.Settings, "releasing": false,
+		"service_uid": w.request.ServiceUID, "workloads": j.place.Workloads,
 	}
 	ws, done, err := j.workspace()
 	if err != nil {
@@ -437,7 +462,7 @@ func (x *execution) configure(whole bool, more object) error {
 		}
 	}
 	for name, value := range more {
-		if name == "ended" {
+		if name == "ended" || name == "ending" {
 			out[name] = value
 		} else {
 			c[name] = value
@@ -461,7 +486,7 @@ func (x *execution) open(ctx context.Context) (ended bool, err error) {
 		return false, err
 	}
 	var of string
-	if err := errors.Join(s.Values.Outputs.read("capacity", &of), s.Values.Outputs.read("ended", &ended)); err != nil {
+	if err := errors.Join(s.Values.Outputs.read("capacity", &of), s.Values.Outputs.read("ended", &ended), s.Values.Outputs.read("ending", &x.ending)); err != nil {
 		return false, err
 	}
 	x.known, x.tainted = s.Values.Root.addresses()
@@ -519,7 +544,7 @@ func (x *execution) bring(ctx context.Context) (r result, err error) {
 	for _, address := range x.tainted {
 		// What holds data is made once: the plan says what it lacks.
 		if slices.Contains(x.module.Data, address) && !x.looks() {
-			if _, err := x.ws.locked(ctx, "untaint", inModule+address); err != nil {
+			if _, err := x.ws.locked(ctx, nil, "untaint", inModule+address); err != nil {
 				return r, err
 			}
 		}
@@ -535,13 +560,19 @@ func (x *execution) bring(ctx context.Context) (r result, err error) {
 	if err := x.keeps(p); err != nil || x.command == "plan" {
 		return r, err
 	}
-	if err := x.again(ctx, x.wish); err != nil {
-		return r, err
-	}
-	if err = x.ws.apply(ctx, "plan"); errors.Is(err, errStale) {
+	if err = x.apply(ctx); errors.Is(err, errStale) || errors.Is(err, errAgain) {
 		return r, err
 	}
 	return x.after(ctx, err)
+}
+
+// apply does what was planned, if that is still what main says once the lock is there.
+func (x *execution) apply(ctx context.Context) error {
+	look := func() error { return x.again(ctx, x.wish) }
+	if err := look(); err != nil {
+		return err
+	}
+	return x.ws.apply(ctx, "plan", look)
 }
 
 // after says what is there once Terraform has applied, whether it succeeded or not.
@@ -563,8 +594,8 @@ func (x *execution) keeps(p planned) error {
 		if slices.Contains(c.Change.Actions, "delete") {
 			return fmt.Errorf("%s holds data, and this would remove it: that needs a release and a new request", c.Type+"."+c.Name)
 		}
-		if slices.Contains(c.Change.Actions, "create") && slices.Contains(x.known, strings.TrimPrefix(c.Address, inModule)) {
-			return fmt.Errorf("%s held data and was deleted by somebody else: it is not made again, that needs a release and a new request", c.Type+"."+c.Name)
+		if slices.Contains(c.Change.Actions, "create") && (x.ending || slices.Contains(x.known, strings.TrimPrefix(c.Address, inModule))) {
+			return fmt.Errorf("%s held data and was deleted: it is not made again, that needs a release and a new request", c.Type+"."+c.Name)
 		}
 	}
 	return nil
@@ -607,7 +638,7 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 	for _, address := range x.module.Forget {
 		forget = append(forget, object{"from": inModule + address, "lifecycle": object{"destroy": false}})
 	}
-	rest := object{}
+	rest := object{"ending": object{"value": true}}
 	if forget != nil {
 		rest["removed"] = forget
 	}
@@ -618,21 +649,29 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 	if err != nil || x.command == "plan" {
 		return r, err
 	}
-	if err := x.again(ctx, x.wish); err != nil {
+	if err := x.apply(ctx); errors.Is(err, errStale) || errors.Is(err, errAgain) {
 		return result{resources: x.compare(p)}, err
-	}
-	if err := x.ws.apply(ctx, "plan"); errors.Is(err, errStale) {
-		return r, err
 	} else if err != nil {
 		return x.after(ctx, err)
 	}
 	// Nothing in the state is no proof: the provider is asked for what has the names.
 	x.known = nil
-	if err := x.look(ctx); err != nil {
-		return r, err
-	}
-	if len(x.lost) > 0 {
-		return r, fmt.Errorf("%s still exists", strings.Join(x.lost, ", "))
+	for tries := 1; ; tries++ {
+		if err := x.look(ctx); err != nil {
+			return r, err
+		}
+		if len(x.lost) == 0 {
+			break
+		}
+		if tries == 5 {
+			return r, fmt.Errorf("%s still exists", strings.Join(x.lost, ", "))
+		}
+		// A cloud can list for some seconds what it has removed: ten, of the ten minutes that a lock is waited for.
+		select {
+		case <-ctx.Done():
+			return r, ctx.Err()
+		case <-time.After(x.lockWait / 60):
+		}
 	}
 	if err := x.configure(false, object{"ended": object{"value": true}}); err != nil {
 		return r, err
@@ -640,7 +679,7 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 	if _, err := x.ws.plan(ctx, "end"); err != nil {
 		return r, err
 	}
-	if err := x.ws.apply(ctx, "end"); err != nil {
+	if err := x.ws.apply(ctx, "end", nil); err != nil {
 		return r, err
 	}
 	return result{ended: true}, nil
@@ -672,8 +711,5 @@ func (x *execution) settle(ctx context.Context) error {
 			return fmt.Errorf("%s.%s would be made or removed before the release", c.Type, c.Name)
 		}
 	}
-	if err := x.again(ctx, x.wish); err != nil {
-		return err
-	}
-	return x.ws.apply(ctx, "plan")
+	return x.apply(ctx)
 }

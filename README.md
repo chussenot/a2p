@@ -37,7 +37,7 @@ Then [set up the database](docs/how-to/run-the-database.md) and [the server](doc
 | Understand who decides what | [The capacity control plane](docs/explanation/control-plane.md) |
 | Start, change or remove the platform; renew its tokens | [Run the platform](docs/how-to/run-platform.md) |
 | Keep the records: backup, restore, upgrade | [Run the database](docs/how-to/run-the-database.md) |
-| Configure, start and repair the server | [Run the server](docs/how-to/run-the-server.md) |
+| Configure, start and repair the server | [Run the server](docs/how-to/run-the-server.md), [in the cluster](docs/how-to/run-a2p-in-the-cluster.md) |
 | Give an agent an identity, a policy and a token, or stop it | [Manage agents](docs/how-to/manage-agents.md) |
 | Show every Capacity in your Backstage | [Show Capacity in Backstage](docs/how-to/show-capacity-in-backstage.md) |
 | See who asked for what, and what became of it | [Read the history](docs/how-to/read-the-history.md) |

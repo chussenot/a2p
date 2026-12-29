@@ -23,6 +23,7 @@ type workspace struct {
 	jobLimit  time.Duration
 	lockWait  time.Duration
 	log       io.Writer
+	env       []string
 }
 
 // object is a member of a configuration in JSON.
@@ -57,10 +58,13 @@ type diagnostic struct {
 }
 
 // trouble is what Terraform said when it failed. The message is the summary of the first error: a detail can
-// quote a configuration, so it goes to the log of the job only.
+// quote a configuration, so it goes to the log of the job only. The ids of a request to AWS do too: they stand before
+// the reason, which would no longer fit into a document.
 type trouble struct{ said []diagnostic }
 
-func (t trouble) Error() string { return t.said[0].Summary }
+var requestIDs = regexp.MustCompile(`(RequestID|HostID): [^,]*, `)
+
+func (t trouble) Error() string { return requestIDs.ReplaceAllString(t.said[0].Summary, "") }
 
 func (t trouble) has(text string) bool {
 	for _, d := range t.said {
@@ -79,11 +83,12 @@ func (w workspace) run(ctx context.Context, args ...string) ([]byte, error) {
 	// Terraform ends what it began and gives back its lock when it is interrupted.
 	c.Cancel, c.WaitDelay = func() error { return c.Process.Signal(os.Interrupt) }, time.Minute
 	for _, variable := range os.Environ() {
-		if !strings.HasPrefix(variable, "TF_") {
+		// A key among the variables of a project would come before the role of the job.
+		if !strings.HasPrefix(variable, "TF_") && !strings.HasPrefix(variable, "AWS_") {
 			c.Env = append(c.Env, variable)
 		}
 	}
-	c.Env = append(c.Env, "TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DISABLE=1")
+	c.Env = append(append(c.Env, "TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DISABLE=1"), w.env...)
 	err := c.Run()
 	if err == nil {
 		return out.Bytes(), nil
@@ -111,7 +116,7 @@ func (w workspace) run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func (w workspace) init(ctx context.Context) error {
-	_, err := w.locked(ctx, "init", "-json", "-plugin-dir="+w.providers, "-lockfile=readonly")
+	_, err := w.locked(ctx, nil, "init", "-json", "-plugin-dir="+w.providers, "-lockfile=readonly")
 	return err
 }
 
@@ -167,8 +172,8 @@ func (w workspace) show(ctx context.Context, into any, args ...string) error {
 // errStale says that the state is not the one that was planned with.
 var errStale = errors.New("the state has changed since the plan")
 
-func (w workspace) apply(ctx context.Context, file string) error {
-	_, err := w.locked(ctx, "apply", "-json", file)
+func (w workspace) apply(ctx context.Context, file string, look func() error) error {
+	_, err := w.locked(ctx, look, "apply", "-json", file)
 	var t trouble
 	if errors.As(err, &t) && t.has("Saved plan is stale") {
 		return errStale
@@ -180,16 +185,13 @@ func (w workspace) apply(ctx context.Context, file string) error {
 var held = regexp.MustCompile(`(?s)Lock Info:.*?\bID:\s+(\S+).*?\bCreated:\s+([^\n]+)`)
 
 // locked runs a command that takes the lock of the state. A lock that is older than a job can live is that of a
-// job that was killed, and is given back; for another one it waits.
-func (w workspace) locked(ctx context.Context, args ...string) ([]byte, error) {
-	for wait := false; ; wait = true {
-		with := args
-		if wait {
-			with = append([]string{args[0], "-lock-timeout=" + w.lockWait.String()}, args[1:]...)
-		}
-		out, err := w.run(ctx, with...)
+// job that was killed, and is given back; for another one it waits, and looks again at what was planned before it tries.
+func (w workspace) locked(ctx context.Context, look func() error, args ...string) ([]byte, error) {
+	var end time.Time
+	for {
+		out, err := w.run(ctx, args...)
 		var t trouble
-		if wait || !errors.As(err, &t) {
+		if !errors.As(err, &t) {
 			return out, err
 		}
 		var lock []string
@@ -198,12 +200,25 @@ func (w workspace) locked(ctx context.Context, args ...string) ([]byte, error) {
 				lock = held.FindStringSubmatch(d.Detail)
 			}
 		}
-		if lock == nil {
+		if end.IsZero() {
+			end = time.Now().Add(w.lockWait)
+		}
+		if lock == nil || time.Now().After(end) {
 			return out, err
 		}
-		if made, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", strings.TrimSpace(lock[2])); err == nil && time.Since(made) > w.jobLimit {
+		if made, bad := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", strings.TrimSpace(lock[2])); bad == nil && time.Since(made) > w.jobLimit {
 			fmt.Fprintf(w.log, "The lock %s of %s is older than %s: its job was killed. It is released.\n", lock[1], lock[2], w.jobLimit)
-			if _, err := w.run(ctx, "force-unlock", "-force", lock[1]); err != nil {
+			_, err = w.run(ctx, "force-unlock", "-force", lock[1])
+		}
+		if err != nil { // also when another job has just given back that one
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(w.lockWait / 60):
+			}
+		}
+		if look != nil {
+			if err := look(); err != nil {
 				return nil, err
 			}
 		}

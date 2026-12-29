@@ -19,10 +19,6 @@ calls a2p ready for production.
 
 - `production-readiness`: what must have been shown, where, and how it is written down.
 
-### Modified Capabilities
-
-- `capacity-offerings`: a placement can be in another cluster.
-
 ## Scope
 
 In: isolation, cost attribution, rehearsals, the reference scenarios with teams, the record.
@@ -40,4 +36,4 @@ All former changes. From outside: accounts, projects and clusters that stand for
 
 ## Impact
 
-`docs/`, `terraform/bootstrap/`, `scripts/e2e.py`, `internal/kube` and the configuration for a second cluster. Other code only where a rehearsal finds a fault.
+`docs/`, `terraform/bootstrap/`, `scripts/e2e.py`. Other code only where a rehearsal finds a fault.

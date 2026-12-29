@@ -25,6 +25,8 @@ type world struct {
 	states  map[string][]byte // by uid
 	locks   map[string][]byte
 	writes  []string
+	lag     int // how many more lists have a namespace that was removed
+	ghost   object
 	// before is asked with each call, and says with a status that it is refused.
 	before func(call string) int
 }
@@ -152,6 +154,9 @@ func (w *world) api(answer http.ResponseWriter, r *http.Request, body []byte) {
 		items := []object{}
 		if one := w.objects[r.URL.Path+"/"+wanted]; one != nil {
 			items = append(items, one)
+		} else if w.lag > 0 && w.ghost != nil && collection == "Namespace" {
+			items = append(items, w.ghost)
+			w.lag--
 		}
 		say(answer, 200, list(collection+"List", items))
 	case collection != "" && r.Method == http.MethodPost:
@@ -185,6 +190,9 @@ func (w *world) api(answer http.ResponseWriter, r *http.Request, body []byte) {
 			}
 			settled(one)
 		case http.MethodDelete:
+			if one["kind"] == "Namespace" {
+				w.ghost = one
+			}
 			maps.DeleteFunc(w.objects, func(at string, _ object) bool { return at == r.URL.Path || strings.HasPrefix(at, r.URL.Path+"/") })
 		}
 		say(answer, 200, one)

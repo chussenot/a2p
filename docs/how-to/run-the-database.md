@@ -53,6 +53,21 @@ scripts/database.sh backup FILE     # while servers work
 scripts/database.sh restore FILE    # stop the servers first
 ```
 
+Stop [those in the cluster](run-a2p-in-the-cluster.md#stop-them) too.
+
+The cluster makes a copy by itself every night and keeps the last 14 (the job `a2p-backup`). It lies beside the database, on the same disk of this machine, so it helps after a lost
+database, not after a lost cluster. This writes one to a file, for `restore` or for another place, and lists those that are there:
+
+```bash
+scripts/database.sh fetch FILE           # the latest one
+scripts/database.sh fetch FILE COPY      # the one with this name
+```
+
+After a loss, take the last copy from before it by its name: a new database is copied every night too, and is empty.
+
+No alert says that copies fail. Fetch one from time to time, and look at the date in its name. A volume that is full stays full until you remove a copy: the job removes the oldest only
+after it made a new one.
+
 `restore` fills a copy, migrates it, and only then puts it in the place of `a2p`. Until that moment
 nothing changes, so a command that failed or was stopped can be run again. The former database
 stays, under the name the command prints. Remove it when you no longer need it:

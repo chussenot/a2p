@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/gitlab"
 	"github.com/chussenot/a2p/internal/runplane"
+	"github.com/chussenot/a2p/internal/runplane/terraform"
 	"github.com/chussenot/a2p/internal/store/storetest"
 	"github.com/chussenot/a2p/internal/ucp"
 )
@@ -171,7 +173,7 @@ func TestMergedDuringTheObservation(t *testing.T) {
 				}
 				return 0
 			}, nil)
-			if _, err := w.server.observeNext(t.Context()); err != nil {
+			if _, err := w.server.observeNext(t.Context(), ""); err != nil {
 				t.Fatal(err)
 			}
 			w.gitlab.set(nil, nil)
@@ -221,17 +223,17 @@ func TestObservedByTheOther(t *testing.T) {
 		}
 		return 0
 	})
-	go func() { _, err := w.server.observeNext(t.Context()); done <- err }()
+	go func() { _, err := w.server.observeNext(t.Context(), ""); done <- err }()
 	<-reached
 	w.kube.fail(0)
-	if found, err := second.observeNext(t.Context()); found || err != nil {
+	if found, err := second.observeNext(t.Context(), ""); found || err != nil {
 		t.Errorf("a second one observes at the same time: %v", err)
 	}
 	if got := w.query("SELECT (observation_lease_until - now() BETWEEN interval '50 seconds' AND interval '1 minute')::text FROM capacity"); got != "true" {
 		t.Error("the lease is not one of a minute")
 	}
 	w.exec("UPDATE capacity SET observation_lease_until = now()")
-	if found, err := second.observeNext(t.Context()); !found || err != nil {
+	if found, err := second.observeNext(t.Context(), ""); !found || err != nil {
 		t.Errorf("the second one does not take over: %v", err)
 	}
 	events := w.events("%")
@@ -406,6 +408,9 @@ func TestFileThatIsNoCapacity(t *testing.T) {
 	}
 	declare(t, ucp.Versions...)
 	for _, k := range capacity.Kinds() {
+		if k.Declared { // by nobody here
+			continue
+		}
 		w := newWorld(t)
 		w.policy("alice", fmt.Sprintf(`{"kinds":{%q:{}}}`, k.Name))
 		if k == capacity.Attachment { // what it names, which are of other kinds
@@ -903,7 +908,7 @@ func TestObserverPanics(t *testing.T) {
 	whole := w.server.modules
 	w.server.modules = panicking(t)
 	w.gitlab.merge(1)
-	if found, err := w.server.observeNext(t.Context()); err == nil || found {
+	if found, err := w.server.observeNext(t.Context(), ""); err == nil || found {
 		t.Errorf("%v, %v", found, err)
 	}
 	w.server.modules = whole
@@ -920,7 +925,7 @@ func TestStopDoesNotCutAnObservation(t *testing.T) {
 	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
 	ctx, stop := context.WithCancel(t.Context())
 	w.gitlab.set(func(*http.Request) int { stop(); return 0 }, nil)
-	if found, err := w.server.observeNext(ctx); !found || err != nil || ctx.Err() == nil {
+	if found, err := w.server.observeNext(ctx, ""); !found || err != nil || ctx.Err() == nil {
 		t.Errorf("%v, %v", found, err)
 	}
 	if got := w.seen(); got != "ready observed" {
@@ -1161,8 +1166,62 @@ func TestDatabaseFailsInALook(t *testing.T) {
 		return 0
 	}, nil)
 	w.exec("UPDATE capacity SET next_observation_at = now()")
-	_, _ = w.server.observeNext(t.Context())
+	_, _ = w.server.observeNext(t.Context(), "")
 	if got := w.query("SELECT coalesce(observation_error, '') FROM capacity"); got != "upstream_unavailable" {
 		t.Errorf("the database failed, recorded %q", got)
 	}
+}
+
+// madeModule has an engine that says when it made what a Capacity keeps.
+type madeModule struct {
+	runplane.Module
+	at *string
+}
+
+func (m madeModule) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
+	e, err := m.Module.Observe(ctx, l)
+	e.Made = *m.at
+	return e, err
+}
+
+// What somebody removed and the engine made again is ready, and empty: the agent is told until its next change.
+func TestMadeAgain(t *testing.T) {
+	made := "2026-12-29T04:57:06Z"
+	added = append(added, func(project *gitlab.Project) runplane.Module {
+		return madeModule{terraform.New(project), &made}
+	})
+	t.Cleanup(func() { added = nil })
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	look := func(what, recreated string, told bool) {
+		t.Helper()
+		w.wantPhase("ready observed")
+		w.observe() // it is not said twice
+		if n := w.query("SELECT count(*)::text FROM event WHERE type = 'capacity.observed' AND data->>'recreated' = 'true'"); n != recreated {
+			t.Errorf("%s: %s events, want %s", what, n, recreated)
+		}
+		message := w.get("alice", teamA).capacity()["conditions"].([]any)[2].(map[string]any)["message"].(string)
+		if strings.Contains(message, "made again") != told {
+			t.Errorf("%s: %s", what, message)
+		}
+	}
+	look("at first", "0", false)
+	made = ""
+	look("while it does not say", "0", false)
+	made = "2026-12-29T04:57:06Z"
+	look("the same", "0", false)
+	made = "2026-12-29T09:00:00Z"
+	look("another one", "1", true)
+	if history := fmt.Sprint(w.get("alice", teamA+"/history").body); !strings.Contains(history, "It was made again (2026-12-29T09:00:00Z)") {
+		t.Errorf("not in the history: %s", history)
+	}
+	made = ""
+	look("then nothing", "1", true)
+	made = "2026-12-29T09:00:00Z"
+	w.want(w.change("alice", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.kube.provision(w.id("alice"), "1", "1Gi", "5")
+	look("after a change", "1", false)
 }

@@ -1,0 +1,1 @@
+../../object-storage-aws/files/record.sh

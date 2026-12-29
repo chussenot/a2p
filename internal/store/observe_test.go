@@ -268,6 +268,26 @@ func TestConclusions(t0 *testing.T) {
 	}
 }
 
+// The execution that failed did not do what somebody finished by hand, so the request does not keep it.
+func TestDoneWithoutAnExecution(t0 *testing.T) {
+	t := newRequestTest(t0)
+	r := t.merged(t.ask(t.alice, capacity.Create, "team-a"), 0)
+	ran := func() string {
+		return value(t.T, t.admin, "SELECT concat_ws(' ', status, run_id, run_url, run_revision) FROM request WHERE id = $1", r.ID)
+	}
+	t.observe(failed)
+	if got := ran(); got != "failed 12 https://gitlab.example/12 c12" {
+		t.Fatalf("it is %s", got)
+	}
+	t.due()
+	s := sight(ready)
+	s.Run = store.Run{}
+	t.record(t.take(t.server), s)
+	if got := ran(); got != "succeeded" {
+		t.Errorf("it is %s", got)
+	}
+}
+
 // What was read before a request changed says nothing of what it is now.
 func TestChangedDuringTheObservation(t0 *testing.T) {
 	t := newRequestTest(t0)

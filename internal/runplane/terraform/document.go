@@ -72,7 +72,7 @@ func (d Document) check() error {
 	switch {
 	case d.Schema != documentSchema:
 		return fmt.Errorf("the document has schema %d, and this a2p knows %d", d.Schema, documentSchema)
-	case !documentUID.MatchString(d.UID) || kind == nil || d.Module != "terraform" || d.Placement == "":
+	case !documentUID.MatchString(d.UID) || kind == nil || !IsModule(d.Module) || d.Placement == "":
 		return errors.New("the document does not say which Capacity it is about")
 	case !documentRevision.MatchString(d.Revision):
 		return errors.New("the document does not say which commit was read")

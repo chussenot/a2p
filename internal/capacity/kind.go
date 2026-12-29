@@ -103,8 +103,16 @@ type Kind struct {
 	// negotiated a former one, the kind does not exist (ADR-0016).
 	Since       string
 	Description string
-	// Attachable says that an attachment can name a Capacity of this kind as its service.
-	Attachable bool
+	// Declared says that the code offers nothing of this kind, and has no module for it: a configuration says
+	// where it can be made, and by what.
+	Declared bool
+	// ConnectsBy is the name of the kind that gives a workload the use of a Capacity of this kind, and empty when
+	// nothing has to.
+	ConnectsBy string
+	// Once are the parameters that two living Capacities of this kind cannot both have in common, the one to
+	// change last, and Taken says why. A kind that has them connects: it names a service and a namespace.
+	Once  []string
+	Taken string
 	// Interface is what a Capacity of this kind speaks, and Attributes are the names of what a client must be
 	// told: those of its connection, when it has one.
 	Interface  string
@@ -129,7 +137,7 @@ type Kind struct {
 var kinds []*Kind
 
 func init() {
-	kinds = []*Kind{namespace, gitlabGroup, cache, redis, postgresql, mysql, rabbitmq, kafka, Attachment}
+	kinds = []*Kind{namespace, gitlabGroup, cache, redis, postgresql, mysql, rabbitmq, kafka, Attachment, objectStorage, access}
 }
 
 // Kinds returns every kind, in a fixed order.
@@ -238,10 +246,12 @@ func (k *Kind) check(raw map[string]json.RawMessage, ranges bool, version string
 				fail(d.Name, "%s must be a whole number", d.Name)
 			case slices.Contains(d.Values, v):
 			case d.Name == planName && slices.Contains(plans, v):
-			case d.Name == planName && len(plans) > 0:
+			case d.Name == planName && len(plans) > 0 && len(d.Values) > 0:
 				// Not which ones the configuration added: this agent may have no right to them.
 				fail(d.Name, "%s must be one of: %s, or another one that is listed for you", d.Name, strings.Join(d.Values, ", "))
-			case len(d.Values) > 0 || d.Name == planName:
+			case d.Name == planName && len(d.Values) == 0:
+				fail(d.Name, "%s must be one that is listed for you", d.Name)
+			case len(d.Values) > 0:
 				fail(d.Name, "%s must be one of: %s", d.Name, strings.Join(d.Values, ", "))
 			case ranges && (n < d.Minimum || n > d.Maximum):
 				fail(d.Name, "%s must have %d to %d characters", d.Name, d.Minimum, d.Maximum)
@@ -393,7 +403,7 @@ var redis = service(Kind{
 		"Every pod of the cluster can reach its port and a2p does not encrypt the connection, so the password is the only protection. " +
 		"It is one pod with one volume and no backup, and refuses writes when the memory of its plan is full. " +
 		"A pod that does not start shows as reconciling until it starts or the redis is released.",
-	Attachable: true,
+	ConnectsBy: "attachment",
 	Interface:  "redis",
 	SecretKeys: []string{"host", "port", "username", "password", "url", "rotation"},
 	Loss:       "the redis, its keys, its volume and its users: nothing of them can be restored",

@@ -38,7 +38,7 @@ func TestGet(t *testing.T) {
 	if err := errors.Join(os.WriteFile(ca, block, 0o600), os.WriteFile(token, []byte("secret"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	c, err := New(server.URL, ca, token)
+	c, err := New("", server.URL, ca, token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestGet(t *testing.T) {
 	if _, err := c.Get(context.Background(), "/api/v1/namespaces/here", &object); !errors.Is(err, upstream.ErrUnavailable) {
 		t.Errorf("nobody listens: %v", err)
 	}
-	if _, err := New(server.URL, token, token); err == nil {
+	if _, err := New("", server.URL, token, token); err == nil {
 		t.Error("accepted an authority without a certificate")
 	}
 }

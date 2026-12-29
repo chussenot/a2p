@@ -154,15 +154,65 @@ func TestOfferingOfAnAttachment(t *testing.T) {
 		t.Fatal(err)
 	}
 	for placement, isDeclared := range map[string]bool{Local: false, "local-b": true} {
-		if offering, ok := o.At(Attachment, placement); !ok || offering.Declared != isDeclared {
+		if offering, ok := o.At(Attachment, "argocd", placement); !ok || offering.Declared != isDeclared {
 			t.Errorf("%s: %+v, %v", placement, offering, ok)
 		}
 	}
-	if _, ok := o.At(Attachment, "aws-eu"); ok {
+	if _, ok := o.At(Attachment, "argocd", "aws-eu"); ok {
 		t.Error("an attachment is offered where nobody offers one")
+	}
+	if _, ok := o.At(Attachment, "terraform", Local); !ok {
+		t.Error("an attachment is not offered for a service that another module made")
 	}
 	if _, ok := o.Parameters(Attachment, policy(t, `{"placements": ["aws-eu"], "kinds": {"attachment": {}}}`)); !ok {
 		t.Error("the kind is opened by its name, and the agent does not see it")
+	}
+}
+
+// A kind of which the code offers nothing: an agent sees it where a configuration offers it, and an access follows
+// its service to the module that made it.
+func TestOffersOfAConfigurationAlone(t *testing.T) {
+	const everything = `{"placements": ["local", "aws-eu"], "kinds": {"object-storage": {"values": {"plan": ["standard"]}}, "access": {}}}`
+	storage, access := Lookup("object-storage"), Lookup("access")
+	without, err := offers(t, declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []*Kind{storage, access} {
+		if _, ok := without.Parameters(k, policy(t, everything)); ok {
+			t.Errorf("%s is listed, and nobody offers it", k.Name)
+		}
+	}
+
+	const cloud = `"placements": [{"name": "aws-eu", "provider": "aws", "account": "123456789012", "region": "eu-west-1", "residency": "eu", "environment": "production"}]`
+	const bucket = `{"kind": "object-storage", "plan": "standard", "module": "aws", "placements": ["aws-eu"], "description": "30 days", "settings": {}}`
+	const grant = `{"kind": "access", "module": %q, "placements": ["aws-eu"], "description": "", "settings": {}}`
+	o, err := offers(t, fmt.Sprintf(`{%s, "offerings": [%s, `+grant+`]}`, cloud, bucket, "aws"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := o.Parameters(storage, policy(t, everything)); !ok || !reflect.DeepEqual(p[0].Values, []string{"standard"}) {
+		t.Errorf("the plans of a storage: %+v, %v", p, ok)
+	}
+	if _, ok := o.Parameters(storage, policy(t, `{"kinds": {"object-storage": {"values": {"plan": ["standard"]}}}}`)); ok {
+		t.Error("a storage is listed for an agent without its placement")
+	}
+	if _, ok := o.Parameters(storage, policy(t, `{"placements": ["aws-eu"], "kinds": {"object-storage": {}}}`)); ok {
+		t.Error("a storage is listed for an agent whose policy does not name its plan")
+	}
+	if _, ok := o.Parameters(access, policy(t, `{"kinds": {"access": {}}}`)); !ok {
+		t.Error("an access needs the placement in the policy")
+	}
+	if _, ok := o.At(access, "aws", "aws-eu"); !ok {
+		t.Error("no access is offered where the storage is")
+	}
+	if _, ok := o.At(access, "gcp", "aws-eu"); ok {
+		t.Error("an access is offered for a storage of another module")
+	}
+	for name, offerings := range map[string]string{"no access": bucket, "an access of another module": bucket + ", " + fmt.Sprintf(grant, "gcp")} {
+		if _, err := offers(t, fmt.Sprintf(`{%s, "offerings": [%s]}`, cloud, offerings)); err == nil || !strings.Contains(err.Error(), "nothing offers an access there") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -223,6 +273,7 @@ func TestFaultsOfOffers(t *testing.T) {
 		placement(`"name": "a", "provider": "kubernetes", "environment": "x", "evidence_max_age": "a day"`):                                                                                           `placement "a": evidence_max_age must be`,
 		placement(`"name": "A", "provider": "kubernetes", "environment": "production"`):                                                                                                               `placement "A": name must have`,
 		placement(`"name": "local", "provider": "aws", "account": "123456789012", "region": "eu-west-1", "residency": "eu", "environment": "x"`):                                                      `placement "local": its provider is kubernetes`,
+		placement(`"name": "local", "provider": "kubernetes", "cluster": "other", "environment": "x"`):                                                                                                `placement "local": it is the cluster of a2p`,
 		placement(`"name": "a", "provider": "kubernetes", "environment": "x"}, {"name": "a", "provider": "kubernetes", "environment": "x"`):                                                           `placement "a" is declared twice`,
 		offering(`{"kind": "queue", "placements": ["local"]}`):                                                                                                                                        `offering queue: there is no such kind`,
 		offering(`{"kind": "redis", "plan": "small", "description": "x", "placements": ["local"]}`):                                                                                                   `offering redis.small: this plan is in the code`,

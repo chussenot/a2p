@@ -57,14 +57,14 @@ func (t *requestTest) has(agent *store.Agent, kind, name string) *store.Request 
 }
 
 // refusedAt wants a refusal that rests on the registry alone: of a parameter, or because of
-// these attachments. Nothing is recorded.
-func (t *requestTest) refusedAt(a store.Acceptance, reason, parameter string, attachments ...string) {
+// these Capacities. Nothing is recorded.
+func (t *requestTest) refusedAt(a store.Acceptance, reason, parameter string, users ...string) {
 	t.Helper()
 	before := everything(t.T, t.admin)
 	_, accepted, err := store.Accept(t.Context(), t.server, a)
 	r, ok := errors.AsType[*store.Refused](err)
-	if !ok || accepted || r.Reason != reason || r.Parameter != parameter || !slices.Equal(r.Attachments, attachments) || len(r.Open) != 0 {
-		t.Fatalf("got %+v (%v), want %s at %q because of %v", r, err, reason, parameter, attachments)
+	if !ok || accepted || r.Reason != reason || r.Parameter != parameter || !slices.Equal(r.Users, users) || len(r.Open) != 0 {
+		t.Fatalf("got %+v (%v), want %s at %q because of %v", r, err, reason, parameter, users)
 	}
 	if everything(t.T, t.admin) != before {
 		t.Error("a refusal was recorded")
@@ -116,7 +116,7 @@ func TestOneAliasInANamespace(t0 *testing.T) {
 	t.has(t.alice, "namespace", "team-a")
 	t.has(t.alice, "namespace", "team-b")
 	first := t.accept(t.attach(t.alice, "x", "orders", "team-a", "cache"))
-	t.refusedAt(t.attach(t.alice, "y", "orders", "team-a", "cache"), store.InvalidParameters, "alias")
+	t.refusedAt(t.attach(t.alice, "y", "orders", "team-a", "cache"), store.InvalidParameters, "alias", "attachment.x")
 	t.accept(t.attach(t.alice, "y", "orders", "team-b", "cache")) // another namespace
 	t.accept(t.attach(t.alice, "z", "orders", "team-a", "other")) // another alias
 
@@ -157,8 +157,8 @@ func TestInUse(t0 *testing.T) {
 
 	// Requested, not merged.
 	releaseService := t.of(t.alice, capacity.Release, "redis", "orders", nil)
-	t.refusedAt(releaseService, store.InUse, "", "a", "x")
-	t.refusedAt(t.of(t.alice, capacity.Release, "namespace", "team-a", nil), store.InUse, "", "a", "x")
+	t.refusedAt(releaseService, store.InUse, "", "attachment.a", "attachment.x")
+	t.refusedAt(t.of(t.alice, capacity.Release, "namespace", "team-a", nil), store.InUse, "", "attachment.a", "attachment.x")
 	t.accept(t.of(t.alice, capacity.Release, "redis", "free", nil))
 	t.accept(t.of(t.alice, capacity.Release, "cache", "orders", nil))
 	// A change is not a release.
@@ -169,21 +169,21 @@ func TestInUse(t0 *testing.T) {
 	// The creation of one was rejected: it never was.
 	second = t.deliver(second, seen(second, 2, capacity.Open, 1))
 	t.decide(0, seen(second, 2, capacity.Closed, 2))
-	t.refusedAt(releaseService, store.InUse, "", "x")
+	t.refusedAt(releaseService, store.InUse, "", "attachment.x")
 
 	// Merged, then rotated: what its creation named still counts.
 	t.deliver(attachment, seen(attachment, 3, capacity.Merged, 3))
 	t.merged(t.of(t.alice, capacity.Change, "attachment", "x", capacity.Parameters{"service": "redis.orders", "namespace": "team-a", "alias": "cache", "rotation": 2}), 4)
-	t.refusedAt(releaseService, store.InUse, "", "x")
+	t.refusedAt(releaseService, store.InUse, "", "attachment.x")
 	// After an import the registry can lack its creation: the first request that it has decides.
 	t.sql("UPDATE request r SET action = 'change' FROM capacity c WHERE c.uid = r.capacity_uid AND c.kind = 'attachment' AND c.name = 'x' AND r.action = 'create'")
-	t.refusedAt(releaseService, store.InUse, "", "x")
+	t.refusedAt(releaseService, store.InUse, "", "attachment.x")
 
 	// Released and executed, and no observation has seen it: still in use. Then it ended.
 	release := t.merged(t.of(t.alice, capacity.Release, "attachment", "x", nil), 5)
 	t.wantState(release, "merged living")
-	t.refusedAt(releaseService, store.InUse, "", "x")
-	t.refusedAt(releaseNamespace, store.InUse, "", "x")
+	t.refusedAt(releaseService, store.InUse, "", "attachment.x")
+	t.refusedAt(releaseNamespace, store.InUse, "", "attachment.x")
 	t.sql("UPDATE capacity SET ended_at = now(), phase = 'released' WHERE kind = 'attachment' AND name = 'x'")
 	t.accept(releaseService)
 	t.accept(releaseNamespace)
@@ -218,11 +218,11 @@ func TestOrderOfTheRefusalsOfAnAttachment(t0 *testing.T) {
 	t.refused(t.of(t.alice, capacity.Release, "redis", "orders", nil), store.ChangeInProgress, change)
 	t.sql("UPDATE request SET status = 'rejected' WHERE id = '" + change.ID + "'")
 	// in_use before too_many_changes.
-	t.refusedAt(t.of(t.alice, capacity.Release, "redis", "orders", nil), store.InUse, "", "x")
+	t.refusedAt(t.of(t.alice, capacity.Release, "redis", "orders", nil), store.InUse, "", "attachment.x")
 	// The service before the namespace, the namespace before the alias, the alias before too_many_changes.
 	t.refusedAt(t.attach(t.alice, "y", "stock", "team-b", "cache"), store.InvalidParameters, "service")
 	t.refusedAt(t.attach(t.alice, "y", "orders", "team-b", "cache"), store.InvalidParameters, "namespace")
-	t.refusedAt(t.attach(t.alice, "y", "orders", "team-a", "cache"), store.InvalidParameters, "alias")
+	t.refusedAt(t.attach(t.alice, "y", "orders", "team-a", "cache"), store.InvalidParameters, "alias", "attachment.x")
 	// And the limit last: the open requests of every kind count.
 	open, err := store.LatestRequest(t.Context(), t.server, "attachment", "x")
 	if err != nil {
@@ -266,7 +266,7 @@ func TestReleaseAndAttachmentAtOnce(t0 *testing.T) {
 			t.Fatalf("round %d: %v", round, others[0].err)
 		case winners[0].Action == capacity.Release && (r.Reason != store.InvalidParameters || r.Parameter != "service"):
 			t.Fatalf("round %d: the release passed, and the attachment got %+v", round, r)
-		case winners[0].Action == capacity.Create && (r.Reason != store.InUse || len(r.Attachments) != 1):
+		case winners[0].Action == capacity.Create && (r.Reason != store.InUse || len(r.Users) != 1):
 			t.Fatalf("round %d: the attachment passed, and the release got %+v", round, r)
 		}
 		t.sql("UPDATE request SET status = 'merged', merge_request = 1 WHERE status = 'queued'") // not to reach the limit
@@ -346,4 +346,29 @@ func TestServerCannotStopAdministratorsRelease(t0 *testing.T) {
 		t.Error("the connection of the server lives on")
 	}
 	_ = tx.Rollback(t.Context())
+}
+
+// The creation of a namespace and that of an access to one of its name, by two agents at the same time: the access
+// is refused, or the name is not free.
+func TestNamespaceAndAccessAtOnce(t0 *testing.T) {
+	t := newRequestTest(t0)
+	t.has(t.alice, "redis", "orders") // the store does not look at the kind of a service
+	for round := range 10 {
+		name := fmt.Sprint("team-", round)
+		t.has(t.alice, "namespace", name)
+		access := t.of(t.alice, capacity.Create, "access", fmt.Sprint("x", round),
+			capacity.Parameters{"service": "redis.orders", "namespace": name, "service_account": "encoder", "role": "read-only"})
+		// Its file was removed by hand, which bob's server has seen, and alice's has not yet.
+		taken := t.of(t.bob, capacity.Create, "namespace", name, capacity.Parameters{"plan": "small"})
+		taken.NameIsFree = true
+		winners, others := t.together([]store.Acceptance{access, taken})
+		if len(winners) != 1 || len(others) != 1 {
+			t.Fatalf("round %d: %d of a namespace and an access to its name were accepted", round, len(winners))
+		}
+		r, ok := errors.AsType[*store.Refused](others[0].err)
+		if want := map[string]string{"access": store.NameUnavailable, "namespace": store.InvalidParameters}[winners[0].Kind]; !ok || r.Reason != want {
+			t.Fatalf("round %d: %s passed, and the other one got %v", round, winners[0].Kind, others[0].err)
+		}
+		t.sql("UPDATE request SET status = 'merged', merge_request = 1 WHERE status = 'queued'") // not to reach the limit
+	}
 }

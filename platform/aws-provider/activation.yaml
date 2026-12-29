@@ -1,0 +1,16 @@
+# The eight kinds of the charts platform/object-storage-aws and platform/access-aws: the packages have 96 for the whole of S3
+# and IAM, and each costs the API server memory.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: aws
+spec:
+  activate:
+    - buckets.s3.aws.m.upbound.io
+    - bucketownershipcontrols.s3.aws.m.upbound.io
+    - bucketpublicaccessblocks.s3.aws.m.upbound.io
+    - bucketserversideencryptionconfigurations.s3.aws.m.upbound.io
+    - bucketversionings.s3.aws.m.upbound.io
+    - bucketlifecycleconfigurations.s3.aws.m.upbound.io
+    - roles.iam.aws.m.upbound.io
+    - rolepolicies.iam.aws.m.upbound.io

@@ -13,17 +13,16 @@ import (
 
 type module struct {
 	commits runplane.Commits
-	objects runplane.Objects
 	formats map[string]format
 }
 
 // New is the module for a cache, the services and their attachments. It observes with what it is
 // given, and does the rest without.
-func New(c runplane.Commits, o runplane.Objects) runplane.Module { return module{c, o, formats} }
+func New(c runplane.Commits) runplane.Module { return module{c, formats} }
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "argocd", Contract: 3, Format: 2, Engine: "argocd", Applied: "argocd", Available: "argocd",
+		Name: "argocd", Contract: 4, Format: 2, Engine: "argocd", Applied: "argocd", Available: "argocd",
 		Kinds: []string{"cache", "redis", "postgresql", "mysql", "rabbitmq", "kafka", "attachment"},
 		Providers: map[string][]string{
 			"redis": inCluster, "postgresql": inCluster, "mysql": inCluster, "rabbitmq": inCluster, "kafka": inCluster, "attachment": inCluster,
@@ -83,7 +82,7 @@ func (m module) Connection(o runplane.Order) *runplane.Connection {
 // Observe asks the parent (platform/apps/) for the execution. What the Application of the Capacity then
 // installs is the reconciliation.
 func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Evidence, err error) {
-	s := runplane.NewSight(l, m.objects)
+	s := runplane.NewSight(l)
 	if l.Accepted != "" {
 		if e, err = Delivered(ctx, s, m.commits, m.parent(l.Order), "Application", "argocd"); err != nil {
 			return e, err

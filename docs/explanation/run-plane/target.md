@@ -217,7 +217,7 @@ a later one, such as a bucket with its name and its region, needs no new contrac
 - **The server translates, not the module.** Version `2027-01-01` says the connection as it is. For `2026-12-25` and the catalog, the server makes one of their two closed forms from it, `host` and `port` or `secret`.
   One that fits neither is of a kind that those do not have.
 
-This is version 3 of the contract. In version 2 a module could return anything, and it was the answer of the API.
+This came with version 3 of the contract. In version 2 a module could return anything, and it was the answer of the API.
 
 ### Evidence
 

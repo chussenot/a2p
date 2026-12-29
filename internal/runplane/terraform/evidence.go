@@ -34,7 +34,7 @@ func (m module) ask(ctx context.Context, l runplane.Look, p gitlab.Pipeline, com
 	}
 	d, fault := ReadDocument(content)
 	if fault == nil {
-		fault = d.about(l)
+		fault = d.about(l, m.name)
 	}
 	if fault != nil {
 		l.Log.Warn("nothing can be concluded from the document of a job", "capacity", capacity.ID(l.Kind.Name, l.Name), "uid", l.UID, "pipeline", p.ID, "error", fault.Error())
@@ -52,9 +52,9 @@ func (m module) ask(ctx context.Context, l runplane.Look, p gitlab.Pipeline, com
 }
 
 // about says why a document is not one of this Capacity, or not one of what main says now.
-func (d Document) about(l runplane.Look) error {
-	if d.UID != l.UID || d.Capacity != capacity.ID(l.Kind.Name, l.Name) || d.Placement != l.Placement.Name {
-		return fmt.Errorf("it is about %s in %s, with the uid %s", d.Capacity, d.Placement, d.UID)
+func (d Document) about(l runplane.Look, module string) error {
+	if d.UID != l.UID || d.Capacity != capacity.ID(l.Kind.Name, l.Name) || d.Module != module || d.Placement != l.Placement.Name {
+		return fmt.Errorf("it is about %s by %s in %s, with the uid %s", d.Capacity, d.Module, d.Placement, d.UID)
 	}
 	if d.Outcome == "succeeded" && d.Ended == l.OnMain {
 		return fmt.Errorf("it says that the end of the Capacity is %v, and that of its file is %v", d.Ended, !l.OnMain)
@@ -80,8 +80,9 @@ func (s said) evidence(e capacity.Execution, message string) runplane.Evidence {
 
 // published says whether the accepted commit was carried out, by what the jobs published (ADR-0020). Three
 // pipelines can have the newest word on it: that of the push which has the commit, the last one that a person
-// started since, and the last scheduled one that ended.
-func (m module) published(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
+// started since, and the last scheduled one that ended. found is the newest document, which says what exists, and nil
+// when none counts. A caller who reads that live needs no scheduled look once an apply succeeded.
+func (m module) published(ctx context.Context, l runplane.Look, live bool) (e runplane.Evidence, found *Document, err error) {
 	var none runplane.Evidence
 	var applies []said
 	apply := func(p gitlab.Pipeline) error {
@@ -91,17 +92,17 @@ func (m module) published(ctx context.Context, l runplane.Look) (runplane.Eviden
 		}
 		return err
 	}
-	push, found, err := m.gitlab.PushOf(ctx, l.Accepted)
-	if err == nil && found {
+	push, pushed, err := m.gitlab.PushOf(ctx, l.Accepted)
+	if err == nil && pushed {
 		err = apply(push)
 	}
 	if err != nil {
-		return none, err
+		return none, nil, err
 	}
 	// shortcut: one page. With more than a hundred pipelines a day, ask for those of each source.
 	latest, err := m.gitlab.Pipelines(ctx)
 	if err != nil {
-		return none, err
+		return none, nil, err
 	}
 	if i := slices.IndexFunc(latest, func(p gitlab.Pipeline) bool { return p.Source == "web" || p.Source == "api" }); i >= 0 {
 		contains, err := m.gitlab.Contains(ctx, latest[i].SHA, l.Accepted)
@@ -109,11 +110,19 @@ func (m module) published(ctx context.Context, l runplane.Look) (runplane.Eviden
 			err = apply(latest[i])
 		}
 		if err != nil && !errors.Is(err, gitlab.ErrUnknownCommit) {
-			return none, err
+			return none, nil, err
 		}
 	}
-	if last := newest(applies); last != nil && last.document.Outcome == "succeeded" {
-		return last.evidence(capacity.Executed, fmt.Sprintf("Pipeline %d applied it.", last.ID)), nil
+	last := newest(applies)
+	done := last != nil && last.document.Outcome == "succeeded" // a release only when it has ended
+	if last != nil {
+		found = last.document
+	}
+	applied := func() (runplane.Evidence, *Document, error) {
+		return last.evidence(capacity.Executed, fmt.Sprintf("Pipeline %d applied it.", last.ID)), found, nil
+	}
+	if done && (live || !l.OnMain) {
+		return applied()
 	}
 
 	if i := slices.IndexFunc(latest, func(p gitlab.Pipeline) bool {
@@ -126,35 +135,42 @@ func (m module) published(ctx context.Context, l runplane.Look) (runplane.Eviden
 		s, err := m.ask(ctx, l, latest[i], command)
 		switch d := s.document; {
 		case err != nil:
-			return none, err
+			return none, nil, err
 		case d == nil: // it looked before the commit was there, or not at all
 		case d.Ended:
-			return s.evidence(capacity.Executed, fmt.Sprintf("Pipeline %d applied it.", s.ID)), nil
+			return s.evidence(capacity.Executed, fmt.Sprintf("Pipeline %d applied it.", s.ID)), d, nil
 		case !l.OnMain:
 			applies = append(applies, s)
-		case d.matches() && !slices.ContainsFunc(applies, func(a said) bool { return a.ended().IsZero() || !d.BeganAt.After(a.ended()) }): // else it saw half of the work
-			return s.evidence(capacity.Executed, fmt.Sprintf("Pipeline %d found it as main says.", s.ID)), nil
+			last = newest(applies)
+			found = last.document
+		case d.Outcome == "succeeded" && !slices.ContainsFunc(applies, func(a said) bool { return a.ended().IsZero() || !d.BeganAt.After(a.ended()) }): // else it saw half of the work
+			if found = d; !done && d.matches() {
+				return s.evidence(capacity.Executed, fmt.Sprintf("Pipeline %d found it as main says.", s.ID)), d, nil
+			}
 		}
+	}
+	if done {
+		return applied()
 	}
 
 	for _, state := range []capacity.Execution{capacity.Executing, capacity.Awaiting} {
 		for _, a := range slices.Backward(applies) {
 			if a.document == nil && a.execution() == state {
-				return a.evidence(state, fmt.Sprintf("The job of pipeline %d is %s.", a.ID, a.job.Status)), nil
+				return a.evidence(state, fmt.Sprintf("The job of pipeline %d is %s.", a.ID, a.job.Status)), found, nil
 			}
 		}
 	}
-	if last := newest(applies); last != nil {
-		return last.evidence(capacity.NotExecuted, fmt.Sprintf("Pipeline %d did not apply it: %s", last.ID, last.withoutPlace(l))), nil
+	if last != nil {
+		return last.evidence(capacity.NotExecuted, fmt.Sprintf("Pipeline %d did not apply it: %s", last.ID, last.withoutPlace(l))), found, nil
 	}
 	if len(applies) == 0 {
-		return runplane.Evidence{Execution: capacity.Awaiting, Message: "No pipeline has started to apply it."}, nil
+		return runplane.Evidence{Execution: capacity.Awaiting, Message: "No pipeline has started to apply it."}, found, nil
 	}
-	last, e := applies[len(applies)-1], capacity.NotKnown
+	job, execution := applies[len(applies)-1], capacity.NotKnown
 	if !slices.ContainsFunc(applies, func(a said) bool { return a.unclear }) {
-		e = last.execution()
+		execution = job.execution()
 	}
-	return last.evidence(e, fmt.Sprintf("The job of pipeline %d is %s, and nobody can tell from it what became of this.", last.ID, last.job.Status)), nil
+	return job.evidence(execution, fmt.Sprintf("The job of pipeline %d is %s, and nobody can tell from it what became of this.", job.ID, job.job.Status)), found, nil
 }
 
 // execution is what follows of the job alone. That it succeeded says nothing of a Capacity that it does not name.

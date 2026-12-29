@@ -98,7 +98,7 @@ func NewOffers(module func(kind string) string, placements []Placement, declared
 		}
 		for _, other := range declared[:i] {
 			same := other.Kind == d.Kind && other.Plan == d.Plan
-			if same && k.follows() {
+			if same && k.Connects() {
 				same = other.Module == d.Module && slices.ContainsFunc(d.Placements, func(name string) bool { return slices.Contains(other.Placements, name) })
 			}
 			if same {
@@ -109,13 +109,14 @@ func NewOffers(module func(kind string) string, placements []Placement, declared
 	}
 	o.Offerings = append(o.ofTheCode(module), o.Offerings...)
 	for _, offering := range o.Offerings {
-		if k := Lookup(offering.Kind); !k.Attachable {
+		connector := Lookup(Lookup(offering.Kind).ConnectsBy)
+		if connector == nil {
 			continue
 		}
 		for _, name := range offering.Placements {
 			_, exists := o.Placements[name]
-			if _, usable := o.At(Attachment, name); exists && !usable {
-				fail("%s: %s could be made in %s and not be used, for nothing offers an attachment there", offering, offering.Kind, name)
+			if _, usable := o.At(connector, offering.Module, name); exists && !usable {
+				fail("%s: %s could be made in %s and not be used, for nothing offers an %s there", offering, offering.Kind, name, connector.Name)
 			}
 		}
 	}
@@ -126,13 +127,16 @@ func NewOffers(module func(kind string) string, placements []Placement, declared
 // declared one takes its place.
 func (o *Offers) ofTheCode(module func(kind string) string) (all []Offering) {
 	for _, k := range kinds {
+		if k.Declared {
+			continue
+		}
 		offering := Offering{Kind: k.Name, Module: module(k.Name), Placements: []string{Local}}
 		for _, plan := range k.plans() {
 			offering.Plan = plan
 			all = append(all, offering)
 		}
 		replaced := slices.ContainsFunc(o.Offerings, func(d Offering) bool {
-			return d.Kind == k.Name && (!k.follows() || slices.Contains(d.Placements, Local))
+			return d.Kind == k.Name && (!k.Connects() || slices.Contains(d.Placements, Local))
 		})
 		if k.plans() == nil && !replaced {
 			all = append(all, offering)
@@ -150,10 +154,6 @@ func (k *Kind) plans() []string {
 	}
 	return nil
 }
-
-// follows says that a Capacity of this kind is made where the service is that it names, so that
-// nothing is chosen for it.
-func (k *Kind) follows() bool { return k == Attachment }
 
 // Plans are those that the configuration adds to a kind.
 func (o *Offers) Plans(k *Kind) (names []string) {
@@ -186,9 +186,12 @@ func (o *Offers) Choose(k *Kind, plan string, policy *Policy) (Offering, Placeme
 	return Offering{}, Placement{}, false
 }
 
-// At returns the offering of a kind that goes where its service is.
-func (o *Offers) At(k *Kind, placement string) (Offering, bool) {
-	i := slices.IndexFunc(o.Offerings, func(d Offering) bool { return d.Kind == k.Name && slices.Contains(d.Placements, placement) })
+// At returns the offering of a kind that connects, for a service that this module made in this placement: it is
+// made there too. An access is made by the same module, and an attachment by the one that makes them all.
+func (o *Offers) At(k *Kind, module, placement string) (Offering, bool) {
+	i := slices.IndexFunc(o.Offerings, func(d Offering) bool {
+		return d.Kind == k.Name && (k != access || d.Module == module) && slices.Contains(d.Placements, placement)
+	})
 	if i < 0 {
 		return Offering{}, false
 	}
@@ -224,9 +227,11 @@ func (o *Offers) Parameters(k *Kind, policy *Policy) ([]Parameter, bool) {
 		}
 		named = named && p.Values != nil
 	}
-	if k.plans() == nil && !k.follows() {
-		_, _, ok := o.Choose(k, "", policy)
-		return parameters, ok
+	switch {
+	case k.Connects(): // where its service is, whatever the policy says of placements
+		named = named && slices.ContainsFunc(o.Offerings, func(d Offering) bool { return d.Kind == k.Name })
+	case k.plans() == nil:
+		_, _, named = o.Choose(k, "", policy)
 	}
 	return parameters, named
 }

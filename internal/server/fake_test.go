@@ -27,7 +27,6 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
-	"github.com/chussenot/a2p/internal/kube"
 	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/runplane/argocd"
 	"github.com/chussenot/a2p/internal/runplane/crossplane"
@@ -136,6 +135,7 @@ type fakePipeline struct {
 	job        string // its status
 	// Of a job of a2p-terraform: its name, and what it says of the Capacity with this id.
 	name, uid, document string
+	source              string // by default a push
 }
 
 type toldJob struct {
@@ -353,7 +353,7 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 				last = toldJob{p.job, time.Now()}
 				g.told[p.id] = last
 			}
-			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "source": "push", "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id),
+			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "source": cmp.Or(p.source, "push"), "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id),
 				"status": cmp.Or(p.job, "success"), "updated_at": last.at})
 		}
 		if q.Get("sort") == "asc" {
@@ -779,13 +779,12 @@ func (w *world) deliver(n int) {
 func (w *world) observe() {
 	w.t.Helper()
 	w.exec("UPDATE capacity SET next_observation_at = now(), observation_lease_until = NULL WHERE next_observation_at IS NOT NULL")
-	for {
-		found, err := w.server.observeNext(w.t.Context())
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		if !found {
-			return
+	for cluster := range w.server.kube {
+		for found := true; found; {
+			var err error
+			if found, err = w.server.observeNext(w.t.Context(), cluster); err != nil {
+				w.t.Fatal(err)
+			}
 		}
 	}
 }
@@ -829,11 +828,11 @@ func (w *world) start() *Server {
 		w.t.Fatal(err)
 	}
 	project := c.Project()
-	cluster, err := c.Cluster()
+	clusters, err := c.Kube()
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	registry, err := modules(c, project, cluster)
+	registry, err := modules(c, project)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -842,17 +841,17 @@ func (w *world) start() *Server {
 		w.t.Fatal(err)
 	}
 	w.t.Cleanup(pool.Close)
-	return New(c, project, cluster, registry, pool, w.logs)
+	return New(c, project, clusters, registry, pool, w.logs)
 }
 
 // added are the modules that a test has beside those of the program, or in the place of one of the same name.
-var added []func(*gitlab.Project, *kube.Client) runplane.Module
+var added []func(*gitlab.Project) runplane.Module
 
 // modules are those of the program, which cmd/a2p names, and those that a test added.
-func modules(c *Config, project *gitlab.Project, cluster *kube.Client) (*runplane.Registry, error) {
-	all := []runplane.Module{argocd.New(project, cluster), crossplane.New(project, cluster), terraform.New(project, cluster)}
+func modules(c *Config, project *gitlab.Project) (*runplane.Registry, error) {
+	all := []runplane.Module{argocd.New(project), crossplane.New(project), crossplane.NewAWS(project), terraform.New(project), terraform.NewAWS(project)}
 	for _, module := range added {
-		m := module(project, cluster)
+		m := module(project)
 		all = append(slices.DeleteFunc(all, func(other runplane.Module) bool { return other.Describe().Name == m.Describe().Name }), m)
 	}
 	return runplane.NewRegistry(capacity.Kinds(), c.Placements, c.Offerings, all...)
@@ -860,7 +859,7 @@ func modules(c *Config, project *gitlab.Project, cluster *kube.Client) (*runplan
 
 // ofTheCode has the modules with what the code offers.
 func ofTheCode() *runplane.Registry {
-	r, err := modules(&Config{}, nil, nil)
+	r, err := modules(&Config{}, nil)
 	if err != nil {
 		panic(err)
 	}

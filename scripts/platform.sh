@@ -61,12 +61,42 @@ waited() {
 # chart, and those of the plain manifests of any other directory. A chart's templates
 # are skipped: their image is an expression, not a name.
 images() {
-  find "$platform" -name '*.yaml' -not -path "$platform/argocd/*" -not -path "$platform/crossplane/*" \
-    -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ {print $2}
-      $1 == "helper_image" {gsub(/"/, "", $3); print $3}' {} +
+  local charts
+  named "$platform" -not -path "$platform/argocd/*" -not -path "$platform/crossplane/*"
   kubectl kustomize "$platform/argocd" | awk '$1 == "image:" {print $2}'
   awk '$1 == "repository:" && !r {r = $2} END {printf "%s:", r}' "$platform/crossplane/values.yaml"
   awk '$1 == "appVersion:" {print "v" $2}' "$platform/crossplane/Chart.yaml"
+  charts="$(mktemp -d)"
+  listed_charts "$charts"
+  named "$charts"
+  rm -rf "$charts"
+}
+# named DIRECTORY [find options]
+named() {
+  find "$@" -name '*.yaml' -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ && $2 !~ /:unbuilt$/ {print $2}
+      $1 == "helper_image" {gsub(/"/, "", $3); print $3}' {} +
+}
+# listed_charts DIRECTORY: the charts of each commit that a placement can have them from (platform/a2p/applications.yaml),
+# in a directory with its name. What runs with a former chart must start again on a new node too.
+listed_charts() {
+  local commit
+  for commit in $(grep -hoE '\b[0-9a-f]{40}\b' "$platform/a2p/applications.yaml" 2>/dev/null | sort -u); do
+    mkdir "$1/$commit"
+    # shellcheck disable=SC2046 # one name on each line, without spaces
+    git -C "$here/.." archive "$commit" platform/attach-image $(git -C "$here/.." ls-tree -r --name-only "$commit" -- platform |
+      sed -nE 's,^(platform/[a-z-]+)/Chart.yaml$,\1,p' | grep -vx platform/crossplane) | tar -x -C "$1/$commit"
+  done
+}
+
+# The packages of Crossplane in what an Application of platform/apps/ installs: those of AWS have 850 MB, and only a
+# platform with a placement there needs them (scripts/placement.sh).
+packages() {
+  local app path directories=()
+  for app in "$platform"/apps/*.yaml; do
+    path="$(awk '$1 == "path:" {print $2}' "$app")"
+    [ ! -d "$platform/${path#platform/}" ] || directories+=("$platform/${path#platform/}")
+  done
+  find "${directories[@]}" -name '*.yaml' -exec awk '$1 == "package:" && $2 ~ /^xpkg\.crossplane\.io\// {print $2}' {} + | sort -u
 }
 
 # The image of the Terraform jobs, which .gitlab-ci.yml names: terraform and the providers
@@ -88,7 +118,7 @@ load_terraform_image() {
 # The image of the jobs of a2p-terraform: the program, the root modules and their providers. Its name has a hash of
 # what it is built from, which scripts/gitlab.sh writes into the file; a checkout says "unbuilt", and older ones nothing.
 load_a2p_terraform_image() {
-  local image arch context lock data cache="${XDG_CACHE_HOME:-$HOME/.cache}/a2p/terraform-providers"
+  local image arch context provider lock data cache="${XDG_CACHE_HOME:-$HOME/.cache}/a2p/terraform-providers"
   image="$(awk '$1 == "image:" && $2 ~ /^a2p\/a2p-terraform:/ {print $2; exit}' "$root/.gitlab-ci.yml")"
   case "$image" in "" | *:unbuilt) return ;; esac
   if docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1; then return; fi
@@ -96,14 +126,17 @@ load_a2p_terraform_image() {
   context="$(mktemp -d)"
   CGO_ENABLED=0 GOARCH="$arch" go -C "$root" build -trimpath -o "$context/a2p-terraform" ./cmd/a2p-terraform
   # As `terraform init` leaves them, and not packed: a job would unpack them again for each Capacity.
-  mkdir -p "$cache" "$context/providers"
-  for lock in "$root"/terraform/modules/*/*/*/.terraform.lock.hcl; do
-    data="$(mktemp -d)"
-    TF_PLUGIN_CACHE_DIR="$cache" TF_DATA_DIR="$data" terraform -chdir="$(dirname "$lock")" init -backend=false -input=false -lockfile=readonly >/dev/null
-    cp -RL "$data/providers/." "$context/providers"
-    rm -rf "$data"
+  mkdir -p "$cache" "$context/providers" "$context/modules"
+  # Only what the placements of the pipeline need: the provider of AWS alone has 780 MB.
+  for provider in $(grep -oE '"provider": *"[a-z]+"' "$root/.gitlab-ci.yml" | cut -d'"' -f4 | sort -u); do
+    for lock in "$root/terraform/modules/$provider"/*/*/.terraform.lock.hcl; do
+      data="$(mktemp -d)"
+      TF_PLUGIN_CACHE_DIR="$cache" TF_DATA_DIR="$data" terraform -chdir="$(dirname "$lock")" init -backend=false -input=false -lockfile=readonly >/dev/null
+      cp -RL "$data/providers/." "$context/providers"
+      rm -rf "$data"
+    done
+    cp -R "$root/terraform/modules/$provider" "$context/modules"
   done
-  cp -R "$root/terraform/modules" "$context/modules"
   find "$context/modules" -name .terraform -prune -exec rm -rf {} + # what a `terraform init` by hand left
   docker build --quiet --build-arg "TERRAFORM_VERSION=$(terraform version -json | jq -r .terraform_version)" --tag "$image" \
     --file "$platform/terraform-image/a2p-terraform.Dockerfile" "$context" >/dev/null
@@ -135,6 +168,21 @@ build_attach_image() {
   rm -rf "$context"
 }
 
+# The image of a2p in the cluster, which platform/a2p-server/ names in the same way as the one of a2p-terraform.
+build_a2p_image() {
+  local image context
+  image="$(cat "$platform"/a2p-server/server.yaml 2>/dev/null | awk '$1 == "image:" {print $2}')"
+  case "$image" in "" | *:unbuilt) return 0 ;; esac
+  if docker image inspect "$image" >/dev/null 2>&1 || docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1; then return; fi
+  context="$(mktemp -d)"
+  CGO_ENABLED=0 GOARCH="$(docker version --format '{{.Server.Arch}}')" go -C "$root" build -trimpath \
+    -ldflags "-s -w -X main.version=${image##*:}" -o "$context/" ./cmd/a2p ./cmd/a2p-renew
+  # The alpine of the attachments, which is on this machine already.
+  docker build --quiet --build-arg "ALPINE_VERSION=$(sed -nE 's,^image: a2p/attach:([0-9.]+)-.*,\1,p' "$platform/attachment/values.yaml")" \
+    --tag "$image" --file "$platform/a2p-image/Dockerfile" "$context" >/dev/null
+  rm -rf "$context"
+}
+
 # Serve every Crossplane package the manifests name from a registry on this machine, at
 # the address platform/gitlab-provider/imageconfig.yaml rewrites xpkg.crossplane.io to.
 serve_packages() {
@@ -149,7 +197,7 @@ serve_packages() {
   fi
   ip="$(docker inspect "$name-registry" --format '{{.NetworkSettings.Networks.kind.IPAddress}}')"
   host="localhost:$(docker port "$name-registry" 5000/tcp | awk -F: 'NR == 1 {print $NF}')"
-  packages="$(find "$platform" -name '*.yaml' -exec awk '$1 == "package:" && $2 ~ /^xpkg\.crossplane\.io\// {print $2}' {} + | sort -u)"
+  packages="$(packages)"
   for package in $packages; do
     path="${package#xpkg.crossplane.io/}"
     docker image inspect "$package" >/dev/null 2>&1 || docker pull --quiet "$package" >/dev/null
@@ -186,8 +234,13 @@ YAML
 # Load everything the manifests of $root need: a node cannot download it.
 load() {
   # Only the images the node lacks: these tags never change, and a load takes seconds.
-  local image needed missing=()
+  local image needed missing=() charts tree
   build_attach_image
+  charts="$(mktemp -d)"
+  listed_charts "$charts"
+  for tree in "$charts"/*; do platform="$tree/platform" build_attach_image; done
+  rm -rf "$charts"
+  build_a2p_image
   needed="$(images | sort -u)" # not in the loop: it would hide a failure
   for image in $needed; do
     docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1 || missing+=("$image")
@@ -271,14 +324,15 @@ end_attachments() {
 
 source="$(awk '$1 == "repoURL:" {print $2}' "$platform/root.yaml")"
 # wait_app NAME: until Argo CD reports the Application healthy and synced with the commit that
-# GitLab's main is at, not with the one before.
+# the branch it reads is at in GitLab, not with the one before.
 wait_app() {
-  local state main
+  local state main branch revision
   for _ in $(seq 900); do
-    state="$(k -n argocd get application "$1" -o jsonpath='{.status.sync.status}/{.status.health.status} {.status.sync.comparedTo.source.repoURL} {.status.sync.revision}' 2>/dev/null)" || state=""
+    state="$(k -n argocd get application "$1" -o jsonpath='{.status.sync.status}/{.status.health.status} {.status.sync.comparedTo.source.repoURL} {.status.sync.comparedTo.source.targetRevision} {.status.sync.revision}' 2>/dev/null)" || state=""
     if [[ "$state" == "Synced/Healthy $source "* ]]; then
-      main="$("$here/gitlab.sh" main 2>/dev/null)" || main=""
-      if [ -n "$main" ] && [ "${state##* }" = "$main" ]; then
+      read -r _ _ branch revision <<<"$state"
+      main="$("$here/gitlab.sh" main "$branch" 2>/dev/null)" || main=""
+      if [ -n "$main" ] && [ "$revision" = "$main" ]; then
         echo "application $1: synced and healthy"
         return
       fi
@@ -334,6 +388,10 @@ case "${1:-}" in
     wait_app crossplane
     # The provider's token is made here, not in git.
     "$here/gitlab.sh" secret
+    # What a2p's servers wait for: the number of the project and the database's logins are not known before.
+    wait_app a2p
+    wait_app a2p-database
+    "$here/a2p.sh" cluster
     for app in $(waited); do wait_app "$app"; done
     # A platform installed before 2026-12-26 read the checkout from a daemon on this machine.
     k -n argocd delete service,endpointslice checkout --ignore-not-found
@@ -368,6 +426,7 @@ case "${1:-}" in
     k get pods -n gitlab
     k get pods -n gitlab-runner
     k get pods -n a2p-database
+    k get pods -n a2p
     k get groups.groups.gitlab.m.crossplane.io --all-namespaces 2>/dev/null || true
     k -n argocd get secret a2p-repository --ignore-not-found -o json |
       jq -r '"Argo CD\u0027s token for GitLab ends on \(.metadata.annotations["a2p.chussenot.github.io/expires-at"][:10])"'
@@ -399,6 +458,12 @@ case "${1:-}" in
     fi
     # Applications first, while Argo CD runs: it removes what they installed.
     if k get crd applications.argoproj.io >/dev/null 2>&1; then
+      # What is in an account of AWS would go with its Application: a bucket that is empty, and every role.
+      left="$(k -n argocd get applications.argoproj.io -o json | jq -r '.items[] | select(.spec.source.path // "" | test("^platform/(object-storage|access)-aws$")) | .metadata.name')"
+      if [ -n "$left" ]; then
+        printf '%s\n' "nothing was removed: Crossplane would remove these from AWS too. Release them, or delete the cluster alone, which tells AWS nothing (scripts/kind.sh down):" "$left" >&2
+        exit 1
+      fi
       # The root one before all, on its own: it would create the others again.
       if k -n argocd get application platform >/dev/null 2>&1; then
         k -n argocd patch application platform --type merge --patch '{"metadata":{"finalizers":null}}' >/dev/null
@@ -423,6 +488,7 @@ case "${1:-}" in
     docker rm --force "$name-registry" >/dev/null 2>&1 || true
     ;;
   images) images | sort -u ;; # what `up` would load: for scripts/platform_test.sh
+  packages) packages ;;       # and what it would serve: likewise
   waited) waited ;;           # what `up` waits for: for scripts/platform_test.sh
   *)
     sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'

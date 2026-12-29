@@ -4,11 +4,10 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. Two trust domains (a2p-ifm.1)
 
-- [ ] 1.1 A client of Kubernetes per placement; two local clusters are enough to test it
-- [ ] 1.2 The environments of the design, prepared with their administrators; the attempts between them as the scenario `isolation`
-- Files: `internal/kube/`, `internal/server/config.go`, `cmd/a2p/modules.go`, `terraform/bootstrap/`, `scripts/e2e.py`
-- Requirements: production-readiness: Trust domains do not reach each other; capacity-offerings: A placement can be in another cluster; Placements are declared
-- Depends on: run-crossplane-on-aws 5, add-object-storage-on-gcp 4, operate-control-plane 5, human production-environments
+- [ ] 1.1 The environments of the design, prepared with their administrators; the attempts between them as the scenario `isolation`
+- Files: `terraform/bootstrap/`, `scripts/e2e.py`
+- Requirements: production-readiness: Trust domains do not reach each other
+- Depends on: read-several-clusters 2, run-crossplane-on-aws 5, add-object-storage-on-gcp 4, operate-control-plane 5, human production-environments
 - Proof: `scripts/e2e.sh isolation`
 
 ## 2. Cost (a2p-ifm.2)
@@ -40,6 +39,6 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [ ] 5.1 Every line with its evidence; the review of the security team; the owner's decision; the README; the change is archived
 - Files: `docs/reference/production-readiness.md`, `README.md`, `openspec/`
-- Requirements: production-readiness: all; capacity-offerings: all
+- Requirements: production-readiness: all
 - Depends on: 2, 3, 4
 - Proof: `mise run check-docs && mise run docs-build && openspec validate --all --strict`

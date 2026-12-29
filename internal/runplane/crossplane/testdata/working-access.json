@@ -1,0 +1,165 @@
+[
+  {
+    "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+    "kind": "RolePolicy",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-acc-web:iam.aws.m.upbound.io/RolePolicy:a2p-place-aws-eu/a2p-acc-web",
+        "crossplane.io/external-create-failed": "2026-12-29T04:57:39Z",
+        "crossplane.io/external-create-pending": "2026-12-29T04:59:39Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T04:59:39Z",
+        "crossplane.io/external-name": "a2p-acc-web-222222222222:a2p"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-acc-web",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "policy": "{\"Statement\":[{\"Action\":[\"s3:ListBucket\",\"s3:GetBucketLocation\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"true\"},\"StringEquals\":{\"aws:ResourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:s3:::a2p-os-shop-111111111111\"},{\"Action\":[\"s3:GetObject\",\"s3:GetObjectVersion\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"true\"},\"StringEquals\":{\"aws:ResourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:s3:::a2p-os-shop-111111111111/*\"}],\"Version\":\"2012-10-17\"}",
+        "role": "a2p-acc-web-222222222222"
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update",
+        "Delete"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "id": "a2p-acc-web-222222222222:a2p-acc-web-222222222222:a2p",
+        "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":[\"s3:ListBucket\",\"s3:GetBucketLocation\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"true\"},\"StringEquals\":{\"aws:ResourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:s3:::a2p-os-shop-111111111111\"},{\"Action\":[\"s3:GetObject\",\"s3:GetObjectVersion\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"true\"},\"StringEquals\":{\"aws:ResourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:s3:::a2p-os-shop-111111111111/*\"}]}",
+        "role": "a2p-acc-web-222222222222"
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T04:57:39Z",
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:39Z",
+          "reason": "Success",
+          "status": "True",
+          "type": "LastAsyncOperation"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:59:39Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+    "kind": "Role",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-acc-web:iam.aws.m.upbound.io/Role:a2p-place-aws-eu/a2p-acc-web",
+        "crossplane.io/external-create-pending": "2026-12-29T04:59:08Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T04:59:08Z",
+        "crossplane.io/external-name": "a2p-acc-web-222222222222"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-acc-web",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "assumeRolePolicy": "{\"Statement\":[{\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"oidc.example.com/a2p:aud\":\"sts.amazonaws.com\",\"oidc.example.com/a2p:sub\":\"system:serviceaccount:a2p-ns-team-a:shop\"}},\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::123456789012:oidc-provider/oidc.example.com/a2p\"}}],\"Version\":\"2012-10-17\"}",
+        "forceDetachPolicies": true,
+        "maxSessionDuration": 3600,
+        "path": "/a2p/aws-eu/",
+        "permissionsBoundary": "arn:aws:iam::123456789012:policy/a2p-boundary",
+        "tags": {
+          "a2p:capacity": "access.web",
+          "a2p:owner": "alice",
+          "a2p:placement": "aws-eu",
+          "a2p:uid": "cap-222222222222222222222",
+          "managed-by": "crossplane"
+        }
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update",
+        "Delete"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "arn": "arn:aws:iam::999999999999:role/a2p/aws-eu/a2p-acc-web-222222222222",
+        "assumeRolePolicy": "{\"Statement\":[{\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"oidc.example.com/a2p:aud\":\"sts.amazonaws.com\",\"oidc.example.com/a2p:sub\":\"system:serviceaccount:a2p-ns-team-a:shop\"}},\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::123456789012:oidc-provider/oidc.example.com/a2p\"}}],\"Version\":\"2012-10-17\"}",
+        "createDate": "2026-12-29T04:59:08Z",
+        "description": "",
+        "forceDetachPolicies": true,
+        "id": "a2p-acc-web-222222222222",
+        "inlinePolicy": [
+          {
+            "name": "a2p-acc-web-222222222222:a2p",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":[\"s3:ListBucket\",\"s3:GetBucketLocation\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"true\"},\"StringEquals\":{\"aws:ResourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:s3:::a2p-os-shop-111111111111\"},{\"Action\":[\"s3:GetObject\",\"s3:GetObjectVersion\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"true\"},\"StringEquals\":{\"aws:ResourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:s3:::a2p-os-shop-111111111111/*\"}]}"
+          }
+        ],
+        "maxSessionDuration": 3600,
+        "path": "/a2p/aws-eu/",
+        "permissionsBoundary": "arn:aws:iam::123456789012:policy/a2p-boundary",
+        "tags": {
+          "a2p:capacity": "access.web",
+          "a2p:owner": "alice",
+          "a2p:placement": "aws-eu",
+          "a2p:uid": "cap-222222222222222222222",
+          "managed-by": "crossplane"
+        },
+        "tagsAll": {
+          "a2p:capacity": "access.web",
+          "a2p:owner": "alice",
+          "a2p:placement": "aws-eu",
+          "a2p:uid": "cap-222222222222222222222",
+          "managed-by": "crossplane"
+        },
+        "uniqueId": "AROA6RVFFB774PVYYZ6DC"
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T04:57:08Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:59:08Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:08Z",
+          "reason": "Success",
+          "status": "True",
+          "type": "LastAsyncOperation"
+        }
+      ]
+    }
+  }
+]

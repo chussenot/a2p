@@ -29,7 +29,7 @@ Connections:
 {"interface": "aws-role", "attributes": {"role_arn": "arn:aws:iam::111122223333:role/a2p/dev/a2p-acc-encoder-77b0e4159c2d", "audience": "sts.amazonaws.com"}}
 ```
 
-Both are made from the order and the placement, so they are known before the resource exists, as for every other kind. The number of the account is in the second: STS needs it, and it is no secret.
+Both are made from the order and the placement, so they are known before the resource exists, as for every other kind. The module `terraform-aws` makes them, and its resources are those of the newest document that counts: a scheduled look after a successful apply is newer than that, and a look that failed says nothing. After a release without any document, the bucket or the role is reported as still there, for nobody has said that it is gone. The number of the account is in the second: STS needs it, and it is no secret.
 
 ## Resources
 
@@ -39,6 +39,12 @@ Both are made from the order and the placement, so they are known before the res
 | `access` | Role with the trust policy and the boundary; its one inline policy; the two resources that keep others off the role (`aws_iam_role_policies_exclusive`, `aws_iam_role_policy_attachments_exclusive`) |
 
 Settings of an offering: `expire_noncurrent_days` from 1 to 365.
+
+Both have the tags `a2p:uid`, `a2p:owner`, `a2p:capacity`, `a2p:placement` and `managed-by`. `find` lists buckets by the exact name and roles by the path of the placement and the exact name, reads the tags of the first with the tagging API, and compares the region of the provider with that of the placement. It does not look for the settings of a bucket or the policy of a role: they are made again with the same content when a state was lost.
+
+**Who issues the tokens of the pods** is in the pipeline's description of the placement, `"workloads": {"issuer": "https://…"}`, and reaches the root module from there. It is not in the file: a merge request to the requests' project must not choose whom a role trusts. The files are in `capacity/terraform-aws/<placement>/`.
+
+The order in which a cloud forgets is not certain: AWS may still list for a while a bucket that was removed. So after a removal `a2p-terraform` asks five times, ten seconds apart, before it says that something still exists.
 
 The policy of `read-only`: `s3:ListBucket`, `s3:GetBucketLocation` on the bucket, `s3:GetObject`, `s3:GetObjectVersion` on its objects. `read-write` adds `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`. Not `DeleteObjectVersion`: who can write can also delete, and versions are what
 an error can be undone with. Every statement has the conditions `aws:SecureTransport` and `aws:ResourceAccount`: no workload can use a bucket without TLS, or one of another account. That is why no bucket policy is needed, and a2p's roles do not get the right to write one.
@@ -56,7 +62,8 @@ The merge request of the release says both.
 
 ## What an account gives
 
-`terraform/bootstrap/aws` is applied once per account and region by its administrator, with their own credentials, never by a pipeline of a2p:
+`terraform/bootstrap/aws` is applied once per account by its administrator, with their own credentials, never by a pipeline of a2p. One account has one placement: the names of buckets do not say whose they are, so nothing would keep the
+roles of two placements apart. Its output is the document that the pipeline needs of the placement.
 
 | Resource | |
 |---|---|
@@ -66,7 +73,11 @@ The merge request of the release says both.
 | Role `a2p-apply` | Trusts protected `main` of that project with the audience `a2p:<placement>:apply`. Creates and changes buckets named `a2p-os-*` and roles under the path `/a2p/<placement>/`, only with the boundary, and only in its own account (`aws:ResourceAccount`). No bucket policy, no user, no key, no other service |
 | Policy `a2p-boundary` | The most that any role made by a2p can do: the object actions above on `a2p-os-*`, from the account itself |
 
-`a2p-apply` cannot change the boundary, itself, the providers or the state bucket's policy.
+`a2p-apply` cannot change the boundary, itself, the providers or the state bucket's policy. To *make* a bucket needs only the name and the region (`aws:RequestedRegion`): it cannot be made in another account, and what `aws:ResourceAccount` is for a bucket
+that does not exist is not documented.
+
+The life of both kinds was run with both roles against moto, with an evaluator of our own for the actions, the resources and the conditions of these policies, written from AWS's documentation: moto checks only actions by itself. Nothing that the life needs was refused, and all that the table denies was: the objects of an agent's
+bucket, a bucket policy, a bucket or a role outside the names, a user, a key, a change of the boundary or of these roles, and a write of the state by `a2p-plan`. The one refusal on the way is `iam:GetUser`, which the provider asks once for the account and does without. **This finds a right that was forgotten. It proves nothing about AWS**, whose own evaluation and trust policies only an account can show (`a2p-45r.6`).
 
 **What it can do if it is taken over.** It writes the trust policies of the roles it makes, and AWS has no condition that limits those. So it can make a role that somebody outside trusts, and through it read and write every bucket of this placement: the boundary limits which data, not to whom. This is the limit of least privilege here, and the reason for one account per trust domain. Where the
 account is in an organisation, a resource control policy that refuses principals from outside closes it; `prepare-production` asks for it.
@@ -129,6 +140,7 @@ New kinds in `2027-01-01` only. Nothing for others. Without an offering, no agen
 ## Tests
 
 - Without a cloud, on each change: `terraform validate`, and `terraform test` with a mocked provider for what the modules *declare*; the policies as golden files. This proves no behaviour of AWS.
+- By hand, while the modules were written: the program against [moto](https://docs.getmoto.org/), which imitates the API. It found four faults that the tests above cannot see. It proves no behaviour of AWS either: it checks no policy, takes no lock on names, and lost the tags that the provider sends with the creation of a bucket.
 - With a cloud, by hand: `scripts/e2e.sh aws`, which makes its own names, removes what it made, and ends with a list of what it left.
 
 ## Acceptance

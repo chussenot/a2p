@@ -122,11 +122,15 @@ type catalogKind struct {
 	Attachable  bool   `json:"attachable"`
 }
 
-// kinds gives every kind of the table, whatever an agent may request.
+// kinds gives every kind that can be made, whatever an agent may request.
 func (c *catalog) kinds(context.Context, pgx.Tx, url.Values) (any, error) {
 	kinds := []catalogKind{}
 	for _, k := range capacity.Kinds() {
-		kinds = append(kinds, catalogKind{k.Name, k.Description, c.modules.Describe(k.Name).Engine, k.Attachable})
+		engine := c.modules.Describe(k.Name).Engine
+		if engine == "" { // nobody offers it
+			continue
+		}
+		kinds = append(kinds, catalogKind{k.Name, k.Description, engine, k.ConnectsBy == "attachment"})
 	}
 	return map[string]any{"kinds": kinds}, nil
 }

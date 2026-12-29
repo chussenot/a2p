@@ -22,7 +22,7 @@ same Capacity must give the same bytes: the commit has it.
 
 | Command | Job | Identity | For |
 |---|---|---|---|
-| `plan` | Merge request | plan | The files that differ from `main`. Prints Terraform's plan. Writes nothing. For each merge request that changes `capacity/`, whichever engine it is for, it also looks for a `uid`, or a kind and name, that is there twice |
+| `plan` | Merge request | plan | The files that the merge would change on `main`, by `git merge-tree`: not what the branch changed, which can be less. Prints Terraform's plan. Writes nothing. For every merge request, whichever engine it is for and whatever it seems to change, it also looks for a `uid`, or a kind and name, that is there twice |
 | `apply` | Push to `main` | apply | The files that the push changed, each as it is on the *newest* `main`. In a pipeline that a person started, which has no push: every file |
 | `finish` | Schedule on `main` | apply | Every `uid` whose file a commit took off `main`, by its history, and that is not there now: it goes on with each release that has not ended, whether or not there is a state, and writes a document for all, those that ended long ago too. Nothing looks for a state without such a commit, and nothing touches one |
 | `refresh` | Schedule on `main` | plan | Every file of `main` |
@@ -43,7 +43,8 @@ For one Capacity, `apply` does:
 3. **Ask** the provider, always, with `find` (see [the root module](#a-root-module)): what exists, whose it is, and in which account the job is. When something exists that is not in the state, and has this `uid` and this owner, an `import` block takes it over in the next step: a job that was killed, or a state that was lost, left it. With another `uid` or another owner the execution fails, also when the state has it: somebody else may have the name since. A release leaves such a one alone when the state does not have it. A file on `main` whose state says `ended` fails too: a Capacity ends once, and whoever puts its file back needs a new request.
 4. **Plan.** `terraform init -plugin-dir=/providers -lockfile=readonly`, `terraform plan -out`, without a lock. While the file is on `main`, the plan is refused when it would delete or replace a resource of `data`, or make one again that the state has known and somebody deleted. When a call after the creation of a resource failed, Terraform marks it as tainted and would replace it: `apply` takes the mark off a resource of `data` before it plans, and the plan of a merge request says nothing against it. Found with a bucket whose tags could not be read back.
 5. **Look again.** Fetch `main` once more. When the file is not the one of step 1, begin again.
-6. **Apply the plan.** When somebody has the lock: one that is older than a job can live, by the limit in the job's definition, belongs to a job that was killed, and is released; for another one the program waits ten minutes. Terraform refuses a plan when the state has changed since: "Saved plan is stale". Then begin again, at most five times.
+6. **Apply the plan.** When somebody has the lock: one that is older than a job can live, by the limit in the job's definition, belongs to a job that was killed, and is released; for another one the program waits ten minutes, tries every ten seconds, and does step 5 again before each try: a change and its revert in between can leave the state as it was, and the plan would not be stale. Terraform refuses a plan when the state has changed since: "Saved plan is stale". Then begin again, at most five times.
+   Before anything of a release is removed, the plan has written the output `ending` into the state. From then on nothing of `data` is made again, also when the job was killed before it could write `ended`.
 7. **Compare.** `terraform plan -out`, `terraform show -json`: from `resource_changes`, *no-op* is `matching`, *update* and *replace* are `different`, *create* is `absent`; *delete*, which is what a resource gives that is still there after a release, is `different`; from the output `health` of the root module, the health of each resource.
 8. **Write** `evidence/<uid>.json` for what was applied last. The plan files are removed. Then the next Capacity, whatever happened. Without `main`, or with a file that does not say which Capacity it is of, there is no document: a2p has the status of the job.
 
@@ -96,7 +97,7 @@ under a key that no other Capacity ever gets, and it does not depend on an artif
 | Two merges, the later pipeline ends first | The earlier one puts the old value back | Both apply the newest |
 | Retry of an old job | An old value comes back | Converges |
 | Released since | The resource is made again | Destroys, or finds nothing |
-| Two jobs at the same time | The slower one wins | The second look, or the stale plan, sends the older one back to step 1 |
+| Two jobs at the same time | The slower one wins | The second look, also after a wait for the lock, or the stale plan, sends the older one back to step 1 |
 
 The evidence states the revision that was read, which contains that of the pipeline. `Run.Revision` is that one.
 
@@ -153,6 +154,8 @@ The project `root/a2p` gets the setting `ci_config_path: .gitlab-ci.yml@root/a2p
 
 Not a project of its own, as planned at first: GitLab starts a pipeline only for a user who can read its file, and the service account of a project can be a member of no other one (the first run on the cluster answered 403; read in the source of our 19.7). An account of the instance could, but it would be another author than that of the merge requests that exist. A public project would show the pipeline to everybody. The branch gives the same protection: whoever is a Maintainer of `root/a2p` can change the setting too.
 
+**Nothing is merged without a plan that succeeded** (`only_allow_merge_if_pipeline_succeeds`, and a skipped pipeline counts as none). So a request that somebody has to merge although its plan fails needs an administrator who changes the setting, or a commit on `main`.
+
 **Merges make a merge commit.** With GitLab's fast-forward, each commit of a branch would have been on `main`. A branch that removes a file and puts it back shows nothing in its diff, and would count as a release. The program follows the first parents only, so with a merge commit a request is one step. `scripts/gitlab.sh push` keeps GitLab's `main` a first parent when its commits come back through GitHub. A request that is behind `main` needs no rebase any more either; its files are its own.
 
 A plan of `terraform/platform` runs the code of a branch, by ADR-0005. It is written by people, and a2p's account has no reason to propose any. Its requests of format 1 are data there, and keep their plan: for this account (a rule on `GITLAB_USER_LOGIN`, which cannot be overridden) the job takes the code of `main`, and of the branch only the regular files `capacity/*.json`. The variable says who started the pipeline, not who wrote the commit. So with a stolen token of a2p, a commit on another person's open branch, or a merge request of a2p's account, runs with the plan identity of this
@@ -180,6 +183,8 @@ What this does not separate: whoever controls GitLab itself, or is a Maintainer 
 | Attempt | Stopped by |
 |---|---|
 | A branch changes the jobs | The file is on a branch that only a Maintainer writes |
+| A branch has an old base and a new one, and lacks a file that came between: its merge removes the file, and GitLab shows nothing | The plan job runs for every merge request, compares `main` with the result of the merge, and refuses a branch that has merges. Without them there is one base, also when `main` moves later. So a branch is rebased and never gets `main` merged into it. GitLab merges nothing whose pipeline did not succeed |
+| `[skip ci]` in the title of a request, which GitLab writes into the message of the merge | The template of that message has the names of the branches and the number only, and no branch can have a space or a bracket |
 | A branch removes a file and puts it back, so that its diff is empty | Only the first parents of `main` count, and a merge makes a commit |
 | A name of two lines, a symbolic link or another repository in the place of a file | Files are read by the id of their content, and only regular ones |
 | A file that has the `uid` of another Capacity for a while | The path of a `uid` is the one where `main` first had it |
@@ -202,6 +207,7 @@ RBAC on the cluster: the state Secrets are in the namespace `terraform`. The pla
 | What | Seen as | Recovery |
 |---|---|---|
 | One malformed file | `failed` for that one | Another request, or a corrected file |
+| A release takes all the time of a job | The program ends after nine tenths of the job's limit, gives back the lock and writes its documents: GitLab would keep none of a job that it stops | `finish` takes the releases in another order each time, so that the others are reached |
 | Job killed | `failed`; the lock may remain | The owner runs the job again. After the limit of a job it releases the lock, and takes over what exists |
 | Job killed in the milliseconds in which the backend `kubernetes` writes the very first, empty state | `failed`: Terraform cannot release a lock without a state | A person deletes the `Lease` of this `uid` in the namespace `terraform` |
 | State lost | Nothing, if all is as `main` says: the refresh asks the provider, finds everything with its `uid`, and says so in its log | None. The next apply takes it over into a new state |

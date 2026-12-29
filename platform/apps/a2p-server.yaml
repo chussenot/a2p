@@ -1,0 +1,29 @@
+# a2p itself, from platform/a2p-server/, in the branch that scripts/gitlab.sh writes with the names of the images it
+# loaded. No request reaches that branch.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: a2p-server
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: http://gitlab.gitlab.svc/root/a2p.git
+    targetRevision: pipelines
+    path: platform/a2p-server
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: a2p
+  # None while a copy of the database is restored.
+  ignoreDifferences:
+    - {group: apps, kind: Deployment, name: a2p-server, jsonPointers: [/spec/replicas]}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - RespectIgnoreDifferences=true
+      # The configuration of the servers of before, once they are gone.
+      - PruneLast=true

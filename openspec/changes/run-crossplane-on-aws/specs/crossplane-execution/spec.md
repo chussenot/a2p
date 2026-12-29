@@ -10,10 +10,10 @@ A Capacity that Crossplane makes SHALL be delivered as one Argo CD Application, 
 - **THEN** the managed resources take over what exists, no second bucket is made, and no object is lost
 
 ### Requirement: The provider's word counts for the present object
-A managed resource SHALL count as working only when its provider reported success for the generation that is in the cluster and reports it as ready. An error, a pause, or a report about a former generation SHALL NOT be `ready`. a2p SHALL NOT rest on Argo CD's health of the Application alone.
+A managed resource SHALL count as working only when its provider reports it as ready and without an error, and has read in the cloud what the file states. An error, a pause, or a report about a former generation SHALL NOT be `ready`. a2p SHALL NOT rest on Argo CD's health of the Application alone.
 
 #### Scenario: Changed a moment ago
-- **WHEN** a change was synchronised and the provider has not looked at the new generation
+- **WHEN** a change was synchronised and the provider has not read its result in the cloud
 - **THEN** the phase is not `ready`, though Argo CD reports the Application as healthy
 
 #### Scenario: The cloud refuses
@@ -44,7 +44,7 @@ A Capacity SHALL be `released` only when its Application and its managed resourc
 
 #### Scenario: Owner changed in the file
 - **WHEN** a merged commit gives the file of a storage another owner
-- **THEN** nothing is applied, and a grant for the new owner is refused
+- **THEN** nothing is applied, and a grant for the new owner is refused, also when the file has another `uid` too
 
 #### Scenario: Never made
 - **WHEN** AWS refused to make the bucket, and the Capacity is released
@@ -82,14 +82,14 @@ Each placement SHALL have a namespace with one provider configuration that takes
 - **THEN** it is not found, and nothing is made
 
 ### Requirement: Only what is used is installed
-Of the providers, only the packages of the used services SHALL be installed, with only the definitions that the charts use activated, and with fixed versions that are activated by a person or a merged change, never by themselves.
+Of the providers, only the packages of the used services SHALL be installed, with only the definitions that the charts use activated, and with fixed versions: another one SHALL come with a merged change of the platform, never by itself. A platform without a placement for Crossplane SHALL have none of them.
 
 #### Scenario: New version of a package
-- **WHEN** a new version of a provider is merged
-- **THEN** its revision is installed and not active until its activation is merged
+- **WHEN** the registry has a new version of a provider
+- **THEN** the cluster keeps its own until a change of the platform with the new version is merged
 
 ### Requirement: Restoring Git deletes nothing by itself
-The documented restore of GitLab SHALL stop the engine that deletes what `main` does not have, until `main` was compared with a2p's registry.
+The documented restore of GitLab SHALL stop the engine that deletes what `main` does not have, until `main` was compared with what the cluster has.
 
 #### Scenario: Older main
 - **WHEN** GitLab is restored to a time before a bucket and a grant were made, by the documented procedure

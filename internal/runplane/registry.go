@@ -50,13 +50,18 @@ func NewRegistry(kinds []*capacity.Kind, placements []capacity.Placement, declar
 		}
 	}
 	for _, k := range kinds {
-		if r.kinds[k.Name] == nil {
+		if r.kinds[k.Name] == nil && !k.Declared {
 			fail("%s has no module", k.Name)
 		}
 	}
 	var err error
 	if r.Offers, err = capacity.NewOffers(func(kind string) string { return r.Describe(kind).Name }, placements, declared); err != nil {
 		faults = append(faults, err)
+	}
+	for _, o := range r.Offerings {
+		if m := r.names[o.Module]; m != nil && r.kinds[o.Kind] == nil { // the first one that a configuration declares
+			r.kinds[o.Kind] = m
+		}
 	}
 	for _, p := range placements {
 		for _, name := range slices.Sorted(maps.Keys(p.Modules)) {
@@ -130,7 +135,8 @@ func (r *Registry) overlaps(kinds []*capacity.Kind) (faults []error) {
 	return faults
 }
 
-// For is the module that makes what the code offers of a kind, and nil when there is no such kind.
+// For is the module that makes what the code offers of a kind, else what a configuration does, and nil when
+// nobody offers it.
 func (r *Registry) For(kind string) Module { return r.kinds[kind] }
 
 // Named is the module of this name, or nil: that of a Capacity that exists.
@@ -148,7 +154,10 @@ func (r *Registry) Way(o capacity.Offering, placement string) capacity.Way {
 
 // Ways are those in which this program can make and read a Capacity.
 func (r *Registry) Ways() capacity.Ways {
-	w := capacity.Ways{Formats: map[string]int{}, Placements: slices.Sorted(maps.Keys(r.Placements))}
+	w := capacity.Ways{Formats: map[string]int{}, Placements: map[string]capacity.Place{}}
+	for name, p := range r.Placements {
+		w.Placements[name] = p.Place()
+	}
 	for name, m := range r.names {
 		w.Formats[name] = m.Describe().Format
 	}
@@ -160,6 +169,15 @@ func (r *Registry) Ways() capacity.Ways {
 func (r *Registry) Reads(w capacity.Way) bool {
 	_, placed := r.Placements[w.Placement]
 	return placed && r.has(w)
+}
+
+// Makes says whether a Capacity of the kind can have been made in this way.
+func (r *Registry) Makes(k *capacity.Kind, w capacity.Way) bool {
+	if w.Format == 1 { // which only what the code offers has
+		return !k.Declared && w.Placement == capacity.Local && r.Describe(k.Name).Name == w.Module
+	}
+	m := r.Named(w.Module)
+	return m != nil && serves(m, k.Name, r.Placements[w.Placement])
 }
 
 // has says whether a module has the format. The placement does not matter for what a module says of itself,
@@ -189,11 +207,11 @@ func (r *Registry) Directories(k *capacity.Kind) (all []Directory) {
 		m := r.names[module]
 		for format := 1; format <= m.Describe().Format; format++ {
 			for _, placement := range slices.Sorted(maps.Keys(r.Placements)) {
-				p := r.Placements[placement]
-				if format == 1 && (placement != capacity.Local || r.Describe(k.Name).Name != module) || format > 1 && !serves(m, k.Name, p) {
+				way := capacity.Way{Module: module, Format: format, Placement: placement}
+				if !r.Makes(k, way) {
 					continue
 				}
-				own := Directory{path.Dir(m.File(r.Order(k, "x", capacity.Way{Module: module, Format: format, Placement: placement}))), capacity.Way{Module: module, Format: format, Placement: placement}}
+				own := Directory{path.Dir(m.File(r.Order(k, "x", way))), way}
 				if i := slices.IndexFunc(all, func(d Directory) bool {
 					return d.Path == own.Path && d.Module == module && d.Placement == placement
 				}); i >= 0 {
@@ -207,7 +225,7 @@ func (r *Registry) Directories(k *capacity.Kind) (all []Directory) {
 	return all
 }
 
-// Describe is what the module of a kind says of itself, and nothing when there is no such kind.
+// Describe is what the module of a kind says of itself, and nothing when nobody offers such a kind.
 func (r *Registry) Describe(kind string) Description {
 	m := r.For(kind)
 	if m == nil {

@@ -14,7 +14,12 @@ import (
 
 // What an operator offers in these tests, beside what the code does.
 const (
-	localB        = `{"name":"local-b","provider":"kubernetes","environment":"development","argocd":{"project":"a2p-local-b","repository":"http://gitlab.gitlab.svc/root/a2p.git","revision":"v1"}}`
+	// Two commits with the charts.
+	v1 = "1111111111111111111111111111111111111111"
+	v2 = "2222222222222222222222222222222222222222"
+
+	localB = `{"name":"local-b","provider":"kubernetes","environment":"development","argocd":{"project":"a2p-local-b","repository":"http://gitlab.gitlab.svc/root/a2p.git","revision":"` + v1 + `"}},` +
+		`{"name":"local","provider":"kubernetes","environment":"development","argocd":{"project":"default","repository":"http://gitlab.gitlab.svc/root/a2p.git","revision":"` + v1 + `"}}`
 	tinyInB       = `{"kind":"redis","plan":"tiny","module":"argocd","placements":["local-b","local"],"description":"64 MiB","settings":{"memory_mib":64,"storage_mib":256}}`
 	attachmentInB = `{"kind":"attachment","module":"argocd","placements":["local-b"]}`
 
@@ -146,11 +151,11 @@ func TestOfferingIsChanged(t *testing.T) {
 	w.want(w.send("alice", http.MethodPost, capacities, createTiny, 1), 503, "outcome_unknown")
 	w.gitlab.set(nil, nil)
 
-	w.offers(strings.Replace(localB, `"v1"`, `"v2"`, 1), attachmentInB)
+	w.offers(strings.ReplaceAll(localB, v1, v2), attachmentInB)
 	w.deliver(1)
 	w.gitlab.merge(1)
 	file := w.gitlab.files[redisInB]
-	for _, want := range []string{`"memoryMiB": 64`, `"storageMiB": 256`, `"targetRevision": "v1"`, `"project": "a2p-local-b"`, `"uid": "` + uid() + `"`} {
+	for _, want := range []string{`"memoryMiB": 64`, `"storageMiB": 256`, `"targetRevision": "` + v1 + `"`, `"project": "a2p-local-b"`, `"uid": "` + uid() + `"`} {
 		if !strings.Contains(file, want) {
 			t.Errorf("no %s in %s", want, file)
 		}
@@ -201,15 +206,15 @@ func TestAttachmentIsWhereItsServiceIs(t *testing.T) {
 	w.want(w.send("alice", http.MethodPost, capacities, createAttachment, 2), 202, "")
 	w.gitlab.merge(2)
 	w.follow()
-	if file := w.gitlab.files[attachedInB]; !strings.Contains(file, `"serviceUid": "`+service+`"`) || !strings.Contains(file, `"targetRevision": "v1"`) {
+	if file := w.gitlab.files[attachedInB]; !strings.Contains(file, `"serviceUid": "`+service+`"`) || !strings.Contains(file, `"targetRevision": "`+v1+`"`) {
 		t.Fatalf("the attachment is %q", file)
 	}
 
-	w.offers(strings.Replace(localB, `"v1"`, `"v2"`, 1), tinyInB+","+attachmentInB)
+	w.offers(strings.ReplaceAll(localB, v1, v2), tinyInB+","+attachmentInB)
 	w.want(w.send("alice", http.MethodPut, attachmentX, rotation(2), 3), 202, "")
 	w.gitlab.merge(3)
 	w.follow()
-	if file := w.gitlab.files[attachedInB]; !strings.Contains(file, `"rotation": 2`) || !strings.Contains(file, `"serviceUid": "`+service+`"`) || !strings.Contains(file, `"targetRevision": "v1"`) {
+	if file := w.gitlab.files[attachedInB]; !strings.Contains(file, `"rotation": 2`) || !strings.Contains(file, `"serviceUid": "`+service+`"`) || !strings.Contains(file, `"targetRevision": "`+v1+`"`) {
 		t.Errorf("after the rotation: %s", file)
 	}
 	w.want(w.send("alice", http.MethodPost, capacities+"/redis.orders/release", "", 4), 200, "in_use")
@@ -248,10 +253,12 @@ func TestTroubleInAPlacement(t *testing.T) {
 		before := len(w.logs.String())
 		w.observe()
 		a := w.get("alice", redisX)
-		if strings.Contains(a.raw, "local-b") {
-			t.Errorf("%s: the agent reads %s", what, a.raw)
+		for _, secret := range []string{"local-b", v1, "gitlab.svc"} {
+			if strings.Contains(a.raw, secret) {
+				t.Errorf("%s: the agent reads %s", what, a.raw)
+			}
 		}
-		if !strings.Contains(w.logs.String()[before:], "local-b") {
+		if log := w.logs.String()[before:]; !strings.Contains(log, "local-b") && !strings.Contains(log, v1) && !strings.Contains(log, "gitlab.svc") {
 			t.Errorf("%s: it is not in the log", what)
 		}
 	}
@@ -273,6 +280,12 @@ func TestTroubleInAPlacement(t *testing.T) {
 		return strings.Replace(object, `"status":{`, `"status":{"conditions":`+conditions+`,`, 1)
 	})
 	reads("the project refuses this one")
+	for _, said := range []string{"unable to resolve '" + v1 + "' to a commit SHA", "failed to list refs: Get http://gitlab.gitlab.svc/root/a2p.git/info/refs: EOF"} {
+		s.installed("Unknown", "Unknown", func(object string) string {
+			return strings.Replace(object, `"status":{`, `"status":{"conditions":`+strings.Replace(conditions, refused, said, 1)+`,`, 1)
+		})
+		reads(said)
+	}
 }
 
 // A name goes to somebody else, in another placement, only when what had it is gone where it was.
@@ -371,6 +384,34 @@ func TestImportOfPlacements(t *testing.T) {
 	w.wantLeft(w.taken(), "redis.x has format 2 of the module argocd in the placement local-b, which this program and its configuration do not have", redisInB+" is on main")
 	if after := recorded(); after != strings.Split(before, ", ")[1] {
 		t.Errorf("without the placement, the import recorded %s", after)
+	}
+}
+
+// What an import left out for its description comes with the next one, once that is right again.
+func TestImportOnceItsRecordIsBack(t *testing.T) {
+	w := newPlacementWorld(t)
+	w.want(w.send("alice", http.MethodPost, capacities, createTiny, 1), 202, "")
+	w.gitlab.merge(1)
+	w.follow()
+	w.want(w.send("alice", http.MethodPost, redisX+"/release", "", 2), 202, "")
+	w.gitlab.merge(2)
+	recorded := func() string {
+		return w.query("SELECT (SELECT string_agg(uid, ' ') FROM capacity) || ' ' || (SELECT string_agg(action || ' ' || status, ', ' ORDER BY merge_request) FROM request)")
+	}
+	uid := w.query("SELECT uid FROM capacity")
+	was := w.gitlab.requests[0].description
+	describe := func(description string) { w.gitlab.edit(func() { w.gitlab.requests[0].description = description }) }
+
+	forget(w)
+	describe(strings.Replace(was, `"argocd"`, `"terraform"`, 1))
+	w.wantLeft(w.taken(), "merge request 1: redis.x has format 2 of the module terraform in the placement local-b, which this program and its configuration do not have for this kind")
+	if got := recorded(); got != uid+" release merged" {
+		t.Errorf("without the creation: %s", got)
+	}
+	describe(was)
+	w.wantLeft(w.taken())
+	if got := recorded(); got != uid+" create superseded, release merged" {
+		t.Errorf("with it: %s", got)
 	}
 }
 

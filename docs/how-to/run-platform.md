@@ -148,7 +148,7 @@ scripts/gitlab.sh push        # or: mise run gitlab -- push
 ```
 
 It makes an administrator token of `root` and the private project `root/a2p` if they are missing. It sends the current branch, GitHub's `main`
-(as `origin` has it: `git fetch origin` first) and, to the branch `pipelines`, the pipeline of what `main` becomes. GitHub
+(as `origin` has it: `git fetch origin` first) and, to the branch `pipelines`, the pipeline of what `main` becomes and [a2p itself](run-a2p-in-the-cluster.md). GitHub
 stays `origin`, and is where this repository's pull requests are merged.
 
 - GitLab's `main` keeps what it has of its own: when both sides moved, `push` makes a merge commit in GitLab.
@@ -165,6 +165,7 @@ stays `origin`, and is where this repository's pull requests are merged.
   changed them in GitLab, `scripts/gitlab.sh project` does this alone.
 - The project merges with a merge commit and without squashing: the author of a request is kept, and what a branch removed and put back on its way
   [releases nothing](../explanation/decisions/0020-terraform-per-capacity.md).
+- It merges nothing whose pipeline did not succeed. To merge a request all the same, change the file on `main` instead.
 
 A push of `main` that changes `terraform/platform/`, the pipeline or
 its template [applies that directory](provide-resources-with-terraform.md). One that changes a file in `capacity/terraform/local/`
@@ -282,6 +283,34 @@ The groups and the runners are made again. What people put in GitLab by hand is 
 If the backup is older than a request, `push` names the files it lacks. Either send a commit that adds them on top of the backup, or give up those
 resources with `scripts/gitlab.sh push --accept-removal`. Users, merge requests and their comments are not in the backup.
 
+### A GitLab that was restored to an earlier time
+
+Argo CD removes what `main` does not have, with its data, also from an account of AWS. So before a GitLab with an older `main` answers under the address of the former one:
+
+1. Stop Argo CD:
+
+   ```bash
+   kubectl --context kind-a2p -n argocd scale statefulset argocd-application-controller --replicas=0
+   ```
+
+2. Restore GitLab, and name what its `main` lacks of what lives in the cluster:
+
+   ```bash
+   scripts/gitlab.sh missing     # capacity/crossplane-aws/aws-dev-eu/object-storage/stems.json
+   ```
+
+3. Commit these files to `main`. The cluster has those of Argo CD's Applications, here of `a2p-os-stems`:
+
+   ```bash
+   kubectl --context kind-a2p -n argocd get application a2p-os-stems -o json |
+     jq '.metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"] | fromjson | del(.metadata.annotations["argocd.argoproj.io/tracking-id"])'
+   ```
+
+4. When `missing` prints nothing, start Argo CD again: the same command as in step 1, with `--replicas=1`.
+
+What was released since comes back with the older `main`: a service or a cache empty. In AWS, Crossplane's jobs refuse it, because it has ended.
+[Tell a2p](run-the-database.md#after-gitlab-was-made-again) that GitLab was restored.
+
 ## Bump Argo CD, Crossplane or GitLab
 
 `mise run outdated` lists a newer release of each.
@@ -309,6 +338,7 @@ resources with `scripts/gitlab.sh push --accept-removal`. Users, merge requests 
 
 - **Crossplane's provider for GitLab.** Change the tag of `package:` in
   `platform/gitlab-provider/provider.yaml`.
+- **Crossplane's providers for AWS.** See [Upgrade the providers](make-with-crossplane-on-aws.md#upgrade-the-providers).
 - **PostgreSQL.** See [Bump PostgreSQL](run-the-database.md#bump-postgresql). The postgresql of agents have a
   tag of their own, `image:` in `platform/postgresql/values.yaml`: a minor version replaces their pods, and a
   major one does not start on their data.

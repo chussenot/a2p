@@ -16,7 +16,8 @@ const attachmentRepaired = "Argo CD repaired this attachment without delivering 
 // With the execution, which reads a2p-attachments as that of a cache reads a2p-caches, an
 // observation costs two calls to Kubernetes.
 func (m module) attachmentResources(ctx context.Context, s *runplane.Sight) []capacity.Resource {
-	application, app, desired := m.observeApplication(ctx, s)
+	content, _ := m.Render(s.Order)
+	application, app, desired := observeApplication(ctx, s, content)
 	// The first rule: what the rules of a cache give, unless that is ready.
 	if application.State == capacity.Matching && application.Health == capacity.Working {
 		application.Health, application.Message = app.delivered(desired)

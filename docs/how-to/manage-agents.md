@@ -28,15 +28,16 @@ An agent needs a UCP profile at an `https` address of its own, and a policy, a J
   "kinds": {
     "namespace": {"max": {"cpu_millicores": 1000}},
     "cache": {},
-    "redis": {"values": {"plan": ["small"]}},
+    "redis": {"values": {"plan": ["small"]}, "max_capacities": 3},
     "attachment": {}
   }
 }
 ```
 
 It may request the kinds you name and no other. `max` lowers the highest value of a number; without it the
-[range of the kind](../reference/capacity-api.md) applies. `values` lists what it may use of a parameter with listed values. Without the
-kind `attachment`, an agent cannot use its services. A plan or a placement that you [offer yourself](offer-a-plan.md#open-it-to-an-agent) has to be named. `max_open_changes` is how many merge requests may
+[range of the kind](../reference/capacity-api.md) applies. `values` lists what it may use of a parameter with listed values, and `max_capacities` is how many it can have at
+a time: whoever steals its token can ask for no more. Without the
+kind `attachment`, an agent cannot use its services, and without `access` no `object-storage`. A plan or a placement that you [offer yourself](offer-a-plan.md#open-it-to-an-agent) has to be named. `max_open_changes` is how many merge requests may
 wait for you at a time, 5 if you leave it out.
 
 ```bash

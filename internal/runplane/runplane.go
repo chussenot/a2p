@@ -18,7 +18,7 @@ import (
 
 // Contract is the version of Module. A module that was written for another one is refused when the
 // program starts.
-const Contract = 3
+const Contract = 4
 
 // Root is the directory of the files that have a module and a placement in their path:
 // capacity/<module>/<placement>/<kind>/<name>.json. Format 1 has the paths from before.
@@ -71,7 +71,9 @@ type Look struct {
 	// Accepted is the last commit of main that touched the file. Without one, nothing was to be
 	// executed.
 	Accepted string
-	Log      *slog.Logger
+	// Cluster is that of the placement. A module reads no other one.
+	Cluster Objects
+	Log     *slog.Logger
 }
 
 // Evidence is what a module found. The control plane makes the phase of it, by the same rules for
@@ -81,6 +83,9 @@ type Evidence struct {
 	Message   string
 	Run       *Run // which one is meant, nil while there is none
 	Resources []capacity.Resource
+	// Made is when that was made which holds what the Capacity keeps, as its engine says it. It is empty while it does
+	// not work, and when nobody says. Another one later: somebody had removed it, and what it held is lost.
+	Made string
 	// At is when the oldest part was true that the module did not read for this Look, but that its engine wrote
 	// down. Zero when there is no such part, or when it says that the Capacity has ended, which stays true.
 	At time.Time
@@ -186,12 +191,11 @@ func sameJSON(a, b []byte) bool {
 // Sight reads the objects of one Look.
 type Sight struct {
 	Look
-	objects Objects
-	silent  error // of Kubernetes, once it did not answer
+	silent error // of Kubernetes, once it did not answer
 }
 
 // NewSight reads for a Look.
-func NewSight(l Look, o Objects) *Sight { return &Sight{Look: l, objects: o} }
+func NewSight(l Look) *Sight { return &Sight{Look: l} }
 
 // Get reads an object from Kubernetes, unless that did not answer for this Look already: each such
 // call can take 10 seconds, in which others wait to be observed.
@@ -199,7 +203,7 @@ func (s *Sight) Get(ctx context.Context, path string, into any) (bool, error) {
 	if s.silent != nil {
 		return false, s.silent
 	}
-	ok, err := s.objects.Get(ctx, path, into)
+	ok, err := s.Cluster.Get(ctx, path, into)
 	if errors.Is(err, upstream.ErrUnavailable) {
 		s.silent = err
 	}
@@ -213,7 +217,7 @@ func (s *Sight) Resource(ctx context.Context, kind, name, path string, into any,
 	ok, err := s.Get(ctx, path, into)
 	switch {
 	case err != nil:
-		s.Log.Warn("kubernetes", "error", err.Error())
+		s.Log.Warn("kubernetes", "placement", s.Placement.Name, "error", err.Error())
 		resource.State, resource.Err, resource.Message = capacity.Unread, err, "Kubernetes refused the server's request."
 		if errors.Is(err, upstream.ErrUnavailable) {
 			resource.Message = "Kubernetes did not answer."

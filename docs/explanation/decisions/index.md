@@ -31,3 +31,5 @@ audience: contributors
 | [0021](0021-crossplane-by-chart.md) | A Capacity made by Crossplane is a chart of managed resources that Argo CD delivers | Accepted, not proven on a real account |
 | [0022](0022-cloud-identities.md) | A workload reaches a cloud resource as itself, through an access grant, and nobody gets a key | Accepted, not proven on a real account |
 | [0023](0023-engine-neutral-capability.md) | The next version of the capability names no engine, and later kinds need no version of their own | Accepted |
+| [0024](0024-metrics.md) | a2p offers metrics for Prometheus, on an address of its own | Accepted |
+| [0025](0025-several-clusters.md) | One a2p reads several clusters | Accepted |

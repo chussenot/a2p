@@ -1,0 +1,538 @@
+[
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "BucketLifecycleConfiguration",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-shop:s3.aws.m.upbound.io/BucketLifecycleConfiguration:a2p-place-aws-eu/a2p-os-shop",
+        "crossplane.io/external-create-pending": "2026-12-29T04:57:06Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T04:57:06Z",
+        "crossplane.io/external-name": "a2p-os-shop-111111111111"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-shop",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "bucket": "a2p-os-shop-111111111111",
+        "region": "eu-west-1",
+        "rule": [
+          {
+            "abortIncompleteMultipartUpload": [
+              {
+                "daysAfterInitiation": 7
+              }
+            ],
+            "expiration": [
+              {
+                "expiredObjectDeleteMarker": true
+              }
+            ],
+            "filter": [
+              {
+                "prefix": ""
+              }
+            ],
+            "id": "a2p",
+            "noncurrentVersionExpiration": [
+              {
+                "noncurrentDays": 30
+              }
+            ],
+            "status": "Enabled"
+          }
+        ]
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "bucket": "a2p-os-shop-111111111111",
+        "expectedBucketOwner": "",
+        "id": "a2p-os-shop-111111111111",
+        "region": "eu-west-1",
+        "rule": [
+          {
+            "abortIncompleteMultipartUpload": [
+              {
+                "daysAfterInitiation": 7
+              }
+            ],
+            "expiration": [
+              {
+                "days": 0,
+                "expiredObjectDeleteMarker": true
+              }
+            ],
+            "filter": [
+              {
+                "prefix": ""
+              }
+            ],
+            "id": "a2p",
+            "noncurrentVersionExpiration": [
+              {
+                "noncurrentDays": 30
+              }
+            ],
+            "prefix": "",
+            "status": "Enabled"
+          }
+        ],
+        "transitionDefaultMinimumObjectSize": "all_storage_classes_128K"
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T04:58:03Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:59:07Z",
+          "message": "observe failed: read resource request failed: Unexpected Identity Change: During the read operation, the Terraform Provider unexpectedly returned a different identity than the previously stored one.\n\nThis is always a problem with the provider and should be reported to the provider developer.\n\nCurrent Identity: tftypes.Object[\"account_id\":tftypes.String, \"bucket\":tftypes.String, \"region\":tftypes.String]<\"account_id\":tftypes.String<\"123456789012\">, \"bucket\":tftypes.String<\"a2p-os-shop-111111111111\">, \"region\":tftypes.String<\"eu-west-1\">>\n\nNew Identity: tftypes.Object[\"account_id\":tftypes.String, \"bucket\":tftypes.String, \"region\":tftypes.String]<\"account_id\":tftypes.String<\"999999999999\">, \"bucket\":tftypes.String<\"a2p-os-shop-111111111111\">, \"region\":tftypes.String<\"eu-west-1\">>",
+          "observedGeneration": 2,
+          "reason": "ReconcileError",
+          "status": "False",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:58:01Z",
+          "reason": "Success",
+          "status": "True",
+          "type": "LastAsyncOperation"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "BucketOwnershipControls",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-shop:s3.aws.m.upbound.io/BucketOwnershipControls:a2p-place-aws-eu/a2p-os-shop",
+        "crossplane.io/external-create-pending": "2026-12-29T04:57:07Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T04:57:07Z",
+        "crossplane.io/external-name": "a2p-os-shop-111111111111"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-shop",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "bucket": "a2p-os-shop-111111111111",
+        "region": "eu-west-1",
+        "rule": {
+          "objectOwnership": "BucketOwnerEnforced"
+        }
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "bucket": "a2p-os-shop-111111111111",
+        "id": "a2p-os-shop-111111111111",
+        "region": "eu-west-1",
+        "rule": {
+          "objectOwnership": "BucketOwnerEnforced"
+        }
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T04:57:07Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:08Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:07Z",
+          "reason": "Success",
+          "status": "True",
+          "type": "LastAsyncOperation"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "BucketPublicAccessBlock",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-shop:s3.aws.m.upbound.io/BucketPublicAccessBlock:a2p-place-aws-eu/a2p-os-shop",
+        "crossplane.io/external-create-pending": "2026-12-29T04:57:07Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T04:57:07Z",
+        "crossplane.io/external-name": "a2p-os-shop-111111111111"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-shop",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "blockPublicAcls": true,
+        "blockPublicPolicy": true,
+        "bucket": "a2p-os-shop-111111111111",
+        "ignorePublicAcls": true,
+        "region": "eu-west-1",
+        "restrictPublicBuckets": true
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "blockPublicAcls": true,
+        "blockPublicPolicy": true,
+        "bucket": "a2p-os-shop-111111111111",
+        "id": "a2p-os-shop-111111111111",
+        "ignorePublicAcls": true,
+        "region": "eu-west-1",
+        "restrictPublicBuckets": true
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T04:57:07Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:07Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:07Z",
+          "reason": "Success",
+          "status": "True",
+          "type": "LastAsyncOperation"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "Bucket",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-shop:s3.aws.m.upbound.io/Bucket:a2p-place-aws-eu/a2p-os-shop",
+        "crossplane.io/external-create-pending": "2026-12-29T04:57:06Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T04:57:06Z",
+        "crossplane.io/external-name": "a2p-os-shop-111111111111"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-shop",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "region": "eu-west-1",
+        "tags": {
+          "a2p:capacity": "object-storage.shop",
+          "a2p:owner": "alice",
+          "a2p:placement": "aws-eu",
+          "a2p:uid": "cap-111111111111111111111",
+          "managed-by": "crossplane"
+        }
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update",
+        "Delete"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "accelerationStatus": "",
+        "arn": "arn:aws:s3:::a2p-os-shop-111111111111",
+        "bucketDomainName": "a2p-os-shop-111111111111.s3.amazonaws.com",
+        "bucketNamespace": "global",
+        "bucketRegion": "eu-west-1",
+        "bucketRegionalDomainName": "a2p-os-shop-111111111111.s3.eu-west-1.amazonaws.com",
+        "forceDestroy": false,
+        "grant": [
+          {
+            "id": "75aa57f09aa0c8caeab4f8c24e99d10f8e7faeebf76c078efc7c6caea54ba06a",
+            "permissions": [
+              "FULL_CONTROL"
+            ],
+            "type": "CanonicalUser",
+            "uri": ""
+          }
+        ],
+        "hostedZoneId": "Z1BKCTXD74EZPE",
+        "id": "a2p-os-shop-111111111111",
+        "lifecycleRule": [
+          {
+            "abortIncompleteMultipartUploadDays": 7,
+            "enabled": true,
+            "expiration": {
+              "date": "",
+              "days": 0,
+              "expiredObjectDeleteMarker": true
+            },
+            "id": "a2p",
+            "noncurrentVersionExpiration": {
+              "days": 30
+            },
+            "prefix": ""
+          }
+        ],
+        "objectLockEnabled": false,
+        "policy": "",
+        "region": "eu-west-1",
+        "requestPayer": "",
+        "serverSideEncryptionConfiguration": {
+          "rule": {
+            "applyServerSideEncryptionByDefault": {
+              "kmsMasterKeyId": "",
+              "sseAlgorithm": "AES256"
+            },
+            "bucketKeyEnabled": false
+          }
+        },
+        "tags": {
+          "a2p:capacity": "object-storage.shop",
+          "a2p:owner": "alice",
+          "a2p:placement": "aws-eu",
+          "a2p:uid": "cap-111111111111111111111",
+          "managed-by": "crossplane"
+        },
+        "tagsAll": {
+          "a2p:capacity": "object-storage.shop",
+          "a2p:owner": "alice",
+          "a2p:placement": "aws-eu",
+          "a2p:uid": "cap-111111111111111111111",
+          "managed-by": "crossplane"
+        },
+        "versioning": {
+          "enabled": true,
+          "mfaDelete": false
+        }
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T04:57:07Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:06Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:06Z",
+          "reason": "Success",
+          "status": "True",
+          "type": "LastAsyncOperation"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "BucketServerSideEncryptionConfiguration",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-shop:s3.aws.m.upbound.io/BucketServerSideEncryptionConfiguration:a2p-place-aws-eu/a2p-os-shop",
+        "crossplane.io/external-create-pending": "2026-12-29T04:57:06Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T04:57:06Z",
+        "crossplane.io/external-name": "a2p-os-shop-111111111111"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-shop",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "bucket": "a2p-os-shop-111111111111",
+        "region": "eu-west-1",
+        "rule": [
+          {
+            "applyServerSideEncryptionByDefault": {
+              "sseAlgorithm": "AES256"
+            }
+          }
+        ]
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "bucket": "a2p-os-shop-111111111111",
+        "expectedBucketOwner": "",
+        "id": "a2p-os-shop-111111111111",
+        "region": "eu-west-1",
+        "rule": [
+          {
+            "applyServerSideEncryptionByDefault": {
+              "kmsMasterKeyId": "",
+              "sseAlgorithm": "AES256"
+            },
+            "bucketKeyEnabled": false
+          }
+        ]
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T04:57:06Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:06Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:06Z",
+          "reason": "Success",
+          "status": "True",
+          "type": "LastAsyncOperation"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "BucketVersioning",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-shop:s3.aws.m.upbound.io/BucketVersioning:a2p-place-aws-eu/a2p-os-shop",
+        "crossplane.io/external-name": "a2p-os-shop-111111111111"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 1,
+      "name": "a2p-os-shop",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "bucket": "a2p-os-shop-111111111111",
+        "region": "eu-west-1",
+        "versioningConfiguration": {
+          "status": "Enabled"
+        }
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "bucket": "a2p-os-shop-111111111111",
+        "expectedBucketOwner": "",
+        "id": "a2p-os-shop-111111111111",
+        "region": "eu-west-1",
+        "versioningConfiguration": {
+          "mfaDelete": "Disabled",
+          "status": "Enabled"
+        }
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T04:57:07Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:07Z",
+          "observedGeneration": 1,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T04:57:09Z",
+          "reason": "Success",
+          "status": "True",
+          "type": "LastAsyncOperation"
+        }
+      ]
+    }
+  }
+]

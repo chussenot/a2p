@@ -21,8 +21,8 @@ import (
 	"github.com/chussenot/a2p/internal/runplane/terraform"
 )
 
-// requests are the files of this program, of every placement.
-const requests = runplane.Root + "/terraform/"
+// requests are the files of this program for git, of every provider and placement.
+const requests = ":(glob)" + runplane.Root + "/terraform*/**"
 
 // repository is the clone of the project of requests that a job has, with its whole history.
 type repository struct{ dir string }
@@ -157,7 +157,7 @@ func (r repository) changes(ctx context.Context, args ...string) ([]change, erro
 	return all, nil
 }
 
-// history is every change of the files of the module terraform, the newest first. Only the first parents count: what
+// history is every change of the files for this program, the newest first. Only the first parents count: what
 // happened inside a merged branch was never on main. So GitLab must merge with a commit of its own, not by moving main
 // through the commits of a branch (scripts/gitlab.sh).
 func (r repository) history(ctx context.Context, tip string) ([]change, error) {
@@ -172,6 +172,7 @@ type entry struct {
 	kind    *capacity.Kind
 	name    string
 	uid     string // that of the Capacity, empty in format 1
+	owner   string
 	named   []capacity.Reference
 }
 
@@ -183,7 +184,7 @@ type tree struct {
 
 // modules are those whose files can name a Capacity. They read here and ask nobody.
 var modules = func() *runplane.Registry {
-	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil, nil), crossplane.New(nil, nil), terraform.New(nil, nil))
+	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil), crossplane.New(nil), crossplane.NewAWS(nil), terraform.New(nil))
 	if err != nil {
 		panic(err) // the same for every start: a test finds it
 	}
@@ -195,6 +196,9 @@ func (r repository) tree(ctx context.Context, commit string) (tree, error) {
 	kinds := map[string]*capacity.Kind{} // by the directory of format 1
 	below := []string{runplane.Root + "/"}
 	for _, k := range capacity.Kinds() {
+		if k.Declared { // it has no format 1
+			continue
+		}
 		dir := path.Dir(modules.For(k.Name).File(modules.Order(k, "x", capacity.Way{Format: 1, Placement: capacity.Local})))
 		kinds[dir] = k
 		below = append(below, dir+"/")
@@ -242,13 +246,13 @@ func (e *entry) read() {
 	}
 	var o runplane.Order
 	switch m := modules.Named(way.Module); {
-	case way.Format == 2 && way.Module == "terraform":
-		request, _ := terraform.ReadRequest(way.Placement, e.path, e.content)
-		o.UID, o.Parameters = request.UID, request.Parameters
+	case way.Format == 2 && terraform.IsModule(way.Module):
+		request, _ := terraform.ReadRequest(terraform.Directory(way.Module, way.Placement), e.path, e.content)
+		o.UID, o.Owner, o.Parameters = request.UID, request.Owner, request.Parameters
 	case m != nil:
 		o, _ = m.Parse(modules.Order(e.kind, e.name, way), e.content)
 	}
-	e.uid, e.named = o.UID, e.kind.References(o.Parameters)
+	e.uid, e.owner, e.named = o.UID, o.Owner, e.kind.References(o.Parameters)
 }
 
 // with is the file that has the id, and nil when there is none. That another one is for the same is an error.
@@ -279,11 +283,49 @@ func (t tree) twice(paths []string) (faults error) {
 	return faults
 }
 
+// foreign says which files of the other engines, among these, a2p did not write. An engine can apply more than this program
+// reads: Argo CD takes every manifest below its directory, whatever its name is.
+func (t tree) foreign(ctx context.Context, r repository, commit string, paths []string) (faults, err error) {
+	out, err := r.git(ctx, "", "ls-tree", "-r", "-z", "--name-only", commit, "--", runplane.Root+"/")
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range split(out) {
+		if !slices.Contains(paths, file) || path.Base(file) == "README.md" || terraform.IsModule(strings.Split(file, "/")[1]) ||
+			slices.ContainsFunc(t.entries, func(e entry) bool { return e.path == file && e.uid != "" }) {
+			continue
+		}
+		faults = errors.Join(faults, fmt.Errorf("%s is not a file that a2p writes, and its engine could apply it", file))
+	}
+	return faults, nil
+}
+
 func id(e entry) string {
 	if e.kind == nil {
 		return ""
 	}
 	return capacity.ID(e.kind.Name, e.name)
+}
+
+// owns refuses a file that names what does not belong to its owner. a2p looks at that when it accepts a request. A merge
+// request that somebody else made, or opened again, comes to main without it.
+func (t tree) owns(r terraform.Request, directory string) error {
+	for _, named := range capacity.Lookup(r.Kind).References(r.Parameters) {
+		found := false
+		for _, e := range t.entries {
+			if e.kind == nil || e.kind != named.Kind || e.name != named.Name {
+				continue
+			}
+			found = true
+			if e.owner != r.Owner || named.Parameter == "service" && (e.uid != r.ServiceUID || !strings.HasPrefix(e.path, directory)) {
+				return fmt.Errorf("%s names as its %s %s, which is not the one of its owner in this placement: nothing is granted", capacity.ID(r.Kind, r.Name), named.Parameter, id(e))
+			}
+		}
+		if !found {
+			return fmt.Errorf("%s names a %s that is not on main: nothing is granted", capacity.ID(r.Kind, r.Name), named.Parameter)
+		}
+	}
+	return nil
 }
 
 // user is a file that needs the Capacity: one with its id in it, wherever that is, or one that names it.

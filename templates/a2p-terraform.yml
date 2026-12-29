@@ -6,7 +6,7 @@ spec:
     placement:
       description: The name of the placement, as in the configuration of a2p.
     place:
-      description: Where it is, in JSON - its provider, account and region, the backend and the settings of the provider.
+      description: Where it is, in JSON - its provider, account and region, the roles there, the backend and the settings of the provider.
     image:
       description: The image with the program, the root modules and the providers. By digest where there is a registry.
     plan_tags:
@@ -16,7 +16,7 @@ spec:
       description: Tags of the runner whose identity writes. Reserve it for protected branches.
       type: array
     timeout:
-      description: How long a job can live. An older lock is that of a job that was killed.
+      description: How long a job can live. An older lock is that of a job that was killed. The program ends after nine tenths of it, with what it has.
       default: 1h
 ---
 .a2p-terraform-$[[ inputs.placement ]]:
@@ -43,11 +43,10 @@ spec:
   id_tokens:
     A2P_ID_TOKEN: {aud: "a2p:$[[ inputs.placement ]]:plan"}
   rules:
-    # Also for the files of other engines: two of them must not be for the same Capacity.
+    # Whatever it seems to change: a merge can remove a file that GitLab does not show, and only this job looks.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: [capacity/**/*]
   script:
-    - a2p-terraform plan --placement=$[[ inputs.placement ]] --place="$A2P_PLACE" --commit="$CI_COMMIT_SHA"
+    - a2p-terraform plan --placement=$[[ inputs.placement ]] --place="$A2P_PLACE" --job-limit=$[[ inputs.timeout ]] --commit="$CI_COMMIT_SHA"
 
 "apply $[[ inputs.placement ]]":
   extends: .a2p-terraform-$[[ inputs.placement ]]
@@ -64,7 +63,7 @@ spec:
     expire_in: never # nothing else says whether the commit was carried out, or whether a later look found a drift
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes: ["capacity/terraform/$[[ inputs.placement ]]/**/*"]
+      changes: ["capacity/terraform*/$[[ inputs.placement ]]/**/*"] # the module of a cloud is called terraform-aws
     # A person started it: every Capacity.
     - if: $CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
@@ -91,4 +90,4 @@ spec:
   artifacts: *evidence
   rules: *schedule
   script:
-    - a2p-terraform refresh --placement=$[[ inputs.placement ]] --place="$A2P_PLACE"
+    - a2p-terraform refresh --placement=$[[ inputs.placement ]] --place="$A2P_PLACE" --job-limit=$[[ inputs.timeout ]]

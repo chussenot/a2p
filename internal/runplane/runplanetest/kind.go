@@ -16,6 +16,7 @@ type Kind struct {
 	Module    runplane.Module
 	Format    int
 	Placement string
+	Cloud     string // the provider of the placement, when that is not the cluster
 	UID       string
 	Settings  *capacity.Settings
 }
@@ -27,7 +28,11 @@ func Of(m runplane.Module, kind string) Kind {
 
 // Order is what the control plane knows of a Capacity when it has the path of its file only.
 func (k Kind) Order(name string) runplane.Order {
-	return runplane.Order{Kind: k.Kind, Name: name, Format: k.Format, Placement: capacity.Placement{Name: k.Placement, Provider: "kubernetes"}}
+	p := capacity.Placement{Name: k.Placement, Provider: "kubernetes"}
+	if k.Cloud != "" {
+		p.Provider, p.Account, p.Region = k.Cloud, "123456789012", "eu-west-1"
+	}
+	return runplane.Order{Kind: k.Kind, Name: name, Format: k.Format, Placement: p}
 }
 
 // Whole is what it knows when it writes the file.

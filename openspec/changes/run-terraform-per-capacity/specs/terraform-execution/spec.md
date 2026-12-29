@@ -13,6 +13,10 @@ Terraform SHALL keep one state for each Capacity of format 2, in the backend of 
 - **WHEN** a killed job left the lock of a Capacity
 - **THEN** its execution fails with a message that says so as long as a job could still hold the lock, the next one afterwards releases it and goes on, and others are applied meanwhile
 
+#### Scenario: Release that never ends
+- **WHEN** a release takes the whole time of the scheduled job on each day
+- **THEN** the job ends before GitLab stops it, gives back its locks, publishes what it has, and begins with others on another day
+
 #### Scenario: Name that had another owner
 - **WHEN** the release of a Capacity failed, and a file of another Capacity with the same kind and name is merged
 - **THEN** its execution touches nothing of the first one, and fails when a resource of the first one is in its way
@@ -65,6 +69,10 @@ An execution SHALL bring a Capacity to what the newest `main` says, whatever com
 - **WHEN** a change from 5 to 10 pods and one from 10 to 20 are merged, and the pipeline of the first runs after that of the second
 - **THEN** the namespace has 20 pods
 
+#### Scenario: Put back while its release waits
+- **WHEN** the job of a release waits for the lock, and the file is put back and its job ends meanwhile
+- **THEN** the first job removes nothing
+
 #### Scenario: Two at the same time
 - **WHEN** a job has read 10 pods and waits, another one applies 20 that were merged since, and the first goes on
 - **THEN** the namespace has 20 pods at the end and never gets 10 again
@@ -80,6 +88,10 @@ An execution SHALL bring a Capacity to what the newest `main` says, whatever com
 #### Scenario: Removed and put back on a branch
 - **WHEN** one commit of a merged branch removes the file of a Capacity and a later one puts it back, with the same `uid` or another one, beside a file with any name
 - **THEN** nothing of that Capacity is removed
+
+#### Scenario: Unreadable before it was removed
+- **WHEN** one commit makes the file of a Capacity unreadable, and a later one removes it
+- **THEN** that is its release: it is removed with what its last readable file says
 
 #### Scenario: Copy of a file
 - **WHEN** a file with the `uid` of a living Capacity is merged at another path, and removed again
@@ -98,7 +110,7 @@ An execution SHALL bring a Capacity to what the newest `main` says, whatever com
 - **THEN** nothing is made
 
 ### Requirement: The plan is on the merge request
-A merge request that adds, changes or removes a Capacity of Terraform SHALL have a job that shows Terraform's plan for it, with an identity that can write nothing. Its state SHALL be reported as the plan of the change.
+A merge request that adds, changes or removes a Capacity of Terraform SHALL have a job that shows Terraform's plan for it, with an identity that can write nothing. The job SHALL compare `main` with what merging would make of it, whatever files GitLab says are changed. It SHALL refuse a file of another engine that a2p did not write. Its state SHALL be reported as the plan of the change, and GitLab SHALL merge nothing whose plan did not succeed.
 
 #### Scenario: Creation
 - **WHEN** a merge request adds the first file of a Capacity in the placement `local`
@@ -107,6 +119,18 @@ A merge request that adds, changes or removes a Capacity of Terraform SHALL have
 #### Scenario: Release
 - **WHEN** a merge request removes a file
 - **THEN** its plan lists the resources that will be destroyed and says what is lost, also when a2p did not write the merge request
+
+#### Scenario: Removal that GitLab does not show
+- **WHEN** the history of a branch says that it knows the file of another agent's Capacity and lacks it, so that its merge would remove the file though no commit and no diff does
+- **THEN** the plan names that Capacity, fails, and the request cannot be merged
+
+#### Scenario: File that another engine would take over with
+- **WHEN** a merge request adds a manifest below `capacity/` whose name, place or content is not what a2p writes, and in it the `uid` of a Capacity of Terraform
+- **THEN** the job names the file and fails
+
+#### Scenario: Title that asks for no pipeline
+- **WHEN** a merge request with `[skip ci]` in its title is merged
+- **THEN** it is applied like any other
 
 ### Requirement: A release that has not ended is tried again
 A release SHALL remove what holds data before the settings that protect its content, which SHALL stay in force until it is gone; a lock that only keeps it from being deleted SHALL be taken off by the release and no other execution. A release that has not ended SHALL be applied again on a schedule, and named in the log, until it has.
@@ -216,6 +240,10 @@ While the file of a Capacity is on `main`, an execution SHALL NOT delete or repl
 #### Scenario: Deleted by hand, then a pipeline for another Capacity
 - **WHEN** a namespace was deleted by hand, and the owner starts a pipeline that applies every file
 - **THEN** it is not made again, its Capacity is not `ready`, and the others are applied
+
+#### Scenario: Release reverted after it removed everything
+- **WHEN** the job of a release removed everything and was killed before it could say so, and a person puts the file back
+- **THEN** its execution fails with a message that says so, and nothing is made
 
 #### Scenario: Version that would replace it
 - **WHEN** a new version of a root module would replace the resource
