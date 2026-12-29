@@ -22,6 +22,7 @@ audience: contributors
 - [Manage readers](manage-readers.md)
 - [Request a Capacity](request-capacity.md)
 - [Use a service from a pod](use-a-service.md)
+- [Move an agent to 2027-01-01](move-to-2027-01-01.md)
 - [Show Capacity in Backstage](show-capacity-in-backstage.md)
 - [Read the history of a Capacity](read-the-history.md)
 - [Recover from a loss](recover.md)

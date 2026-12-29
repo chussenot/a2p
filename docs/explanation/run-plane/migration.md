@@ -16,7 +16,7 @@ A strangler, not a rewrite: each step ships, and each can be the last one for a 
 | B | `record-executions` | The module and the format of each Capacity are recorded; an execution has an id, a revision and times | `terraform`, `crossplane`, `argocd`, `observe`, `recovery` pass; a database of the former version migrates with its Capacities |
 | B | `add-offerings-and-placements` | An operator declares offerings and placements; policies open them; the placement of each Capacity is recorded | A second placement on the local cluster is refused to one agent and given to another |
 | B | `run-terraform-per-capacity` | Terraform keeps one state per Capacity and publishes evidence, which has its own age; a branch can run no code | On the local cluster, for new namespaces: two agents apply at once, one fails, the other does not notice; the document and Kubernetes agree |
-| B | `add-engine-neutral-capability` | The next version of the capability, without the engine; closes `a2p-xrn` | Clients of the three versions side by side |
+| B | `add-engine-neutral-capability` | Version `2027-01-01` of the capability, without the engine; closes `a2p-xrn` | Clients of the three versions side by side |
 | C | `add-object-storage-on-aws` | The kinds `object-storage` and `access`, by Terraform | [Real proof](#proof) in an AWS account for tests |
 | C | `run-crossplane-on-aws` | The same kinds by Crossplane, which then makes new ones | The same steps with each engine give the same answers |
 | D | `add-object-storage-on-gcp` | The same kinds on GCP, by both engines | The same proof in a GCP project |

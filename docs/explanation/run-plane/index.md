@@ -40,7 +40,7 @@ is there [since phase A](../control-plane.md#two-planes). What it decides is in
 | **Keep** | Registry and outbox, idempotency, audit, identity, policies, negotiation of versions, the two GitLab writes, observation by leases, the phase table, attachments, the catalog, Backstage, `capacity`, `store`, `ucp`, `gitlab`, `kube`, `upstream` as packages |
 | **Extract** | Out of `internal/capacity`: file formats, paths, chart sources. Out of `internal/server`: `observe.go`, `cache.go`, `group.go`, `attachment.go`, `delivery.go` |
 | **Refactor** | The table of kinds becomes data only; what a kind's engine is called is recorded with each Capacity; Terraform gets one state per Capacity |
-| **Replace** | The table `observers`; the member `provisioner`, the source of a condition and the list of resources, in the *next* version of the capability only |
+| **Replace** | The table `observers`; the member `provisioner`, the source of a condition and the list of resources, in version `2027-01-01` of the capability only |
 | **Do not build** | A scheduler, a worker of our own, plugins loaded at run time, gRPC modules, a commercial catalog, automatic choice of the cheapest cloud, movement of a Capacity between engines, one "messaging" offering, Compositions, multi-tenant isolation beyond accounts and roles |
 
 ## The pages

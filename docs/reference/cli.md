@@ -189,7 +189,7 @@ hyphens, starts with a letter and does not end with a hyphen.
 | `provider` | `kubernetes`, `aws` or `gcp` |
 | `environment` | A word for people, such as `development`. a2p does not use it |
 | `account` | For `aws`, 12 digits. For `gcp`, the id of a project: 6 to 30 lower-case letters, digits and hyphens. Refused for `kubernetes` |
-| `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes` |
+| `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes`. Of a placement, [agents read](capacity-api.md#a-kind) these two only, with each plan that they would get there |
 | `evidence_max_age` | How old the word of a job may be about what a2p cannot read itself: from `10m` to `168h`, `26h` by default. An older one makes the phase `unknown`, with the reason [`evidence_stale`](capacity-api.md#phases) |
 | The name of a module | What that module needs to know of the place. Only `argocd` reads its own |
 

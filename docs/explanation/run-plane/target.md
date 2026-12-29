@@ -117,7 +117,7 @@ classDiagram
 ```
 
 **Capacity type** is what the code calls a *kind*: `redis`, `postgresql`, `object-storage`. It is a contract in the published API: parameters, how it connects, what a release
-destroys. It is compiled in, because it comes with a version of the capability, a schema and tests. Two things are the same kind only if an agent can use either without knowing which it
+destroys. It is compiled in, because it comes with a description that agents rely on, and tests. Since `2027-01-01` it needs [no version of its own](../decisions/0023-engine-neutral-capability.md). Two things are the same kind only if an agent can use either without knowing which it
 got: same parameters, same way to connect, same client library. That is why there is no kind `messaging`, and why `object-storage` states its *interface*
 ([scenarios](scenarios.md#d-messaging)).
 
@@ -181,7 +181,7 @@ type Module interface {
     // Parse reads back the file of the Order that is given, and refuses what Render would not have written.
     Parse(at Order, content []byte) (Order, error)
     // Connection says how an agent uses it: references, never a credential, and from the order alone.
-    Connection(Order) any
+    Connection(Order) *Connection
     // Observe says what became of an accepted revision and what exists. It does not decide the phase.
     Observe(ctx context.Context, look Look) (Evidence, error)
 }
@@ -203,6 +203,19 @@ A module that ran outside the binary would exchange the same values, so a later 
 **Identities.** An *operation* is the request: `req-…`, made by the control plane, in the branch, the commit and the merge request. An *execution* is what an engine did for a revision of `main`: the
 id of a pipeline, or the operation of an Application. One request can have several executions, and the last one that contains its commit counts. The commit joins the two, so an execution
 never needs to know the request.
+
+### A connection
+
+A `Connection` is an interface, such as `redis`, with either attributes or the reference to a Secret. A module gives none for a kind that is not used by others. There is one form for all kinds, so that
+a later one, such as a bucket with its name and its region, needs no new contract and no version of the capability.
+
+- **The table of kinds says what a kind has**: its interface and the names of its attributes, or of the keys of the Secret. The description of a service, which agents read, names both from this table.
+- **The conformance test compares.** `runplanetest.Run` asks each module for a connection of each of its kinds, and fails when it has another interface, a name more or less, an empty
+  value, or a value that is neither a string nor a whole number. A schema cannot find a name that is missing: it allows every one.
+- **The server translates, not the module.** Version `2027-01-01` says the connection as it is. For `2026-12-25` and the catalog, the server makes one of their two closed forms from it, `host` and `port` or `secret`.
+  One that fits neither is of a kind that those do not have.
+
+This is version 3 of the contract. In version 2 a module could return anything, and it was the answer of the API.
 
 ### Evidence
 
@@ -285,7 +298,7 @@ Four versions, which move apart:
 
 | Version | Of | Changes when |
 |---|---|---|
-| UCP and the capability | The agent's contract | An answer gets or loses a member ([ADR-0016](../decisions/0016-capability-versions.md)) |
+| UCP and the capability | The agent's contract | An answer gets or loses a member ([ADR-0016](../decisions/0016-capability-versions.md)). Since `2027-01-01`, a new kind needs none ([ADR-0023](../decisions/0023-engine-neutral-capability.md)) |
 | The contract of modules | `runplane` | A field or method changes; all modules are in one repository, so all move together |
 | The *format* of a module | The file it writes | The same order would give other bytes. Recorded with each Capacity |
 | The chart, the Terraform image | What the engine runs | A release of the platform; pinned, and rolled out by placement |

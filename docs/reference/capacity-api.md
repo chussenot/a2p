@@ -1,6 +1,6 @@
 ---
 title: Capacity API
-description: The operations, phases and codes of a2p serve, and which rules of UCP are verified.
+description: The versions, operations, forms, phases and codes of a2p serve, and which rules of UCP are verified.
 audience: users
 ---
 
@@ -12,10 +12,13 @@ writes nothing but a branch and a merge request in GitLab
 kind's own tool provisions: Terraform a `namespace`, Crossplane a `gitlab-group`, Argo CD the other kinds.
 
 The payloads are defined, for each [version](#versions) of the capability, by the two files of its
-directory, which have examples: [`capacity.json`](../ucp/2026-12-24/capacity.json) and
-[`rest.openapi.json`](../ucp/2026-12-24/rest.openapi.json) of `2026-12-24`,
-[`capacity.json`](../ucp/2026-12-25/capacity.json) and
-[`rest.openapi.json`](../ucp/2026-12-25/rest.openapi.json) of `2026-12-25`.
+directory, which have examples:
+
+| Version | Bodies | Operations |
+|---|---|---|
+| `2026-12-24` | [`capacity.json`](../ucp/2026-12-24/capacity.json) | [`rest.openapi.json`](../ucp/2026-12-24/rest.openapi.json) |
+| `2026-12-25` | [`capacity.json`](../ucp/2026-12-25/capacity.json) | [`rest.openapi.json`](../ucp/2026-12-25/rest.openapi.json) |
+| `2027-01-01` | [`capacity.json`](../ucp/2027-01-01/capacity.json) | [`rest.openapi.json`](../ucp/2027-01-01/rest.openapi.json) |
 
 ## Every request
 
@@ -24,27 +27,66 @@ The endpoint is the one that `GET /.well-known/ucp` announces: `<public_url>/v1`
 | Header | Value |
 |---|---|
 | `Authorization` | `Bearer <token>` |
-| `UCP-Agent` | `profile="https://..."`, the profile registered for this agent. It must declare UCP `2026-08-25` and `io.github.chussenot.platform.capacity` in `2026-12-24`, in `2026-12-25` or in both |
+| `UCP-Agent` | `profile="https://..."`, the profile registered for this agent. It must declare UCP `2026-08-25` and `io.github.chussenot.platform.capacity` in one of the [versions](#versions) at least |
 | `Idempotency-Key` | On a write: 22 to 255 printable ASCII characters, new for each request |
 | `Request-Id` | Optional: 1 to 128 letters, digits, `-`, `_` and `.`, returned and logged |
 
 ## Versions
 
-The server has two versions of the capability
-([ADR-0016](../explanation/decisions/0016-capability-versions.md)). It negotiates the latest one
-that the agent's profile declares, as it last read that profile: it reads it again after the time
-the profile may be cached, an hour at most. The envelope of every answer names the negotiated
-version, and the answer is valid against the files of that version, which never change.
+The server has three versions of the capability, side by side at one endpoint
+([ADR-0016](../explanation/decisions/0016-capability-versions.md),
+[ADR-0023](../explanation/decisions/0023-engine-neutral-capability.md)).
+
+- **An agent gets the latest one that its profile declares**, as the server last read that profile. The server reads it again once the `max-age` of its `Cache-Control` is over,
+  after one minute at least and one hour at most. Without a `max-age` it is one minute. Each server reads for itself.
+- **It stays at a former one** by not declaring a later one. [How to move](../how-to/move-to-2027-01-01.md) from one to the other.
+- **The envelope of every answer names the negotiated version**, and the answer is valid against the files of that version, which never change.
 
 | Version | Came with it |
 |---|---|
 | `2026-12-24` | The operations, the outcomes and the kinds `namespace`, `gitlab-group` and `cache` |
 | `2026-12-25` | The kinds `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka` and `attachment`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
+| `2027-01-01` | No kind. Answers that name no engine and no object of Kubernetes but the Secret of an attachment, a description of each plan, one form for every `connection` |
 
-A kind belongs to the version that came with it. To an agent whose profile declares a former
+A kind belongs to a version: one that is added later belongs to `2027-01-01`, whose files do not change for it. To an agent whose profile declares a former
 version only, a later kind does not exist: it is not in the kinds, its Capacities are not in the
 list, and a request that names it is answered like one that names an unknown kind, a repeated
-request included. A refusal that the negotiated version has no code for is answered 403 `forbidden`.
+request included. Nor can it be the service of a new attachment. A refusal that the negotiated version has no code for is answered 403 `forbidden`.
+
+### What differs
+
+What you send, the operations, the phases, the types and statuses of the conditions, the receipts and `change` are the same in all three. This is not:
+
+| | `2026-12-24` | `2026-12-25` | `2027-01-01` |
+|---|---|---|---|
+| Kinds | 3 | 9 | The same 9, and each one that is added |
+| `provisioner` of a kind and of a Capacity | Yes | Yes | No |
+| `values`, `immutable` of a parameter | No | Yes | Yes |
+| What a plan is | | In the `description` of the parameter `plan` | [`plans`](#a-kind) |
+| A kind that can be attached | | `"attachable": true` | `"connects_by": "attachment"` |
+| [`connection`](#a-connection) of a service | | `host`, `port` | `interface`, and `attributes` with both |
+| `connection` of an attachment | | `secret` | `interface` and `secret` |
+| `source` of a condition and of an event | Yes | Yes | No |
+| `resources` of a Capacity and of an event | Yes | Yes | No |
+| Kubernetes does not answer | `kubernetes_unavailable` | `kubernetes_unavailable` | `provider_unavailable` |
+| [`execution`](#a-past-request-and-an-event) of a past request | `pipeline` and `url`, when it was a pipeline | The same | `id`, `began_at`, `ended_at`, whatever it was |
+| A release that attachments prevent | 403 `forbidden` | `in_use` | `in_use` |
+
+A `message`, a `description` and the `content` of a refusal are for people. They can name a system in every version, and can change.
+
+### Words that can be added
+
+These lists grow without a new version. An answer with a word that a client does not know is valid, and the client must accept it:
+
+| List | Can grow in | A word that you do not know |
+|---|---|---|
+| Reasons, of a phase, a condition, a past request and an event | Every version | Go by the phase, or by the status |
+| Types of events | Every version | Leave the event out |
+| Kinds | `2027-01-01` | Do not request it. The rest of the list is as before |
+| Interfaces of a connection | `2027-01-01` | You have no client for it. Do not guess one from the attributes |
+| Attributes of a connection | `2027-01-01` | Leave it out. Look for each one that you need by its name |
+
+Everything else is closed: another member, phase, condition, code or value of `connects_by` comes with another version.
 
 ## Operations
 
@@ -82,6 +124,109 @@ are more, `next` is there: repeat with `before=<next>`.
 
 It has nothing of another agent that had the same name, and does not say who decided in GitLab: an administrator can.
 
+## Forms of `2027-01-01`
+
+The examples are answers of the server in its tests. What a former version says instead is under [What differs](#what-differs).
+
+### A kind
+
+An entry of `GET /kinds`, without its `description`:
+
+```json
+{
+  "connects_by": "attachment",
+  "kind": "redis",
+  "parameters": [
+    {
+      "name": "plan",
+      "type": "string",
+      "required": true,
+      "minimum": 5,
+      "maximum": 6,
+      "values": ["small", "medium"],
+      "immutable": true,
+      "description": "The plan, which cannot be changed afterwards.",
+      "plans": [
+        {"plan": "small", "description": "64 MiB of memory and 512 MiB of storage"},
+        {"plan": "medium", "description": "256 MiB of memory and 2048 MiB of storage"}
+      ]
+    }
+  ]
+}
+```
+
+| Member | Value |
+|---|---|
+| `description` | For people. Of a service, it ends with the interface and the attributes of its connection |
+| `connects_by` | How a workload gets to use a Capacity of this kind. `attachment`: through a Capacity of the kind [`attachment`](#attachment), which has a credential in a Secret. `access`, for the identity of a workload, is in the schema and no kind has it yet. Absent when neither is needed |
+| `parameters` | `name`, `type`, `required` and `description` of each, and `minimum`, `maximum`, `values` and `immutable` where they apply to this agent. For a `string`, `minimum` and `maximum` are numbers of characters |
+| `plans` | Of the parameter `plan` only: for each of its `values`, `plan` and `description` |
+| `region`, `residency` of a plan | Where the data of a new Capacity of this agent would be, and the jurisdiction that it stays in. Absent when nothing is promised, which is so for every plan today: only a [placement](cli.md#placements) in a cloud has them, and nothing can be made there yet |
+
+### A Capacity
+
+`capacity` in the answer to an inspection, here without `change`, the latest merge request:
+
+```json
+{
+  "conditions": [
+    {"type": "Accepted", "status": "True", "reason": "on_main", "message": "The file is on main."},
+    {"type": "Applied", "status": "True", "reason": "executed", "message": "Argo CD applied it."},
+    {"type": "Available", "status": "True", "reason": "observed", "message": "Every resource matches and works."}
+  ],
+  "connection": {
+    "interface": "redis",
+    "attributes": {"host": "redis.a2p-redis-x.svc", "port": 6379}
+  },
+  "id": "redis.x",
+  "kind": "redis",
+  "name": "x",
+  "observed_at": "2026-12-29T01:11:21Z",
+  "owner": "alice",
+  "parameters": {"plan": "small"},
+  "phase": "ready",
+  "reason": "observed"
+}
+```
+
+The words of `phase`, `reason` and `conditions` are under [Phases](#phases).
+
+### A connection
+
+What a client needs to use a Capacity: references, never a credential. It is in an inspection only, the same in every phase, also before the Capacity is `ready`.
+
+| Member | Value |
+|---|---|
+| `interface` | What it speaks: `redis`, `postgresql`, `mysql`, `amqp` for a `rabbitmq`, `kafka`. An attachment has the one of its service |
+| `attributes` | Of a service. `host`, a string, and `port`, a whole number: its address inside the cluster |
+| `secret` | Of an attachment. `namespace` and `name` of the [Secret](#attachment) with the credential, and `keys`, the names in its data |
+
+A `namespace`, a `gitlab-group` and a `cache` have no `connection`. An attribute that is added is a string or a whole number too.
+
+### A past request and an event
+
+In `GET /capacities/{id}/history`, `execution` of a request says that it was executed, and when, whichever tool did it:
+
+```json
+{"began_at": "2026-12-24T10:01:00Z", "ended_at": "2026-12-24T10:01:30Z", "id": "1"}
+```
+
+It is absent while nothing did, and `began_at` and `ended_at` are absent until they are known. The `id` is for the people who run the platform, and says nothing to a program.
+
+An event has an `id`, `at`, when it was recorded, and a `type`. `request`, `from`, `to`, `reason`, and `conditions`, those that changed, are there when they apply:
+
+```json
+{
+  "id": 35,
+  "at": "2026-12-29T01:11:20Z",
+  "type": "capacity.observed",
+  "request": "req-4dae6334d0b24e8aa6f767dbd9cd959c",
+  "conditions": [
+    {"type": "Available", "status": "True", "reason": "observed", "message": "Every resource matches and works."}
+  ]
+}
+```
+
 ## Kinds
 
 | Kind | Provisioned by | Parameters | Release destroys |
@@ -94,11 +239,11 @@ It has nothing of another agent that had the same name, and does not say who dec
 | `mysql` | Argo CD | `plan`, which a change cannot change: `small` (512 MiB of memory, 2048 MiB of storage, 30 connections) or `medium` (1536 MiB, 8192 MiB, 100) | The MySQL `mysql.a2p-mysql-<name>.svc:3306`, its database `app`, its volume and its accounts: nothing of them can be restored |
 | `rabbitmq` | Argo CD | `plan`, which a change cannot change: `small` (384 MiB of memory, 1024 MiB of storage) or `medium` (1024 MiB, 4096 MiB) | The RabbitMQ `rabbitmq.a2p-rmq-<name>.svc:5672`, its queues, its messages, its volume and its users: nothing of them can be restored |
 | `kafka` | Argo CD | `plan`, which a change cannot change: `small` (768 MiB of memory, 2048 MiB of storage) or `medium` (2048 MiB, 8192 MiB) | The Kafka `kafka.a2p-kafka-<name>.svc:9092`, its topics, its messages, its volume and its users: nothing of them can be restored |
-| `attachment` | Argo CD | `service`, the id of one of the agent's Capacities of a kind that is `attachable`, as `redis.orders`; `namespace`, the name of one of its `namespace` Capacities; `alias`, 1 to 20 lower-case letters, digits and hyphens; `rotation` 1 to 1000000, which only goes up. A change cannot change the three first | The user `att_<name>` of the service and its password, in the Secret `a2p-att-<alias>` of the namespace `a2p-ns-<namespace>`. The data of the service stays |
+| `attachment` | Argo CD | `service`, the id of one of the agent's [services](#services), as `redis.orders`; `namespace`, the name of one of its `namespace` Capacities; `alias`, 1 to 20 lower-case letters, digits and hyphens; `rotation` 1 to 1000000, which only goes up. A change cannot change the three first | The user `att_<name>` of the service and its password, in the Secret `a2p-att-<alias>` of the namespace `a2p-ns-<namespace>`. The data of the service stays |
 
 The plans of this table, `small` and `medium`, are those of a2p itself, and so are the numbers of this page that depend on a plan. The operator can
-[offer others](../how-to/offer-a-plan.md). `GET /kinds` lists the plans that this agent can have, in `values` of the parameter `plan`, and its `description` says what they are. Where a
-Capacity is made is not in any answer, and a request that names a place is `invalid_parameters`.
+[offer others](../how-to/offer-a-plan.md). `GET /kinds` lists the plans that this agent can have, in `values` of the parameter `plan`, and says [what each of them is](#what-differs). No answer names the
+place where a Capacity is made, and a request that names one is `invalid_parameters`.
 
 **A `cache` has no password and no network restriction.** Every pod of the cluster can read and
 write it: keep no secret in it. It is reachable inside the cluster only, keeps nothing on disk,
@@ -114,9 +259,8 @@ requested again at once.
 
 ### Services
 
-The kinds `redis`, `postgresql`, `mysql`, `rabbitmq` and `kafka` are services: their `attachable` is `true`. The `connection` of an
-inspected one is its address, such as `{"host": "redis.a2p-redis-orders.svc", "port": 6379}`. Only the users of its
-[attachments](#attachment) can log in. What is said here holds for each of them:
+The kinds `redis`, `postgresql`, `mysql`, `rabbitmq` and `kafka` are services: an attachment can name one. The [`connection`](#a-connection) of an
+inspected one has its address. Only the users of its [attachments](#attachment) can log in. What is said here holds for each of them:
 
 | Property | Value |
 |---|---|
@@ -192,8 +336,17 @@ An `attachment` gives the pods of one `namespace` of an agent a user and a passw
 Its `connection` is a reference to the Secret that has the credential, never the credential, which a2p cannot read:
 
 ```json
-{"secret": {"namespace": "a2p-ns-team-a", "name": "a2p-att-cache", "keys": ["host", "port", "username", "password", "url", "rotation"]}}
+{
+  "interface": "redis",
+  "secret": {
+    "namespace": "a2p-ns-team-a",
+    "name": "a2p-att-cache",
+    "keys": ["host", "port", "username", "password", "url", "rotation"]
+  }
+}
 ```
+
+In `2026-12-25`, there is `secret` only.
 
 | Key of the Secret | Has |
 |---|---|
@@ -261,32 +414,52 @@ The server learns of a merge within about 5 seconds. From then on the phase is `
 `change.state` `merged` means the merged parameters.
 
 When GitLab does not answer, the last observation stays. After 3 minutes the phase is `unknown` with the reason `observation_stale`, and each condition is
-`Unknown`, with its last status in the message; the parameters and the resources stay as last seen. When Kubernetes does not answer, the phase is `unknown`
-with the reason `kubernetes_unavailable`.
+`Unknown`, with its last status in the message; the parameters stay as last seen. When Kubernetes does not answer, the phase is `unknown`
+with the reason `provider_unavailable`.
 
 What the server cannot read itself, it knows from the last job that looked. `observed_at` is then the time of that look. Once it is older than the
 [placement](cli.md#placements) allows, the phase is `unknown` with the reason `evidence_stale`. No kind of today is concerned: the resources of each are read live.
 
-| Phase | Means |
-|---|---|
-| `requested` | The merge request of the creation is open |
-| `rejected` | It was closed without being merged |
-| `provisioning` | Merged, not applied yet: `awaiting_execution` or `executing` |
-| `reconciling` | Applied, and the provider has not reported success yet |
-| `ready` | Every resource was read, matches `main` and works |
-| `degraded` | Every resource matches, and the provider reports an error |
-| `drifted` | Applied, then changed or deleted outside git. Not repaired by the server |
-| `failed` | Execution failed or canceled. `partially_applied`: some resources match. `release_failed`: some are left |
-| `releasing` | The removal is merged, and something is left or not executed |
-| `released` | The removal was executed and nothing is left. `place_taken`: another Capacity has the name since, and nobody looked at what is left |
-| `unknown` | A system did not answer, the execution is not known, the last observation is too old (`observation_stale`), what a job saw is too old (`evidence_stale`), or there is none yet (`not_observed`) |
+| Phase | Reason | Means |
+|---|---|---|
+| `requested` | `awaiting_merge` | The merge request of the creation is open |
+| `rejected` | `closed_without_merge` | It was closed without being merged |
+| `provisioning` | `awaiting_execution`, `executing` | Merged, not applied yet |
+| `reconciling` | `awaiting_provider` | Applied, and the provider has not reported success yet |
+| `ready` | `observed` | Every resource was read, matches `main` and works |
+| `degraded` | `provider_error` | Every resource matches, and the provider reports an error |
+| `drifted` | `differs_from_main` | Applied, then changed or deleted outside git. Not repaired by the server |
+| `failed` | `execution_failed`, `execution_canceled` | The execution failed or was canceled |
+| `failed` | `partially_applied` | It failed, and some resources match |
+| `failed` | `release_failed` | The removal was not executed, and some resources are left |
+| `releasing` | `awaiting_provider`, or a reason of the condition `Applied` | The removal is merged, and something is left or not executed |
+| `released` | `resources_gone` | The removal was executed and nothing is left |
+| `released` | `place_taken` | Another Capacity has the name since, and nobody looked at what is left |
+| `unknown` | `provider_unavailable` | Kubernetes did not answer, or refused the server. **`kubernetes_unavailable`** in `2026-12-24` and `2026-12-25`, in the [catalog](catalog.md) and on the [command line](cli.md#a2p-capacity-and-a2p-audit) |
+| `unknown` | `execution_unknown` | The resources do not match, and whether `main` was applied is not known |
+| `unknown` | `observation_stale` | The last observation is too old |
+| `unknown` | `evidence_stale` | What a job saw is too old |
+| `unknown` | `not_observed` | Nobody has looked yet |
 
 `failed` is not final: the phase follows the evidence when the owner runs the job again. A change or
 a release that is not merged leaves the phase as it is: see `change`.
 
-Three conditions carry the evidence, each with its `source`: `Accepted` (the file is on `main`),
-`Applied` (`main` was executed) and `Available` (the resources work). `resources` lists each one as
-`matching`, `different`, `absent` or `unknown`. `change` is the latest merge request: its state,
+Three conditions carry the evidence:
+
+| Condition | Is `True` when | Reason |
+|---|---|---|
+| `Accepted` | The file is on `main` | `on_main`, else `not_on_main` |
+| `Applied` | `main` was executed | `executed`, else `awaiting_execution`, `executing`, `execution_failed`, `execution_canceled` or `execution_unknown`. That of the phase while the creation is not merged |
+| `Available` | The resources work | That of the phase |
+
+`observation_stale` and `not_observed` are also the reason of all three conditions, `evidence_stale` and `place_taken` of the last two, which are then `Unknown`.
+
+Before `2027-01-01`, each condition also has its `source`, and `resources` of the Capacity lists each resource as `matching`, `different`, `absent` or `unknown`.
+
+In the history, a request that was given up is `not_submitted`, with the reason `main_changed`, `agent_inactive`, `branch_altered` or `gitlab_refused`
+([what they mean](../how-to/run-the-server.md#when-a-request-does-not-reach-gitlab)). An event has other reasons too, such as why a Capacity ended.
+
+`change` is the latest merge request: its state,
 its `plan` (`none`, `running`, `passed` or `failed`) and, while it is open, its `mergeability`
 (`mergeable`, `needs_rebase`, `conflict`, `checking` or `blocked`).
 
@@ -302,7 +475,7 @@ A request that was understood and cannot be satisfied is answered with **200**, 
 | `change_in_progress` | The Capacity has an open merge request |
 | `too_many_changes` | The agent has too many open merge requests |
 | `no_change` | The parameters are already those of `main` |
-| `in_use` | In `2026-12-25`. A release of a Capacity that living attachments of the agent name as their service or their namespace. The content has their ids: release them first. It rests on the registry alone, so it lasts until a server has observed the end of the attachment. To an agent whose profile declares `2026-12-24` only, the answer is 403 `forbidden`, whose content says why and names no attachment |
+| `in_use` | From `2026-12-25` on. A release of a Capacity that living attachments of the agent name as their service or their namespace. The content has their ids: release them first. It rests on the registry alone, so it lasts until a server has observed the end of the attachment. To an agent whose profile declares `2026-12-24` only, the answer is 403 `forbidden`, whose content says why and names no attachment |
 | `name_unavailable` | In use, or its resources or its removal are not finished |
 | `already_released` | Nothing to change or release any more |
 | `not_found` | No such Capacity for this agent |
@@ -338,8 +511,10 @@ Passing these tests is not a certification.
 | Rule | Verified by |
 |---|---|
 | The profile and every kind of answer are valid against the official JSON schemas of the tag `v2026-08-25` and the published ones of the negotiated version | `scripts/ucp_test.sh`, with the answers of the tests `TestSamples`, once per version |
-| The files of `2026-12-24` are those that were released | `TestFormerVersionUntouched` in `internal/ucp` |
+| The files of `2026-12-24` and `2026-12-25` are those that were released | `TestFormerVersionUntouched` in `internal/ucp` |
 | The latest common version is negotiated, and a former one hides what came later | `TestNegotiate` in `internal/ucp`; `TestNegotiatedVersion`, `TestLaterKindHidden`, `TestRefusalTheVersionCannotName` in `internal/server` |
+| `2027-01-01` says the same state as `2026-12-25`, without the engine | `TestNeutralAnswers` in `internal/server` |
+| A kind that is added belongs to `2027-01-01` only, with a connection that no former version can say | `TestKindAfterTheNeutralVersion` in `internal/server` |
 | The authority of the schema addresses, by UCP's algorithm | `scripts/ucp_test.sh` |
 | Discovery as UCP's own suite checks it, by the 3 tests of its suite `core`, with the addresses below excepted | `scripts/e2e.sh`, on the running server |
 | The profile, its caching, the envelopes | `TestProfile`, `TestProfileCaching`, `TestEnvelopes` in `internal/ucp` |

@@ -33,7 +33,7 @@ flowchart LR
 | Desired state | What should exist? | The files on GitLab's `main` | `parameters` |
 | Accepted change | Did the owner agree to this request? | The merge request | `change`, condition `Accepted` |
 | Provisioning operation | Did a tool execute it? | The Terraform pipeline, or Argo CD's synchronisation | condition `Applied` |
-| Observed provider state | What does the tool say of each resource? | Kubernetes, Crossplane, Argo CD | `resources` |
+| Observed provider state | What does the tool say of each resource? | Kubernetes, Crossplane, Argo CD | `resources`, before version `2027-01-01`. Since then only the reason and the message of `Available` |
 | Availability | Can the agent use it now? | The resources themselves, read together | condition `Available`, phase `ready` |
 
 None follows from the one before. A merged request may wait for a runner. A pipeline that passed may be followed by a deletion by hand.
@@ -129,10 +129,14 @@ An *offering* binds a plan of a kind to a module and to *placements*, the places
 when that is down, for this would be a decision about data. The agent chooses the plan and never sees the placement. Every placement is in one cluster today
 ([ADR-0019](decisions/0019-offerings-and-placements.md)).
 
-The contract is the interface `Module` in `internal/runplane`. A kind is added in `internal/capacity` and in the module that executes it. A new engine
-is a new package, one line in `cmd/a2p/modules.go`, and a call of `runplanetest.Run`, the test that every module passes. An engine with a new name also needs a
-version of the capability: the published ones allow only these three as `provisioner` ([ADR-0023](decisions/0023-engine-neutral-capability.md)). The program does not start with
+The contract is the interface `Module` in `internal/runplane` ([what it says of a connection](run-plane/target.md#a-connection)). A kind is added in
+`internal/capacity` and in the module that executes it. A new engine
+is a new package, one line in `cmd/a2p/modules.go`, and a call of `runplanetest.Run`, the test that every module passes. The program does not start with
 a kind that has no module or two.
+
+**Neither needs a version of the capability any more.** Version `2027-01-01` names no engine, and a kind that is added belongs to it
+([ADR-0023](decisions/0023-engine-neutral-capability.md)). The former versions are served as they are, and allow only these three names as `provisioner`. So an engine with another name
+can make only kinds that those versions do not have.
 
 **Module, format and placement are recorded with each Capacity**, when its request is accepted, and every later step uses what was recorded, not what the configuration says by then. A *format* is a number for the
 content of a module's file: other bytes for the same Capacity are a new format. A module reads every format it ever wrote, and no file is rewritten because a newer
@@ -143,7 +147,8 @@ observe, change nor release it. One that runs already, beside a newer server, wo
 **An execution is what an engine did for a commit of `main`**: a pipeline, or an operation of Argo CD. It counts for a request when its commit contains that of the
 request. So an engine knows nothing of requests, one execution can count for several, and a request can have several, one after the other. The one that counts is
 recorded with the request until that has succeeded, and stays then: every later commit is executed too, and contains the request's. a2p starts, cancels and
-repeats none. The owner does, in the engine. An administrator [reads all of this](../how-to/read-the-history.md); an agent reads the name of the engine, and in its history the pipeline.
+repeats none. The owner does, in the engine. An administrator [reads all of this](../how-to/read-the-history.md). An agent reads in its history that something was executed, and when. Only the versions before
+`2027-01-01` tell it the name of the engine, and the pipeline if there was one.
 
 The reasons are in [ADR-0018](decisions/0018-execution-modules.md), and what comes next in the
 [study](run-plane/index.md).
