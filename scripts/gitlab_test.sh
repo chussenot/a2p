@@ -218,6 +218,16 @@ before="$(ours)"
 run push || fail "nothing new: $(cat "$tmp/out")"
 [ "$(ours)" = "$before" ] || fail "a push without anything new moved GitLab's main"
 
+# A main that was restored: what lives and is not on it is named, and only that.
+namespaces
+applications a2p-caches cache hot a2p-placement-aws-eu object-storage-aws stems
+true >"$tmp/live/groups"
+[ "$(scripts/gitlab.sh missing 2>/dev/null)" = capacity/crossplane-aws/aws-eu/object-storage/stems.json ] || fail "missing does not name what the restored main lacks: $(scripts/gitlab.sh missing 2>&1)"
+touch "$tmp/cluster-down"
+if run missing; then fail "missing ends with 0 although the cluster could not be read"; fi
+rm "$tmp/cluster-down"
+applications a2p-caches cache hot
+
 # Both moved: a merge commit in GitLab, whose first parent is GitLab's main; GitHub is not touched.
 merged_in github platform/new.yaml
 github="$(git rev-parse origin/main)"

@@ -6,7 +6,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [x] 1.1 Try, and write down in the design: the memory of the two packages and the definitions on the local machine; that Argo CD's deletion waits for a managed resource, and its `PostDelete` hook too; that a finalizer which the chart states is kept, holds an object that the provider has not read yet, and goes when it has; the moments of the jobs around the ConfigMap, with a resource that never gets healthy and with a missing definition
 - [ ] 1.2 The packages with fixed versions, the names of their ServiceAccounts, the activation policy; nothing of it on a platform without such a placement
-- Files: `platform/aws-provider/`, `scripts/platform.sh`
+- Files: `platform/aws-provider/`, `platform/gitlab-provider/activation.yaml`, `scripts/platform.sh`
 - Requirements: crossplane-execution: Only what is used is installed
 - Depends on: record-executions 4
 - Proof: `mise run check`; section 4 runs them
@@ -15,7 +15,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [ ] 2.1 `object-storage-aws` and `access-aws`: golden manifests, the settings that stay, the names, settings and policies equal to those of Terraform
 - [ ] 2.2 The namespace, the configuration, the ServiceAccount, the RBAC and the `AppProject` of a placement; the jobs that check the owners of a grant and write that a Capacity was made and ended, in a namespace of their own
-- Files: `platform/object-storage-aws/`, `platform/access-aws/`, `platform/placements/`, `scripts/platform_test.sh`
+- Files: `platform/object-storage-aws/`, `platform/access-aws/`, `platform/placement-aws/`, `scripts/placement.sh`, `scripts/placement_test.sh`
 - Requirements: crossplane-execution: A Capacity is one Application of managed resources; One namespace, one configuration, one role per placement
 - Depends on: 1, add-offerings-and-placements 4, add-object-storage-on-aws 3
 - Proof: `mise run check`
@@ -23,7 +23,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 3. The module crossplane-aws (a2p-5rc.3)
 
 - [ ] 3.1 File, evidence by the design's table, the proof of an end, the account of what was taken over, the event `recreated`; conformance; the owner of the namespace of a grant; a2p's `get` on the managed kinds and on the proofs
-- Files: `internal/runplane/crossplane/`, `internal/server/observer.go`, `platform/a2p/access.yaml`, `cmd/a2p/modules.go`
+- Files: `internal/runplane/crossplane/`, `internal/server/observer.go`, `cmd/a2p/modules.go`
 - Requirements: crossplane-execution: The provider's word counts for the present object; What is changed by hand is corrected; A release ends when the cloud has deleted
 - Depends on: 2, add-object-storage-on-aws 4
 - Proof: `mise run check`
@@ -39,7 +39,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Proof on AWS, per engine (a2p-5rc.5)
 
-- [ ] 5.1 The role in the bootstrap; a namespaced `ProviderConfig` with the token of a ServiceAccount of its namespace; that a setting without `Delete` stays on the bucket
+- [ ] 5.1 The role in the bootstrap (written, and compared with its files in `terraform/tests/bootstrap/aws/`; not applied); a namespaced `ProviderConfig` with the token of a ServiceAccount of its namespace; that a setting without `Delete` stays on the bucket
 - [ ] 5.2 The scenario `aws` for each engine and the comparison; the six points of the design's acceptance
 - [ ] 5.3 The table of what differs, from measurements
 - Files: `terraform/bootstrap/aws/`, `scripts/e2e.py`, `docs/`

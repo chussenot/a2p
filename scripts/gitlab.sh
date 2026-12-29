@@ -16,6 +16,9 @@
 #                             `push --accept-removal` does it all the same
 #   scripts/gitlab.sh project    what limits root/a2p, again: its settings, its runners and its schedule
 #   scripts/gitlab.sh main    fetch GitLab's main and print its commit
+#   scripts/gitlab.sh missing    the files of what agents requested and the cluster has, that GitLab's main
+#                             lacks: Argo CD removes such a thing, with its data. For a main that
+#                             was restored (docs/how-to/run-platform.md)
 #   scripts/gitlab.sh backup FILE   write GitLab's main to FILE, a git bundle
 #   scripts/gitlab.sh argocd  give Argo CD a new token that can only read root/a2p, and delete
 #                             the former one (--if-needed: when it has none, or it ends within
@@ -420,6 +423,14 @@ case "${1:-}" in
     token >&2
     remote
     gitlab_main
+    ;;
+  missing)
+    url="$(address)"
+    token >&2
+    remote
+    commit="$(gitlab_main)"
+    [ -n "$commit" ] || { echo "GitLab has no main" >&2; exit 1; }
+    missing_requests "$commit"
     ;;
   backup)
     file="$(cd "$from" && realpath "${2:?usage: scripts/gitlab.sh backup FILE}")"

@@ -89,7 +89,7 @@ Of the providers, only the packages of the used services SHALL be installed, wit
 - **THEN** the cluster keeps its own until a change of the platform with the new version is merged
 
 ### Requirement: Restoring Git deletes nothing by itself
-The documented restore of GitLab SHALL stop the engine that deletes what `main` does not have, until `main` was compared with a2p's registry.
+The documented restore of GitLab SHALL stop the engine that deletes what `main` does not have, until `main` was compared with what the cluster has.
 
 #### Scenario: Older main
 - **WHEN** GitLab is restored to a time before a bucket and a grant were made, by the documented procedure

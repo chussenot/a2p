@@ -4634,6 +4634,28 @@ def crossplane_aws_offline(stage):
         stage.reaches("namespace.e2e-p", "ready")
         grant = made(access, service=storage, namespace="e2e-p", service_account="app", role="read-only")
 
+        say("--- GitLab is restored to a time before them")
+        kubectl("scale", "statefulset", "argocd-application-controller", "-n", "argocd", "--replicas=0")
+        kubectl("wait", "--for=delete", "pod", "--selector=app.kubernetes.io/name=argocd-application-controller", "-n", "argocd", "--timeout=120s")
+        names = {storage: "a2p-os-e2e-s", access: "a2p-acc-e2e-a"}
+        before = {i: (on_main(i), get("application", name, "argocd")) for i, name in names.items()}
+        commit("chore: an older main", {file_of(i): None for i in names})
+        said = run("scripts/gitlab.sh", "missing").splitlines()
+        check(f"the comparison names {' and '.join(said)}", sorted(said) == sorted(map(file_of, names)), said)
+        back = {}
+        for i, (_, application) in before.items():
+            back[i] = json.loads(application["metadata"]["annotations"][APPLIED])
+            del back[i]["metadata"]["annotations"][TRACKING]
+        check("the cluster has their files", all(back[i] == json.loads(before[i][0]) for i in names), back)
+        commit("fix: put back what the older main lacks", {file_of(i): json.dumps(content, indent=2) for i, content in back.items()})
+        kubectl("scale", "statefulset", "argocd-application-controller", "-n", "argocd", "--replicas=1")
+        main = stage.main()
+        until("Argo CD runs again and has read main", lambda revision: revision == main, lambda: argo(f"a2p-placement-{AWS}")[0], 300)
+        for i, name in names.items():
+            after = get("application", name, "argocd")["metadata"]
+            check(f"{i} is the same", after["uid"] == before[i][1]["metadata"]["uid"] and "deletionTimestamp" not in after, after)
+            stage.reaches(i, "degraded (provider_error)")
+
         say("--- a file that a2p would not have written")
         forged = json.loads(on_main(access))
         other = "cap-" + secrets.token_hex(16)
