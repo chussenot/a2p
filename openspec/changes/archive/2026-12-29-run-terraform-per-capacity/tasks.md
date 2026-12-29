@@ -51,7 +51,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 6. Documentation, review and archive (a2p-3u7.6)
 
 - [x] 6.1 `docs-curator`: the program, the document and its members, how to write a root module, ADR-0005 and `providing-resources.md`
-- [ ] 6.2 A fresh reviewer tries to run code or to read another state from a branch; every finding is corrected; the change is archived
+- [x] 6.2 A fresh reviewer tries to run code or to read another state from a branch; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: terraform-execution: all; run-plane: all; capacity-namespace: all; capacity-lifecycle: all; capacity-observation: all; agent-access: all
 - Depends on: 5

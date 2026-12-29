@@ -43,7 +43,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 5. Documentation, review and archive (a2p-9q2.5)
 
 - [x] 5.1 `docs-curator`: the command, the database, the module's formats
-- [ ] 5.2 A fresh reviewer reads the merged diff for lost records and for answers that changed; every finding is corrected; the change is archived
+- [x] 5.2 A fresh reviewer reads the merged diff for lost records and for answers that changed; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: capacity-execution: all; run-plane: all; capacity-observation: all
 - Depends on: 4

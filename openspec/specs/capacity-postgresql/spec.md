@@ -7,7 +7,7 @@ What a `postgresql` is: a PostgreSQL of one agent with a plan and one database, 
 ## Requirements
 
 ### Requirement: Parameters of a postgresql
-The kind `postgresql` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`. `small` SHALL be 256 MiB of memory, 1024 MiB of storage and 30 connections; `medium` 1024 MiB, 4096 MiB and 100. The description of the parameter SHALL state the numbers, and that no plan has backups or a second pod.
+The kind `postgresql` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`, and those that the configuration adds (`capacity-offerings`). `small` SHALL be 256 MiB of memory, 1024 MiB of storage and 30 connections; `medium` 1024 MiB, 4096 MiB and 100. Its description SHALL state the numbers, and that neither has backups or a second pod.
 
 #### Scenario: Unknown plan
 - **WHEN** an agent requests a `postgresql` with the plan `large`
@@ -21,7 +21,7 @@ A quarter of the memory SHALL be the shared buffers, and the connections SHALL b
 - **THEN** `SHOW shared_buffers` answers 64MB and `SHOW max_connections` answers 33, and a thirty-first connection of the agent is refused
 
 ### Requirement: File of a postgresql
-The desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Application named `a2p-pg-<name>` that installs the chart `platform/postgresql` of the repository, with the name, the owner, the plan and the three numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+For the plans of the code, the desired state SHALL be `platform/a2p-postgresql/<name>.json`, one Argo CD Application named `a2p-pg-<name>` that installs the chart `platform/postgresql` of the repository, with the name, the owner, the plan and the three numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** a `postgresql` is requested and released

@@ -51,7 +51,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 6. Documentation, review and archive (a2p-m38.6)
 
 - [x] 6.1 `docs-curator`: reference of configuration and policy; how to offer something, open it, close it
-- [ ] 6.2 A fresh reviewer looks for a way in which a change of the configuration gives an agent something; every finding is corrected; the change is archived
+- [x] 6.2 A fresh reviewer looks for a way in which a change of the configuration gives an agent something; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: capacity-offerings: all; agent-access: all; capacity-lifecycle: all; run-plane: all; capacity-redis: all; capacity-postgresql: all; capacity-mysql: all; capacity-rabbitmq: all; capacity-kafka: all; capacity-attachment: all; gitops-source: all
 - Depends on: 5
