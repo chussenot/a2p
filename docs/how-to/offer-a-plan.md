@@ -180,6 +180,7 @@ The name of a placement stands for one provider, account and region for ever. An
    ```
 
 4. Remove its part of the platform, in one commit: `platform/apps/a2p-placement-NAME.yaml`, `capacity/argocd/NAME/`, its `AppProject` and its line in the ConfigMap.
-   **Not before step 3**: with the Application, Argo CD removes everything that is left in the placement, and its data.
+   **Not before step 3**: with the Application, Argo CD begins to remove everything that is left in the placement, with its data, and stops there with
+   `error getting app project` once the `AppProject` is gone. A commit that puts both back lets it go on: what it had begun to remove is lost.
 
 A policy that still names the placement opens nothing there. To go back to a program from before offerings, release all that was made with one first ([how to find it](run-the-database.md#migrate)).
