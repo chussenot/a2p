@@ -117,14 +117,27 @@ func (j *job) wants(uid string) (w wish, err error) {
 	}
 	// The id of a Capacity has one path for ever: the first one that main had it at. A copy that came later, and was
 	// removed, changes nothing.
-	var origin string
-	var removed []byte // what was there when it was last removed
+	var origin, first string
+	var last, removed []byte // what it said last, and that when it was removed
 	for _, c := range slices.Backward(j.history) {
 		if origin == "" && c.after.uid == uid {
 			origin = c.path
 		}
-		if c.path == origin && c.after.content == nil && c.before.uid == uid {
-			removed = c.before.content
+		if c.path != origin {
+			continue
+		}
+		if c.before.content == nil {
+			first = ""
+		}
+		if first == "" {
+			first = c.after.uid
+		}
+		if c.after.uid == uid {
+			last = c.after.content
+		}
+		// Whatever was in the file at the end: it is that of the first one which it had.
+		if c.after.content == nil && (c.before.uid == uid || first == uid) {
+			removed = last
 		}
 	}
 	if file != nil {
@@ -436,6 +449,7 @@ type execution struct {
 	lost    []string // what is of this Capacity and not in the state
 	foreign []string // what has a name of this Capacity and is not of it
 	imports []object
+	ending  bool // a release has begun, and what the state lacks can be what it removed
 }
 
 // carry brings one Capacity to what main says, or looks at it, and says what is there afterwards.
@@ -488,7 +502,7 @@ func (x *execution) configure(whole bool, more object) error {
 		}
 	}
 	for name, value := range more {
-		if name == "ended" {
+		if name == "ended" || name == "ending" {
 			out[name] = value
 		} else {
 			c[name] = value
@@ -512,7 +526,7 @@ func (x *execution) open(ctx context.Context) (ended bool, err error) {
 		return false, err
 	}
 	var of string
-	if err := errors.Join(s.Values.Outputs.read("capacity", &of), s.Values.Outputs.read("ended", &ended)); err != nil {
+	if err := errors.Join(s.Values.Outputs.read("capacity", &of), s.Values.Outputs.read("ended", &ended), s.Values.Outputs.read("ending", &x.ending)); err != nil {
 		return false, err
 	}
 	x.known, x.tainted = s.Values.Root.addresses()
@@ -570,7 +584,7 @@ func (x *execution) bring(ctx context.Context) (r result, err error) {
 	for _, address := range x.tainted {
 		// What holds data is made once: the plan says what it lacks.
 		if slices.Contains(x.module.Data, address) && !x.looks() {
-			if _, err := x.ws.locked(ctx, "untaint", inModule+address); err != nil {
+			if _, err := x.ws.locked(ctx, nil, "untaint", inModule+address); err != nil {
 				return r, err
 			}
 		}
@@ -586,13 +600,19 @@ func (x *execution) bring(ctx context.Context) (r result, err error) {
 	if err := x.keeps(p); err != nil || x.command == "plan" {
 		return r, err
 	}
-	if err := x.again(ctx, x.wish); err != nil {
-		return r, err
-	}
-	if err = x.ws.apply(ctx, "plan"); errors.Is(err, errStale) {
+	if err = x.apply(ctx); errors.Is(err, errStale) || errors.Is(err, errAgain) {
 		return r, err
 	}
 	return x.after(ctx, err)
+}
+
+// apply does what was planned, if that is still what main says once the lock is there.
+func (x *execution) apply(ctx context.Context) error {
+	look := func() error { return x.again(ctx, x.wish) }
+	if err := look(); err != nil {
+		return err
+	}
+	return x.ws.apply(ctx, "plan", look)
 }
 
 // after says what is there once Terraform has applied, whether it succeeded or not.
@@ -614,8 +634,8 @@ func (x *execution) keeps(p planned) error {
 		if slices.Contains(c.Change.Actions, "delete") {
 			return fmt.Errorf("%s holds data, and this would remove it: that needs a release and a new request", c.Type+"."+c.Name)
 		}
-		if slices.Contains(c.Change.Actions, "create") && slices.Contains(x.known, strings.TrimPrefix(c.Address, inModule)) {
-			return fmt.Errorf("%s held data and was deleted by somebody else: it is not made again, that needs a release and a new request", c.Type+"."+c.Name)
+		if slices.Contains(c.Change.Actions, "create") && (x.ending || slices.Contains(x.known, strings.TrimPrefix(c.Address, inModule))) {
+			return fmt.Errorf("%s held data and was deleted: it is not made again, that needs a release and a new request", c.Type+"."+c.Name)
 		}
 	}
 	return nil
@@ -658,7 +678,7 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 	for _, address := range x.module.Forget {
 		forget = append(forget, object{"from": inModule + address, "lifecycle": object{"destroy": false}})
 	}
-	rest := object{}
+	rest := object{"ending": object{"value": true}}
 	if forget != nil {
 		rest["removed"] = forget
 	}
@@ -669,11 +689,8 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 	if err != nil || x.command == "plan" {
 		return r, err
 	}
-	if err := x.again(ctx, x.wish); err != nil {
+	if err := x.apply(ctx); errors.Is(err, errStale) || errors.Is(err, errAgain) {
 		return result{resources: x.compare(p)}, err
-	}
-	if err := x.ws.apply(ctx, "plan"); errors.Is(err, errStale) {
-		return r, err
 	} else if err != nil {
 		return x.after(ctx, err)
 	}
@@ -702,7 +719,7 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 	if _, err := x.ws.plan(ctx, "end"); err != nil {
 		return r, err
 	}
-	if err := x.ws.apply(ctx, "end"); err != nil {
+	if err := x.ws.apply(ctx, "end", nil); err != nil {
 		return r, err
 	}
 	return result{ended: true}, nil
@@ -734,8 +751,5 @@ func (x *execution) settle(ctx context.Context) error {
 			return fmt.Errorf("%s.%s would be made or removed before the release", c.Type, c.Name)
 		}
 	}
-	if err := x.again(ctx, x.wish); err != nil {
-		return err
-	}
-	return x.ws.apply(ctx, "plan")
+	return x.apply(ctx)
 }

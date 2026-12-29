@@ -88,7 +88,7 @@ Do not delete the state to get rid of a release: `released` needs a job that fou
 | What | Do |
 |---|---|
 | The quota or the limit range, deleted or changed | [Apply again](#apply-again): it is made again as `main` says |
-| The namespace, deleted | Have the agent release the Capacity and request it again. The program does not make an empty one in its place: `… held data and was deleted by somebody else` |
+| The namespace, deleted | Have the agent release the Capacity and request it again. The program does not make an empty one in its place: `… held data and was deleted` |
 | The state | Nothing. The next job finds the resources by their annotations and takes them over |
 | Somebody made a namespace with that name first: `… exists and is not of this Capacity: nothing is changed` | Remove theirs if nobody needs it, and [apply again](#apply-again). Otherwise have the agent release the Capacity and take another name |
 
