@@ -45,7 +45,7 @@ RELEASED = 420
 APPLY, SHARED = "apply local", "apply terraform/platform"
 # The version before the one under test, for `upgrade`: the last without modules (ADR-0018).
 FORMER = os.environ.get("A2P_FORMER", "62210f7")
-# To see every mistake of a new scenario in one run: a failed check is said, and the run fails at its end.
+# To see every mistake of a new scenario in one run: a failed check or a wait in vain is said, and the run fails at its end.
 GO_ON, FAILED = "A2P_E2E_GO_ON" in os.environ, []
 START = time.monotonic()
 
@@ -108,7 +108,8 @@ def until(what, wanted, read, limit=300, pause=2):
         if wanted(value):
             return seen
         if time.monotonic() > end:
-            raise AssertionError(f"{what}: not after {limit} s, saw {seen}")
+            check(what, False, f"not after {limit} s, saw {seen}")
+            return seen
         time.sleep(pause)
 
 
@@ -1081,7 +1082,7 @@ def states(stage):
     stage.reaches(p, "ready")
     owner.wait_for_main()
     check("everything was applied, and what held data was not made again", get("namespace", "a2p-ns-e2e-q") is None and stage.capacity(q, "bob")["phase"] != "ready", stage.capacity(q, "bob"))
-    check("bob reads why", any("is not made again" in c["message"] for c in stage.capacity(q, "bob")["conditions"]), stage.capacity(q, "bob")["conditions"])
+    until("bob reads why", lambda conditions: any("is not made again" in c["message"] for c in conditions), lambda: stage.capacity(q, "bob")["conditions"], 60)
     kubectl("delete", "secret", f"tfstate-default-{uid(p)}-state", "-n", "terraform")
     owner.merge(stage.submit("bob", "POST", f"{path}/{q}/release"))
     owner.merge(stage.submit("alice", "POST", f"{path}/{p}/release"))

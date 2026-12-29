@@ -43,7 +43,7 @@
 #   scripts/e2e.sh rebuild      deletes the cluster with GitLab and all it has, and makes it
 #                               again; then takes GitLab's volume away. Alone
 #
-# Several can be named, one after the other in one run. With A2P_E2E_GO_ON=1 a failed check does not stop the
+# Several can be named, one after the other in one run. With A2P_E2E_GO_ON=1 a failed check or a wait in vain does not stop the
 # run, which fails at its end: it shows every mistake of a new scenario at once.
 #
 # It acts as an agent, and as the owner who merges, with the administrator's token. It works

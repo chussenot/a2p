@@ -19,13 +19,13 @@ type liveApplication struct {
 		DeletionTimestamp string            `json:"deletionTimestamp"`
 	} `json:"metadata"`
 	Spec struct {
-		Source any `json:"source"`
+		Source map[string]any `json:"source"`
 	} `json:"spec"`
 	Status struct {
 		Sync struct {
 			Status     string `json:"status"`
 			ComparedTo struct {
-				Source any `json:"source"`
+				Source map[string]any `json:"source"`
 			} `json:"comparedTo"`
 		} `json:"sync"`
 		Health struct {
@@ -47,7 +47,7 @@ type liveApplication struct {
 				} `json:"sync"`
 			} `json:"operation"`
 			SyncResult struct {
-				Source    any              `json:"source"`
+				Source    map[string]any   `json:"source"`
 				Resources []syncedResource `json:"resources"`
 			} `json:"syncResult"`
 		} `json:"operationState"`
@@ -72,11 +72,11 @@ func (m module) resources(ctx context.Context, s *runplane.Sight) []capacity.Res
 // observeApplication reads the Application of a Capacity that is one, and judges it as a
 // cache's. The source that the Application must have is that of the content, the file a2p writes for
 // the Capacity.
-func observeApplication(ctx context.Context, s *runplane.Sight, content []byte) (application capacity.Resource, app liveApplication, desired any) {
+func observeApplication(ctx context.Context, s *runplane.Sight, content []byte) (application capacity.Resource, app liveApplication, desired map[string]any) {
 	name := s.ResourceName()
 	var file struct {
 		Spec struct {
-			Source any `json:"source"`
+			Source map[string]any `json:"source"`
 		} `json:"spec"`
 	}
 	_ = json.Unmarshal(content, &file) // of what was just written
@@ -93,7 +93,7 @@ func observeApplication(ctx context.Context, s *runplane.Sight, content []byte) 
 
 // health applies the table of the design of add-capacity-argocd to an Application that is as
 // desired, first match first. The messages name the kind.
-func (a liveApplication) health(desired any, kind string) (capacity.Health, string) {
+func (a liveApplication) health(desired map[string]any, kind string) (capacity.Health, string) {
 	status := a.Status
 	if !reflect.DeepEqual(status.Sync.ComparedTo.Source, desired) {
 		return capacity.Pending, "Argo CD has not looked at the " + kind + " since its last change."
