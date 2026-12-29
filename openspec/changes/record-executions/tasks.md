@@ -33,8 +33,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. Proof on the cluster (a2p-9q2.4)
 
-- [ ] 4.1 In the scenarios `terraform`, `crossplane` and `argocd`: the execution of the request, a job canceled and run again
-- [ ] 4.2 A database with the Capacities of the version before, migrated in place while its server runs
+- [x] 4.1 In the scenarios `terraform`, `crossplane` and `argocd`: the execution of the request, a job canceled and run again
+- [x] 4.2 A database with the Capacities of the version before, migrated in place while its server runs
 - Files: `scripts/e2e.py`
 - Requirements: capacity-execution: all; run-plane: A living Capacity has its module; A server works on what it can read
 - Depends on: 3, separate-run-plane 6
