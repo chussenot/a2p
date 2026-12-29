@@ -16,7 +16,7 @@ A line of the record counts only with evidence from the right column.
 
 One trust domain has: its cluster with its Crossplane, its runners, its accounts or projects, its state buckets. a2p, its database, and the project of requests with its pipeline are one for all. a2p holds no right in any domain. GitLab does: whoever controls it, or is a Maintainer of that project, can make a job that every domain trusts. Whether the company accepts that for production is a line of the record. If not, a domain gets an installation of its own, which needs no change.
 
-With a second cluster, a2p reads two. A placement then names the address of its cluster, the file of its authority and that of a token that can `get`; the module gets the client of the placement; the host names in connections are those that hold in it; and the services of two placements can only be attached within one cluster.
+With a second cluster, a2p reads two: `read-several-clusters` builds that, because it needs nothing from the company.
 
 Each cloud organisation refuses principals from outside: a resource control policy on AWS, a restriction of the domains on GCP. This closes what least privilege leaves open (`add-object-storage-on-aws`).
 

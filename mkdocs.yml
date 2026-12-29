@@ -144,3 +144,4 @@ nav:
           - explanation/decisions/0022-cloud-identities.md
           - explanation/decisions/0023-engine-neutral-capability.md
           - explanation/decisions/0024-metrics.md
+          - explanation/decisions/0025-several-clusters.md

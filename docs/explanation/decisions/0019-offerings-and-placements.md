@@ -6,7 +6,7 @@ audience: contributors
 
 # ADR-0019: An operator declares offerings and placements, a policy opens them, and the agent never names a place
 
-Status: Accepted. Extends [ADR-0014](0014-services-and-attachments.md).
+Status: Accepted. Extends [ADR-0014](0014-services-and-attachments.md). A placement can be in another cluster since [ADR-0025](0025-several-clusters.md).
 
 ## Context
 
