@@ -2896,7 +2896,7 @@ def operation(stage):
                                 "    metadata:\n      annotations:\n        a2p.chussenot.github.io/e2e: \"2\"\n      labels:\n        app.kubernetes.io/name: redis\n")
             newer = stage.main()
             line, = lines
-            stage.owner.correct("platform/a2p/applications.yaml", line, f"{line}\n    {line.replace(charts, newer)}")
+            stage.owner.correct("platform/a2p/applications.yaml", line, f"|\n    {line}\n    {line.replace(charts, newer)}")
             until("the platform lists it", bool, lambda: newer in get("configmap", "a2p-applications", "argocd")["data"]["parent.a2p-placement-local-b"], 300)
             stage.followed()
             check("a chart that changed on main changes no Capacity", running() == made and set(versions()) == {charts})
