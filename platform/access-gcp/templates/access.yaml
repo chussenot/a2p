@@ -6,6 +6,10 @@
 {{- $account := required "serviceAccount is required" $v.serviceAccount }}
 {{- /* Whose pods are meant. It comes with the chart, because no request may choose it. */}}
 {{- $pool := .Files.Get (printf "files/pools/%s" $placement) | trim | required (printf "the chart has no pool for the placement %s" $placement) }}
+{{- /* The job begin compares the bucket with this number: with that of a stranger, it would find theirs right. */}}
+{{- if not (hasPrefix (printf "projects/%s/" (required "number is required" $v.number)) $pool) }}
+{{- fail (printf "the project of the placement %s has another number" $placement) }}
+{{- end }}
 {{- /* The pool that GKE makes for its clusters has another form for the same thing. */}}
 {{- $subject := printf "system:serviceaccount:%s:%s" $namespace $account }}
 {{- if hasSuffix ".svc.id.goog" $pool }}

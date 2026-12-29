@@ -228,6 +228,21 @@ run "crossplane_on_gke" {
   }
 }
 
+run "crossplane_in_another_cluster" {
+  variables {
+    cluster_keys      = "{\"keys\": []}"
+    crossplane        = true
+    crossplane_issuer = "https://oidc.example.com/id/other"
+  }
+  assert {
+    condition = (
+      google_iam_workload_identity_pool_provider.crossplane[0].oidc[0].issuer_uri == "https://oidc.example.com/id/other" && google_iam_workload_identity_pool_provider.crossplane[0].oidc[0].jwks_json == null &&
+      google_iam_workload_identity_pool_provider.cluster[0].oidc[0].issuer_uri == "https://oidc.example.com/id/a2p" && google_iam_workload_identity_pool_provider.cluster[0].oidc[0].jwks_json != null
+    )
+    error_message = "Crossplane is looked for in the cluster of the workloads, or with its keys"
+  }
+}
+
 # A quote or a pattern in one of these would be one in a condition.
 run "refuses" {
   command = plan

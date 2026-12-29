@@ -82,7 +82,7 @@ proves what this provider sends and what it reads back, and nothing about Google
 ### The file and the charts
 
 - **Values**: those of AWS, and `softDeleteDays` for a storage. `account` is the id of the project. `number` is its number, and `audience` is what the agent is told. The admission policy lets a value be one word, so the audience of a pool is `NUMBER.POOL.PROVIDER` there, and that of GKE is as it is.
-- **The pool** whose pods are meant is a file of the chart, `platform/access-gcp/files/pools/<placement>`. No request may choose it.
+- **The pool** whose pods are meant is a file of the chart, `platform/access-gcp/files/pools/<placement>`. No request may choose it. The pool has the number of the project in its name, and an access whose file has another number is not rendered: the job compares the bucket with that number.
 - **The object of a grant** has the role in its name: `a2p-acc-<name>-read-only` or `a2p-acc-<name>-read-write`. So another role is another object. Argo CD makes it and then removes the former one, `PruneLast`, so the pods always have one. As long as both are there, or the former one only, the Capacity is not `ready`.
 - **The chart states the external name** of a grant, so that a new cluster finds it before a release can remove its object.
 - **The script of the jobs** is the same file for both clouds. It knows Google by `NUMBER`, which only these charts give.

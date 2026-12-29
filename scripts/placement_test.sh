@@ -143,6 +143,7 @@ for missing in uid name owner placement account number service serviceUid namesp
   if access_on_gcp "$(tr , '\n' <<<"$encoder_on_gcp,placement=gcp-dev-eu,role=read-only" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then fail "an access in Google Cloud renders without $missing"; fi
 done
 if access_on_gcp "$encoder_on_gcp,placement=gcp-dev-eu,role=admin" >/dev/null 2>&1; then fail "an access in Google Cloud renders for a role that a2p does not know"; fi
+if access_on_gcp "$encoder_on_gcp,placement=gcp-dev-eu,role=read-only,number=12345678901" >/dev/null 2>&1; then fail "an access in Google Cloud renders with the number of another project"; fi
 if access_on_gcp "$encoder_on_gcp,placement=gcp-other,role=read-only" >/dev/null 2>&1; then fail "an access renders for a placement whose pool the chart does not have"; fi
 
 # The three jobs of the four charts: in the namespace from which no role can be taken, with what the file says as their environment.
@@ -403,7 +404,7 @@ KUBECONFIG=/dev/null kubectl annotate --local -f "$copy/platform/apps" -f "$copy
   ($places["gke.json"] | .audience | contains("projects/210987654321/")) and ($places["gke.json"].service_account_impersonation_url | contains("a2p-crossplane@a2p-gke.iam"))
 ' >/dev/null || fail "scripts/placement.sh writes something else than a placement in Google Cloud"
 [ "$("$copy/scripts/platform.sh" packages | grep -c 'provider-.*gcp')" = 2 ] || fail "scripts/platform.sh does not serve the packages of Google Cloud on a platform with a placement there"
-for wrong in "google a2p-dev 123456789012 $audience" "us A2P 123456789012 $audience" "us a2p-dev a2p-dev $audience" "us a2p-dev 123456789012 https:$audience" "us a2p-dev 123456789012 a2p-other.svc.id.goog" "us a2p-dev 123456789012"; do
+for wrong in "google a2p-dev 123456789012 $audience" "us A2P 123456789012 $audience" "us a2p-dev a2p-dev $audience" "us a2p-dev 123456789012 https:$audience" "us a2p-dev 123456789012 a2p-other.svc.id.goog" "us a2p-dev 210987654321 $audience" "us a2p-dev 123456789012"; do
   # shellcheck disable=SC2086 # one argument per word
   if on_gcp $wrong 2>/dev/null; then fail "scripts/placement.sh takes $wrong"; fi
 done

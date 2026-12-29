@@ -38,7 +38,7 @@ else
   [[ "$number" =~ ^[1-9][0-9]{0,19}$ ]] || fail "not the number of a project of Google Cloud: $number"
   if [ "$5" = "$account.svc.id.goog" ]; then
     whom="projects/$number/locations/global/workloadIdentityPools/$5" # the one that GKE makes for this project
-  elif [[ "$5" =~ ^//iam\.googleapis\.com/(projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+)/providers/[a-z0-9-]+$ ]]; then
+  elif [[ "$5" =~ ^//iam\.googleapis\.com/(projects/$number/locations/global/workloadIdentityPools/[a-z0-9-]+)/providers/[a-z0-9-]+$ ]]; then
     whom="${BASH_REMATCH[1]}"
   else
     fail "not an audience for pods of this project: $5"
