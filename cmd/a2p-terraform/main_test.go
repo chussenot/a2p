@@ -132,12 +132,26 @@ func (p *project) change(files ...string) {
 	p.git("author", "commit", "--quiet", "--message=change")
 }
 
+// merge plans and merges a branch with these commits as GitLab does, and applies the push.
+func (p *project) merge(planned, applied int, commits ...[]string) {
+	p.Helper()
+	before := p.git("author", "rev-parse", "HEAD")
+	p.git("author", "checkout", "--quiet", "-B", "work")
+	for _, files := range commits {
+		p.change(files...)
+	}
+	p.git("author", "push", "--quiet", "--force", "origin", "work")
+	p.git("job", "fetch", "--quiet", "origin", "work")
+	p.must(planned, "plan", "--commit="+p.git("author", "rev-parse", "HEAD"))
+	p.git("author", "checkout", "--quiet", "main")
+	p.git("author", "merge", "--quiet", "--no-ff", "--no-edit", "work")
+	p.git("author", "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	p.must(applied, "apply", "--before="+before, "--commit="+p.git("author", "rev-parse", "HEAD"))
+}
+
 // job runs the program as a job does, and gives its exit code and its log.
 func (p *project) job(command string, args ...string) (int, string) {
 	p.Helper()
-	if err := os.RemoveAll(filepath.Join(p.dir, "evidence")); err != nil { // each job begins without documents
-		p.Fatal(err)
-	}
 	dir, err := providers()
 	if err != nil {
 		p.Fatal(err)
@@ -575,6 +589,54 @@ func TestNewestMain(t *testing.T) {
 			p.must(0, "apply")
 			p.pods("10")
 		}},
+		{"names of two lines", func(p *project) {
+			// git reads what it is asked for line by line, so that such a name could hide the files after it.
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.merge(0, 0, []string{team, ""}, []string{team, namespace("team-a", a, 5, 1), "capacity/a\n0\n0.json", "{}"})
+			p.must(0, "finish")
+			p.pods("5")
+		}},
+		{"id in a file that comes and goes", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.push(0, "capacity/terraform/zz.json", `{"uid": "`+a+`"}`)
+			p.push(0, "capacity/terraform/zz.json", "")
+			p.push(0, team, namespace("team-a", a, 6, 1))
+			p.pods("6")
+			p.push(0, team, "")
+			p.says(a, ended)
+		}},
+		{"another id by two commits of a branch", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.merge(1, 1, []string{team, ""}, []string{team, namespace("team-a", uid(2), 9, 1)})
+			p.must(0, "finish")
+			p.pods("5")
+		}},
+		{"what is no file", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			head := p.git("author", "rev-parse", "HEAD")
+			for _, name := range []string{"capacity/x.json", file("x")} {
+				p.git("author", "update-index", "--add", "--cacheinfo", "160000,"+head+","+name)
+			}
+			p.git("author", "commit", "--quiet", "--message=other repositories")
+			p.git("author", "push", "--quiet", "origin", "HEAD:refs/heads/main")
+			if log := p.must(1, "apply"); !strings.Contains(log, file("x")+" has no uid") {
+				p.Error(log)
+			}
+			p.says(a, whole)
+			p.must(0, "refresh")
+		}},
+		{"documents in the repository", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			forged := filepath.Join(p.dir, "evidence", uid(7)+".json")
+			if err := os.WriteFile(forged, []byte("{}"), 0o600); err != nil {
+				p.Fatal(err)
+			}
+			p.must(0, "refresh")
+			if _, err := os.Stat(forged); err == nil {
+				p.Error("a document that was in the repository is published")
+			}
+			p.says(a, whole)
+		}},
 		{"another id in the same file", func(p *project) {
 			p.push(0, team, namespace("team-a", a, 5, 1))
 			p.push(1, team, namespace("team-a", uid(2), 9, 1))
@@ -582,8 +644,11 @@ func TestNewestMain(t *testing.T) {
 			p.must(0, "finish")
 			p.pods("5")
 			// Until somebody corrects it.
-			p.push(1, team, namespace("team-a", a, 5, 1))
-			p.pods("5")
+			if log := p.push(1, team, namespace("team-a", a, 6, 1)); !strings.Contains(log, "main has no file of "+uid(2)) {
+				p.Error(log)
+			}
+			p.says(a, whole)
+			p.pods("6")
 		}},
 		{"moved", func(p *project) {
 			p.push(0, team, namespace("team-a", a, 5, 1))
@@ -598,7 +663,9 @@ func TestNewestMain(t *testing.T) {
 			p.push(0, team, namespace("team-a", a, 5, 1))
 			p.push(1, file("team-b"), namespace("team-b", a, 5, 1))
 			p.says(a, "failed, "+team+" and "+file("team-b")+" are both for "+a)
-			p.push(1, file("team-b"), "", "terraform/platform/capacity/team-a.json", "{}")
+			// Without the copy it is as before.
+			p.push(0, file("team-b"), "", team, namespace("team-a", a, 5, 1))
+			p.push(1, team, namespace("team-a", a, 6, 1), "terraform/platform/capacity/team-a.json", "{}")
 			p.says(a, "failed, "+team+" and terraform/platform/capacity/team-a.json are both for namespace.team-a")
 			p.pods("5")
 		}},

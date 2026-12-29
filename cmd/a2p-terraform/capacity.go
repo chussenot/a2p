@@ -60,8 +60,8 @@ type job struct {
 	stateExists func(ctx context.Context, namespace, name string) (bool, error)
 
 	// What was read of the newest main, until there is a newer one.
-	tree     tree
-	removals []removal
+	tree    tree
+	history []change
 }
 
 // looks says whether the command changes nothing. Its identity could not.
@@ -77,11 +77,11 @@ func (j *job) fetch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	removals, err := j.repo.removals(ctx, tip)
+	history, err := j.repo.history(ctx, tip)
 	if err != nil {
 		return err
 	}
-	j.tree, j.removals = t, removals
+	j.tree, j.history = t, history
 	return nil
 }
 
@@ -105,33 +105,49 @@ func (j *job) wants(ctx context.Context, uid string) (w wish, err error) {
 		w.request, _ = terraform.ReadRequest(j.placement, file.path, file.content)
 		return w, err
 	}
-	// The id of a Capacity has one path for ever: the one of its first removal, if it has any.
-	var removed *removal
-	for i := len(j.removals) - 1; i >= 0; i-- {
-		if r := &j.removals[i]; uidOf(r.content) == uid && (removed == nil || r.path == removed.path) {
-			removed = r
+	// The id of a Capacity has one path for ever: the first one that main had it at. A copy that came later, and was
+	// removed, changes nothing.
+	var origin string
+	var removed []byte // what was there when it was last removed
+	for _, c := range slices.Backward(j.history) {
+		if origin == "" && c.after.uid == uid {
+			origin = c.path
+		}
+		if c.path == origin && c.after.content == nil && c.before.uid == uid {
+			removed = c.before.content
 		}
 	}
 	if file != nil {
 		if w.request, err = terraform.ReadRequest(j.placement, file.path, file.content); err != nil {
 			return w, fmt.Errorf("%s: %w", file.path, err)
 		}
-		if removed != nil && removed.path != file.path {
-			return w, fmt.Errorf("%s was moved from %s: a Capacity keeps its file", file.path, removed.path)
+		if origin != file.path {
+			return w, fmt.Errorf("%s was moved from %s: a Capacity keeps its file", file.path, origin)
 		}
-		replaced, err := j.repo.replaced(ctx, j.tree.commit, file.path, uid)
-		if err == nil && replaced {
-			err = fmt.Errorf("%s was the file of another Capacity: remove that one first", file.path)
+		// The first one that a file had since it was last made. It would end without anybody having released it.
+		var owner string
+		for _, c := range slices.Backward(j.history) {
+			if c.path != file.path {
+				continue
+			}
+			if c.after.content == nil {
+				owner = ""
+			} else if owner == "" {
+				owner = c.after.uid
+			}
 		}
-		return w, err
+		if owner != uid {
+			return w, fmt.Errorf("%s was the file of another Capacity: remove that one first", file.path)
+		}
+		return w, nil
 	}
 	if removed == nil {
 		return w, fmt.Errorf("main has no file of %s, and no commit that removed one: nothing is done", uid)
 	}
 	w.release = true
-	w.request, _ = terraform.ReadRequest(j.placement, removed.path, removed.content)
-	if err := w.request.Identified(j.placement, removed.path); err != nil {
-		return w, fmt.Errorf("%s, which was removed: %w", removed.path, err)
+	w.request, _ = terraform.ReadRequest(j.placement, origin, removed)
+	if err := w.request.Identified(j.placement, origin); err != nil {
+		return w, fmt.Errorf("%s, which was removed: %w", origin, err)
 	}
 	if user := j.tree.user(uid, w.request.Kind, w.request.Name); user != "" {
 		return w, fmt.Errorf("%s is in use by %s: nothing is removed", w.id(), user)

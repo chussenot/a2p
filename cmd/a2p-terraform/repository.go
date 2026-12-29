@@ -62,38 +62,35 @@ func split(out []byte) (names []string) {
 	return names
 }
 
-// contents are those of paths at commits, each as "commit:path". What is not there is absent.
-func (r repository) contents(ctx context.Context, objects []string) (map[string][]byte, error) {
-	if len(objects) == 0 {
-		return nil, nil
+// contents are those of blobs, by their ids. Never by a path: git reads one request from each line, and a name can have two.
+func (r repository) contents(ctx context.Context, blobs []string) (map[string][]byte, error) {
+	found := map[string][]byte{}
+	if len(blobs) == 0 {
+		return found, nil
 	}
-	out, err := r.git(ctx, strings.Join(objects, "\n")+"\n", "cat-file", "--batch")
+	out, err := r.git(ctx, strings.Join(blobs, "\n")+"\n", "cat-file", "--batch")
 	if err != nil {
 		return nil, err
 	}
-	found := map[string][]byte{}
 	answer := bufio.NewReader(bytes.NewReader(out))
-	for _, object := range objects {
+	for _, blob := range blobs {
 		head, err := answer.ReadString('\n')
-		if err != nil {
-			return nil, fmt.Errorf("git cat-file stopped before %s: %w", object, err)
+		size, ok := strings.CutPrefix(strings.TrimSuffix(head, "\n"), blob+" blob ")
+		length, bad := strconv.Atoi(size)
+		if err != nil || !ok || bad != nil {
+			return nil, fmt.Errorf("git cat-file says %q of %s", head, blob)
 		}
-		if strings.HasSuffix(head, " missing\n") {
-			continue
-		}
-		fields := strings.Fields(head)
-		size, err := strconv.Atoi(fields[len(fields)-1])
-		if err != nil {
-			return nil, fmt.Errorf("git cat-file says %q of %s", head, object)
-		}
-		content := make([]byte, size+1) // with the end of the line that follows
+		content := make([]byte, length+1) // with the end of the line that follows
 		if _, err := io.ReadFull(answer, content); err != nil {
 			return nil, err
 		}
-		found[object] = content[:size]
+		found[blob] = content[:length]
 	}
 	return found, nil
 }
+
+// regular says whether git's mode is that of a file. A symbolic link or another repository has no content here.
+func regular(mode string) bool { return mode == "100644" || mode == "100755" }
 
 // uidOf is the id that a file of the module terraform states, and empty for another one.
 func uidOf(content []byte) string {
@@ -104,69 +101,73 @@ func uidOf(content []byte) string {
 	return f.UID
 }
 
-// removal is a file that a commit of main removed, with what was in it before.
-type removal struct {
-	path    string
+// change is what one step of main did to a file.
+type change struct {
+	path          string
+	before, after version
+}
+
+// version is what was in a file, nil where there was none, and the id that it states.
+type version struct {
 	content []byte
+	uid     string
 }
 
-// removals are those of the module terraform, the newest first. Only the first parents count: what happened
-// inside a merged branch was never on main.
-func (r repository) removals(ctx context.Context, tip string) ([]removal, error) {
-	out, err := r.git(ctx, "", "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=D", "--no-renames", "--raw", "--no-abbrev", "--format=", "-z", tip, "--", requests)
+func versionOf(content []byte) version { return version{content, uidOf(content)} }
+
+// changes reads what git says with --raw -z: ":<mode> <mode> <blob before> <blob after> <status>", then the path.
+func (r repository) changes(ctx context.Context, args ...string) ([]change, error) {
+	out, err := r.git(ctx, "", args...)
 	if err != nil {
 		return nil, err
 	}
-	var removals []removal
+	fields := split(out)
+	var sides [][2]string // the mode and the blob, before and after in turn
 	var blobs []string
-	// Each is ":<mode> <mode> <blob before> <blob after> D", then its path.
-	for fields := split(out); len(fields) > 1; fields = fields[2:] {
-		said := strings.Fields(fields[0])
-		if len(said) != 5 || said[4] != "D" {
-			return nil, fmt.Errorf("git log says %q", fields[0])
+	for i := 0; i+1 < len(fields); i += 2 {
+		said := strings.Fields(fields[i])
+		if len(said) != 5 {
+			return nil, fmt.Errorf("git %s says %q", args[0], fields[i])
 		}
-		removals = append(removals, removal{path: fields[1]})
-		blobs = append(blobs, said[2])
+		for _, side := range [][2]string{{strings.TrimPrefix(said[0], ":"), said[2]}, {said[1], said[3]}} {
+			sides = append(sides, side)
+			if regular(side[0]) {
+				blobs = append(blobs, side[1])
+			}
+		}
 	}
-	contents, err := r.contents(ctx, blobs)
+	slices.Sort(blobs)
+	contents, err := r.contents(ctx, slices.Compact(blobs))
 	if err != nil {
 		return nil, err
 	}
-	for i, blob := range blobs {
-		removals[i].content = contents[blob]
+	at := func(side [2]string) version {
+		switch {
+		case side[0] == "000000":
+			return version{}
+		case regular(side[0]):
+			return versionOf(contents[side[1]])
+		}
+		return version{content: []byte{}}
 	}
-	return removals, nil
+	var all []change
+	for i := 0; i < len(sides); i += 2 {
+		all = append(all, change{fields[i+1], at(sides[i]), at(sides[i+1])})
+	}
+	return all, nil
 }
 
-// replaced says that a commit of main put this Capacity into the file of another one, which would so end
-// without anybody having released it.
-func (r repository) replaced(ctx context.Context, tip, file, uid string) (bool, error) {
-	out, err := r.git(ctx, "", "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--format=%H", tip, "--", file)
-	if err != nil {
-		return false, err
-	}
-	var objects []string
-	for _, commit := range strings.Fields(string(out)) {
-		objects = append(objects, commit+":"+file)
-	}
-	contents, err := r.contents(ctx, objects)
-	if err != nil {
-		return false, err
-	}
-	// From the newest one to where this Capacity came: nothing was there before, or a removal.
-	for _, object := range objects {
-		if former, there := contents[object]; !there {
-			return false, nil
-		} else if uidOf(former) != uid {
-			return true, nil
-		}
-	}
-	return false, nil
+// history is every change of the files of the module terraform, the newest first. Only the first parents count: what
+// happened inside a merged branch was never on main. So GitLab must merge with a commit of its own, not by moving main
+// through the commits of a branch (scripts/gitlab.sh).
+func (r repository) history(ctx context.Context, tip string) ([]change, error) {
+	return r.changes(ctx, "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--raw", "--no-abbrev", "--format=", "-z", tip, "--", requests)
 }
 
 // entry is a file of the desired state, of whichever engine.
 type entry struct {
 	path    string
+	blob    string // empty for what is no regular file, which has no content
 	content []byte
 	kind    *capacity.Kind
 	name    string
@@ -199,29 +200,34 @@ func (r repository) tree(ctx context.Context, commit string) (tree, error) {
 		below = append(below, dir+"/")
 	}
 	t := tree{commit: commit}
-	out, err := r.git(ctx, "", append([]string{"ls-tree", "-r", "-z", "--name-only", commit, "--"}, below...)...)
+	out, err := r.git(ctx, "", append([]string{"ls-tree", "-r", "-z", commit, "--"}, below...)...)
 	if err != nil {
 		return t, err
 	}
-	var objects []string
-	for _, file := range split(out) {
+	var blobs []string
+	for _, line := range split(out) {
+		said, file, _ := strings.Cut(line, "\t") // "<mode> <type> <id>"
 		if path.Ext(file) != ".json" {
 			continue
 		}
+		blob := strings.Fields(said)
 		e := entry{path: file, name: strings.TrimSuffix(path.Base(file), ".json"), kind: kinds[path.Dir(file)]}
 		if parts := strings.Split(file, "/"); parts[0] == runplane.Root && len(parts) == 5 {
 			e.kind = capacity.Lookup(parts[3])
 		}
+		if regular(blob[0]) {
+			e.blob = blob[2]
+			blobs = append(blobs, e.blob)
+		}
 		t.entries = append(t.entries, e)
-		objects = append(objects, commit+":"+file)
 	}
-	contents, err := r.contents(ctx, objects)
+	contents, err := r.contents(ctx, blobs)
 	if err != nil {
 		return t, err
 	}
 	for i := range t.entries {
 		e := &t.entries[i]
-		if e.content = contents[objects[i]]; e.kind != nil {
+		if e.content = contents[e.blob]; e.kind != nil {
 			e.read()
 		}
 	}

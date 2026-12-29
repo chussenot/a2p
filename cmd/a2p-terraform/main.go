@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
@@ -62,7 +63,7 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 	place := f.String("place", "", "where the placement is, in JSON")
 	f.StringVar(&j.modules, "modules", "/modules", "the directory of the root modules")
 	f.StringVar(&j.providers, "providers", "/providers", "the directory of Terraform's providers")
-	f.StringVar(&j.evidence, "evidence", "evidence", "the directory for the documents")
+	f.StringVar(&j.evidence, "evidence", "evidence", "the directory for the documents, which is emptied first")
 	f.StringVar(&j.repo.dir, "repository", ".", "the clone of the project of requests, with its whole history")
 	before := f.String("before", "", "the commit before the push")
 	commit := f.String("commit", "", "the commit of the pipeline")
@@ -85,6 +86,10 @@ func (j *job) start(ctx context.Context, place, before, commit, shard string) (e
 		return errors.Join(errors.New("the job does not say which placement it has, and where that is"), err)
 	}
 	j.identity(os.Getenv("A2P_ID_TOKEN"))
+	// It can be in the repository, and what is in it is published as the word of this job.
+	if err := os.RemoveAll(j.evidence); err != nil {
+		return err
+	}
 	for _, dir := range []*string{&j.modules, &j.providers} {
 		if *dir, err = filepath.Abs(*dir); err != nil {
 			return err
@@ -154,22 +159,17 @@ func (j *job) pushed(ctx context.Context, before, commit string) (uids []string,
 		}
 		return uids, faults, nil
 	}
-	changed, err := j.repo.changed(ctx, before, commit, dir)
+	changes, err := j.repo.changes(ctx, "diff", "--no-renames", "--raw", "--no-abbrev", "-z", before, commit, "--", dir)
 	if err != nil {
 		return nil, nil, err
 	}
-	var objects []string
-	for _, file := range changed {
-		objects = append(objects, before+":"+file, commit+":"+file, j.tree.commit+":"+file)
-	}
-	contents, err := j.repo.contents(ctx, objects)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, object := range objects {
-		content, there := contents[object]
-		if there && !add(&uids, content) && strings.HasPrefix(object, j.tree.commit) {
-			faults = errors.Join(faults, fmt.Errorf("%s has no uid", object))
+	for _, c := range changes {
+		add(&uids, c.before.content)
+		add(&uids, c.after.content)
+		for _, e := range j.tree.entries {
+			if e.path == c.path && !add(&uids, e.content) {
+				faults = errors.Join(faults, fmt.Errorf("%s has no uid", e.path))
+			}
 		}
 	}
 	return uids, faults, nil
@@ -184,9 +184,9 @@ func (j *job) scheduled(part, parts int) (uids []string) {
 			add(&there, e.content)
 		}
 	}
-	for _, r := range j.removals {
-		if strings.HasPrefix(r.path, dir) {
-			add(&gone, r.content)
+	for _, c := range j.history {
+		if strings.HasPrefix(c.path, dir) && c.after.content == nil {
+			add(&gone, c.before.content)
 		}
 	}
 	all := there
@@ -212,15 +212,13 @@ func (j *job) proposed(ctx context.Context, commit string) (uids []string, fault
 	}
 	dir := terraform.Directory(j.placement)
 	merged := tree{commit: j.tree.commit}
-	var removed []removal
+	step := map[string]change{} // of main, by the path, once this is merged
 	for _, e := range j.tree.entries {
-		switch {
-		case !slices.Contains(changed, e.path):
+		if !slices.Contains(changed, e.path) {
 			merged.entries = append(merged.entries, e)
 			continue
-		case !slices.ContainsFunc(branch.entries, func(b entry) bool { return b.path == e.path }):
-			removed = append(removed, removal{e.path, e.content})
 		}
+		step[e.path] = change{path: e.path, before: versionOf(append([]byte{}, e.content...))}
 		if strings.HasPrefix(e.path, dir) {
 			add(&uids, e.content)
 		}
@@ -230,11 +228,13 @@ func (j *job) proposed(ctx context.Context, commit string) (uids []string, fault
 			continue
 		}
 		merged.entries = append(merged.entries, e)
+		step[e.path] = change{e.path, step[e.path].before, versionOf(append([]byte{}, e.content...))}
 		if strings.HasPrefix(e.path, dir) && !add(&uids, e.content) {
 			faults = errors.Join(faults, fmt.Errorf("%s has no uid", e.path))
 		}
 	}
-	j.tree, j.removals = merged, append(removed, j.removals...)
+	maps.DeleteFunc(step, func(file string, _ change) bool { return !strings.HasPrefix(file, requests) })
+	j.tree, j.history = merged, append(slices.Collect(maps.Values(step)), j.history...)
 	return uids, errors.Join(faults, merged.twice(changed)), nil
 }
 
