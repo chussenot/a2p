@@ -24,7 +24,8 @@ This is for the administrator of the project. It is done once, with your own rig
   export TF_VAR_cluster_keys="$(kubectl get --raw /openid/v1/jwks)"
   ```
 
-  For clusters of GKE in this project there is nothing to do.
+  For clusters of GKE in this project there is nothing to do. But to Google they are all one: pods whose namespace and ServiceAccount have the same names [are the same](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/workload-identity#identity_sameness)
+  in each of them, and have the same access. So keep no cluster there whose namespaces somebody else can name.
 
 ## Apply the bootstrap
 

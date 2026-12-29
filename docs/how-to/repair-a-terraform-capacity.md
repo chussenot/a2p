@@ -1,13 +1,13 @@
 ---
 title: Repair a Capacity that Terraform makes
-description: Find what Terraform said of a requested namespace, or of a bucket or an access in AWS, then go on after a killed job, a lock that was left, a release that did not end, or a resource that somebody deleted.
+description: Find what Terraform said of a requested namespace, or of a bucket or an access in a cloud, then go on after a killed job, a lock that was left, a release that did not end, or a resource that somebody deleted.
 audience: maintainers
 ---
 
 # Repair a Capacity that Terraform makes
 
 For a namespace that an [offering](../reference/cli.md#offerings) made: `format 2` below. For `format 1`, only the
-[job of its directory](#a-namespace-of-format-1) can be run again. What differs in AWS is under [A bucket or an access in AWS](#a-bucket-or-an-access-in-aws).
+[job of its directory](#a-namespace-of-format-1) can be run again. What differs in a cloud is under [A bucket or an access in a cloud](#a-bucket-or-an-access-in-a-cloud).
 
 First define:
 
@@ -94,18 +94,18 @@ Do not delete the state to get rid of a release: `released` needs a job that fou
 | Somebody made a namespace with that name first: `… exists and is not of this Capacity: nothing is changed` | Remove theirs if nobody needs it, and [apply again](#apply-again). Otherwise have the agent release the Capacity and take another name |
 | Somebody deleted the bucket, and somebody else then made one of its name, in a project of their own: `… was deleted, and somebody else has one of its name` | Have the agent stop the pods that use it, release the storage, and request another one. Terraform changes nothing of that bucket, and the release leaves it as it is |
 
-## A bucket or an access in AWS
+## A bucket or an access in a cloud
 
-**Unproven**: no account of AWS has seen it. The jobs have the name of the placement: `apply aws-dev-eu`, `finish aws-dev-eu`.
+**Unproven**: no account of AWS and no project of Google Cloud has seen it. The jobs have the name of the placement: `apply aws-dev-eu`, `finish aws-dev-eu`.
 
 | You see | Do |
 |---|---|
-| `release_failed`, and `BucketNotEmpty` | Wait until the former versions have expired, or [empty the bucket](empty-a-bucket.md). The job `finish` then ends the release |
-| `drifted`, because somebody deleted the bucket. A job says `aws_s3_bucket.this held data and was deleted` | What it held is lost. Have the agent release the storage and request another one |
-| `drifted`, because somebody changed a setting of the bucket or a policy of the role | [Apply again](#apply-again) |
+| `release_failed`, and `BucketNotEmpty`, or in Google Cloud `could not delete non-empty bucket` | Wait until the former versions have expired, or [empty the bucket](empty-a-bucket.md). The job `finish` then ends the release |
+| `drifted`, because somebody deleted the bucket. A job says `aws_s3_bucket.this held data and was deleted`, or `google_storage_bucket.this` | What it held is lost in AWS. Google Cloud [keeps it for some days](recover.md#a-bucket-that-was-deleted-in-google-cloud). Have the agent release the storage and request another one |
+| `drifted`, because somebody changed a setting of the bucket, a policy of the role or the grant | [Apply again](#apply-again) |
 | `drifted`, of an access whose namespace `is gone or belongs to another agent` | Have its agent release the access at once, or [release it yourself](read-the-history.md#release-the-capacity-of-an-agent-that-is-gone): the pods of the other agent could use the bucket |
 | `unknown` with `evidence_stale` | The daily job [did not run](answer-an-alert.md#a2pevidencegetsold) |
-| A lock that you do not want to wait for | See that no job of the placement runs. Then delete the object `capacity/UID.tfstate.tflock` of the bucket `a2p-state-…`, as an administrator of the account |
+| A lock that you do not want to wait for | See that no job of the placement runs. Then delete the object `capacity/UID.tfstate.tflock` of the bucket `a2p-state-…`, in Google Cloud `capacity/UID/default.tflock`, as an administrator there |
 
 `capacity show` says `the owner has its message` instead of one that names the account or the placement, as the agent reads it. The log of the server has it in the line `terraform`.
 

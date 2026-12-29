@@ -86,7 +86,8 @@ kubectl --context kind-a2p -n a2p-place-gcp-dev-eu describe bucketiammembers.sto
 | `degraded`, of an access that was `ready`, and in the log that the bucket is `in the project` of another number | The bucket went, and somebody else made one of its name. The grant is on theirs now. Have the agent stop its pods, and release the access and the storage |
 | `drifted` after a change of the role | The grant of the former role is still there: read what its object says, `a2p-acc-encoder-read-write` |
 | `unknown` for every storage | The provider does not run. It translates between the versions of a `Bucket`, so the cluster cannot read one without it |
-| `failed` with `release_failed`, and that the bucket is not empty | Empty it, with all versions, as an administrator of the project. The release then ends by itself |
+| `ready`, and `It was made again` | Somebody deleted the bucket, and Crossplane made an empty one. What it held [can be brought back](recover.md#a-bucket-that-was-deleted-in-google-cloud) for some days |
+| `failed` with `release_failed`, and in the log `could not delete non-empty bucket` | Crossplane may not list the objects, so the message has an error 403 too. Wait until the former versions have expired, or [empty it](empty-a-bucket.md). The release then ends by itself |
 | `failed` with `release_failed`, and `never had it whole` | [Put it back](make-with-crossplane-on-aws.md#a-release-without-a-proof), as on AWS |
 
 Nothing in a2p tells you of these:

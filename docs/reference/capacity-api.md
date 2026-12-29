@@ -199,8 +199,8 @@ What a client needs to use a Capacity: references, never a credential. It is in 
 
 | Member | Value |
 |---|---|
-| `interface` | What it speaks: `redis`, `postgresql`, `mysql`, `amqp` for a `rabbitmq`, `kafka`, `s3` for an `object-storage`. An attachment has the one of its service. `aws-role` for an `access` |
-| `attributes` | Of a [service](#services), `host`, a string, and `port`, a whole number: its address inside the cluster. Of an [`object-storage`](#object-storage), `bucket` and `region`. Of an [`access`](#access), `role_arn` and `audience` |
+| `interface` | What it speaks: `redis`, `postgresql`, `mysql`, `amqp` for a `rabbitmq`, `kafka`; `s3` or `gcs` for an `object-storage`; `aws-role` or `gcp-principal` for an `access`. An attachment has the one of its service |
+| `attributes` | Of a [service](#services), `host`, a string, and `port`, a whole number: its address inside the cluster. Of an [`object-storage`](#object-storage), `bucket`, and `region` on AWS. Of an [`access`](#access), `audience`, and `role_arn` on AWS |
 | `secret` | Of an attachment. `namespace` and `name` of the [Secret](#attachment) with the credential, and `keys`, the names in its data |
 
 A `namespace`, a `gitlab-group` and a `cache` have no `connection`. An attribute that is added is a string or a whole number too.
@@ -243,7 +243,7 @@ An event has an `id`, `at`, when it was recorded, and a `type`. `request`, `from
 | `kafka` | Argo CD | `plan`, which a change cannot change: `small` (768 MiB of memory, 2048 MiB of storage) or `medium` (2048 MiB, 8192 MiB) | The Kafka `kafka.a2p-kafka-<name>.svc:9092`, its topics, its messages, its volume and its users: nothing of them can be restored |
 | `attachment` | Argo CD | `service`, the id of one of the agent's [services](#services), as `redis.orders`; `namespace`, the name of one of its `namespace` Capacities; `alias`, 1 to 20 lower-case letters, digits and hyphens; `rotation` 1 to 1000000, which only goes up. A change cannot change the three first | The user `att_<name>` of the service and its password, in the Secret `a2p-att-<alias>` of the namespace `a2p-ns-<namespace>`. The data of the service stays |
 | [`object-storage`](#object-storage) | Terraform or Crossplane, as the operator chose | `plan`, which a change cannot change: one that the operator offers. a2p has none itself | The bucket, and only when it is empty |
-| [`access`](#access) | What made its service | `service`, the id of one of the agent's Capacities that connect by access, as `object-storage.stems`; `namespace`, the name of one of its `namespace` Capacities; `service_account`, 1 to 63 lower-case letters, digits and hyphens, starting and ending with a letter or a digit; `role`, `read-only` or `read-write`. A change can change `role` only | The role in the cloud. The data of the service stays |
+| [`access`](#access) | What made its service | `service`, the id of one of the agent's Capacities that connect by access, as `object-storage.stems`; `namespace`, the name of one of its `namespace` Capacities; `service_account`, 1 to 63 lower-case letters, digits and hyphens, starting and ending with a letter or a digit; `role`, `read-only` or `read-write`. A change can change `role` only | The role on AWS, the grant on the bucket on Google Cloud. The data of the service stays |
 
 The plans of this table, `small` and `medium`, are those of a2p itself, and so are the numbers of this page that depend on a plan. The operator can
 [offer others](../how-to/offer-a-plan.md). `GET /kinds` lists the plans that this agent can have, in `values` of the parameter `plan`, and says [what each of them is](#what-differs). No answer names the
@@ -412,7 +412,7 @@ service is gone for good, [an operator ends it](../how-to/run-the-server.md#end-
 
 ### `object-storage`
 
-A bucket in a cloud, for objects. **Unproven**: no account of AWS has seen one. It exists only where the operator [offers a plan](../how-to/offer-a-plan.md) of it.
+A bucket in a cloud, for objects. **Unproven**: no account of AWS and no project of Google Cloud has seen one. It exists only where the operator [offers a plan](../how-to/offer-a-plan.md) of it.
 Only pods with an [`access`](#access) can use it: [how](../how-to/use-object-storage.md).
 
 | Property | Value |
@@ -420,15 +420,30 @@ Only pods with an [`access`](#access) can use it: [how](../how-to/use-object-sto
 | Name of the bucket | `a2p-os-<name>-` and 12 digits that are this Capacity's own: a later one with the same name has another bucket |
 | Place | `region` and `residency` of the plan, in `GET /kinds` |
 | Who can reach it | The pods with an access, over TLS. Every kind of public access is blocked |
-| Encryption | At rest, with keys that S3 keeps |
+| Encryption | At rest, with keys that the cloud keeps |
 | Objects | They stay until somebody deletes them. An upload in parts that was not finished goes after 7 days |
 | Former versions | An object that is overwritten or deleted keeps its former version for the days of the plan. There is no other backup |
 | Size | a2p sets no limit |
 
-Its `connection`:
+A plan is in one cloud, and its description says what is different there:
+
+| | AWS | Google Cloud |
+|---|---|---|
+| `interface` | `s3` | `gcs`: Cloud Storage, which a client for S3 cannot use |
+| `attributes` | `bucket`, `region` | `bucket` |
+| Name of the Capacity | Any | Not one with `google` in it, or something like it: [Google refuses such a bucket](https://docs.cloud.google.com/storage/docs/buckets#naming) |
+| Who can delete former versions | No access can | Every access with `read-write` |
+| A former version that was deleted, or has expired | Is gone | Google keeps it for the days of soft delete that the plan says, and it is paid for. Nobody can read it meanwhile, but it can be [brought back](../how-to/use-object-storage.md#bring-back-what-was-deleted) |
+| After `released` | Nothing is left | Google keeps the empty bucket, and what was deleted in it, for these days too |
+
+Its `connection`, on AWS and on Google Cloud:
 
 ```json
 {"interface": "s3", "attributes": {"bucket": "a2p-os-stems-3f9a1c20b7e4", "region": "eu-west-1"}}
+```
+
+```json
+{"interface": "gcs", "attributes": {"bucket": "a2p-os-stems-3f9a1c20b7e4"}}
 ```
 
 **Made again.** When somebody deletes the bucket in the cloud, what happens depends on the tool. The phase says it, or the message of the condition `Available`:
@@ -438,15 +453,21 @@ Its `connection`:
 | Crossplane | It makes an empty one with the same name. The phase is `ready`, and the message goes on after `Every resource matches and works.`: `It was made again (<time>), because it had been removed: nothing that it held is left.` The message stays until the file on `main` changes. An event `capacity.observed` of the history has that condition, and stays. Neither is there when the server had not yet seen the former bucket work |
 | Terraform | `drifted`. It is not made again: release it, and request another one |
 
-**Release.** The bucket is removed only when it has no object, no former version and no delete marker. Otherwise nothing is removed, the phase is `failed` with the reason
+On Google Cloud, somebody else can then make a bucket of that name, in a project of their own. Neither the storage nor an access to it stays `ready` once the tool has looked, which Terraform does once a day: stop the pods that
+use it, and release both.
+
+**Release.** The bucket is removed only when it has no object, no former version and, on AWS, no delete marker. Otherwise nothing is removed, the phase is `failed` with the reason
 `release_failed`, and the name is not free. The release is tried again by itself, and ends once the bucket is empty: when the objects were deleted
-[before the release](../how-to/use-object-storage.md#release-it) and the last former version has expired, or when
-[an administrator of the account has emptied it](../how-to/empty-a-bucket.md).
+[before the release](../how-to/use-object-storage.md#release-it) and the last former version has expired or was deleted, or when
+[an administrator has emptied it](../how-to/empty-a-bucket.md).
+
+On Google Cloud, the merge request of the release says what stays, and so does the condition `Available` once the phase is `released`:
+`Google keeps the bucket and what was deleted in it for 30 days, and it is paid for until then.`
 
 ### `access`
 
 The use of an [`object-storage`](#object-storage) by the pods that run as one ServiceAccount of one `namespace` of the agent. **Unproven**, as the storage.
-There is no key and no Secret: a pod exchanges the token of its ServiceAccount for a session in the cloud, with what the `connection` says:
+There is no key and no Secret: a pod exchanges the token of its ServiceAccount for a session in the cloud, with what the `connection` says. On AWS and on Google Cloud:
 
 ```json
 {
@@ -458,14 +479,24 @@ There is no key and no Secret: a pod exchanges the token of its ServiceAccount f
 }
 ```
 
-`role_arn` is the role to take, and `audience` the one that the token must have. A session lasts one hour at most.
+```json
+{
+  "interface": "gcp-principal",
+  "attributes": {
+    "audience": "//iam.googleapis.com/projects/210987654321/locations/global/workloadIdentityPools/a2p-workloads/providers/cluster"
+  }
+}
+```
 
-| `role` | Allows |
-|---|---|
-| `read-only` | To list the objects and to read them, and to read a former version when its number is known |
-| `read-write` | That, and to write and delete objects, in parts too |
-
-Neither allows to list or delete former versions, or to change the bucket.
+| | AWS | Google Cloud |
+|---|---|---|
+| Who the pod is | The role `role_arn`, which it takes | Its own ServiceAccount, which has a grant on the bucket. There is nothing to take |
+| `audience` | The one that the token must have | The same. With `PROJECT.svc.id.goog`, the cluster is one of GKE, and [a pod needs no token of its own](../how-to/use-object-storage.md#on-google-cloud-in-gke) |
+| `read-only` allows | To list the objects and to read them, and to read a former version when its number is known | To list and to read objects and former versions |
+| `read-write` allows | That, and to write and delete objects, in parts too | That, and to write and delete objects, in parts too, and to delete former versions |
+| Neither allows | To list or delete former versions, or to change the bucket | To read the settings of the bucket or to change them, or to [make a signed URL](https://docs.cloud.google.com/iam/docs/federated-identity-supported-services) |
+| A session lasts | One hour at most | In GKE, one hour [by default](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/workload-identity#token-lifetime) |
+| Names of the namespace and the ServiceAccount | Any | 97 characters together at most, outside GKE. a2p accepts longer ones, but no grant is made: the access never becomes `ready` |
 
 **What it names.** Its `service` and its `namespace` follow the rules of an [attachment](#attachment), with the same refusals: each must be merged, be of the agent, and have no release under way.
 Both are `in_use` while the access lives. The ServiceAccount need not exist: a2p does not make it, and does not look for it. A second living access of the agent with the same service, namespace
@@ -473,10 +504,12 @@ and `service_account` is `invalid_parameters` at `$.parameters.service_account`,
 
 **Where it is made.** Where its service is, by the same tool, whatever the policy says of placements.
 
-**Phases.** `ready` says that the role is in the cloud as `main` says. It does not say that a pod has used it. An access whose namespace is gone or belongs to another agent is `drifted`, with
+**Phases.** `ready` says that the role or the grant is in the cloud as `main` says, and on Google Cloud that the grant of a former `role` is gone. It does not say that a pod has used it. An access whose namespace is gone or
+belongs to another agent is `drifted`, with
 `The namespace of this access is gone or belongs to another agent, whose pods could use it: it must be released.`
 
-**Change and release.** After a release or a change to `read-only`, how long a session that a pod already has keeps its former rights was not measured.
+**Change and release.** After a release or a change to `read-only`, how long a session that a pod already has keeps its former rights was not measured. Of Google Cloud, Google says that a change of rights acts
+[after 2 minutes typically, and after 7 or more at times](https://docs.cloud.google.com/iam/docs/access-change-propagation). So a pod can also be refused for some minutes after the access is `ready`.
 
 ## Phases
 

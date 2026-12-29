@@ -285,6 +285,8 @@ An unknown member is an error. The modules of today:
 | `namespace` | `kubernetes` | [`1`](../../terraform/modules/kubernetes/namespace/1/main.tf): the Namespace, its ResourceQuota `capacity`, its LimitRange `defaults` |
 | `object-storage` | `aws` | [`1`](../../terraform/modules/aws/object-storage/1/main.tf): a bucket `a2p-os-<name>-<12 digits of the uid>`: private, encrypted, with versions. Setting `expire_noncurrent_days`: after how many days a former version ends |
 | `access` | `aws` | [`1`](../../terraform/modules/aws/access/1/main.tf): a role `a2p-acc-<name>-<12 digits of the uid>` that one ServiceAccount can take, with one policy for one bucket |
+| `object-storage` | `gcp` | [`1`](../../terraform/modules/gcp/object-storage/1/main.tf): a bucket with the same name as in `aws`: private, with versions, in one region. Settings `expire_noncurrent_days`, and `soft_delete_days`: for how many days Google keeps what was deleted |
+| `access` | `gcp` | [`1`](../../terraform/modules/gcp/access/1/main.tf): a grant on one bucket, of one of two roles, to one ServiceAccount |
 
-Those for `aws` are unproven: no account of AWS has seen them. What they declare is compared with `terraform/tests/`, by a
+Those for `aws` and `gcp` are unproven: no account of AWS and no project of Google Cloud has seen them. What they declare is compared with `terraform/tests/`, by a
 provider that asks nobody.

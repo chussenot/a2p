@@ -285,7 +285,7 @@ resources with `scripts/gitlab.sh push --accept-removal`. It looks in this clust
 
 ### A GitLab that was restored to an earlier time
 
-Argo CD removes what `main` does not have, with its data, also from an account of AWS. So before a GitLab with an older `main` answers under the address of the former one:
+Argo CD removes what `main` does not have, with its data, also from an account of AWS or a project of Google Cloud. So before a GitLab with an older `main` answers under the address of the former one:
 
 1. Stop Argo CD, in [each cluster](add-a-cluster.md) that reads this GitLab:
 
@@ -310,7 +310,7 @@ Argo CD removes what `main` does not have, with its data, also from an account o
 
 4. When `missing` prints nothing, start Argo CD again: the same command as in step 1, with `--replicas=1`.
 
-What was released since comes back with the older `main`: a service or a cache empty. In AWS, Crossplane's jobs refuse it, because it has ended.
+What was released since comes back with the older `main`: a service or a cache empty. In a cloud, Crossplane's jobs refuse it, because it has ended.
 [Tell a2p](run-the-database.md#after-gitlab-was-made-again) that GitLab was restored.
 
 ## Bump Argo CD, Crossplane or GitLab
@@ -340,7 +340,7 @@ What was released since comes back with the older `main`: a service or a cache e
 
 - **Crossplane's provider for GitLab.** Change the tag of `package:` in
   `platform/gitlab-provider/provider.yaml`.
-- **Crossplane's providers for AWS.** See [Upgrade the providers](make-with-crossplane-on-aws.md#upgrade-the-providers).
+- **Crossplane's providers for AWS and Google Cloud.** See [Upgrade the providers](make-with-crossplane-on-aws.md#upgrade-the-providers) and [Upgrade the provider](make-with-crossplane-on-gcp.md#upgrade-the-provider).
 - **PostgreSQL.** See [Bump PostgreSQL](run-the-database.md#bump-postgresql). The postgresql of agents have a
   tag of their own, `image:` in `platform/postgresql/values.yaml`: a minor version replaces their pods, and a
   major one does not start on their data.
