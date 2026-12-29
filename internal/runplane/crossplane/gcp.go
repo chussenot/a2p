@@ -26,8 +26,8 @@ const (
 type gcp struct{ cloud }
 
 // NewGCP is the module for what is made in a project of Google Cloud.
-func NewGCP(c runplane.Commits, o runplane.Objects) runplane.Module {
-	return gcp{cloud{c, o, nameOfGCP, "gcp", "Google Cloud", map[string][2]int{expiry: {1, 365}, recovery: {7, 90}}, func(l runplane.Look) []string {
+func NewGCP(c runplane.Commits) runplane.Module {
+	return gcp{cloud{c, nameOfGCP, "gcp", "Google Cloud", map[string][2]int{expiry: {1, 365}, recovery: {7, 90}}, func(l runplane.Look) []string {
 		p, _ := projectOf(l.Settings)
 		return []string{l.Placement.Name, l.Placement.Account, p.Number}
 	}}}

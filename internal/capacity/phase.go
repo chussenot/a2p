@@ -2,6 +2,7 @@ package capacity
 
 import (
 	"fmt"
+	"maps"
 	"time"
 )
 
@@ -28,10 +29,18 @@ type Way struct {
 	Placement string
 }
 
-// Ways are those that a program can read: the formats of each module up to this one, in these placements.
+// Ways are those that a program can read: the formats of each module up to this one, in these placements. What
+// their names stand for goes with them: a program with another configuration would look elsewhere.
 type Ways struct {
-	Formats    map[string]int `json:"formats"`
-	Placements []string       `json:"placements"`
+	Formats    map[string]int   `json:"formats"`
+	Placements map[string]Place `json:"placements"`
+}
+
+// In are the same ways, but only in the placements of one cluster.
+func (w Ways) In(cluster string) Ways {
+	w.Placements = maps.Clone(w.Placements)
+	maps.DeleteFunc(w.Placements, func(_ string, p Place) bool { return p.Cluster != cluster })
+	return w
 }
 
 // Execution is what the system that applies main did with the accepted revision. Its values

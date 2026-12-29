@@ -24,7 +24,7 @@ var settingsOnGCP = map[string]capacity.Settings{
 }
 
 func TestConformanceOnGCP(t *testing.T) {
-	build := func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module { return NewGCP(g, o) }
+	build := func(g *runplanetest.GitLab) runplane.Module { return NewGCP(g) }
 	runplanetest.Run(t, build, settingsOnGCP)
 	ofGKE := maps.Clone(settingsOnGCP)
 	for kind, s := range ofGKE {
@@ -48,7 +48,7 @@ func TestFileOnGCP(t *testing.T) {
 	for placement, want := range map[string]string{projectOnGCP: `"audience": "210987654321.a2p-workloads.cluster"`, projectOfGKE: `"audience": "a2p-dev.svc.id.goog"`} {
 		l := onGCP("access", "web", uidOfWeb, true)
 		l.Settings.Placement = json.RawMessage(placement)
-		if content, err := NewGCP(nil, nil).Render(l.Order); err != nil || !strings.Contains(string(content), want) || !strings.Contains(string(content), `"number": "210987654321"`) {
+		if content, err := NewGCP(nil).Render(l.Order); err != nil || !strings.Contains(string(content), want) || !strings.Contains(string(content), `"number": "210987654321"`) {
 			t.Errorf("no %s in\n%s, %v", want, content, err)
 		}
 	}
@@ -236,7 +236,7 @@ func TestOfferingOnGCP(t *testing.T) {
 		if tt.member != "" {
 			where.Modules = map[string]json.RawMessage{nameOfGCP: json.RawMessage(tt.member)}
 		}
-		faults := NewGCP(nil, nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{where})
+		faults := NewGCP(nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{where})
 		if len(faults) != len(tt.want) {
 			t.Errorf("%s: %v, want %q", name, faults, tt.want)
 			continue

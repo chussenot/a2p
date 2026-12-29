@@ -18,8 +18,8 @@ const nameOfAWS = "crossplane-aws"
 type aws struct{ cloud }
 
 // NewAWS is the module for what is made in an account of AWS.
-func NewAWS(c runplane.Commits, o runplane.Objects) runplane.Module {
-	return aws{cloud{c, o, nameOfAWS, "aws", "AWS", map[string][2]int{expiry: {1, 365}}, func(l runplane.Look) []string {
+func NewAWS(c runplane.Commits) runplane.Module {
+	return aws{cloud{c, nameOfAWS, "aws", "AWS", map[string][2]int{expiry: {1, 365}}, func(l runplane.Look) []string {
 		if l.Kind.Name == "access" { // the name of its role says both
 			return nil
 		}

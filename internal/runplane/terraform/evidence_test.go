@@ -194,7 +194,7 @@ func TestExecution(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			g := &pipelines{all: tt.all}
 			l := lookAt(!tt.released)
-			e, err := New(g, &runplanetest.Objects{}).Observe(t.Context(), l)
+			e, err := New(g).Observe(t.Context(), runplanetest.In(&runplanetest.Objects{}, l))
 			got := string(e.Execution)
 			if e.Run != nil {
 				got += " " + e.Run.ID + " " + strings.TrimLeft(e.Run.Revision, "0") + " " + e.Message
@@ -230,7 +230,7 @@ func lookAt(onMain bool) runplane.Look {
 // What a run says of itself, and what it says when the message of its document names the place.
 func TestRunOfAnExecution(t *testing.T) {
 	g := &pipelines{all: []ran{{source: "push", commit: 10, status: "failed", from: 1, to: 3, says: says(1, 2, 11, "failed", "matching", "absent")}}}
-	e, err := New(g, &runplanetest.Objects{}).Observe(t.Context(), lookAt(true))
+	e, err := New(g).Observe(t.Context(), runplanetest.In(&runplanetest.Objects{}, lookAt(true)))
 	if want := (runplane.Run{ID: "1", URL: "https://gitlab.example/1", Revision: sha(11), Began: at(1), Ended: at(3)}); err != nil || e.Run == nil || *e.Run != want {
 		t.Errorf("the run is %+v, %v, want %+v", e.Run, err, want)
 	}
@@ -268,7 +268,7 @@ func TestLiveResources(t *testing.T) {
 	} {
 		l := lookAt(true)
 		l.Format = tt.format
-		e, err := New(done, &runplanetest.Objects{Answer: tt.object}).Observe(t.Context(), l)
+		e, err := New(done).Observe(t.Context(), runplanetest.In(&runplanetest.Objects{Answer: tt.object}, l))
 		var states []string
 		for _, r := range e.Resources {
 			states = append(states, string(r.State))
@@ -280,13 +280,13 @@ func TestLiveResources(t *testing.T) {
 	// Nobody knows whose file was once at this path: only what exists counts.
 	l := lookAt(false)
 	l.UID = ""
-	if e, err := New(done, &runplanetest.Objects{}).Observe(t.Context(), l); err != nil || e.Execution != "" || len(e.Resources) != 3 {
+	if e, err := New(done).Observe(t.Context(), runplanetest.In(&runplanetest.Objects{}, l)); err != nil || e.Execution != "" || len(e.Resources) != 3 {
 		t.Errorf("without an id: %+v, %v", e, err)
 	}
 }
 
 func TestOffering(t *testing.T) {
-	m := New(nil, nil)
+	m := New(nil)
 	for name, tt := range map[string]struct {
 		settings capacity.Parameters
 		place    capacity.Placement

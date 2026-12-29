@@ -26,7 +26,6 @@ const (
 // identity in it.
 type cloud struct {
 	commits  runplane.Commits
-	objects  runplane.Objects
 	module   string
 	provider string                       // as a placement has it
 	name     string                       // in a message
@@ -36,7 +35,7 @@ type cloud struct {
 
 func (c cloud) Describe() runplane.Description {
 	return runplane.Description{
-		Name: c.module, Contract: 3, Format: 2, Engine: "crossplane", Applied: "argocd", Available: "crossplane",
+		Name: c.module, Contract: 4, Format: 2, Engine: "crossplane", Applied: "argocd", Available: "crossplane",
 		Providers: map[string][]string{storages: {c.provider}, "access": {c.provider}},
 	}
 }
@@ -133,7 +132,7 @@ func (c cloud) observe(ctx context.Context, l runplane.Look, content []byte, all
 	if l.Accepted == "" || l.UID == "" { // nothing was made, or nobody knows whose file was here, which has names of its own
 		return runplane.Evidence{Resources: []capacity.Resource{}}, nil
 	}
-	s := runplane.NewSight(l, c.objects)
+	s := runplane.NewSight(l)
 	e, err := argocd.ObserveChart(ctx, s, c.commits, content)
 	if err != nil {
 		return e, err

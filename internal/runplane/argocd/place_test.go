@@ -150,7 +150,7 @@ func TestSettingsOfAnOffering(t *testing.T) {
 			"the member argocd of the placement a: project has not the form of one: \"A\"\nthe member argocd of the placement a: repository has not the form of one: \"https://a:b@x/y\"\nthe member argocd of the placement a: revision has not the form of one: \"-x\""},
 	} {
 		got := ""
-		if err := errors.Join(New(nil, nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, tt.places)...); err != nil {
+		if err := errors.Join(New(nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, tt.places)...); err != nil {
 			got = err.Error()
 		}
 		if got != tt.want {
@@ -163,8 +163,8 @@ func TestSettingsOfAnOffering(t *testing.T) {
 func TestParentOfAPlacement(t *testing.T) {
 	for name, k := range map[string]runplanetest.Kind{"a2p-redis": kind("redis"), "a2p-placement-elsewhere": placed("redis")} {
 		o := &runplanetest.Objects{}
-		_, err := New(&runplanetest.GitLab{}, o).Observe(context.Background(), runplane.Look{
-			Order: k.Whole("x", "alice", capacity.Parameters{"plan": "small"}), OnMain: true, Accepted: strings.Repeat("a", 40), Log: slog.New(slog.DiscardHandler),
+		_, err := New(&runplanetest.GitLab{}).Observe(context.Background(), runplane.Look{
+			Order: k.Whole("x", "alice", capacity.Parameters{"plan": "small"}), OnMain: true, Accepted: strings.Repeat("a", 40), Cluster: o, Log: slog.New(slog.DiscardHandler),
 		})
 		if err != nil || len(o.Asked) == 0 || o.Asked[0] != applicationPath(name) {
 			t.Errorf("asked for %v, want %s first: %v", o.Asked, name, err)

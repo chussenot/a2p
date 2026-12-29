@@ -9,7 +9,7 @@ import (
 
 // Calls times what the other systems answer, the database among them.
 var Calls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-	Name: "a2p_upstream_call_duration_seconds", Help: "Calls to gitlab, kubernetes and the database, by their result.",
+	Name: "a2p_upstream_call_duration_seconds", Help: "Calls to gitlab, the clusters and the database, by their result.",
 	Buckets: []float64{.001, .005, .01, .05, .1, .25, .5, 1, 2.5, 5, 10},
 }, []string{"system", "result"})
 

@@ -30,6 +30,14 @@ Phases are old, and after 3 minutes agents see `unknown` with the reason `observ
 1. One module only: its engine is what the servers cannot read. The log line `observation` [says why](run-the-server.md#when-an-agent-sees-an-old-state).
 2. All of them: GitLab, which every observation reads, or the database, or no server has the time. Start another one if `observed_at` of all Capacities lags while calls are quick.
 
+## A2pCannotSee
+
+a2p looks, and cannot say what is there. The label names the placement, and `dist/a2p capacity list` the Capacities.
+
+1. `/readyz` names a cluster: it does not answer, or refuses the token. What is in it probably goes on. Nothing new can be asked for there until it is back.
+2. The reason is `evidence_stale`: [the daily pipeline](#a2pevidencegetsold) did not run.
+3. Another reason: [the history](read-the-history.md) has the message of the last observation.
+
 ## A2pEvidenceGetsOld
 
 For what a2p cannot read itself, it believes the document of a job, for as long as the placement says. The daily pipeline that renews it did not run, or failed.
@@ -71,6 +79,7 @@ Nothing renewed the credential, and a2p stops when it ends. The label says which
 | `gitlab`, in the cluster | The job `a2p-renew` did not do it for days: [read its log and run it](run-a2p-in-the-cluster.md#renew-the-credentials). If its own token has ended, `scripts/a2p.sh cluster` makes both again |
 | `kubernetes`, in the cluster | The node renews it every hour. Look at the events of the pod |
 | `gitlab`, `kubernetes`, on a machine | [Rotate the tokens](run-the-server.md#rotate-the-tokens). A server reads the new ones at its next call |
+| `kubernetes/<name>` | That of [another cluster](add-a-cluster.md#say-it-in-the-configuration): make a new one there, and write it into its file |
 | `database` | Give the login of the server [another password](run-the-database.md#use-a-postgresql-that-runs-elsewhere) and write it into the file of `database.url_file` |
 
 Whoever makes the GitLab token by hand writes its last day into the file of `gitlab.token_expires_file` too. Otherwise the alert goes on, or the next one never comes.

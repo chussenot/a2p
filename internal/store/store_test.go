@@ -18,7 +18,7 @@ import (
 )
 
 // ways are those of the program that these tests are.
-var ways = capacity.Ways{Formats: map[string]int{"argocd": 1, "crossplane": 1, "terraform": 1}, Placements: []string{"local"}}
+var ways = capacity.Ways{Formats: map[string]int{"argocd": 1, "crossplane": 1, "terraform": 1}, Placements: map[string]capacity.Place{"local": {Provider: "kubernetes"}}}
 
 var local = capacity.Placement{Name: "local", Provider: "kubernetes"}
 

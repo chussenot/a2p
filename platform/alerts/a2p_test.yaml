@@ -31,6 +31,17 @@ tests:
               summary: Nobody looked at a Capacity of the module terraform for 7m 0s.
               page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pobservationstandsstill
 
+  # The cluster of far is silent for 11 minutes, that of near for 9, and what is in local is well.
+  - interval: 1m
+    input_series:
+      - {series: 'a2p_capacities{kind="redis", module="argocd", placement="far", phase="unknown"}', values: '_ 3x11 stale'}
+      - {series: 'a2p_capacities{kind="redis", module="argocd", placement="near", phase="unknown"}', values: '_ 3x8 stale'}
+      - {series: 'a2p_capacities{kind="redis", module="argocd", placement="local", phase="ready"}', values: '3x20'}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertname="A2pCannotSee", alertstate="firing"}', eval_time: 10m, exp_samples: []}
+      - {expr: 'count(ALERTS{alertname="A2pCannotSee", alertstate="firing"}) by (placement)', eval_time: 11m, exp_samples: [{labels: '{placement="far"}', value: 1}]}
+      - {expr: 'ALERTS{alertname="A2pCannotSee", alertstate="firing"}', eval_time: 13m, exp_samples: []}
+
   # Every day a pipeline makes new evidence, which is 24 hours and 40 minutes old before the next one has its own.
   - interval: 20m
     input_series:
@@ -82,6 +93,7 @@ tests:
       - {series: 'a2p_credential_expires_seconds{credential="gitlab"}', values: '604920-60x10'}
       - {series: 'a2p_credential_expires_seconds{credential="database"}', values: '2592000x10'}
       - {series: 'a2p_credential_expires_seconds{credential="kubernetes"}', values: '960-60x10'}
+      - {series: 'a2p_credential_expires_seconds{credential="kubernetes/other"}', values: '1020-60x10'}
     promql_expr_test:
       - {expr: 'ALERTS{alertname="A2pCredentialEnds"}', eval_time: 2m, exp_samples: []}
       - expr: count(ALERTS{alertname="A2pCredentialEnds"}) by (credential)
@@ -93,18 +105,36 @@ tests:
       - expr: count(ALERTS{alertname="A2pCredentialEnds"}) by (credential)
         eval_time: 7m
         exp_samples: [{labels: '{credential="gitlab"}', value: 1}, {labels: '{credential="kubernetes"}', value: 1}]
+      - expr: count(ALERTS{alertname="A2pCredentialEnds"}) by (credential)
+        eval_time: 8m
+        exp_samples: [{labels: '{credential="gitlab"}', value: 1}, {labels: '{credential="kubernetes"}', value: 1}, {labels: '{credential="kubernetes/other"}', value: 1}]
+
+  # Made by hand for 8.5 days, and renewed every 12 hours. The server is replaced meanwhile.
+  - interval: 30m
+    input_series:
+      - {series: 'a2p_credential_expires_seconds{credential="kubernetes/by-hand", instance="one"}', values: '734400-1800x50 stale'}
+      - {series: 'a2p_credential_expires_seconds{credential="kubernetes/by-hand", instance="two"}', values: '_x50 642600-1800x50'}
+      - {series: 'a2p_credential_expires_seconds{credential="kubernetes/renewed"}', values: '43200-1800x22 43200-1800x22 43200-1800x22 43200-1800x22'}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertname="A2pCredentialEnds"}', eval_time: 35h, exp_samples: []}
+      - expr: count(ALERTS{alertname="A2pCredentialEnds"}) by (credential)
+        eval_time: 37h
+        exp_samples: [{labels: '{credential="kubernetes/by-hand"}', value: 1}]
 
   # Refused from 5:00 to 7:00, the most that a renewal takes, and then from 15:00 on.
   - interval: 15s
     input_series:
       - {series: 'a2p_upstream_call_duration_seconds_count{system="gitlab", result="refused"}', values: '0x19 0+1x8 8x30 9+1x40'}
       - {series: 'a2p_upstream_call_duration_seconds_count{system="gitlab", result="ok"}', values: '0+5x100'}
+      - {series: 'a2p_upstream_call_duration_seconds_count{system="kubernetes/other", result="refused"}', values: '0x59 0+1x40'}
       - {series: 'a2p_upstream_call_duration_seconds_count{system="database", result="refused"}', values: '0+1x100'}
     promql_expr_test:
       - {expr: 'count_over_time(ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing"}[19m])', eval_time: 19m, exp_samples: []}
       - expr: ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing"}
         eval_time: 21m
-        exp_samples: [{labels: 'ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing", severity="page", system="gitlab"}', value: 1}]
+        exp_samples:
+          - {labels: 'ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing", severity="page", system="gitlab"}', value: 1}
+          - {labels: 'ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing", severity="page", system="kubernetes/other"}', value: 1}
 
   # Every server is gone from the fourth minute on.
   - interval: 1m

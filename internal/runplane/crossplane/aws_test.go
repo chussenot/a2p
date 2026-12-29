@@ -26,7 +26,7 @@ var (
 )
 
 func TestConformanceOnAWS(t *testing.T) {
-	runplanetest.Run(t, func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module { return NewAWS(g, o) }, settingsOnAWS)
+	runplanetest.Run(t, func(g *runplanetest.GitLab) runplane.Module { return NewAWS(g) }, settingsOnAWS)
 }
 
 // onAWS is a question about one of the Capacities of testdata/.
@@ -217,7 +217,7 @@ func TestReleaseOnAWS(t *testing.T) {
 	for _, change := range []func(*runplane.Look){func(l *runplane.Look) { l.Accepted = "" }, func(l *runplane.Look) { l.UID = "" }} {
 		l := storage
 		change(&l)
-		if e, err := NewAWS(nil, nil).Observe(t.Context(), l); err != nil || len(e.Resources) != 0 || e.Resources == nil || e.Execution != "" {
+		if e, err := NewAWS(nil).Observe(t.Context(), l); err != nil || len(e.Resources) != 0 || e.Resources == nil || e.Execution != "" {
 			t.Errorf("%+v, %v", e, err)
 		}
 	}
@@ -244,7 +244,7 @@ func TestOfferingOnAWS(t *testing.T) {
 		"a branch":           {"access", nil, branch, "revision must be a commit"},
 	} {
 		faults := ""
-		for _, err := range NewAWS(nil, nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{tt.at}) {
+		for _, err := range NewAWS(nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{tt.at}) {
 			faults += err.Error() + "\n"
 		}
 		if (tt.want == "") != (faults == "") || !strings.Contains(faults, tt.want) {

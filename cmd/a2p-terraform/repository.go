@@ -184,7 +184,7 @@ type tree struct {
 
 // modules are those whose files can name a Capacity. They read here and ask nobody.
 var modules = func() *runplane.Registry {
-	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil, nil), crossplane.New(nil, nil), crossplane.NewAWS(nil, nil), crossplane.NewGCP(nil, nil), terraform.New(nil, nil))
+	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil), crossplane.New(nil), crossplane.NewAWS(nil), crossplane.NewGCP(nil), terraform.New(nil))
 	if err != nil {
 		panic(err) // the same for every start: a test finds it
 	}

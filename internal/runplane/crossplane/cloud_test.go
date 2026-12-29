@@ -14,11 +14,11 @@ import (
 )
 
 // moduleOf is the module for the cloud of a placement.
-func moduleOf(l runplane.Look, o runplane.Objects) runplane.Module {
+func moduleOf(l runplane.Look) runplane.Module {
 	if l.Placement.Provider == "gcp" {
-		return NewGCP(&runplanetest.GitLab{}, o)
+		return NewGCP(&runplanetest.GitLab{})
 	}
-	return NewAWS(&runplanetest.GitLab{}, o)
+	return NewAWS(&runplanetest.GitLab{})
 }
 
 // cluster has objects by their path in the API.
@@ -93,7 +93,7 @@ func recorded(t *testing.T, file string, l runplane.Look) cluster {
 func argo(t *testing.T, l runplane.Look, application bool) cluster {
 	t.Helper()
 	const applications = "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/"
-	content, err := moduleOf(l, nil).Render(l.Order)
+	content, err := moduleOf(l).Render(l.Order)
 	var file map[string]any
 	if err != nil || json.Unmarshal(content, &file) != nil {
 		t.Fatalf("%s, %v", content, err)
@@ -120,7 +120,7 @@ func argo(t *testing.T, l runplane.Look, application bool) cluster {
 // judged is what a2p says of a Capacity in a cluster.
 func judged(t *testing.T, l runplane.Look, c cluster) (runplane.Evidence, capacity.Status) {
 	t.Helper()
-	e, err := moduleOf(l, c).Observe(t.Context(), l)
+	e, err := moduleOf(l).Observe(t.Context(), runplanetest.In(c, l))
 	if err != nil {
 		t.Fatal(err)
 	}

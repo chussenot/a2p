@@ -33,17 +33,16 @@ type Pipelines interface {
 }
 
 type module struct {
-	name    string
-	gitlab  Pipelines
-	objects runplane.Objects
+	name   string
+	gitlab Pipelines
 }
 
 // New is the module for the kind namespace. It observes with what it is given, and does the rest without.
-func New(p Pipelines, o runplane.Objects) runplane.Module { return module{name, p, o} }
+func New(p Pipelines) runplane.Module { return module{name, p} }
 
 func (m module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: m.name, Contract: 3, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
+		Name: m.name, Contract: 4, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
 		Providers: map[string][]string{"namespace": {"kubernetes"}},
 	}
 }
@@ -158,7 +157,7 @@ func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Eviden
 	if err != nil {
 		return e, err
 	}
-	e.Resources = resources(ctx, runplane.NewSight(l, m.objects))
+	e.Resources = resources(ctx, runplane.NewSight(l))
 	return e, nil
 }
 

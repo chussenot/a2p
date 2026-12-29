@@ -10,8 +10,8 @@ a2p has [plans of its own](../reference/capacity-api.md#kinds), such as `small`,
 the server: each has the settings that you give it, and the placements where it can be made. An agent can have one once its policy names it. It chooses the plan, and never
 sees the place ([why](../explanation/decisions/0019-offerings-and-placements.md)).
 
-This page offers `tiny`, a redis smaller than `small`, in `local` and in `local-b`. **`local-b` is an example** whose part of the platform is in this repository. It is not
-another cluster: **every placement is in the one cluster that a2p reads**, with a directory of its own for its files, and an Argo CD project that limits what they install.
+This page offers `tiny`, a redis smaller than `small`, in `local` and in `local-b`. **`local-b` is an example** whose part of the platform is in this repository. It is in
+the same cluster as `local`, with a directory of its own for its files, and an Argo CD project that limits what they install. A placement [in another cluster](add-a-cluster.md) needs more.
 
 A `namespace` can be offered too. It has no plan, and Terraform makes it: see [Write a root module](write-a-root-module.md#offer-it).
 
@@ -168,7 +168,7 @@ parent.a2p-placement-local-b: |-
   a2p-local-b http://gitlab.example.com/platform/charts.git 0123456789abcdef0123456789abcdef01234567 redis postgresql mysql rabbitmq kafka attachment
 ```
 
-The name of a placement stands for one provider, account and region for ever. Another place needs another name.
+The name of a placement stands for one provider, cluster, account and region for ever. Another place needs another name.
 
 ## Take it away
 

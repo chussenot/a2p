@@ -3,9 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/chussenot/a2p/internal/kube"
 )
 
 // readyz says whether every system that the server depends on accepts it: for people and alerts.
@@ -14,7 +18,11 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	s.readyMu.Lock()
 	defer s.readyMu.Unlock()
 	if time.Since(s.readyAt) > readyFor {
-		systems := []string{"database", "gitlab", "kubernetes"}
+		clusters := slices.Sorted(maps.Keys(s.kube))
+		systems := []string{"database", "gitlab"}
+		for _, name := range clusters {
+			systems = append(systems, kube.System(name))
+		}
 		errs := make([]error, len(systems))
 		var wg sync.WaitGroup
 		wg.Go(func() {
@@ -23,10 +31,12 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 			errs[0] = s.database.Ping(ctx)
 		})
 		wg.Go(func() { errs[1] = s.gitlab.Ping(r.Context()) })
-		wg.Go(func() {
-			var namespace struct{}
-			_, errs[2] = s.kube.Get(r.Context(), "/api/v1/namespaces/default", &namespace)
-		})
+		for i, name := range clusters {
+			wg.Go(func() {
+				var namespace struct{}
+				_, errs[2+i] = s.kube[name].Get(r.Context(), "/api/v1/namespaces/default", &namespace)
+			})
+		}
 		wg.Wait()
 		s.ready, s.readyAt = map[string]string{}, time.Now()
 		for i, name := range systems {

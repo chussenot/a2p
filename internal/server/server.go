@@ -47,7 +47,7 @@ type Server struct {
 	database *pgxpool.Pool
 	log      *slog.Logger
 	gitlab   *gitlab.Project
-	kube     *kube.Client
+	kube     map[string]*kube.Client // by the cluster of a placement
 	modules  *runplane.Registry
 	profiles *ucp.Resolver
 	metrics  metrics
@@ -68,15 +68,14 @@ type Server struct {
 	stopping atomic.Bool
 }
 
-// New prepares a server with the registry in database. The modules execute every kind, with the same
-// clients. It logs JSON lines to logs.
-func New(c *Config, project *gitlab.Project, cluster *kube.Client, modules *runplane.Registry, database *pgxpool.Pool, logs io.Writer) *Server {
+// New prepares a server with the registry in database. The modules execute every kind. It logs JSON lines to logs.
+func New(c *Config, project *gitlab.Project, clusters map[string]*kube.Client, modules *runplane.Registry, database *pgxpool.Pool, logs io.Writer) *Server {
 	s := &Server{
 		config:   c,
 		database: database,
 		log:      slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: c.LogLevel})),
 		gitlab:   project,
-		kube:     cluster,
+		kube:     clusters,
 		modules:  modules,
 		profiles: ucp.NewResolver(c.loopback(), c.AgentProfileNetworks...),
 		metrics:  newMetrics(),
@@ -158,8 +157,10 @@ func (s *Server) Run(ctx context.Context) error {
 		background.Go(func() { s.deliverDue(ctx) })
 	}
 	background.Go(func() { s.follow(ctx) })
-	for range observing {
-		background.Go(func() { s.observeDue(ctx) })
+	for cluster := range s.kube {
+		for range observing {
+			background.Go(func() { s.observeDue(ctx, cluster) })
+		}
 	}
 	ended := make(chan error, 1)
 	go func() {

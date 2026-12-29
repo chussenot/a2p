@@ -32,7 +32,7 @@ var settingsOnGCP = map[string]capacity.Settings{
 }
 
 func TestConformanceOnGCP(t *testing.T) {
-	runplanetest.Run(t, func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module { return NewGCP(g, o) }, settingsOnGCP)
+	runplanetest.Run(t, func(g *runplanetest.GitLab) runplane.Module { return NewGCP(g) }, settingsOnGCP)
 }
 
 // onGoogle is onAWS in a project.
@@ -43,7 +43,7 @@ func onGoogle(kind, name string) runplane.Look {
 }
 
 func TestFilesOnGCP(t *testing.T) {
-	m, o := NewGCP(nil, nil), onGoogle("access", "encoder").Order
+	m, o := NewGCP(nil), onGoogle("access", "encoder").Order
 	content, err := m.Render(o)
 	want := fmt.Sprintf(`{"format": 2, "kind": "access", "name": "encoder", "uid": %q, "owner": %q, "service_uid": %q,
 		"target": {"account": "a2p-dev", "region": "europe-west1", "audience": %q},
@@ -79,15 +79,15 @@ func TestFilesOnGCP(t *testing.T) {
 		}
 	}
 	aws := onAWS("access", "encoder", true).Order
-	content, _ = NewAWS(nil, nil).Render(aws)
+	content, _ = NewAWS(nil).Render(aws)
 	aws.Owner, aws.UID, aws.Parameters, aws.Settings = "", "", nil, nil
-	if _, err := NewAWS(nil, nil).Parse(aws, []byte(strings.Replace(string(content), `"region"`, `"audience": "`+audience+`", "region"`, 1))); err == nil {
+	if _, err := NewAWS(nil).Parse(aws, []byte(strings.Replace(string(content), `"region"`, `"audience": "`+audience+`", "region"`, 1))); err == nil {
 		t.Error("a file for AWS with an audience of Google Cloud was read")
 	}
 }
 
 func TestConformanceOnAWS(t *testing.T) {
-	runplanetest.Run(t, func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module { return NewAWS(g, o) }, settingsOnAWS)
+	runplanetest.Run(t, func(g *runplanetest.GitLab) runplane.Module { return NewAWS(g) }, settingsOnAWS)
 }
 
 // onAWS is a question about a Capacity in an account.
@@ -107,7 +107,7 @@ func onAWS(kind, name string, onMain bool) runplane.Look {
 }
 
 func TestFilesOnAWS(t *testing.T) {
-	m := NewAWS(nil, nil)
+	m := NewAWS(nil)
 	o := onAWS("access", "encoder", true).Order
 	content, err := m.Render(o)
 	want := fmt.Sprintf(`{"format": 2, "kind": "access", "name": "encoder", "uid": %q, "owner": %q, "service_uid": %q, "target": {"account": "111122223333", "region": "eu-west-1"},
@@ -129,7 +129,7 @@ func TestFilesOnAWS(t *testing.T) {
 
 // The names are those that terraform/modules/aws gives: terraform/tests/ has the same.
 func TestConnectionsOnAWS(t *testing.T) {
-	m := NewAWS(nil, nil)
+	m := NewAWS(nil)
 	storage, access := onAWS("object-storage", "stems", true).Order, onAWS("access", "encoder", true).Order
 	storage.UID, access.UID = serviceUID, "cap-77b0e4159c2d00000000000000000000"
 	for _, tt := range []struct {
@@ -143,7 +143,7 @@ func TestConnectionsOnAWS(t *testing.T) {
 			t.Errorf("%s, %v, want %s", got, err, tt.want)
 		}
 	}
-	m = NewGCP(nil, nil)
+	m = NewGCP(nil)
 	bucket, principal := onGoogle("object-storage", "stems").Order, onGoogle("access", "encoder").Order
 	bucket.UID = serviceUID
 	for want, order := range map[string]runplane.Order{
@@ -157,7 +157,7 @@ func TestConnectionsOnAWS(t *testing.T) {
 	if principal.Settings = nil; m.Connection(principal) != nil {
 		t.Error("an access whose pool nobody knows has a connection")
 	}
-	m = NewAWS(nil, nil)
+	m = NewAWS(nil)
 	if storage.UID = ""; m.Connection(storage) != nil {
 		t.Error("the bucket of a Capacity without an id has a name")
 	}
@@ -182,7 +182,7 @@ func TestOfferingOnAWS(t *testing.T) {
 		"days of an access":  {"access", capacity.Parameters{"root_module": 1, "expire_noncurrent_days": 30}, "no setting expire_noncurrent_days for the kind access"},
 		"a role to be taken": {"access", capacity.Parameters{"root_module": 1, "role_arn": "arn"}, "no setting role_arn"},
 	} {
-		faults := fmt.Sprint(NewAWS(nil, nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{place}))
+		faults := fmt.Sprint(NewAWS(nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{place}))
 		if tt.want == "" && faults != "[]" || !strings.Contains(faults, tt.want) {
 			t.Errorf("%s: %s, want %q", name, faults, tt.want)
 		}
@@ -209,7 +209,7 @@ func TestOfferingOnGCP(t *testing.T) {
 		"more in the member": {"access", capacity.Parameters{"root_module": 1}, map[string]jsontext.Value{"terraform-gcp": jsontext.Value(`{"audience": "a2p-dev.svc.id.goog", "role": "owner"}`)}, "audience must be"},
 	} {
 		place := capacity.Placement{Name: "gcp-dev-eu", Provider: "gcp", Account: "a2p-dev", Region: "europe-west1", Modules: tt.member}
-		faults := fmt.Sprint(NewGCP(nil, nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{place}))
+		faults := fmt.Sprint(NewGCP(nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{place}))
 		if tt.want == "" && faults != "[]" || !strings.Contains(faults, tt.want) {
 			t.Errorf("%s: %s, want %q", name, faults, tt.want)
 		}
@@ -289,7 +289,7 @@ func TestEvidenceOnAWS(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, o := &pipelines{all: tt.all}, &runplanetest.Objects{}
-			e, err := NewAWS(g, o).Observe(t.Context(), tt.look)
+			e, err := NewAWS(g).Observe(t.Context(), runplanetest.In(o, tt.look))
 			action := capacity.Create
 			if !tt.look.OnMain {
 				action = capacity.Release
@@ -311,7 +311,7 @@ func TestEvidenceOnAWS(t *testing.T) {
 	for _, change := range []func(*runplane.Look){func(l *runplane.Look) { l.Accepted = "" }, func(l *runplane.Look) { l.UID = "" }} {
 		l := off
 		change(&l)
-		if e, err := NewAWS(&pipelines{}, nil).Observe(t.Context(), l); err != nil || !reflect.DeepEqual(e, runplane.Evidence{Resources: []capacity.Resource{}}) {
+		if e, err := NewAWS(&pipelines{}).Observe(t.Context(), l); err != nil || !reflect.DeepEqual(e, runplane.Evidence{Resources: []capacity.Resource{}}) {
 			t.Errorf("%+v, %v", e, err)
 		}
 	}
@@ -340,7 +340,7 @@ func TestNamespaceOfAnAccess(t *testing.T) {
 		if !tt.onMain {
 			says = about(l, 1, 10, "succeeded", nil, over)
 		}
-		e, err := NewAWS(&pipelines{all: []ran{{source: "push", commit: 10, job: "apply aws-dev-eu", status: "success", from: 1, to: 3, says: says}}}, tt.cluster).Observe(t.Context(), l)
+		e, err := NewAWS(&pipelines{all: []ran{{source: "push", commit: 10, job: "apply aws-dev-eu", status: "success", from: 1, to: 3, says: says}}}).Observe(t.Context(), runplanetest.In(tt.cluster, l))
 		action := capacity.Create
 		if !tt.onMain {
 			action = capacity.Release

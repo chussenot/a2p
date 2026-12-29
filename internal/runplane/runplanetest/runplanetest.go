@@ -31,7 +31,7 @@ const Owner = "agt-0123456789abcdef0123456789abcdef"
 const UID = "cap-0123456789abcdef0123456789abcdef"
 
 // Build makes the module with clients that the test controls.
-type Build func(*GitLab, *Objects) runplane.Module
+type Build func(*GitLab) runplane.Module
 
 // Run is the conformance test: what the specification asks of a module (openspec, run-plane), for
 // each kind that it names. A package of a module without it fails the tests. decided has settings that the
@@ -46,7 +46,7 @@ func Run(t *testing.T, build Build, decided map[string]capacity.Settings) {
 // Faults are all that Run finds.
 func Faults(build Build, decided map[string]capacity.Settings) (faults []string) {
 	fail := func(format string, args ...any) { faults = append(faults, fmt.Sprintf(format, args...)) }
-	d := build(nil, nil).Describe()
+	d := build(nil).Describe()
 	if d.Name == "" || d.Contract == 0 || d.Engine == "" || d.Applied == "" || d.Available == "" || d.Format < 1 || len(d.Kinds)+len(d.Providers) == 0 {
 		fail("the description lacks something: %+v", d)
 	}
@@ -79,7 +79,7 @@ func Faults(build Build, decided map[string]capacity.Settings) (faults []string)
 				}
 				return k
 			}
-			checkFiles(as(build(nil, nil), name), as(build(nil, nil), name), d, kinds, as, fail)
+			checkFiles(as(build(nil), name), as(build(nil), name), d, kinds, as, fail)
 			checkEvidence(as, name, d.Available == "gitlab", build, fail)
 		}
 	}
@@ -290,7 +290,7 @@ func checkEvidence(as func(runplane.Module, string) Kind, kind string, published
 	released := look
 	released.OnMain = false
 	observe := func(l runplane.Look, g *GitLab, o *Objects) (runplane.Evidence, capacity.Status, error) {
-		e, err := build(g, o).Observe(context.Background(), l)
+		e, err := build(g).Observe(context.Background(), In(o, l))
 		action := capacity.Create
 		if !l.OnMain {
 			action = capacity.Release
@@ -372,6 +372,12 @@ func checkEvidence(as func(runplane.Module, string) Kind, kind string, published
 			}
 		}
 	}
+}
+
+// In is the question with this cluster to read.
+func In(o runplane.Objects, l runplane.Look) runplane.Look {
+	l.Cluster = o
+	return l
 }
 
 // compared is an object that holds a credential wherever an object can, and that Argo CD compared

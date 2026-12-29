@@ -348,7 +348,7 @@ const inCluster = "/var/run/secrets/kubernetes.io/serviceaccount/"
 
 // secretExists asks the cluster in which the job runs.
 func secretExists(ctx context.Context, namespace, name string) (bool, error) {
-	c, err := kube.New("https://"+net.JoinHostPort(os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")), inCluster+"ca.crt", inCluster+"token")
+	c, err := kube.New("", "https://"+net.JoinHostPort(os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")), inCluster+"ca.crt", inCluster+"token")
 	if err != nil {
 		return false, err
 	}

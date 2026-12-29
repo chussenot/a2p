@@ -115,7 +115,8 @@ func (s *Server) facts(ctx context.Context, log *slog.Logger, t *target) (capaci
 	if t.accepted, err = s.acceptedRevision(ctx, t); err != nil {
 		return f, err
 	}
-	e, err := s.modules.Named(t.way.Module).Observe(ctx, runplane.Look{Order: s.order(t), OnMain: t.onMain, Accepted: t.accepted, Log: log})
+	order := s.order(t)
+	e, err := s.modules.Named(t.way.Module).Observe(ctx, runplane.Look{Order: order, OnMain: t.onMain, Accepted: t.accepted, Cluster: s.kube[order.Placement.Cluster], Log: log})
 	if err != nil {
 		return f, err
 	}

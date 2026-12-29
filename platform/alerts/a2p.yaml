@@ -19,6 +19,14 @@ groups:
         annotations:
           summary: "Nobody looked at a Capacity of the module {{ $labels.module }} for {{ $value | humanizeDuration }}."
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pobservationstandsstill
+      # A cluster that is silent is evidence, not an observation that failed: its Capacities are looked at, and are unknown.
+      - alert: A2pCannotSee
+        expr: max by (placement) (a2p_capacities{phase="unknown"}) > 0
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "a2p cannot say what became of Capacities in {{ $labels.placement }}."
+          page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcannotsee
       # The refresh runs once a day, so evidence is a day old every day, and 26 hours are allowed.
       - alert: A2pEvidenceGetsOld
         expr: max by (module, placement) (a2p_evidence_age_seconds) > on (placement) group_left 0.95 * max by (placement) (a2p_evidence_max_age_seconds)
@@ -32,16 +40,22 @@ groups:
         annotations:
           summary: "A {{ $labels.kind }} in {{ $labels.placement }} has been {{ $labels.phase }} for {{ $value | humanizeDuration }}."
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcapacityisstuck
-      # The cluster renews a projected token when a fifth of its hour is left.
+      # The cluster renews a projected token when a fifth of its hour is left. One of another cluster can be like that, or be made by hand
+      # for a month: that nobody renewed it for a day tells them apart.
       - alert: A2pCredentialEnds
-        expr: min by (credential) (a2p_credential_expires_seconds{credential!="kubernetes"} < 7 * 86400 or a2p_credential_expires_seconds{credential="kubernetes"} < 600)
+        expr: >-
+          min by (credential) (
+          a2p_credential_expires_seconds{credential!~"kubernetes.*"} < 7 * 86400
+          or a2p_credential_expires_seconds{credential=~"kubernetes.*"} < 600
+          or a2p_credential_expires_seconds{credential=~"kubernetes/.+"} < 7 * 86400
+          and on (credential) delta(max by (credential) (a2p_credential_expires_seconds{credential=~"kubernetes/.+"})[1d:10m]) < -0.9 * 86400)
         labels: {severity: ticket}
         annotations:
           summary: "The credential of a2p for {{ $labels.credential }} ends in {{ $value | humanizeDuration }}, and nothing renewed it."
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcredentialends
       # A renewal of the GitLab token can take two minutes, in which the former one is refused. The query sees them for two more.
       - alert: A2pCredentialIsRefused
-        expr: sum by (system) (increase(a2p_upstream_call_duration_seconds_count{result="refused", system=~"gitlab|kubernetes"}[2m])) > 0
+        expr: sum by (system) (increase(a2p_upstream_call_duration_seconds_count{result="refused", system=~"gitlab|kubernetes.*"}[2m])) > 0
         for: 5m
         labels: {severity: page}
         annotations:

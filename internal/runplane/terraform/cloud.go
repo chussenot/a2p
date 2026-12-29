@@ -18,18 +18,18 @@ type cloud struct {
 const onGCP = name + "-gcp"
 
 // NewAWS is the module for what is made in an account of AWS.
-func NewAWS(p Pipelines, o runplane.Objects) runplane.Module {
-	return cloud{module{Module("aws"), p, o}, "aws"}
+func NewAWS(p Pipelines) runplane.Module {
+	return cloud{module{Module("aws"), p}, "aws"}
 }
 
 // NewGCP is the module for what is made in a project of Google Cloud.
-func NewGCP(p Pipelines, o runplane.Objects) runplane.Module {
-	return cloud{module{onGCP, p, o}, "gcp"}
+func NewGCP(p Pipelines) runplane.Module {
+	return cloud{module{onGCP, p}, "gcp"}
 }
 
 func (m cloud) Describe() runplane.Description {
 	return runplane.Description{
-		Name: m.name, Contract: 3, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "gitlab",
+		Name: m.name, Contract: 4, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "gitlab",
 		Providers: map[string][]string{"object-storage": {m.provider}, "access": {m.provider}},
 	}
 }
@@ -96,7 +96,7 @@ func (m cloud) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence,
 	case !l.OnMain && !ended && len(e.Resources) == 0: // nobody has said that it is gone
 		e.Resources = append(e.Resources, capacity.Resource{Kind: first[m.provider+" "+l.Kind.Name], Name: "this", State: capacity.Different})
 	case l.OnMain && l.Kind.Name == "access":
-		e.Resources = append(e.Resources, runplane.NewSight(l, m.objects).Granted(ctx))
+		e.Resources = append(e.Resources, runplane.NewSight(l).Granted(ctx))
 	}
 	return e, nil
 }

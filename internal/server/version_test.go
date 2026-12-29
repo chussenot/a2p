@@ -13,7 +13,6 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
-	"github.com/chussenot/a2p/internal/kube"
 	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/runplane/terraform"
 	"github.com/chussenot/a2p/internal/ucp"
@@ -48,8 +47,8 @@ func addLater(t *testing.T, since string) *capacity.Kind {
 	}
 	k.Plans = []capacity.Plan{{Name: "tiny", MemoryMiB: 1, StorageMiB: 2}, {Name: "large", MemoryMiB: 3, StorageMiB: 4}}
 	remove := capacity.Add(&k)
-	added = append(added, func(project *gitlab.Project, cluster *kube.Client) runplane.Module {
-		return laterModule{terraform.New(project, cluster), cluster}
+	added = append(added, func(project *gitlab.Project) runplane.Module {
+		return laterModule{terraform.New(project)}
 	})
 	t.Cleanup(func() {
 		remove()
@@ -58,10 +57,7 @@ func addLater(t *testing.T, since string) *capacity.Kind {
 	return &k
 }
 
-type laterModule struct {
-	runplane.Module
-	cluster runplane.Objects
-}
+type laterModule struct{ runplane.Module }
 
 func (m laterModule) Describe() runplane.Description {
 	d := m.Module.Describe()
@@ -81,7 +77,7 @@ func (laterModule) Connection(o runplane.Order) *runplane.Connection {
 // Observe finds one object, at /later/<name>.
 func (m laterModule) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
 	e, err := m.Module.Observe(ctx, l)
-	e.Resources = []capacity.Resource{runplane.NewSight(l, m.cluster).Resource(ctx, "Later", l.ResourceName(), "/later/"+l.Name, &struct{}{}, func() bool { return true })}
+	e.Resources = []capacity.Resource{runplane.NewSight(l).Resource(ctx, "Later", l.ResourceName(), "/later/"+l.Name, &struct{}{}, func() bool { return true })}
 	return e, err
 }
 

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -35,8 +36,10 @@ type Config struct {
 	TLS           *TLS       `json:"tls"`
 	GitLab        GitLab     `json:"gitlab"`
 	Kubernetes    Kubernetes `json:"kubernetes"`
-	Database      Database   `json:"database"`
-	LogLevel      slog.Level `json:"log_level"`
+	// Clusters are the further ones, by the names that placements give them (ADR-0025).
+	Clusters map[string]Kubernetes `json:"clusters"`
+	Database Database              `json:"database"`
+	LogLevel slog.Level            `json:"log_level"`
 
 	// Placements and Offerings add to what the code offers. The registry of modules checks them.
 	Placements []capacity.Placement `json:"placements"`
@@ -63,7 +66,7 @@ type GitLab struct {
 	TokenExpiresFile string `json:"token_expires_file"`
 }
 
-// Kubernetes is the cluster the server reads.
+// Kubernetes is a cluster that the server reads.
 type Kubernetes struct {
 	URL       string `json:"url"`
 	CAFile    string `json:"ca_file"`
@@ -99,7 +102,6 @@ func (c *Config) check() error {
 	for name, value := range map[string]string{
 		"listen": c.Listen, "public_url": c.PublicURL,
 		"gitlab.url": c.GitLab.URL, "gitlab.username": c.GitLab.Username, "gitlab.token_file": c.GitLab.TokenFile,
-		"kubernetes.url": c.Kubernetes.URL, "kubernetes.ca_file": c.Kubernetes.CAFile, "kubernetes.token_file": c.Kubernetes.TokenFile,
 		"database.url_file": c.Database.URLFile,
 	} {
 		if value == "" {
@@ -137,14 +139,28 @@ func (c *Config) check() error {
 	if err := checkURL(c.GitLab.URL, "https", "http"); err != nil {
 		return fmt.Errorf("gitlab.url: %w", err)
 	}
-	if err := checkURL(c.Kubernetes.URL, "https"); err != nil {
-		return fmt.Errorf("kubernetes.url: %w", err)
+	if err := checkToken(c.GitLab.TokenFile); err != nil {
+		return err
 	}
-	for _, file := range []string{c.GitLab.TokenFile, c.Kubernetes.TokenFile} {
-		if content, err := os.ReadFile(file); err != nil {
-			return err
-		} else if len(bytes.TrimSpace(content)) == 0 {
-			return fmt.Errorf("%s is empty", file)
+	if err := c.Kubernetes.check(); err != nil {
+		return fmt.Errorf("kubernetes.%w", err)
+	}
+	addresses := map[string]string{c.Kubernetes.URL: "kubernetes"}
+	for _, name := range slices.Sorted(maps.Keys(c.Clusters)) {
+		if !capacity.ValidWord(name) {
+			return fmt.Errorf("clusters: %q must have 1 to 32 lower-case letters, digits and hyphens, start with a letter and not end with a hyphen", name)
+		}
+		if err := c.Clusters[name].check(); err != nil {
+			return fmt.Errorf("clusters.%s.%w", name, err)
+		}
+		if other, taken := addresses[c.Clusters[name].URL]; taken {
+			return fmt.Errorf("clusters.%s.url is that of %s: one cluster has one name", name, other)
+		}
+		addresses[c.Clusters[name].URL] = "clusters." + name
+	}
+	for _, p := range c.Placements {
+		if _, ok := c.Clusters[p.Cluster]; !ok && p.Cluster != "" {
+			return fmt.Errorf("placement %q: clusters has no %q", p.Name, p.Cluster)
 		}
 	}
 	if file := c.GitLab.TokenExpiresFile; file != "" {
@@ -153,6 +169,27 @@ func (c *Config) check() error {
 		}
 	}
 	return nil
+}
+
+func (k Kubernetes) check() error {
+	if k.CAFile == "" {
+		return errors.New("ca_file is missing")
+	}
+	if err := checkURL(k.URL, "https"); err != nil {
+		return fmt.Errorf("url: %w", err)
+	}
+	if err := checkToken(k.TokenFile); err != nil {
+		return fmt.Errorf("token_file: %w", err)
+	}
+	return nil
+}
+
+func checkToken(file string) error {
+	content, err := os.ReadFile(file)
+	if err == nil && len(bytes.TrimSpace(content)) == 0 {
+		err = fmt.Errorf("%s is empty", file)
+	}
+	return err
 }
 
 // checkURL accepts a scheme and a host, and nothing after them.
@@ -169,9 +206,19 @@ func (c *Config) Project() *gitlab.Project {
 	return gitlab.New(c.GitLab.URL, c.GitLab.ProjectID, c.GitLab.Username, c.GitLab.TokenFile)
 }
 
-// Cluster is the client of Kubernetes that the server and its modules share.
-func (c *Config) Cluster() (*kube.Client, error) {
-	return kube.New(c.Kubernetes.URL, c.Kubernetes.CAFile, c.Kubernetes.TokenFile)
+// Kube has a client for each cluster, by the name that placements give it: that of a2p has none.
+func (c *Config) Kube() (map[string]*kube.Client, error) {
+	clients := map[string]*kube.Client{}
+	var err error
+	if clients[""], err = kube.New("", c.Kubernetes.URL, c.Kubernetes.CAFile, c.Kubernetes.TokenFile); err != nil {
+		return nil, err
+	}
+	for name, k := range c.Clusters {
+		if clients[name], err = kube.New(name, k.URL, k.CAFile, k.TokenFile); err != nil {
+			return nil, err
+		}
+	}
+	return clients, nil
 }
 
 // loopback says whether only this machine can reach the server.

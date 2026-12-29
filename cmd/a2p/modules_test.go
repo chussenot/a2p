@@ -11,7 +11,7 @@ import (
 // What agents and readers are told of who provides each kind. The registry refuses a program that
 // has a kind without a module.
 func TestModules(t *testing.T) {
-	r, err := modules(&server.Config{}, nil, nil)
+	r, err := modules(&server.Config{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestModuleOfACloud(t *testing.T) {
 			{Kind: "access", Module: "terraform-aws", Placements: []string{"aws-dev-eu"}, Settings: capacity.Parameters{"root_module": 1}},
 		},
 	}
-	r, err := modules(c, nil, nil)
+	r, err := modules(c, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,14 +53,14 @@ func TestModuleOfACloud(t *testing.T) {
 		}
 	}
 	c.Offerings[0].Module = "terraform" // which makes things in the cluster
-	if _, err := modules(c, nil, nil); err == nil {
+	if _, err := modules(c, nil); err == nil {
 		t.Error("the module of the cluster was taken for a storage")
 	}
 }
 
 // sources are those that the program gives the store.
 func sources(w capacity.Way) (applied, available string, readable bool) {
-	r, err := modules(&server.Config{}, nil, nil)
+	r, err := modules(&server.Config{}, nil)
 	if err != nil {
 		panic(err)
 	}
@@ -69,7 +69,7 @@ func sources(w capacity.Way) (applied, available string, readable bool) {
 
 func ways(t *testing.T) capacity.Ways {
 	t.Helper()
-	r, err := modules(&server.Config{}, nil, nil)
+	r, err := modules(&server.Config{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
