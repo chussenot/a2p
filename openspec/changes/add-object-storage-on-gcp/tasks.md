@@ -38,7 +38,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Documentation, review and archive (a2p-m5r.5)
 
-- [ ] 5.1 `docs-curator`: how to prepare a project, how a pod uses an access inside and outside GKE, the differences of both clouds
+- [x] 5.1 `docs-curator`: how to prepare a project, how a pod uses an access inside and outside GKE, the differences of both clouds
 - [ ] 5.2 A review of security by a fresh reviewer; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: all
