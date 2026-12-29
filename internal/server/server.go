@@ -419,6 +419,9 @@ func (s *Server) fail(w http.ResponseWriter, c *call, err error) {
 		protocol = &ucp.Error{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Content: "A system the server depends on did not answer. Try again."}
 	default:
 		c.log.Error("upstream", "error", err.Error())
+		if errors.Is(err, upstream.ErrRefused) { // as while the platform renews the credential, which takes about a minute
+			w.Header().Set("Retry-After", "30")
+		}
 		protocol = &ucp.Error{Status: http.StatusBadGateway, Code: "upstream_refused", Content: "A system the server depends on refused the server's request."}
 	}
 	if business != nil && !ucp.HasOutcome(c.version, business.code) {
