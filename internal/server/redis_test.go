@@ -28,7 +28,7 @@ const (
 // alice lists the plan small only; that of bob lists none, which allows both.
 func newRedisWorld(t *testing.T) *world {
 	t.Helper()
-	declare(t, ucp.Versions...)
+	declare(t, former...)
 	w := newWorld(t)
 	w.policy("alice", `{"kinds":{"redis":{"values":{"plan":["small"]}},"cache":{},"namespace":{}}}`)
 	w.policy("bob", bothPlans)

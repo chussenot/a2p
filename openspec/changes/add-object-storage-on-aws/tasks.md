@@ -40,7 +40,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Jobs with a role (a2p-45r.5)
 
-- [ ] 5.1 Identity tokens in the pipelines project, the claims of `sub`, one role per placement and command, the names of sessions
+- [ ] 5.1 Identity tokens in the pipeline, with the `sub` that `scripts/gitlab.sh` sets, one role per placement and command, the names of sessions
 - Files: `templates/a2p-terraform.yml`, `platform/gitlab-groups/`, `docs/how-to/`
 - Requirements: cloud-placement: Execution identities are short-lived and separate; Resources tell where they come from
 - Depends on: 3
@@ -48,7 +48,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 6. Proof on AWS (a2p-45r.6)
 
-- [ ] 6.1 The scenario `aws`: the eight points of the design's acceptance and its table of security, each with the refusal of the cloud
+- [ ] 6.1 The scenario `aws`: the nine points of the design's acceptance and its table of security, each with the refusal of the cloud
 - [ ] 6.2 Its evidence, with dates and without numbers of accounts, in the notes of this bead
 - Files: `scripts/e2e.py`
 - Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: all; agent-access: a2p has no identity in a cloud

@@ -18,6 +18,7 @@ var mysql = service(Kind{
 		"It is one pod with one volume and no backup, and a full volume stops the service until an operator enlarges or empties it. " +
 		"A pod that does not start shows as reconciling until it starts or the mysql is released.",
 	Attachable:     true,
+	Interface:      "mysql",
 	SecretKeys:     []string{"host", "port", "username", "password", "database", "url", "rotation"},
 	attachmentName: 28, // the user is att_<name>, and an account of MySQL has 32 characters at most
 	Loss:           "the mysql, its database, its volume and its accounts: nothing of them can be restored",

@@ -23,7 +23,7 @@ func New(c runplane.Commits, o runplane.Objects) runplane.Module { return module
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "argocd", Contract: 2, Format: 2, Engine: "argocd", Applied: "argocd", Available: "argocd",
+		Name: "argocd", Contract: 3, Format: 2, Engine: "argocd", Applied: "argocd", Available: "argocd",
 		Kinds: []string{"cache", "redis", "postgresql", "mysql", "rabbitmq", "kafka", "attachment"},
 		Providers: map[string][]string{
 			"redis": inCluster, "postgresql": inCluster, "mysql": inCluster, "rabbitmq": inCluster, "kafka": inCluster, "attachment": inCluster,
@@ -73,7 +73,7 @@ func (m module) Parse(at runplane.Order, content []byte) (runplane.Order, error)
 	return runplane.ReadBack(m, found, content, found.Owner, found.Parameters)
 }
 
-func (m module) Connection(o runplane.Order) any {
+func (m module) Connection(o runplane.Order) *runplane.Connection {
 	if connection := m.formats[o.Kind.Name].connection; connection != nil {
 		return connection(o)
 	}

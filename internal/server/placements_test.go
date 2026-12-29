@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -40,7 +41,7 @@ func (w *world) offers(placements, offerings string) {
 // newPlacementWorld is a world with these offers, where alice can have them in both placements.
 func newPlacementWorld(t *testing.T) *world {
 	t.Helper()
-	declare(t, ucp.Versions...)
+	declare(t, former...)
 	w := newWorld(t)
 	w.offers(localB, tinyInB+","+attachmentInB)
 	w.policy("alice", mayTinyInB)
@@ -61,6 +62,34 @@ func (w *world) installedIn(placement string, compared int) service {
 	s.installed("Synced", "Healthy", nil)
 	s.namespace("Active")
 	return s
+}
+
+// Two agents, of which one may not have the plan: in 2027-01-01 each reads the plans that it can have.
+func TestPlansOfTwoAgents(t *testing.T) {
+	w := newPlacementWorld(t)
+	w.policy("bob", `{"kinds":{"redis":{}}}`)
+	declare(t, ucp.Versions...)
+	w.server = w.start()
+	plans := func(agent string) (names []any) {
+		a := w.get(agent, "/v1/kinds")
+		if strings.Contains(a.raw, "local") {
+			t.Errorf("%s reads where: %s", agent, a.raw)
+		}
+		for _, p := range kindOf(a, "redis")["parameters"].([]any)[0].(map[string]any)["plans"].([]any) {
+			names = append(names, p.(map[string]any)["plan"])
+		}
+		return names
+	}
+	if alice, bob := fmt.Sprint(plans("alice")), fmt.Sprint(plans("bob")); alice != "[small tiny]" || bob != "[small medium]" {
+		t.Errorf("alice reads %s, and bob %s", alice, bob)
+	}
+	w.want(w.send("alice", http.MethodPost, capacities, createTiny, 1), 202, "")
+	w.follow()
+	for _, path := range []string{capacities, capacities + "/redis.x", capacities + "/redis.x/history"} {
+		if a := w.get("alice", path); a.status != http.StatusOK || strings.Contains(a.raw, "local") {
+			t.Errorf("%s says where it is: %s", path, a.raw)
+		}
+	}
 }
 
 func TestPlacementIsChosen(t *testing.T) {

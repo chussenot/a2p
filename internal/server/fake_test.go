@@ -133,7 +133,9 @@ type fakeListed struct {
 
 type fakePipeline struct {
 	id, commit int
-	job        string
+	job        string // its status
+	// Of a job of a2p-terraform: its name, and what it says of the Capacity with this id.
+	name, uid, document string
 }
 
 type toldJob struct {
@@ -280,6 +282,8 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 		return 200, list
 	case path == "/repository/commits/main":
 		return 200, map[string]any{"id": sha(g.head)}
+	case strings.HasPrefix(path, "/repository/commits/"):
+		return 200, map[string]any{"id": strings.TrimPrefix(path, "/repository/commits/"), "committed_date": "2026-12-24T09:00:00.000Z"}
 	case path == "/repository/compare":
 		c, ok := g.branches[q.Get("to")]
 		if !ok || q.Get("from") != "main" {
@@ -349,15 +353,25 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 				last = toldJob{p.job, time.Now()}
 				g.told[p.id] = last
 			}
-			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id),
+			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "source": "push", "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id),
 				"status": cmp.Or(p.job, "success"), "updated_at": last.at})
 		}
+		if q.Get("sort") == "asc" {
+			slices.Reverse(list)
+		}
 		return 200, list
+	case strings.HasPrefix(path, "/jobs/"):
+		for _, p := range g.pipelines {
+			if path == fmt.Sprintf("/jobs/%d/artifacts/evidence/%s.json", p.id, p.uid) {
+				return 200, p.document
+			}
+		}
+		return 404, nil
 	case strings.HasSuffix(path, "/jobs"):
 		for _, p := range g.pipelines {
 			if path == fmt.Sprintf("/pipelines/%d/jobs", p.id) && p.job != "" {
 				// It began a minute after that of the pipeline before, and took 30 seconds.
-				job := map[string]any{"name": "apply terraform/platform", "status": p.job, "started_at": fmt.Sprintf("2026-12-24T10:%02d:00.5Z", p.id), "finished_at": nil}
+				job := map[string]any{"id": p.id, "name": cmp.Or(p.name, "apply terraform/platform"), "status": p.job, "started_at": fmt.Sprintf("2026-12-24T10:%02d:00.5Z", p.id), "finished_at": nil}
 				if p.job != "running" {
 					job["finished_at"] = fmt.Sprintf("2026-12-24T10:%02d:30Z", p.id)
 				}
@@ -483,6 +497,8 @@ func (g *fakeGitLab) merge(n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	m := g.requests[n-1]
+	c := g.branches[m.branch]
+	former := g.files[c.path]
 	g.push(m.branch)
 	m.state, m.merged, m.sha = "merged", m.created.Add(time.Minute), sha(g.head)
 	if !m.merged.After(g.lastMerge) { // it was opened again
@@ -490,7 +506,26 @@ func (g *fakeGitLab) merge(n int) {
 	}
 	g.lastMerge = m.merged
 	delete(g.branches, m.branch)
-	g.pipelines = append(g.pipelines, fakePipeline{len(g.pipelines) + 1, g.head, g.apply})
+	g.pipelines = append(g.pipelines, fakePipeline{id: len(g.pipelines) + 1, commit: g.head, job: g.apply})
+	if strings.HasPrefix(c.path, "capacity/terraform/") {
+		g.applied(&g.pipelines[len(g.pipelines)-1], cmp.Or(former, c.content), c.action == "delete")
+	}
+}
+
+// applied is what a2p-terraform publishes of a file, or of one that was removed.
+func (g *fakeGitLab) applied(p *fakePipeline, content string, removed bool) {
+	var file terraform.Request
+	_ = json.Unmarshal([]byte(content), &file)
+	d := terraform.Document{
+		Schema: 1, UID: file.UID, Capacity: capacity.ID(file.Kind, file.Name), Module: "terraform", Placement: capacity.Local, Revision: sha(p.commit), Action: "apply",
+		Outcome: "succeeded", Ended: removed, BeganAt: time.Date(2026, 12, 24, 10, p.id, 1, 0, time.UTC), EndedAt: time.Date(2026, 12, 24, 10, p.id, 29, 0, time.UTC),
+		Resources: []terraform.DocumentResource{},
+	}
+	if p.job == "failed" {
+		d.Outcome, d.Ended, d.Message = "failed", false, "exceeded quota"
+	}
+	said, _ := json.Marshal(d)
+	p.name, p.uid, p.document = "apply "+capacity.Local, file.UID, string(said)
 }
 
 // now is a time after all that was made and merged.

@@ -16,7 +16,7 @@ A strangler, not a rewrite: each step ships, and each can be the last one for a 
 | B | `record-executions` | The module and the format of each Capacity are recorded; an execution has an id, a revision and times | `terraform`, `crossplane`, `argocd`, `observe`, `recovery` pass; a database of the former version migrates with its Capacities |
 | B | `add-offerings-and-placements` | An operator declares offerings and placements; policies open them; the placement of each Capacity is recorded | A second placement on the local cluster is refused to one agent and given to another |
 | B | `run-terraform-per-capacity` | Terraform keeps one state per Capacity and publishes evidence, which has its own age; a branch can run no code | On the local cluster, for new namespaces: two agents apply at once, one fails, the other does not notice; the document and Kubernetes agree |
-| B | `add-engine-neutral-capability` | The next version of the capability, without the engine; closes `a2p-xrn` | Clients of the three versions side by side |
+| B | `add-engine-neutral-capability` | Version `2027-01-01` of the capability, without the engine; closes `a2p-xrn` | Clients of the three versions side by side |
 | C | `add-object-storage-on-aws` | The kinds `object-storage` and `access`, by Terraform | [Real proof](#proof) in an AWS account for tests |
 | C | `run-crossplane-on-aws` | The same kinds by Crossplane, which then makes new ones | The same steps with each engine give the same answers |
 | D | `add-object-storage-on-gcp` | The same kinds on GCP, by both engines | The same proof in a GCP project |
@@ -83,7 +83,7 @@ role without the boundary is created; a workload of another namespace, or anothe
 
 | Uncertain | Why it matters | Fallback |
 |---|---|---|
-| That GitLab's token carries the audience that the job of the pipelines' project states, and that a trust policy can test it beside `sub` | Placements that share a GitLab are apart | One project of requests per placement |
+| That GitLab's token carries the audience that the definition of the job states, and that a trust policy can test it beside `sub` | Placements that share a GitLab are apart | One project of requests per placement |
 | How a live AWS session behaves when its role is deleted | The order of a revocation | Deny first, then delete: documented |
 | A provider's ProviderConfig with a ServiceAccount of its namespace, published for AWS on 2026-12-24 | One identity per placement in one cluster | One role that assumes the others |
 | Memory of the AWS and GCP providers on a 16 GB machine | The proof here | Only the packages for storage and IAM; replace the default activation |

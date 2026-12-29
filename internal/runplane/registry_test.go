@@ -33,7 +33,9 @@ func (f fake) File(o runplane.Order) string {
 	return f.directory + o.Kind.Name + "/" + o.Name + ".json"
 }
 
-func (f fake) Connection(runplane.Order) any { return f.name }
+func (f fake) Connection(runplane.Order) *runplane.Connection {
+	return &runplane.Connection{Interface: f.name}
+}
 
 func (f fake) CheckOffering(o capacity.Offering, places []capacity.Placement) []error {
 	if o.Settings["size"] == nil {
@@ -65,7 +67,7 @@ func TestRegistryFaults(t *testing.T) {
 				fake{name: "a", contract: current, kinds: []string{"one", "two", "three"}},
 				fake{name: "b", contract: current + 1, kinds: []string{"two"}},
 			},
-			want: []string{"the module b was written for version 3 of the contract of modules, and this is 2", "two has two modules: a and b"},
+			want: []string{"the module b was written for version 4 of the contract of modules, and this is 3", "two has two modules: a and b"},
 		},
 		"the same name": {
 			modules: []runplane.Module{fake{name: "a", contract: current, kinds: []string{"one", "two"}}, fake{name: "a", contract: current, kinds: []string{"three"}}},
@@ -148,15 +150,15 @@ func TestWays(t *testing.T) {
 		t.Errorf("the directories are %v", got)
 	}
 	for way, want := range map[capacity.Way]string{
-		{Module: "a", Format: 1}: "true a a b a",
-		{Module: "a", Format: 3}: "true a a b a",
-		{Module: "a", Format: 4}: "false a gitlab gitlab <nil>",
-		{Module: "b", Format: 2}: "false b gitlab gitlab <nil>",
-		{Module: "c", Format: 1}: "false c gitlab gitlab <nil>",
+		{Module: "a", Format: 1}: "true a a b true",
+		{Module: "a", Format: 3}: "true a a b true",
+		{Module: "a", Format: 4}: "false a gitlab gitlab false",
+		{Module: "b", Format: 2}: "false b gitlab gitlab false",
+		{Module: "c", Format: 1}: "false c gitlab gitlab false",
 	} {
 		applied, available, readable := r.Sources(way)
 		connection := r.Connection(way, runplane.Order{Kind: kinds[0], Name: "x"})
-		if got := fmt.Sprint(readable, " ", r.Engine(way.Module), " ", applied, " ", available, " ", connection); got != want {
+		if got := fmt.Sprint(readable, " ", r.Engine(way.Module), " ", applied, " ", available, " ", connection != nil); got != want {
 			t.Errorf("%v: %q, want %q", way, got, want)
 		}
 	}
@@ -182,7 +184,7 @@ func TestDeclared(t *testing.T) {
 		"whole":                   {offerings: offered("a", size, "local"), older: 1},
 		"a setting that is wrong": {placements: []capacity.Placement{b}, offerings: offered("a", nil, "local"), older: 1, want: []string{"offering redis.tiny: size is missing, for 1 placements"}},
 		"two faults": {offerings: offered("c", size, "local"), older: 1, contract: 1, want: []string{
-			"the module a was written for version 3 of the contract of modules, and this is 2", `offering redis.tiny: there is no module "c"`}},
+			"the module a was written for version 4 of the contract of modules, and this is 3", `offering redis.tiny: there is no module "c"`}},
 		"the domain's faults with the others": {offerings: offered("c", size, "nowhere"), older: 1, want: []string{
 			`offering redis.tiny: there is no placement "nowhere"`, `offering redis.tiny: there is no module "c"`}},
 		"module and provider do not fit": {placements: []capacity.Placement{cloud}, offerings: offered("b", size, "cloud"), older: 1, other: map[string][]string{"redis": {"gcp"}}, want: []string{

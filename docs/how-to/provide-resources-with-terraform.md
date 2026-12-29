@@ -60,7 +60,7 @@ This applies `main`. Until an apply has succeeded, every plan fails at `terrafor
    three resources and destroys none.
 
 5. Merge the request in GitLab, without squashing. The pipeline of `main` applies it.
-   If GitLab asks for a rebase, do it on your machine and push again: its own button makes
+   On a conflict, merge or rebase on your machine and push again: GitLab's own button makes
    other commits than those you will merge on GitHub.
 
 6. Check the result:
@@ -78,10 +78,11 @@ If you merge on GitHub only, nothing is applied until GitLab has the new `main`:
 `git fetch origin`, then `scripts/gitlab.sh push`.
 
 The files of [`terraform/platform/capacity/`](../../terraform/platform/capacity/) are
-namespaces that agents requested, one JSON file each: `NAME.json` makes `a2p-ns-NAME`, with
-its owner as an annotation. `a2p serve` writes them in merge requests, which you read and
-merge like your own; do not edit them by hand. A malformed file fails every plan, which
-names it.
+namespaces that agents requested while the server had no [offering](../reference/cli.md#offerings)
+for them, one JSON file each: `NAME.json` makes `a2p-ns-NAME`, with its owner as an annotation.
+`a2p serve` writes them in merge requests, which you read and merge like your own; do not edit
+them by hand. A malformed file fails every plan, which names it. A namespace from an offering is
+elsewhere, with [a state of its own](../reference/a2p-terraform.md).
 
 ## Change or remove capacity
 
@@ -123,15 +124,18 @@ In this repository:
        inputs: {directory: terraform/network, image: "a2p/terraform:VERSIONS", plan_tags: [terraform-plan], apply_tags: [terraform-apply]}
    ```
 
-4. Merge it. The plan of this first merge request fails, because the state does not exist
-   yet: the apply creates it.
+4. Merge it on GitHub, then `git fetch origin` and `scripts/gitlab.sh push`. This sends the pipeline to
+   the branch `pipelines`, from where GitLab takes it: a `.gitlab-ci.yml` or a template that you change on
+   another branch in GitLab has no effect. The apply that follows creates the state, without which every plan of the
+   directory fails.
 
-From another GitLab project, replace `local:` (not tested):
+In another GitLab project, replace `local:` (not tested). Whoever starts a pipeline there needs to read `root/a2p`, and
+the project needs runners of its own: those of `root/a2p` take no other jobs.
 
 ```yaml
 include:
   - project: root/a2p
-    ref: main
+    ref: pipelines
     file: /templates/terraform.yml
     inputs:
       directory: terraform
@@ -146,7 +150,8 @@ The inputs are in the [reference](../reference/harness.md#gitlab-pipeline). Set
 2. Write the new version in the image's tag in `.gitlab-ci.yml` and in the default image
    of [`templates/terraform.yml`](../../templates/terraform.yml). For a new minor version,
    also change `required_version` in
-   [`versions.tf`](../../terraform/platform/versions.tf).
+   [`versions.tf`](../../terraform/platform/versions.tf), and see that every version of the
+   [root modules](../../terraform/modules/) accepts it: their image has the same Terraform.
 3. [Check and load the image](#check-and-load-the-image).
 
 ## Bump the provider
@@ -161,12 +166,14 @@ The inputs are in the [reference](../reference/harness.md#gitlab-pipeline). Set
 2. Write the new version in the image's tag in `.gitlab-ci.yml`.
 3. [Check and load the image](#check-and-load-the-image).
 
+The root modules of requested Capacities have versions of their own: for them, [write the next one](write-a-root-module.md).
+
 ## Check and load the image
 
 ```bash
 scripts/terraform_test.sh     # fails when the versions disagree
 git commit ...
-scripts/platform.sh up        # builds the image and loads it into the node
+scripts/platform.sh up        # builds the image, loads it into the node, and sends GitHub's main
 ```
 
-Do this before pushing to GitLab: a job cannot pull an image the node lacks.
+`scripts/gitlab.sh push` does the same for the commit that it sends, before `main` moves: a job cannot pull an image the node lacks.

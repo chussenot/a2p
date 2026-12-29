@@ -50,6 +50,10 @@ A release SHALL remove the permission first and the identity afterwards. `releas
 - **WHEN** the owner releases the namespace or the service that an access names
 - **THEN** the outcome is `in_use`
 
+#### Scenario: Namespace in use, seen from a former version
+- **WHEN** the owner releases, in `2026-12-25`, a namespace that an access and an attachment name
+- **THEN** the outcome is `in_use`, and its message names the attachment and says that one other Capacity uses the namespace, without its kind or name
+
 ### Requirement: An access is made where its service is
 The module and the placement of an access SHALL be those of its service. An agent whose policy names the kind `access` SHALL NOT need the placement in addition.
 

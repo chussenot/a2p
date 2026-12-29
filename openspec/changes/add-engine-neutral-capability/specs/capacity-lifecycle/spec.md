@@ -7,4 +7,4 @@ Every inspected Capacity SHALL report three conditions, `Accepted`, `Applied` an
 
 #### Scenario: Kubernetes does not answer
 - **WHEN** GitLab answers and the Kubernetes API does not
-- **THEN** `Available` is `Unknown` with the reason `kubernetes_unavailable`, the phase is `unknown`, and the desired state is still reported
+- **THEN** `Available` is `Unknown` with the reason `kubernetes_unavailable`, or `provider_unavailable` from `2027-01-01` on, the phase is `unknown`, and the desired state is still reported

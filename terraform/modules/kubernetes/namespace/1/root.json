@@ -1,0 +1,4 @@
+{
+  "data": ["kubernetes_namespace_v1.this"],
+  "loss": "The namespace is removed with everything in it."
+}

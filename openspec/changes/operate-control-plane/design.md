@@ -59,7 +59,7 @@ What an engine runs for a Capacity is stated in its file: for Argo CD the revisi
 
 - `scripts/rollout.sh <placement> <kind> [--to <version>] [--first 1]` makes one branch that changes the version in files of a placement, and a merge request with the list. It runs as the operator. With `--settings` it does the same for the settings of an offering. a2p does not write it, and records at the next observation that `main` changed without a request, as `capacity-observation` says.
 - The revision of a chart becomes a commit instead of `main`; nobody can make a tag in the project of requests. Admission lets only listed revisions pass (`add-offerings-and-placements`), so a rollout has three merge requests: the platform lists the new commit beside the former one; `rollout.sh` changes the files, which works in both directions as long as both are listed; the platform takes the former one off the list once no file names it, which the script tests.
-- The image with Terraform and its providers is one per placement, in the pipelines project. A new one is tried first with `a2p-terraform refresh` over all files: a provider that sees a difference is found before it is used.
+- The image with Terraform and its providers is one per placement, named by the pipeline. A new one is tried first with `a2p-terraform refresh` over all files: a provider that sees a difference is found before it is used.
 - Taking back is the same with the former version.
 
 ## Backup

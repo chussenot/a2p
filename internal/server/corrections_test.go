@@ -228,7 +228,7 @@ func TestImportOfReleaseFoundOnMain(t *testing.T) {
 	w.gitlab.set(nil, nil)
 	w.gitlab.edit(func() {
 		w.gitlab.push(w.gitlab.made[1])
-		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{2, w.gitlab.head, "success"})
+		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{id: 2, commit: w.gitlab.head, job: "success"})
 	})
 	w.expire()
 	w.deliver(1)

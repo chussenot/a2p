@@ -7,12 +7,47 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/runplane/runplanetest"
 	"github.com/chussenot/a2p/internal/runplane/terraform"
 )
+
+// simple is Terraform with its first format alone, whatever format it is asked for.
+type simple struct{ runplane.Module }
+
+func (m simple) Describe() runplane.Description {
+	d := m.Module.Describe()
+	d.Format, d.Providers = 1, nil
+	return d
+}
+
+func (m simple) File(o runplane.Order) string {
+	o.Format = 1
+	return m.Module.File(o)
+}
+
+func (m simple) Render(o runplane.Order) ([]byte, error) {
+	o.Format = 1
+	return m.Module.Render(o)
+}
+
+func (m simple) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
+	format := at.Format
+	at.Format = 1
+	found, err := m.Module.Parse(at, content)
+	if err == nil {
+		found.Format = format
+	}
+	return found, err
+}
+
+func (m simple) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
+	l.Format = 1
+	return m.Module.Observe(ctx, l)
+}
 
 // altered is a module that passes, with one method that a test replaced.
 type altered struct {
@@ -21,7 +56,7 @@ type altered struct {
 	file       func(runplane.Order) string
 	render     func(runplane.Order, []byte) []byte
 	parse      func(runplane.Order, []byte) (runplane.Order, error)
-	connection any
+	connection *runplane.Connection
 	observe    func(context.Context, runplane.Look, runplane.Evidence, error) (runplane.Evidence, error)
 }
 
@@ -55,7 +90,7 @@ func (m altered) Parse(at runplane.Order, content []byte) (runplane.Order, error
 	return m.Module.Parse(at, content)
 }
 
-func (m altered) Connection(runplane.Order) any { return m.connection }
+func (m altered) Connection(runplane.Order) *runplane.Connection { return m.connection }
 
 func (m altered) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
 	e, err := m.Module.Observe(ctx, l)
@@ -157,7 +192,7 @@ func TestFormats(t *testing.T) {
 		"always the first":                 {two, func(runplane.Order, []byte) int { return 1 }, "(format 2)"},
 	} {
 		faults := strings.Join(runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
-			return moreFormats{terraform.New(g, o), tt.directories, tt.reads}
+			return moreFormats{simple{terraform.New(g, o)}, tt.directories, tt.reads}
 		}, nil), "\n")
 		if tt.want == "" && faults != "" || !strings.Contains(faults, tt.want) {
 			t.Errorf("%s: %q, want %q", name, faults, tt.want)
@@ -175,7 +210,7 @@ func (m oneDirectory) File(o runplane.Order) string {
 
 func TestPlacementForgotten(t *testing.T) {
 	faults := runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
-		return oneDirectory{moreFormats{terraform.New(g, o), [2]string{"a", "b"}, func(at runplane.Order, _ []byte) int { return at.Format }}}
+		return oneDirectory{moreFormats{simple{terraform.New(g, o)}, [2]string{"a", "b"}, func(at runplane.Order, _ []byte) int { return at.Format }}}
 	}, nil)
 	if want := "two placements have the path a/x/x.json"; !strings.Contains(strings.Join(faults, "\n"), want) {
 		t.Errorf("no fault %q in %q", want, faults)
@@ -185,7 +220,7 @@ func TestPlacementForgotten(t *testing.T) {
 // Each rule of the conformance test, broken once: a test that finds nothing proves nothing.
 func TestARuleBroken(t *testing.T) {
 	if faults := runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
-		return altered{Module: terraform.New(g, o)}
+		return altered{Module: simple{terraform.New(g, o)}}
 	}, nil); faults != nil {
 		t.Fatalf("a module that passes: %v", faults)
 	}
@@ -242,7 +277,10 @@ func TestARuleBroken(t *testing.T) {
 			}
 		},
 		"has a field for a credential": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
-			m.connection = map[string]string{"password": "x"}
+			m.connection = &runplane.Connection{Attributes: map[string]any{"password": "x"}}
+		},
+		"its connection is not what the table of kinds says of it": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.connection = &runplane.Connection{Interface: "redis", Attributes: map[string]any{"host": "x"}}
 		},
 		"with a file that cannot be read: panic": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.observe = func(_ context.Context, l runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
@@ -322,6 +360,12 @@ func TestARuleBroken(t *testing.T) {
 				return e, err
 			}
 		},
+		"the evidence is of": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				e.At = time.Now().Add(time.Hour)
+				return e, err
+			}
+		},
 		"a Secret was read": func(m *altered, _ *runplanetest.GitLab, o *runplanetest.Objects) {
 			m.observe = func(ctx context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
 				_, _ = o.Get(ctx, "/api/v1/namespaces/a2p-ns-x/secrets/x", &struct{}{})
@@ -330,7 +374,7 @@ func TestARuleBroken(t *testing.T) {
 		},
 	} {
 		faults := runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
-			m := altered{Module: terraform.New(g, o)}
+			m := altered{Module: simple{terraform.New(g, o)}}
 			breaks(&m, g, o)
 			return m
 		}, nil)

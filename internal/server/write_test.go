@@ -722,7 +722,7 @@ func samples(t *testing.T, dir string, versions []string) {
 	inspect("ready", "ready observed")
 	keep("capacities_answer", "one", w.get("alice", capacities).raw)
 	w.kube.fail(500)
-	inspect("unknown", "unknown kubernetes_unavailable")
+	inspect("unknown", "unknown "+reasonIn(versions[len(versions)-1], "kubernetes_unavailable"))
 	w.kube.fail(0)
 	outcome(w.send("alice", http.MethodPut, teamA, `{"parameters":`+small+`}`, 2), "no_change")
 	outcome(w.send("alice", http.MethodPut, teamA, `{"parameters":{}}`, 2), "invalid_parameters")
@@ -866,16 +866,33 @@ func samples(t *testing.T, dir string, versions []string) {
 		keep("receipt_answer", "attachment-release", w.send("alice", http.MethodPost, attachmentX+"/release", "", 3).raw)
 	}
 
-	// Beside a Capacity of a kind that came with the latest version, which alice requested with
+	// Beside a Capacity of a kind that came with each later version, which alice requested with
 	// a profile that declared it: every operation, whether these versions have the kind or not.
-	addLater(t)
+	for _, since := range ucp.Versions[1:] {
+		t.Run("beside a kind of "+since, func(t *testing.T) { besideLater(t, keep, since, versions) })
+	}
+	a := refusedInUse(versions[len(versions)-1], &logBuffer{}, namedByAttachments)
+	if a.status == 200 {
+		outcome(a, "in_use")
+	} else {
+		w.want(a, 403, "forbidden")
+		keep("error", "403-in_use", a.raw)
+	}
+}
+
+func besideLater(t *testing.T, keep func(schema, name, content string), since string, versions []string) {
+	addLater(t, since)
 	declare(t, ucp.Versions...)
-	w = newWorld(t)
+	w := newWorld(t)
 	w.policy("alice", bothKinds)
 	w.want(w.send("alice", http.MethodPost, capacities, createLater, 1), 202, "")
 	w.want(w.create("alice", 2), 202, "")
 	declare(t, versions...)
 	w.server = w.start()
+	if since != ucp.Version20261225 {
+		all := keep
+		keep = func(schema, name, content string) { all(schema, name+"-of-"+since, content) }
+	}
 	keep("kinds_answer", "beside-a-later-kind", w.get("alice", "/v1/kinds").raw)
 	keep("capacities_answer", "beside-a-later-kind", w.get("alice", capacities).raw)
 	for name, a := range map[string]reply{
@@ -895,12 +912,5 @@ func samples(t *testing.T, dir string, versions []string) {
 			schema = "receipt_answer"
 		}
 		keep(schema, "later-kind-"+name, a.raw)
-	}
-	a := refusedInUse(versions[len(versions)-1], &logBuffer{}, namedByAttachments)
-	if a.status == 200 {
-		outcome(a, "in_use")
-	} else {
-		w.want(a, 403, "forbidden")
-		keep("error", "403-in_use", a.raw)
 	}
 }

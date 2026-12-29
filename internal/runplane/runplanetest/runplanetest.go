@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
@@ -155,6 +157,9 @@ func checkFiles(k, second Kind, d runplane.Description, as func(runplane.Module,
 		if err != nil || secretField.Match(content) || secretField.Match(connection) {
 			fail("%s: the file or the connection has a field for a credential (%v): %s", k.Name, err, connection)
 		}
+		if !agrees(k.Connection("x", p), k.Kind, p) {
+			fail("%s: its connection is not what the table of kinds says of it: %s", k.Name, connection)
+		}
 
 		added, changed := altered(content)
 		for at, file := range changed {
@@ -185,6 +190,25 @@ func checkFiles(k, second Kind, d runplane.Description, as func(runplane.Module,
 		}
 	}
 	_ = k.Connection("x", nil) // before anything is known of it
+}
+
+// agrees says whether a connection has the interface and the attributes, or the keys, that the table of kinds
+// promises to agents.
+func agrees(c *runplane.Connection, k *capacity.Kind, p capacity.Parameters) bool {
+	if k == capacity.Attachment {
+		id, _ := p["service"].(string)
+		service, _ := capacity.ParseID(id)
+		return c != nil && c.Secret != nil && c.Attributes == nil && c.Interface == service.Interface && slices.Equal(c.Secret.Keys, service.SecretKeys)
+	}
+	if c == nil || k.Interface == "" {
+		return c == nil && k.Interface == ""
+	}
+	for _, value := range c.Attributes {
+		if _, whole := value.(int); !whole && (reflect.TypeOf(value) != reflect.TypeFor[string]() || value == "") {
+			return false
+		}
+	}
+	return c.Interface == k.Interface && c.Secret == nil && slices.Equal(slices.Sorted(maps.Keys(c.Attributes)), slices.Sorted(slices.Values(k.Attributes)))
 }
 
 // altered gives the same content with a field more, once for each object in it, and with another
@@ -242,6 +266,9 @@ func checkEvidence(as func(runplane.Module, string) Kind, kind string, build Bui
 		}
 		if e.Execution == capacity.Executed && e.Run == nil || e.Run != nil && (e.Run.ID == "" || e.Run.Revision == "") {
 			fail("%s: the execution %s has the run %+v", kind, e.Execution, e.Run)
+		}
+		if e.At.After(time.Now()) { // it would never get old
+			fail("%s: the evidence is of %s, which is to come", kind, e.At)
 		}
 		status, _ := capacity.Decide(capacity.Facts{
 			OnMain: l.OnMain, Action: action, State: capacity.Merged, Execution: e.Execution, ExecutionMessage: e.Message, Resources: e.Resources,
@@ -342,6 +369,18 @@ func (g *GitLab) Pipelines(context.Context) ([]gitlab.Pipeline, error) {
 func (g *GitLab) Job(context.Context, gitlab.Pipeline, string) (gitlab.Job, error) {
 	g.Asked++
 	return gitlab.Job{Status: "success"}, g.Err
+}
+
+// PushOf is that of the one pipeline.
+func (g *GitLab) PushOf(ctx context.Context, _ string) (gitlab.Pipeline, bool, error) {
+	all, err := g.Pipelines(ctx)
+	return all[0], err == nil, err
+}
+
+// Artifact is none.
+func (g *GitLab) Artifact(context.Context, gitlab.Job, string) ([]byte, bool, error) {
+	g.Asked++
+	return nil, false, g.Err
 }
 
 // Objects answers a module with the same Answer for every path, and says that there is none without

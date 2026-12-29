@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // moduleOf stands for the registry of modules.
@@ -118,6 +119,34 @@ func TestChoose(t *testing.T) {
 	}
 }
 
+// An agent reads of a plan what it is and where its data would be: of the place that a request would get, and not
+// of the others. Nothing says the name or the account of any.
+func TestOfferedPlans(t *testing.T) {
+	o, err := offers(t, `{"placements": [
+			{"name": "paris", "provider": "aws", "account": "111122223333", "region": "eu-west-3", "residency": "eu", "environment": "production"},
+			{"name": "belgium", "provider": "gcp", "account": "music-data", "region": "europe-west1", "residency": "be", "environment": "production"}],
+		"offerings": [
+			{"kind": "redis", "plan": "far", "module": "terraform", "placements": ["paris", "belgium"], "description": "Two copies"},
+			{"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local"], "description": "64 MiB"},
+			{"kind": "attachment", "module": "terraform", "placements": ["paris", "belgium"]}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ofTheCode = `{"plan":"small","description":"64 MiB of memory and 512 MiB of storage"},{"plan":"medium","description":"256 MiB of memory and 2048 MiB of storage"}`
+	for who, c := range map[string]struct{ policy, want string }{
+		"no lists":           {`{"kinds": {"redis": {}}}`, `[` + ofTheCode + `]`},
+		"no placement":       {`{"kinds": {"redis": {"values": {"plan": ["small", "medium", "tiny", "far"]}}}}`, `[` + ofTheCode + `,{"plan":"tiny","description":"64 MiB"}]`},
+		"the first of two":   {`{"placements": ["paris", "belgium"], "kinds": {"redis": {"values": {"plan": ["far"]}}}}`, `[{"plan":"far","description":"Two copies","region":"eu-west-3","residency":"eu"}]`},
+		"the second of two":  {`{"placements": ["belgium"], "kinds": {"redis": {"values": {"plan": ["far"]}}}}`, `[{"plan":"far","description":"Two copies","region":"europe-west1","residency":"be"}]`},
+		"a plan that is not": {`{"placements": ["paris"], "kinds": {"redis": {"values": {"plan": ["huge"]}}}}`, `[]`},
+	} {
+		got, err := json.Marshal(o.OfferedPlans(Lookup("redis"), policy(t, c.policy)))
+		if err != nil || string(got) != c.want {
+			t.Errorf("%s: got  %s, %v\nwant %s", who, got, err, c.want)
+		}
+	}
+}
+
 // An attachment goes where its service is, whatever placements a policy lists.
 func TestOfferingOfAnAttachment(t *testing.T) {
 	o, err := offers(t, declared)
@@ -166,6 +195,15 @@ func TestParametersOfAnAgent(t *testing.T) {
 	}
 }
 
+func TestMaxAge(t *testing.T) {
+	for said, want := range map[string]time.Duration{"": 26 * time.Hour, "10m": 10 * time.Minute, "168h": 168 * time.Hour} {
+		p := Placement{Name: "a", Provider: "kubernetes", Environment: "x", EvidenceMaxAge: said}
+		if faults := p.check(); len(faults) > 0 || p.MaxAge() != want {
+			t.Errorf("%q: %v, %v", said, p.MaxAge(), faults)
+		}
+	}
+}
+
 // Every fault of a configuration has its message, and all of them are stated at once.
 func TestFaultsOfOffers(t *testing.T) {
 	placement := func(member string) string { return `{"placements": [{` + member + `}]}` }
@@ -180,6 +218,9 @@ func TestFaultsOfOffers(t *testing.T) {
 		placement(`"name": "a", "provider": "azure", "environment": "production"`):                                                                                                                    `placement "a": provider must be`,
 		placement(`"name": "a", "provider": "kubernetes"`):                                                                                                                                            `placement "a": environment must have`,
 		placement(`"name": "a", "provider": "kubernetes", "region": "eu-west-1", "environment": "production"`):                                                                                        `placement "a": only a cloud has`,
+		placement(`"name": "a", "provider": "kubernetes", "environment": "x", "evidence_max_age": "9m59s"`):                                                                                           `placement "a": evidence_max_age must be a time from 10m to 168h`,
+		placement(`"name": "a", "provider": "kubernetes", "environment": "x", "evidence_max_age": "169h"`):                                                                                            `placement "a": evidence_max_age must be`,
+		placement(`"name": "a", "provider": "kubernetes", "environment": "x", "evidence_max_age": "a day"`):                                                                                           `placement "a": evidence_max_age must be`,
 		placement(`"name": "A", "provider": "kubernetes", "environment": "production"`):                                                                                                               `placement "A": name must have`,
 		placement(`"name": "local", "provider": "aws", "account": "123456789012", "region": "eu-west-1", "residency": "eu", "environment": "x"`):                                                      `placement "local": its provider is kubernetes`,
 		placement(`"name": "a", "provider": "kubernetes", "environment": "x"}, {"name": "a", "provider": "kubernetes", "environment": "x"`):                                                           `placement "a" is declared twice`,

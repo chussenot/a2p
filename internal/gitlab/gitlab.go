@@ -27,6 +27,7 @@ type Project struct {
 	path     string
 	username string
 	contains memory[[2]string, bool]
+	made     memory[string, time.Time]
 	jobs     memory[jobOf, Job]
 }
 
@@ -346,6 +347,7 @@ func (p *Project) Difference(ctx context.Context, branch string) (Difference, bo
 type Pipeline struct {
 	ID        int       `json:"id"`
 	SHA       string    `json:"sha"`
+	Source    string    `json:"source"` // push, schedule, or web and api when a person started it
 	WebURL    string    `json:"web_url"`
 	Status    string    `json:"status"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -362,8 +364,45 @@ func (p *Project) Pipelines(ctx context.Context) ([]Pipeline, error) {
 	return pipelines, err
 }
 
+// PushOf returns the pipeline of the push that brought a commit to main, however long ago, and false when there is
+// none: the first one of those that have it.
+func (p *Project) PushOf(ctx context.Context, commit string) (push Pipeline, found bool, err error) {
+	made, known := p.made.get(commit)
+	if !known {
+		var c struct {
+			Date time.Time `json:"committed_date"`
+		}
+		if _, err := p.get(ctx, "/repository/commits/"+url.PathEscape(commit), nil, &c); errors.Is(err, upstream.ErrNotFound) {
+			return push, false, nil
+		} else if err != nil {
+			return push, false, err
+		}
+		made = c.Date
+		p.made.put(commit, made)
+	}
+	// None is older than the commit. Between that and its merge others can have been pushed.
+	query := url.Values{"ref": {mainBranch}, "source": {"push"}, "updated_after": {made.UTC().Format(time.RFC3339)}, "order_by": {"id"}, "sort": {"asc"}}
+	err = pages(query, func() (http.Header, int, error) {
+		var page []Pipeline
+		header, err := p.get(ctx, "/pipelines", query, &page)
+		for _, one := range page {
+			contains, err := p.Contains(ctx, one.SHA, commit)
+			if err != nil && !errors.Is(err, ErrUnknownCommit) {
+				return nil, 0, err
+			}
+			if contains {
+				push, found = one, true
+				return nil, 0, nil // there is no need for another page
+			}
+		}
+		return header, len(page), err
+	})
+	return push, found, err
+}
+
 // Job is the last run of a job of a pipeline.
 type Job struct {
+	ID       int       `json:"id"`
 	Name     string    `json:"name"`
 	Status   string    `json:"status"`
 	Started  time.Time `json:"started_at"`
@@ -394,6 +433,15 @@ func (p *Project) Job(ctx context.Context, pipeline Pipeline, name string) (Job,
 		p.jobs.put(job, found)
 	}
 	return found, err
+}
+
+// Artifact returns a file that a job published, and false when it has none at this path.
+func (p *Project) Artifact(ctx context.Context, job Job, path string) ([]byte, bool, error) {
+	content, _, err := p.client.Get(ctx, fmt.Sprintf("%s/jobs/%d/artifacts/%s", p.path, job.ID, path), nil)
+	if errors.Is(err, upstream.ErrNotFound) {
+		return nil, false, nil
+	}
+	return content, err == nil, err
 }
 
 // Commit is a change of one file on a new branch.

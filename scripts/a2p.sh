@@ -44,10 +44,12 @@ else
 fi
 scripts/gitlab.sh token >/dev/null
 project="$(api projects/root%2Fa2p | jq .id)" || fail "GitLab has no project root/a2p: scripts/gitlab.sh push"
-# A Developer is limited only as long as `main` is.
-api "projects/$project/protected_branches/main" |
-  jq -e 'all(.push_access_levels[], .merge_access_levels[]; .access_level == 0 or .access_level >= 40)' >/dev/null ||
-  fail "main of root/a2p accepts pushes or merges from less than a Maintainer: protect it in GitLab"
+# A Developer is limited only as long as these are.
+for branch in main pipelines; do
+  api "projects/$project/protected_branches/$branch" |
+    jq -e 'all(.push_access_levels[], .merge_access_levels[]; .access_level == 0 or .access_level >= 40)' >/dev/null ||
+    fail "$branch of root/a2p accepts pushes or merges from less than a Maintainer: scripts/gitlab.sh project, or protect it in GitLab"
+done
 
 # The account belongs to the project, so its name has the project's number: another
 # project root/a2p, after this one was renamed, gets an account of its own.
@@ -90,7 +92,7 @@ fi
 request="$(jq -nc --argjson project "$project" '{name: "a2p serve", expires_at: (now + 30 * 86400 | strftime("%F")),
   granular_scopes: [{access: "selected_memberships", project_ids: [$project], permissions: [
     "read_repository", "read_commit", "create_commit", "read_merge_request", "create_merge_request",
-    "read_pipeline", "read_job"]}]}')"
+    "read_pipeline", "read_job", "read_job_artifact"]}]}')"
 made="$(api "users/$user/personal_access_tokens" --header 'Content-Type: application/json' --data "$request")"
 jq -r '.token // empty' <<<"$made" | keep gitlab-token
 # The new one is in place: revoke those earlier runs made, and no other.
@@ -118,7 +120,8 @@ else
     tls: {certificate_file: "\($dir)/tls.crt", key_file: "\($dir)/tls.key"},
     gitlab: (.gitlab + {token_file: "\($dir)/gitlab-token"}),
     kubernetes: (.kubernetes + {ca_file: "\($dir)/kubernetes-ca.crt", token_file: "\($dir)/kubernetes-token"}),
-    database: .database, log_level: "info"}' <<<"$upstreams" | keep config.json
+    database: .database, log_level: "info",
+    offerings: [{kind: "namespace", module: "terraform", placements: ["local"], settings: {root_module: 1}}]}' <<<"$upstreams" | keep config.json
   echo "configuration: $dir/config.json"
 fi
 

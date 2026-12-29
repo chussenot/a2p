@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/chussenot/a2p/internal/capacity"
-	"github.com/chussenot/a2p/internal/ucp"
 )
 
 const (
@@ -50,7 +49,7 @@ func rotation(n int) string {
 // and bob has redis.stock and team-b.
 func newAttachmentWorld(t *testing.T) *world {
 	t.Helper()
-	declare(t, ucp.Versions...)
+	declare(t, former...)
 	w := newWorld(t)
 	w.policy("alice", mayAttach)
 	w.policy("bob", mayAttach)

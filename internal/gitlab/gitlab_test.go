@@ -323,6 +323,84 @@ func TestWrites(t *testing.T) {
 	}
 }
 
+func TestPushOf(t *testing.T) {
+	calls := map[string]int{}
+	p := project(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		calls[r.URL.Path]++
+		switch r.URL.Path {
+		case "/api/v4/projects/7/repository/commits/x":
+			fmt.Fprint(w, `{"id":"x","committed_date":"2026-12-24T11:00:00.000+01:00"}`)
+		case "/api/v4/projects/7/repository/commits/not-pushed":
+			fmt.Fprint(w, `{"id":"not-pushed","committed_date":"2026-12-25T11:00:00.000+01:00"}`)
+		case "/api/v4/projects/7/pipelines":
+			if want := "order_by=id&page=" + q.Get("page") + "&per_page=100&ref=main&sort=asc&source=push&updated_after=2026-12-2"; !strings.HasPrefix(q.Encode(), want) {
+				t.Errorf("query %s, want %s", q.Encode(), want)
+			}
+			switch {
+			case !strings.HasSuffix(q.Get("updated_after"), "T10:00:00Z"):
+				t.Errorf("updated_after %s", q.Get("updated_after"))
+			case strings.HasPrefix(q.Get("updated_after"), "2026-12-25"):
+				fmt.Fprint(w, `[{"id":1,"sha":"before"}]`)
+			case q.Get("page") == "1":
+				w.Header().Set("X-Next-Page", "2")
+				fmt.Fprint(w, `[{"id":1,"sha":"before"},{"id":2,"sha":"lost"}]`)
+			case q.Get("page") == "2":
+				w.Header().Set("X-Next-Page", "3")
+				fmt.Fprint(w, `[{"id":5,"sha":"with","source":"push"},{"id":6,"sha":"later"}]`)
+			default:
+				t.Errorf("page %s was read", q.Get("page"))
+			}
+		case "/api/v4/projects/7/repository/merge_base":
+			switch q["refs[]"][0] {
+			case "before":
+				fmt.Fprint(w, `{"id":"older"}`)
+			case "with", "later":
+				fmt.Fprintf(w, `{"id":%q}`, q["refs[]"][1])
+			default:
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	for range 2 {
+		if push, found, err := p.PushOf(t.Context(), "x"); err != nil || !found || push.ID != 5 || push.Source != "push" {
+			t.Errorf("the push of x: %+v, %v, %v", push, found, err)
+		}
+	}
+	if n := calls["/api/v4/projects/7/repository/commits/x"]; n != 1 {
+		t.Errorf("the date of the commit was asked %d times", n)
+	}
+	for _, commit := range []string{"not-pushed", "unknown"} {
+		if push, found, err := p.PushOf(t.Context(), commit); err != nil || found || push.ID != 0 {
+			t.Errorf("the push of %s: %+v, %v, %v", commit, push, found, err)
+		}
+	}
+}
+
+func TestArtifact(t *testing.T) {
+	p := project(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/projects/7/jobs/3/artifacts/evidence/x.json":
+			fmt.Fprint(w, "text")
+		case "/api/v4/projects/7/jobs/4/artifacts/evidence/x.json":
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	if b, found, err := p.Artifact(t.Context(), Job{ID: 3}, "evidence/x.json"); err != nil || !found || string(b) != "text" {
+		t.Errorf("Artifact: %s, %v, %v", b, found, err)
+	}
+	if _, found, err := p.Artifact(t.Context(), Job{ID: 3}, "evidence/y.json"); err != nil || found {
+		t.Errorf("an artifact that is not there: %v, %v", found, err)
+	}
+	if _, found, err := p.Artifact(t.Context(), Job{ID: 4}, "evidence/x.json"); !errors.Is(err, upstream.ErrRefused) || found {
+		t.Errorf("an artifact that the token may not read: %v, %v", found, err)
+	}
+}
+
 func TestFailures(t *testing.T) {
 	for status, want := range map[int]error{
 		400: upstream.ErrInvalid, 401: upstream.ErrRefused, 403: upstream.ErrRefused, 302: upstream.ErrRefused,

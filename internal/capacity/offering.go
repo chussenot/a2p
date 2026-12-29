@@ -230,3 +230,31 @@ func (o *Offers) Parameters(k *Kind, policy *Policy) ([]Parameter, bool) {
 	}
 	return parameters, named
 }
+
+// OfferedPlan is what an agent gets with a plan. Region and Residency are what the placement promises of the
+// data, which is nothing in a cluster.
+type OfferedPlan struct {
+	Plan        string `json:"plan"`
+	Description string `json:"description"`
+	Region      string `json:"region,omitempty"`
+	Residency   string `json:"residency,omitempty"`
+}
+
+// OfferedPlans are those of a kind that an agent with this policy can have, where a request would be made now.
+func (o *Offers) OfferedPlans(k *Kind, policy *Policy) (plans []OfferedPlan) {
+	for _, offering := range o.Offerings {
+		if offering.Kind != k.Name || offering.Plan == "" {
+			continue
+		}
+		_, placement, ok := o.Choose(k, offering.Plan, policy)
+		if !ok {
+			continue
+		}
+		description := offering.Description
+		if i := slices.IndexFunc(k.Plans, func(p Plan) bool { return p.Name == offering.Plan }); i >= 0 {
+			description = k.Plans[i].size()
+		}
+		plans = append(plans, OfferedPlan{offering.Plan, description, placement.Region, placement.Residency})
+	}
+	return plans
+}

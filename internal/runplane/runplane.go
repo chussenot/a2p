@@ -18,7 +18,7 @@ import (
 
 // Contract is the version of Module. A module that was written for another one is refused when the
 // program starts.
-const Contract = 2
+const Contract = 3
 
 // Root is the directory of the files that have a module and a placement in their path:
 // capacity/<module>/<placement>/<kind>/<name>.json. Format 1 has the paths from before.
@@ -81,6 +81,9 @@ type Evidence struct {
 	Message   string
 	Run       *Run // which one is meant, nil while there is none
 	Resources []capacity.Resource
+	// At is when the oldest part was true that the module did not read for this Look, but that its engine wrote
+	// down. Zero when there is no such part, or when it says that the Capacity has ended, which stays true.
+	At time.Time
 }
 
 // Run is an execution of a commit that has the accepted one behind it.
@@ -90,6 +93,23 @@ type Run struct {
 	Revision string // the commit it worked on
 	// When it began and ended, zero while the engine does not say.
 	Began, Ended time.Time
+}
+
+// Connection is what a client needs to use a Capacity: references only, never a credential. Its JSON is what the
+// API says from 2027-01-01 on.
+type Connection struct {
+	Interface string `json:"interface"` // that of the kind
+	// Attributes has the names that the kind lists, with strings and whole numbers.
+	Attributes map[string]any `json:"attributes,omitempty"`
+	// Secret has the credential of an attachment.
+	Secret *Secret `json:"secret,omitempty"`
+}
+
+// Secret names a Secret and the keys of its data: never a value.
+type Secret struct {
+	Namespace string   `json:"namespace"`
+	Name      string   `json:"name"`
+	Keys      []string `json:"keys"`
 }
 
 // Module executes the Capacities of some kinds through one engine.
@@ -106,9 +126,8 @@ type Module interface {
 	// Parse completes at, which has what the path says, with what the content says. When two formats have
 	// one path, the content says which it is. It refuses a file that Render would not have written.
 	Parse(at Order, content []byte) (Order, error)
-	// Connection is where the Capacity is used from once it is ready, or nil. It holds references only,
-	// never a credential, and nothing is read for it.
-	Connection(Order) any
+	// Connection is what the Capacity is used with once it is ready, or nil. Nothing is read for it.
+	Connection(Order) *Connection
 	// Observe reads the execution, then the resources: an execution that ends in between is not taken
 	// for a drift. It fails when GitLab did not answer. An engine that did not answer is evidence.
 	Observe(context.Context, Look) (Evidence, error)

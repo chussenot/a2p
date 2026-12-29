@@ -79,13 +79,13 @@ func TestPostgresql(t *testing.T) {
 		}
 	}
 	for body, want := range map[string]string{`{"plan": "large"}`: "small, medium", `{}`: "required", `{"plan": 256}`: "must be a string"} {
-		p, problems := k.Check(raw(t, body))
+		p, problems := k.Check("", raw(t, body))
 		if p != nil || len(problems) != 1 || problems[0].Path != "$.parameters.plan" || !strings.Contains(problems[0].Content, want) {
 			t.Errorf("%s: %v, %v", body, p, problems)
 		}
 	}
 	for _, setting := range []string{"memory_mib", "storage_mib", "max_connections", "maxConnections"} {
-		if _, problems := k.Check(raw(t, `{"plan": "small", "`+setting+`": 64}`)); len(problems) != 1 || problems[0].Path != "$.parameters."+setting {
+		if _, problems := k.Check("", raw(t, `{"plan": "small", "`+setting+`": 64}`)); len(problems) != 1 || problems[0].Path != "$.parameters."+setting {
 			t.Errorf("a setting of the plan as a parameter: %v", problems)
 		}
 	}
@@ -153,7 +153,7 @@ func TestPostgresql(t *testing.T) {
 func TestPostgresqlConnection(t *testing.T) {
 	k := kind("postgresql")
 	got, _ := json.Marshal(k.Connection("orders", capacity.Parameters{"plan": "small"}))
-	if string(got) != `{"host":"postgresql.a2p-pg-orders.svc","port":5432}` {
+	if string(got) != `{"interface":"postgresql","attributes":{"host":"postgresql.a2p-pg-orders.svc","port":5432}}` {
 		t.Errorf("the connection of postgresql.orders: %s", got)
 	}
 	if without, _ := json.Marshal(k.Connection("orders", nil)); string(without) != string(got) {
@@ -170,7 +170,7 @@ func TestAttachmentToAPostgresql(t *testing.T) {
 		t.Errorf("postgresql is not attachable, or does not say how it is used: %s", k.Description)
 	}
 	asked := raw(t, `{"service": "postgresql.orders", "namespace": "team-a", "alias": "db", "rotation": 1}`)
-	p, problems := kind("attachment").Check(asked)
+	p, problems := kind("attachment").Check("", asked)
 	if len(problems) != 0 {
 		t.Fatalf("an attachment to a postgresql: %v", problems)
 	}
@@ -198,7 +198,7 @@ func TestAttachmentToAPostgresql(t *testing.T) {
 		}
 	}
 	got, _ := json.Marshal(kind("attachment").Connection("postgres", p))
-	if string(got) != `{"secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-db","keys":["host","port","username","password","database","url","rotation"]}}` {
+	if string(got) != `{"interface":"postgresql","secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-db","keys":["host","port","username","password","database","url","rotation"]}}` {
 		t.Errorf("the connection of an attachment to a postgresql: %s", got)
 	}
 	if !strings.Contains(kind("attachment").Description, "and database for a postgresql") {

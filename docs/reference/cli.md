@@ -94,8 +94,8 @@ succeeded or was superseded, another execution can take its place.
 | Column | With `--json` | Value |
 |---|---|---|
 | `EXECUTION` | `run_id` | Of the module `terraform`: the number of the pipeline. Of `argocd` and `crossplane`: the commit and the start of Argo CD's operation, or the commit alone when Argo CD had nothing to change |
-| `COMMIT` | `run_revision` | The commit of `main` that it worked on |
-| `BEGAN`, `ENDED` | `run_began_at`, `run_ended_at` | Of the job `apply terraform/platform`, or of the operation. `-`, or no member, while the engine does not say |
+| `COMMIT` | `run_revision` | The commit of `main` that it worked on. For a namespace with a [state of its own](a2p-terraform.md), the one that the job read, which can be newer than the one that started it |
+| `BEGAN`, `ENDED` | `run_began_at`, `run_ended_at` | Of the job, `apply <placement>` or `apply terraform/platform`, or of the operation. `-`, or no member, while the engine does not say |
 | `PAGE` | `run_url` | The address of the pipeline. An operation of Argo CD has none |
 
 The events `request.failed` and `request.succeeded` have the same members in `data`.
@@ -134,7 +134,7 @@ nothing. `scripts/a2p.sh setup` writes a first one ([how](../how-to/run-the-serv
 | `gitlab.url` | `http[s]://host[:port]`, also the start of the addresses given to agents |
 | `gitlab.project_id` | The project that gets the merge requests |
 | `gitlab.username` | The server's own account. Merge requests of others are ignored |
-| `gitlab.token_file` | Its token, read at each call: a rotation needs no restart |
+| `gitlab.token_file` | Its [token](#the-token-for-gitlab), read at each call: a rotation needs no restart |
 | `database.url_file` | The [connection string](#connection-to-the-database) of the server's role, read at each new connection |
 | `kubernetes.url`, `kubernetes.ca_file` | The API server and its authority |
 | `kubernetes.token_file` | The token of the read-only service account, read at each call |
@@ -163,6 +163,21 @@ An example of both lists. `local-b` is an example too: its part of the platform 
 }
 ```
 
+### The token for GitLab
+
+`scripts/a2p.sh setup` makes a fine-grained token of the server's account, for 30 days. It is for the project `root/a2p` only, with these permissions:
+
+| Permission | For |
+|---|---|
+| `read_repository`, `read_commit` | The files and the commits of `main` and of its own branches |
+| `create_commit` | The branch of a request |
+| `read_merge_request`, `create_merge_request` | The merge requests |
+| `read_pipeline`, `read_job` | The plan of a request, and what applied it |
+| `read_job_artifact` | The [document](a2p-terraform.md#document) of a job about a namespace with a state of its own |
+
+The account is a Developer of `root/a2p`, and GitLab lets it be a member of no other project. It can write neither to `main` nor to `pipelines`, where the
+[pipeline](harness.md#gitlab-pipeline) is.
+
 ### Placements
 
 A placement is a name for a place where a2p can have something made. It has no credential. Where a *word* is asked for, it has 1 to 32 lower-case letters, digits and
@@ -174,10 +189,11 @@ hyphens, starts with a letter and does not end with a hyphen.
 | `provider` | `kubernetes`, `aws` or `gcp` |
 | `environment` | A word for people, such as `development`. a2p does not use it |
 | `account` | For `aws`, 12 digits. For `gcp`, the id of a project: 6 to 30 lower-case letters, digits and hyphens. Refused for `kubernetes` |
-| `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes` |
+| `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes`. Of a placement, [agents read](capacity-api.md#a-kind) these two only, with each plan that they would get there |
+| `evidence_max_age` | How old the word of a job may be about what a2p cannot read itself: from `10m` to `168h`, `26h` by default. An older one makes the phase `unknown`, with the reason [`evidence_stale`](capacity-api.md#phases) |
 | The name of a module | What that module needs to know of the place. Only `argocd` reads its own |
 
-The member `argocd` is needed for a placement that an offering names, except `local`. It says what a2p writes into each Application, and has all three:
+The member `argocd` is needed for a placement that an offering of the module `argocd` names, except `local`. It says what a2p writes into each Application, and has all three:
 
 | Member of `argocd` | Value |
 |---|---|
@@ -198,11 +214,11 @@ An offering is one plan of a kind, or a kind without plans, with the module that
 
 | Member | Value |
 |---|---|
-| `kind` | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka` or `attachment`. No other kind can be offered yet |
-| `plan` | A word, and none of the plans that a2p has itself. Not for an `attachment` |
-| `module` | `argocd` |
+| `kind` | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` or `namespace`. No other kind can be offered yet |
+| `plan` | A word, and none of the plans that a2p has itself. Not for an `attachment` or a `namespace` |
+| `module` | `terraform` for a `namespace`, `argocd` for the others |
 | `placements` | Names of placements, at least one, in the order of preference |
-| `description` | What an agent reads of the plan. Not needed for an `attachment` |
+| `description` | What an agent reads of the plan. Not needed for an `attachment` or a `namespace` |
 | `settings` | Every setting of the kind, as below |
 
 | Setting | Value | Of |
@@ -210,12 +226,15 @@ An offering is one plan of a kind, or a kind without plans, with the module that
 | `memory_mib` | 32 to 131072 | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka` |
 | `storage_mib` | 64 to 1048576 | The same |
 | `max_connections` | 10 to 1000 | `postgresql`, `mysql` |
+| `root_module` | The version of the [root module](a2p-terraform.md#root-module), from 1 on | `namespace` |
 
-They are whole numbers. These limits only stop a typing error: whether a service starts with little memory, a2p does not check. An `attachment` has no setting.
+They are whole numbers. These limits only stop a typing error: whether a service starts with little memory, or whether the pipeline has the root module, a2p does not check. An `attachment` has no setting.
 
 - A new Capacity is made in the first placement of its offering that the agent's [policy](#policy) lists. There is no other criterion. When none is open, the answer is
   `limit_exceeded`, and names no placement.
-- A plan is offered once for each kind. An `attachment` can be offered once for each placement.
+- A plan is offered once for each kind, and a `namespace` once. An `attachment` can be offered once for each placement.
+- The offering of a `namespace` takes the place of what a2p offers itself, in every placement: a namespace is then made in its placements only, each with a Terraform
+  state of its own. Without one, it is made in `local`, in the state of `terraform/platform/`.
 - A placement with a service must have an offering of `attachment` too, or nobody could use the service. For `local`, a2p has it.
 - What an offering and its placement say is recorded with the request and written into the file. A later configuration changes nothing that was accepted.
 

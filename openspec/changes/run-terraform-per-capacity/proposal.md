@@ -46,5 +46,5 @@ Out:
 
 ## Impact
 
-- New program `cmd/a2p-terraform`, new `terraform/modules/local/namespace/`, a second GitLab project `a2p-pipelines` on the local platform, the image of the jobs, the RBAC of the two runners.
+- New program `cmd/a2p-terraform`, new `terraform/modules/kubernetes/namespace/1/`, the protected branch `pipelines` in GitLab, with the pipeline alone, the image of the jobs, the RBAC of the two runners.
 - `internal/gitlab`: one more read, a file of a job's artifact. The server's token gets the permission to read artifacts. `TestOnlyWrites` stays.

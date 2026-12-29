@@ -23,6 +23,9 @@ spec:
       description: Tags of the runners that may apply. Reserve them for protected branches.
       type: array
       default: []
+    data_only:
+      description: The accounts whose merge requests bring data and no code, as a regular expression. Their plan has the code of the default branch and, of the merge request, only the files capacity/*.json in the directory.
+      default: /^$/
 ---
 "plan $[[ inputs.directory ]]":
   stage: test
@@ -35,12 +38,28 @@ spec:
     TF_INPUT: "false"
   interruptible: true
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_USER_LOGIN =~ $[[ inputs.data_only ]]
       changes: &changes
         - $[[ inputs.directory ]]/**/*
         - templates/terraform.yml
         - .gitlab-ci.yml
+      variables:
+        DATA_ONLY: "true"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: *changes
   script:
+    - |
+      if [ "${DATA_ONLY:-}" = true ]; then
+        git config credential.helper '!f() { echo username=gitlab-ci-token; echo "password=$CI_JOB_TOKEN"; }; f'
+        git fetch --quiet origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/a2p/code"
+        git checkout --quiet --force --detach refs/a2p/code
+        git clean --quiet -ffdx
+        rm -f "$[[ inputs.directory ]]"/capacity/*.json
+        # 100644: a symbolic link could lead to a file of the job.
+        git ls-tree "$CI_COMMIT_SHA" "$[[ inputs.directory ]]/capacity/" | while read -r mode _ blob path; do
+          case "$mode $path" in "100644 "*.json) git cat-file blob "$blob" >"$path" ;; esac
+        done
+      fi
     - cd "$[[ inputs.directory ]]"
     - terraform fmt -check -diff
     - terraform init -lockfile=readonly
@@ -62,7 +81,8 @@ spec:
     name: $[[ inputs.directory ]]
   interruptible: false
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    # In a scheduled pipeline everything counts as changed.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       changes: *changes
   script:
     - cd "$[[ inputs.directory ]]"

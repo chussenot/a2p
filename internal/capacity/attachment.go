@@ -56,8 +56,8 @@ var Attachment = &Kind{
 		{
 			Name: "service", Type: "string", Required: true, Minimum: 3, Maximum: 64, Immutable: true,
 			Description: "The id of the Capacity to attach, as redis.orders: one of yours, of a kind that can be attached. It cannot be changed afterwards.",
-			valid: func(id string) string {
-				if k, _ := ParseID(id); k == nil || !k.Attachable {
+			valid: func(id, version string) string {
+				if k, _ := ParseID(id); k == nil || !k.Attachable || version != "" && !k.In(version) {
 					return "be the id of a Capacity of a kind that can be attached, as redis.orders"
 				}
 				return ""
@@ -66,7 +66,7 @@ var Attachment = &Kind{
 		{
 			Name: "namespace", Type: "string", Required: true, Minimum: 1, Maximum: 40, Immutable: true,
 			Description: "The name of your namespace Capacity whose pods get the credential, as team-a. It cannot be changed afterwards.",
-			valid: func(name string) string {
+			valid: func(name, _ string) string {
 				if !ValidName(name) {
 					return "be the name of a namespace Capacity, as team-a"
 				}
@@ -77,7 +77,7 @@ var Attachment = &Kind{
 			Name: "alias", Type: "string", Required: true, Minimum: 1, Maximum: 20, Immutable: true,
 			Description: "The Secret is a2p-att-ALIAS: 1 to 20 lower-case letters, digits and hyphens, " +
 				"which start with a letter and do not end with a hyphen. One alias in a namespace. It cannot be changed afterwards.",
-			valid: func(alias string) string {
+			valid: func(alias, _ string) string {
 				if !aliasPattern.MatchString(alias) {
 					return "have 1 to 20 lower-case letters, digits and hyphens, start with a letter and not end with a hyphen"
 				}

@@ -132,7 +132,7 @@
     },
 
     "capacity": {
-      "description": "A living Capacity, as it was last observed. Its parameters, its phase and its reason are those that an inspection in the latest version of the capability gives its owner.",
+      "description": "A living Capacity, as it was last observed. Its parameters, its phase and its reason are those that an inspection gives its owner, with the reasons of the version 2026-12-25 of the capability.",
       "type": "object",
       "required": ["id", "kind", "name", "owner", "provisioner", "parameters", "phase", "reason", "on_main", "depends_on"],
       "additionalProperties": false,

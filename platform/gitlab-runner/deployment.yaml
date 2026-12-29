@@ -1,7 +1,9 @@
-# GitLab Runner. PLAN_TOKEN and APPLY_TOKEN in the configuration are replaced by the tokens
-# Crossplane wrote. It makes each Secret before it has the token, and writes another token when it
-# has to make a runner again: the pod waits for both tokens, the configuration follows them, and
-# GitLab Runner reads it again by itself.
+# GitLab Runner. One process serves the two runners that root/a2p has in GitLab, and no other project has one: a plan
+# of any branch, which reads the cluster, and an apply, whose jobs GitLab gives it from protected branches only, such as
+# main. They have the tags terraform-plan and terraform-apply, and each has a service account (access.yaml).
+# scripts/gitlab.sh makes them, because one of a project needs the project's number, and writes their tokens to the
+# Secret `runners`, which replace PLAN_TOKEN and APPLY_TOKEN here. When it has made another one, the configuration
+# follows, and GitLab Runner reads it again by itself.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -72,7 +74,7 @@ spec:
           args:
             - |
               configure() {
-                plan="$(cat /tokens/plan/token)" && apply="$(cat /tokens/apply/token)" && [ -n "$plan" ] && [ -n "$apply" ] &&
+                plan="$(cat /tokens/plan)" && apply="$(cat /tokens/apply)" && [ -n "$plan" ] && [ -n "$apply" ] &&
                   printf 's|PLAN_TOKEN|%s|\ns|APPLY_TOKEN|%s|\n' "$plan" "$apply" | sed -f - /template/config.toml >/config/next &&
                   { cmp -s /config/next /config/config.toml || mv /config/next /config/config.toml; }
               }
@@ -87,15 +89,12 @@ spec:
             limits: {memory: 256Mi}
           volumeMounts:
             - {name: template, mountPath: /template, readOnly: true}
-            - {name: plan, mountPath: /tokens/plan, readOnly: true}
-            - {name: apply, mountPath: /tokens/apply, readOnly: true}
+            - {name: tokens, mountPath: /tokens, readOnly: true}
             - {name: config, mountPath: /config}
       volumes:
         - name: template
           configMap: {name: gitlab-runner}
-        - name: plan
-          secret: {secretName: runner-terraform-plan}
-        - name: apply
-          secret: {secretName: runner-terraform-apply}
+        - name: tokens
+          secret: {secretName: runners}
         - name: config
           emptyDir: {medium: Memory, sizeLimit: 16Mi}

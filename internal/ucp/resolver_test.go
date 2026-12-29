@@ -110,11 +110,12 @@ func TestNegotiate(t *testing.T) {
 	}{
 		{"common capability", platformProfile(capacity), 0, "2026-12-24"},
 		{"among others", platformProfile(checkout + "," + capacity), 0, "2026-12-24"},
-		{"several versions", platformProfile(strings.Replace(capacity, "[", `[{"version":"2027-01-01","spec":"s","schema":"s"},`, 1)), 0, "2026-12-24"},
+		{"several versions", platformProfile(strings.Replace(capacity, "[", `[{"version":"2027-06-01","spec":"s","schema":"s"},`, 1)), 0, "2026-12-24"},
 		{"rest service", service(`"version":"2026-08-25","transport":"rest","spec":"s","schema":"s"`), 0, "2026-12-24"},
 		{"a2a service without schema", service(`"version":"2026-08-25","transport":"a2a","spec":"s"`), 0, "2026-12-24"},
 		{"the later version only", platformProfile(strings.Replace(capacity, "2026-12-24", "2026-12-25", 1)), 0, "2026-12-25"},
-		{"both versions, the latest that the server has", platformProfile(both), 0, "2026-12-25"},
+		{"the two former versions, the latest of them", platformProfile(both), 0, "2026-12-25"},
+		{"every version, the latest that the server has", platformProfile(strings.Replace(both, "[", `[{"version":"2027-01-01","spec":"s","schema":"s"},`, 1)), 0, "2027-01-01"},
 
 		{"only a checkout", platformProfile(checkout), 200, ""},
 		{"a version the server does not have", platformProfile(strings.Replace(capacity, "2026-12-24", "2027-06-01", 1)), 200, ""},

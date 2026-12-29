@@ -78,13 +78,13 @@ func TestKafka(t *testing.T) {
 		}
 	}
 	for body, want := range map[string]string{`{"plan": "large"}`: "small, medium", `{}`: "required", `{"plan": 768}`: "must be a string"} {
-		p, problems := k.Check(raw(t, body))
+		p, problems := k.Check("", raw(t, body))
 		if p != nil || len(problems) != 1 || problems[0].Path != "$.parameters.plan" || !strings.Contains(problems[0].Content, want) {
 			t.Errorf("%s: %v, %v", body, p, problems)
 		}
 	}
 	for _, setting := range []string{"memory_mib", "storage_mib", "max_connections", "maxConnections"} {
-		if _, problems := k.Check(raw(t, `{"plan": "small", "`+setting+`": 64}`)); len(problems) != 1 || problems[0].Path != "$.parameters."+setting {
+		if _, problems := k.Check("", raw(t, `{"plan": "small", "`+setting+`": 64}`)); len(problems) != 1 || problems[0].Path != "$.parameters."+setting {
 			t.Errorf("a setting of the plan as a parameter: %v", problems)
 		}
 	}
@@ -148,7 +148,7 @@ func TestKafka(t *testing.T) {
 func TestKafkaConnection(t *testing.T) {
 	k := kind("kafka")
 	got, _ := json.Marshal(k.Connection("orders", capacity.Parameters{"plan": "small"}))
-	if string(got) != `{"host":"kafka.a2p-kafka-orders.svc","port":9092}` {
+	if string(got) != `{"interface":"kafka","attributes":{"host":"kafka.a2p-kafka-orders.svc","port":9092}}` {
 		t.Errorf("the connection of kafka.orders: %s", got)
 	}
 	if without, _ := json.Marshal(k.Connection("orders", nil)); string(without) != string(got) {
@@ -165,7 +165,7 @@ func TestAttachmentToAKafka(t *testing.T) {
 		t.Errorf("kafka is not attachable, or does not say how it is used: %s", k.Description)
 	}
 	asked := raw(t, `{"service": "kafka.orders", "namespace": "team-a", "alias": "db", "rotation": 1}`)
-	p, problems := kind("attachment").Check(asked)
+	p, problems := kind("attachment").Check("", asked)
 	if len(problems) != 0 {
 		t.Fatalf("an attachment to a kafka: %v", problems)
 	}
@@ -193,7 +193,7 @@ func TestAttachmentToAKafka(t *testing.T) {
 		}
 	}
 	got, _ := json.Marshal(kind("attachment").Connection("admin", p))
-	if string(got) != `{"secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-db","keys":["host","port","bootstrap","username","password","mechanism","protocol","rotation"]}}` {
+	if string(got) != `{"interface":"kafka","secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-db","keys":["host","port","bootstrap","username","password","mechanism","protocol","rotation"]}}` {
 		t.Errorf("the connection of an attachment to a kafka: %s", got)
 	}
 	if !strings.Contains(kind("attachment").Description, "For a kafka, it has bootstrap, mechanism and protocol instead of url") {

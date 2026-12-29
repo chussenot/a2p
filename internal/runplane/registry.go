@@ -235,9 +235,9 @@ func (r *Registry) Engine(module string) string {
 	return module
 }
 
-// Connection is where a Capacity that was made in this way is used from, and nil when its format cannot be
+// Connection is what a Capacity that was made in this way is used with, and nil when its format cannot be
 // read. The order lacks the format and the placement only.
-func (r *Registry) Connection(w capacity.Way, o Order) any {
+func (r *Registry) Connection(w capacity.Way, o Order) *Connection {
 	if !r.has(w) {
 		return nil
 	}

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -357,9 +358,10 @@ func TestAgentRevokedInBetween(t *testing.T) {
 	}
 	// Revoked during the checks: she is asked who she is again.
 	w := newWorld(t)
+	var once sync.Once // a name is looked for in several places
 	w.gitlab.set(func(r *http.Request) int {
 		if strings.HasSuffix(r.URL.Path, "/raw") {
-			w.status("alice", store.Revoked)
+			once.Do(func() { w.status("alice", store.Revoked) })
 		}
 		return 0
 	}, nil)

@@ -33,6 +33,8 @@ type Observation struct {
 	Request      string `json:"request,omitempty"`
 	Plan         string `json:"plan,omitempty"`
 	Mergeability string `json:"mergeability,omitempty"`
+	// EvidenceAt is when an engine wrote down what was read, nil when everything was read live.
+	EvidenceAt *time.Time `json:"evidence_at,omitempty"`
 }
 
 // Observed is a Capacity as it was last seen.
@@ -228,6 +230,15 @@ func (o *Observed) Stale() bool {
 	return o.EndedAt == nil && o.Seen != nil && o.Now.Sub(o.ObservedAt) > staleAfter
 }
 
+// TrueAt is when that was true which is said of a Capacity: when it was observed, or, when an engine wrote it
+// down before, when it did.
+func (o *Observed) TrueAt() time.Time {
+	if o.Seen != nil && o.Seen.EvidenceAt != nil && o.Seen.EvidenceAt.Before(o.ObservedAt) {
+		return *o.Seen.EvidenceAt
+	}
+	return o.ObservedAt
+}
+
 func (o *Observed) record(ctx context.Context, tx pgx.Tx, began time.Time, s *Sight) error {
 	latest, merged := o.Latest(), o.LatestMerged()
 	about := merged // what was seen is what became of it, not of one that nobody merged
@@ -377,6 +388,10 @@ func (r *Request) setPhase(ctx context.Context, tx pgx.Tx, s capacity.Status, be
 func (r *Request) conclude(ctx context.Context, tx pgx.Tx, s *Sight) error {
 	done := map[string]string{capacity.Create: capacity.Ready, capacity.Change: capacity.Ready, capacity.Release: capacity.Released}[r.Action]
 	e, status, reason := RequestSucceeded, Succeeded, ""
+	if r.Status == Succeeded && r.RunEndedAt == nil && r.RunID == s.RunID && s.RunEndedAt != nil { // all was there before the job ended
+		_, err := tx.Exec(ctx, "UPDATE request SET run_ended_at = $2 WHERE id = $1", r.ID, s.RunEndedAt)
+		return err
+	}
 	if r.Status != Merged && r.Status != Failed { // what comes later is of other requests too
 		return nil
 	}
@@ -412,7 +427,10 @@ func (r *Request) conclude(ctx context.Context, tx pgx.Tx, s *Sight) error {
 // or that the owner refused it.
 func (r *Request) project(ctx context.Context, tx pgx.Tx, state capacity.ChangeState) error {
 	f := capacity.Facts{Action: capacity.Create, State: state}
-	f.ExecutionSource, f.AvailableSource, _ = sourcesOf(tx, r.Way)
+	var readable bool
+	if f.ExecutionSource, f.AvailableSource, readable = sourcesOf(tx, r.Way); !readable {
+		f.ExecutionSource, f.AvailableSource = "gitlab", "gitlab" // which alone says that nothing was accepted
+	}
 	s, _ := capacity.Decide(f)
 	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
 		return err

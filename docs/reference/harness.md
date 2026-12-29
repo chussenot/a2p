@@ -1,6 +1,6 @@
 ---
 title: Development harness
-description: The mise tasks, the pinned tools, the CI workflows, the commit types and release tags, and the repository layout.
+description: The mise tasks, the pinned tools, the CI workflows, the GitLab pipeline, the commit types and release tags, and the repository layout.
 audience: contributors
 ---
 
@@ -17,7 +17,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `fmt` | Formats the Go code | |
 | `lint` | `go vet`, then `golangci-lint` ([`.golangci.yml`](../../.golangci.yml)); then `backstage-install`, and the types and the lint of [`backstage/`](../../backstage/) | `ci` |
 | `backstage-install` | `yarn install --immutable` in `backstage/`: its dependencies, exactly as `yarn.lock` has them. `lint`, `test` and `mise run e2e backstage` run it; nothing else needs it | `ci` |
-| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts, [`platform_test.sh`](../../scripts/platform_test.sh): the manifests of `platform/` build, no container always pulls its image, every Application reads GitLab's `main`, no commit can remove GitLab's volume, Crossplane packages are pinned and served from a service address, every GitLab group can be removed without waiting for GitLab, a cache of an agent has the memory it asked for and Argo CD's image, the admission policy of Applications fails closed and knows every directory of requests and every value of a chart, the Applications of two placements differ in the name only, `a2p serve` may only `get` the kinds it observes, `up` does not wait for what agents requested, `up` and `down` stop at each failure and `down` saves before it removes, [`terraform_test.sh`](../../scripts/terraform_test.sh): `terraform/` is formatted and valid, a file in `terraform/platform/capacity/` plans its three resources and a malformed one is refused, its versions are the same everywhere they are written, the apply runner is reserved for protected branches, and Terraform's namespaces have the label `down` finds them by, [`gitlab_test.sh`](../../scripts/gitlab_test.sh): `scripts/gitlab.sh push` keeps what was merged in GitLab, refuses to fill an empty GitLab with less than the cluster has, never undoes a merge made meanwhile, and Argo CD's token is replaced without a gap or a trace, and [`pins_test.sh`](../../scripts/pins_test.sh): the mise version, the Ponytail tag and the PostgreSQL image are the same everywhere they are written | `ci` |
+| `lint-scripts` | `shellcheck --severity=warning` on `scripts/*.sh`, `.claude/hooks/*.sh` and the `commit-msg` hook, then the self-tests of the hooks and scripts, [`platform_test.sh`](../../scripts/platform_test.sh): the manifests of `platform/` build, no container always pulls its image, every Application reads GitLab's `main`, no commit can remove GitLab's volume, Crossplane packages are pinned and served from a service address, every GitLab group can be removed without waiting for GitLab, a cache of an agent has the memory it asked for and Argo CD's image, the admission policy of Applications fails closed and knows every directory of requests and every value of a chart, the Applications of two placements differ in the name only, `a2p serve` may only `get` the kinds it observes, `up` does not wait for what agents requested, `up` and `down` stop at each failure and `down` saves before it removes, [`terraform_test.sh`](../../scripts/terraform_test.sh): `terraform/` is formatted and valid, a file in `terraform/platform/capacity/` plans its three resources and a malformed one is refused, its versions are the same everywhere they are written, the image of `a2p-terraform` has the program, the root modules and the providers, a branch of a2p's account brings no code to a plan, and Terraform's namespaces have the label `down` finds them by, [`gitlab_test.sh`](../../scripts/gitlab_test.sh): the pipeline of `root/a2p` comes from the other project, the runner that applies is for protected branches only, `scripts/gitlab.sh push` keeps what was merged in GitLab, refuses to fill an empty GitLab with less than the cluster has, never undoes a merge made meanwhile, and Argo CD's token is replaced without a gap or a trace, and [`pins_test.sh`](../../scripts/pins_test.sh): the mise version, the Ponytail tag and the PostgreSQL image are the same everywhere they are written | `ci` |
 | `test` | `go test -race` on every package, with a PostgreSQL in Docker ([`with-postgres.sh`](../../scripts/with-postgres.sh)), then [`ucp_test.sh`](../../scripts/ucp_test.sh): the profile and the answers of the server are valid against the official schemas of UCP and those of [`docs/ucp/`](../ucp/2026-12-24/capacity.json), and the answers of the [catalog](catalog.md), its errors included, against [`docs/catalog/v1/`](../catalog/v1/catalog.json), which refuses each of them with a member more, then [`database_test.sh`](../../scripts/database_test.sh): setup, backup and restore, also interrupted or with a damaged file; then `backstage-install`, the tests of `backstage/` and the build of its test application | `ci` |
 | `openspec-check` | `openspec validate --all --strict` | `ci` |
 | `build` | Builds `dist/a2p`, stamped with `git describe` | `ci` |
@@ -26,7 +26,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `docs-serve` | Local preview with live reload | |
 | `kind` | `mise run kind -- up \| load IMAGE... \| down`: the kind cluster ([`scripts/kind.sh`](../../scripts/kind.sh)) | |
 | `platform` | `mise run platform -- up [--no-wait] \| status \| repair-gitlab \| load [DIRECTORY] \| down [--no-backup]`: Argo CD, Crossplane, GitLab, its groups and its runner in the kind cluster ([`scripts/platform.sh`](../../scripts/platform.sh)) | |
-| `gitlab` | `mise run gitlab -- push [--accept-removal] \| main \| backup FILE \| argocd [--if-needed] \| pipeline \| token \| secret \| groups \| url`: this repository in the cluster's GitLab, as the remote `gitlab`; `push` sends GitHub's `main` to it (`GITLAB_MAIN` names another commit, or a backup), `main` fetches its `main` and prints the commit, `backup` writes it to a file, `argocd` renews the token Argo CD reads it with, `pipeline` prints the last pipeline, its jobs and the end of their logs (`BRANCH=name` limits it to one branch), `secret` gives Crossplane's provider its token, `groups` lists GitLab's groups except those being removed ([`scripts/gitlab.sh`](../../scripts/gitlab.sh)) | |
+| `gitlab` | `mise run gitlab -- push [--accept-removal] \| project \| main \| backup FILE \| argocd [--if-needed] \| pipeline \| token \| secret \| groups \| url`: this repository in the cluster's GitLab, as the remote `gitlab`; `push` sends GitHub's `main` to it (`GITLAB_MAIN` names another commit, or a backup), and the [pipeline](#gitlab-pipeline) to its branch `pipelines`; `project` sets the settings, the runners and the schedule of `root/a2p` again; `main` fetches its `main` and prints the commit, `backup` writes it to a file, `argocd` renews the token Argo CD reads it with, `pipeline` prints the last pipeline, its jobs and the end of their logs (`BRANCH=name` limits it to one branch), `secret` gives Crossplane's provider its token, `groups` lists GitLab's groups except those being removed ([`scripts/gitlab.sh`](../../scripts/gitlab.sh)) | |
 | `database` | `mise run database -- setup \| admin NAME \| create NAME \| drop NAME \| backup FILE \| restore FILE`: a2p's PostgreSQL in the cluster ([how](../how-to/run-the-database.md), [`scripts/database.sh`](../../scripts/database.sh)); `A2P_DATABASE` names another database than `a2p` for the last two | |
 | `serve` | Builds a2p and runs `a2p serve` with `config.json` of `~/.config/a2p/serve/` or `$A2P_SERVE_DIR`, which [`scripts/a2p.sh setup`](../../scripts/a2p.sh) made ([how](../how-to/run-the-server.md)) | |
 | `e2e` | [`e2e.sh`](../../scripts/e2e.sh) proves `a2p serve` on the kind cluster: `mise run e2e terraform`, `crossplane`, `argocd`, `gitops`, `agents`, `recovery`, `observe`, `attribution`, `catalog`, `backstage`, `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `placements` or `upgrade`, or several; or `all`, in eleven runs; or `rebuild` alone, which deletes the cluster first. It merges as the owner, in a project and a database of its own, and refuses to start while a Capacity exists. `A2P_FORMER` names another commit for `upgrade` to start from and go back to | |
@@ -56,7 +56,7 @@ tree is locked under `.mise/locks/`.
 | uv | Runs MkDocs with the pinned `mkdocs-material` (`MKDOCS_MATERIAL`), and `scripts/ucp_test.sh` with `jsonschema` and `openapi-spec-validator` (`JSONSCHEMA`, `OPENAPI_SPEC_VALIDATOR`) |
 | kind | A Kubernetes cluster in a Docker container: [`scripts/kind.sh`](../../scripts/kind.sh) |
 | kubectl | Talks to that cluster; same minor version as kind's node image. `scripts/platform.sh` puts it into the image of the attachments' jobs, whose tag has its version |
-| terraform | Checks [`terraform/`](../../terraform/), and gathers the providers for the image of the GitLab jobs, which has the same version |
+| terraform | Checks [`terraform/`](../../terraform/), runs in the tests of `cmd/a2p-terraform/`, and gathers the providers for the two images of the GitLab jobs, which have the same version |
 | helm | Renders the charts of `platform/` in `scripts/platform_test.sh`; the version Argo CD has |
 | jq | Reads GitHub's JSON in the merge rule, [`scripts/automerge.sh`](../../scripts/automerge.sh), and its self-test |
 
@@ -68,7 +68,7 @@ and what runs in the kind cluster: Argo CD (`platform/argocd/install.yaml`), Cro
 (`platform/crossplane/Chart.yaml`), its provider for GitLab
 (`platform/gitlab-provider/provider.yaml`), GitLab (the image of
 `platform/gitlab/gitlab.yaml`), its runner (`platform/gitlab-runner/deployment.yaml`), PostgreSQL
-(`platform/a2p-database/postgresql.yaml`, and `scripts/with-postgres.sh` for the tests), the services of agents (`platform/<kind>/values.yaml`), Terraform's Kubernetes provider (`terraform/platform/versions.tf`), and next to the cluster
+(`platform/a2p-database/postgresql.yaml`, and `scripts/with-postgres.sh` for the tests), the services of agents (`platform/<kind>/values.yaml`), Terraform's Kubernetes provider (`terraform/platform/versions.tf`, and each root module in `terraform/modules/`), and next to the cluster
 the package registry (`registry_image` in `scripts/platform.sh`).
 
 ## CI workflows
@@ -87,16 +87,23 @@ proposes updates weekly. It does not read `mise.toml`: the `tools` workflow cove
 
 ## GitLab pipeline
 
-[`.gitlab-ci.yml`](../../.gitlab-ci.yml) includes
-[`templates/terraform.yml`](../../templates/terraform.yml) for `terraform/platform/`. It runs
-in the cluster's GitLab, and only when the directory, the template or `.gitlab-ci.yml` changes.
+The project `root/a2p` of the cluster's GitLab has two protected branches:
 
-| Job | Runs on | Runs | Runner, service account |
-|---|---|---|---|
-| `plan terraform/platform` | A merge request | `terraform fmt -check`, `init`, `validate`, `plan` | `terraform-plan`: any branch; reads the cluster except Secrets, and the state |
-| `apply terraform/platform` | The default branch | `terraform init`, `apply -auto-approve`, one at a time | `terraform-apply`: protected branches only; writes namespaces, quotas, limit ranges and the state |
+| Branch | Has |
+|---|---|
+| `main` | This repository, with the requests of agents. Its `.gitlab-ci.yml` has no effect by itself, nor has that of any other branch |
+| `pipelines` | The pipeline of every branch, by the CI/CD setting of the project: [`.gitlab-ci.yml`](../../.gitlab-ci.yml) and [`templates/`](../../templates/) of the commit that `scripts/gitlab.sh push` sent, with the name of the image that it built |
 
-The template's inputs:
+The pipeline includes two templates:
+
+- [`templates/a2p-terraform.yml`](../../templates/a2p-terraform.yml), for the placement `local`: [its jobs and inputs](a2p-terraform.md#jobs);
+- [`templates/terraform.yml`](../../templates/terraform.yml), for `terraform/platform/`, below. Its jobs run only when the directory, the template or
+  `.gitlab-ci.yml` changes, and in a pipeline that a person starts for `main`.
+
+| Job | Runs on | Runs |
+|---|---|---|
+| `plan terraform/platform` | A merge request | `terraform fmt -check`, `init`, `validate`, `plan` |
+| `apply terraform/platform` | The default branch, except on a schedule | `terraform init`, `apply -auto-approve`, one at a time |
 
 | Input | Meaning | Default |
 |---|---|---|
@@ -104,12 +111,26 @@ The template's inputs:
 | `image` | The image of the jobs; without outbound network, it must carry the providers | HashiCorp's image, at the version of `mise.toml` |
 | `plan_tags` | Tags of the runners that plan | `[]` |
 | `apply_tags` | Tags of the runners that apply | `[]` |
+| `data_only` | A regular expression for the accounts whose merge requests bring data only: their plan has the code of the default branch, and only `capacity/*.json` of the merge request. Here, a2p's account | `/^$/`: none |
+
+The two runners belong to `root/a2p` and take the jobs of no other project:
+
+| Runner, service account | Takes jobs of | Can |
+|---|---|---|
+| `terraform-plan` | Any branch | Read the cluster except Secrets, and the states |
+| `terraform-apply` | Protected branches only | Read the same; write namespaces, quotas, limit ranges, the states and their locks |
 
 | Item | Value |
 |---|---|
-| State | Secret `tfstate-default-platform`, namespace `terraform`, locked with a Lease |
-| Image of the jobs | `a2p/terraform:<terraform>-kubernetes-<provider>`, from [`platform/terraform-image/Dockerfile`](../../platform/terraform-image/Dockerfile) |
-| Runners and their rights | [`platform/gitlab-runner/`](../../platform/gitlab-runner/) |
+| State of `terraform/platform/` | Secret `tfstate-default-platform`, namespace `terraform`, locked with a Lease |
+| State of a Capacity | [One for each](a2p-terraform.md#place) |
+| Image of the jobs of `terraform/platform/` | `a2p/terraform:<terraform>-kubernetes-<provider>`, from [`platform/terraform-image/Dockerfile`](../../platform/terraform-image/Dockerfile) |
+| Image of the jobs of `a2p-terraform` | `a2p/a2p-terraform:<hash of its sources>`, from [`a2p-terraform.Dockerfile`](../../platform/terraform-image/a2p-terraform.Dockerfile). `.gitlab-ci.yml` says `unbuilt`, and `push` writes the tag |
+| Rights of the runners | [`platform/gitlab-runner/`](../../platform/gitlab-runner/). Their tokens are in the Secret `gitlab-runner/runners` |
+| Schedule | `refresh and finish`: each day at 03:17 UTC, on `main` |
+| Settings of `root/a2p` | Merges make a merge commit, without squashing; no instance or group runner; nobody sets variables for a pipeline; no pipeline is canceled for a newer one; no pipelines of forks; nobody makes a tag; the subject of an identity token begins with the number of the project whose job runs, not with its path |
+
+`scripts/gitlab.sh push` makes the project, the branches, the runners, the schedule and these settings.
 
 ## Git hooks
 
@@ -277,6 +298,7 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | Path | Contains |
 |---|---|
 | `cmd/a2p/` | The binary's entry point |
+| `cmd/a2p-terraform/` | The [program](a2p-terraform.md) that runs Terraform for each Capacity in GitLab's jobs. It is not released: it is in their image |
 | `internal/` | The server's packages: `capacity`, `gitlab`, `kube`, `runplane` with a package for each module, `server`, `store`, `ucp`, `upstream` |
 | `docs/` | This documentation, in four Diátaxis sections |
 | `openspec/` | Specifications (`specs/`) and changes in progress (`changes/`) |
@@ -285,10 +307,10 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.claude/` | Claude Code settings, the session hook, agents and skills |
 | `.agents/skills/` | Agent skills shared by Claude Code and Codex (beads, OpenSpec) |
 | `.codex/` | Codex hooks and configuration written by `bd init` |
-| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`), GitLab's runner (`gitlab-runner/`), the image of the Terraform jobs (`terraform-image/`), the image of the attachments' jobs (`attach-image/`), the identity of `a2p serve`, the admission policies and the Argo CD projects (`a2p/`), the charts of a cache, of a redis, of a postgresql, of a mysql, of a rabbitmq, of a kafka and of an attachment (`cache/`, `redis/`, `postgresql/`, `mysql/`, `rabbitmq/`, `kafka/`, `attachment/`), and the groups, caches, redis, postgresql, mysql, rabbitmq, kafka and attachments agents requested (`a2p-groups/`, `a2p-caches/`, `a2p-redis/`, `a2p-postgresql/`, `a2p-mysql/`, `a2p-rabbitmq/`, `a2p-kafka/`, `a2p-attachments/`) |
-| `capacity/` | What agents requested from an [offering](cli.md#offerings), by module and placement: `argocd/local/`, and `argocd/local-b/` as an example |
-| `terraform/` | Terraform root modules: `platform/`, applied by GitLab CI |
+| `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`), GitLab's runner (`gitlab-runner/`), the two images of the Terraform jobs (`terraform-image/`), the image of the attachments' jobs (`attach-image/`), the identity of `a2p serve`, the admission policies and the Argo CD projects (`a2p/`), the charts of a cache, of a redis, of a postgresql, of a mysql, of a rabbitmq, of a kafka and of an attachment (`cache/`, `redis/`, `postgresql/`, `mysql/`, `rabbitmq/`, `kafka/`, `attachment/`), and the groups, caches, redis, postgresql, mysql, rabbitmq, kafka and attachments agents requested (`a2p-groups/`, `a2p-caches/`, `a2p-redis/`, `a2p-postgresql/`, `a2p-mysql/`, `a2p-rabbitmq/`, `a2p-kafka/`, `a2p-attachments/`) |
+| `capacity/` | What agents requested from an [offering](cli.md#offerings), by module and placement: `argocd/local/`, `terraform/local/` (in GitLab only), and `argocd/local-b/` as an example |
+| `terraform/` | `platform/`, a directory that GitLab CI applies, and `modules/`, the [root modules](a2p-terraform.md#root-module) of requested Capacities |
 | `backstage/` | The only TypeScript ([ADR-0015](../explanation/decisions/0015-go-server-typescript-plugin.md)): the entity provider and the card for Backstage (`plugins/`), and the application that tests them (`packages/`), which is not a Backstage to deploy |
-| `templates/`, `.gitlab-ci.yml` | The GitLab CI template for a Terraform directory, and the pipeline that includes it |
+| `templates/`, `.gitlab-ci.yml` | The GitLab CI templates for a Terraform directory and for `a2p-terraform`, and the pipeline that includes them |
 | `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, the push to its GitLab and the provider's token, what `a2p serve` needs to run, self-tests |
 | `AGENTS.md`, `CLAUDE.md` | Agent instructions; the beads and pact blocks are tool-managed |

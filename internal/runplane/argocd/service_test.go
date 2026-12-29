@@ -15,7 +15,7 @@ import (
 // attachment to it has.
 func TestService(t *testing.T) {
 	added := &capacity.Kind{
-		Name: "queue", Prefix: "q", Attachable: true, SecretKeys: []string{"host", "vhost"},
+		Name: "queue", Prefix: "q", Attachable: true, Interface: "amqp", SecretKeys: []string{"host", "vhost"},
 		Plans:      []capacity.Plan{{Name: "tiny", MemoryMiB: 16, StorageMiB: 64, MaxConnections: 5}, {Name: "large", MemoryMiB: 512, StorageMiB: 4096, MaxConnections: 50}},
 		Parameters: []capacity.Parameter{{Name: "plan", Type: "string", Values: []string{"tiny", "large"}}},
 	}
@@ -53,7 +53,7 @@ func TestService(t *testing.T) {
 			t.Errorf("a file with %s was read:\n%s", name, changed)
 		}
 	}
-	if got, _ := json.Marshal(k.Connection("orders", p)); string(got) != `{"host":"queue.a2p-q-orders.svc","port":5672}` {
+	if got, _ := json.Marshal(k.Connection("orders", p)); string(got) != `{"interface":"amqp","attributes":{"host":"queue.a2p-q-orders.svc","port":5672}}` {
 		t.Errorf("where a service listens: %s", got)
 	}
 	// The Secret of an attachment has the keys of the kind of its service, and a kind without keys has none to name.
@@ -61,7 +61,7 @@ func TestService(t *testing.T) {
 		got, _ := json.Marshal(kind("attachment").Connection("x", capacity.Parameters{"service": service, "namespace": "team-a", "alias": "cache", "rotation": 1}))
 		return string(got)
 	}
-	if got := to("queue.orders"); got != `{"secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-cache","keys":["host","vhost"]}}` {
+	if got := to("queue.orders"); got != `{"interface":"amqp","secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-cache","keys":["host","vhost"]}}` {
 		t.Errorf("the connection of an attachment to a service with keys of its own: %s", got)
 	}
 	for _, service := range []string{"cache.orders", "nosuchkind.orders", "orders"} {
@@ -70,7 +70,7 @@ func TestService(t *testing.T) {
 		}
 	}
 	// What an answer has is a copy: changing it changes nothing of the kind.
-	kind("attachment").Connection("x", capacity.Parameters{"service": "queue.orders", "namespace": "team-a", "alias": "cache"}).(credential).Secret.Keys[0] = "other"
+	kind("attachment").Connection("x", capacity.Parameters{"service": "queue.orders", "namespace": "team-a", "alias": "cache"}).Secret.Keys[0] = "other"
 	if k.SecretKeys[0] != "host" {
 		t.Error("the keys of the kind were changed through a connection")
 	}
