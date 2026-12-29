@@ -34,7 +34,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [x] 4.1 Project, repository, revision and settings from the order; read back from the file, and kept by a change
 - [x] 4.2 `platform/`: a parent Application for each placement, two projects, the scripts that know the parents
-- [ ] 4.3 The admission policy on Applications with its lists of sources and of values, tried with every golden file, with each forbidden member and with a name of the platform
+- [x] 4.3 The admission policy on Applications with its lists of sources and of values, tried with every golden file, with each forbidden member and with a name of the platform
 - Files: `internal/runplane/argocd/`, `internal/capacity/record.go`, `platform/apps/`, `platform/a2p/`, `capacity/`, `scripts/{platform,gitlab,platform_test}.sh`
 - Requirements: capacity-offerings: A file states what its offering meant; A requested Application is what a2p would have written; gitops-source: GitLab is Argo CD's only source; capacity-attachment: File of an attachment; capacity-redis: File of a redis; capacity-postgresql: File of a postgresql; capacity-mysql: File of a mysql; capacity-rabbitmq: File of a rabbitmq; capacity-kafka: File of a kafka
 - Depends on: 3
@@ -50,7 +50,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 6. Documentation, review and archive (a2p-m38.6)
 
-- [ ] 6.1 `docs-curator`: reference of configuration and policy; how to offer something, open it, close it
+- [x] 6.1 `docs-curator`: reference of configuration and policy; how to offer something, open it, close it
 - [ ] 6.2 A fresh reviewer looks for a way in which a change of the configuration gives an agent something; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: capacity-offerings: all; agent-access: all; capacity-lifecycle: all; run-plane: all; capacity-redis: all; capacity-postgresql: all; capacity-mysql: all; capacity-rabbitmq: all; capacity-kafka: all; capacity-attachment: all; gitops-source: all
