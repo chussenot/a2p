@@ -33,7 +33,7 @@ DIRECTORIES = ("terraform/platform/capacity", "platform/a2p-groups", "platform/a
 # What holds the requests of agents: Argo CD delivers a merge through one of them.
 PARENTS = ("a2p-caches", "a2p-groups", "a2p-redis", "a2p-postgresql", "a2p-mysql", "a2p-rabbitmq", "a2p-kafka", "a2p-attachments", "a2p-placement-local", "a2p-placement-local-b")
 # The versions of the capability, the oldest first: a profile declares each of them up to its own.
-VERSIONS = ("2026-12-24", "2026-12-25")
+VERSIONS = ("2026-12-24", "2026-12-25", "2027-01-01")
 GROUPS = "groups.groups.gitlab.m.crossplane.io"
 SOURCE = "http://gitlab.gitlab.svc/root/a2p.git"
 OWNER = "a2p.chussenot.github.io/owner"
@@ -1587,6 +1587,9 @@ def agents(stage):
     check("the identity and the policy are the same", (now["id"], len(now["policies"])) == (alice["id"], 3), now)
     check("its Capacity is still its own", stage.capacity(x)["phase"] == "ready")
 
+    say("--- an agent of 2027-01-01, which has no word for an engine")
+    neutral(stage)
+
     say("--- the database restarts")
     kubectl("delete", "pod/a2p-database-0", "-n", "a2p-database", "--timeout=120s")
     until("the server is ready again", lambda s: s == 200, lambda: request("GET", f"{stage.url}/readyz", {}, context=stage.trust)[0], 120, 1)
@@ -1615,6 +1618,63 @@ def agents(stage):
     recorded = [line for line in dump.splitlines() if line.startswith("INSERT INTO public.event")]
     check(f"nor a digest of one in the {len(recorded)} events", recorded and not [d for d in digests if any(d in line for line in recorded)])
     check("the digests are where they must be", all(d in dump for d in digests))
+
+
+def systems(at, said):
+    """Where an answer names a system in what is for programs: not in a message, a description, an address or the name of the kind gitlab-group."""
+    word = re.compile("argo|crossplane|terraform|kubernetes|gitlab", re.IGNORECASE)
+    if isinstance(said, dict):
+        return [f"{at}.{member}" for member in said if word.search(member)] + [
+            found for member, value in said.items() if member not in ("message", "description", "url") for found in systems(f"{at}.{member}", value)]
+    if isinstance(said, list):
+        return [found for value in said for found in systems(f"{at}[]", value)]
+    return [f"{at} = {said}"] if isinstance(said, str) and word.search(said.replace("gitlab-group", "")) else []
+
+
+def neutral(stage):
+    """Carol, whose profile declares every version, has a Capacity of each engine. Then its profile declares the former versions only."""
+    path, started = "/capacities", len(stage.answers)
+    hers = {"namespace.e2e-n": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, "gitlab-group.e2e-g": {"description": "Data team"}, "redis.e2e-r": {"plan": "small"},
+            "attachment.e2e-a": {"service": "redis.e2e-r", "namespace": "e2e-n", "alias": "cache", "rotation": 1}}
+    kinds = {i.split(".")[0]: {} for i in hers}
+    stage.declared["carol"] = VERSIONS[2]
+    stage.tokens["carol"] = stage.a2p("create", "--name", "carol", "--owner", "e2e", "--profile", stage.profile("carol"), "--policy", stage.policy(kinds=kinds))
+    for i, parameters in hers.items():
+        kind, name = i.split(".")
+        stage.owner.merge(stage.submit("carol", "POST", path, {"kind": kind, "name": name, "parameters": parameters}))
+    for i in hers:
+        stage.reaches(i, "ready", agent="carol")
+
+    def read():
+        return {at: stage.call("carol", "GET", at)[1] for at in ("/kinds", path, *(f"{path}/{i}{what}" for i in hers for what in ("", "/history")))}
+
+    def states(answers):
+        said = [answers[f"{path}/{i}"]["capacity"] for i in hers]
+        return [(c["phase"], c["reason"], [(o["type"], o["status"], o["reason"]) for o in c["conditions"]]) for c in said]
+    latest = read()
+    check(f"its {len(latest)} answers are of 2027-01-01", {negotiated(a) for a in latest.values()} == {VERSIONS[2]})
+    found = systems("$", latest)
+    check("what they say to a program names no system", not found, found)
+    connections = {i: latest[f"{path}/{i}"]["capacity"].get("connection") for i in hers}
+    check("the redis has an interface and attributes", connections["redis.e2e-r"] == {
+        "interface": "redis", "attributes": {"host": "redis.a2p-redis-e2e-r.svc", "port": 6379}}, connections)
+    delivered = connections["attachment.e2e-a"]
+    check("the attachment has the same interface, and the Secret with the keys that it names", delivered["interface"] == "redis" and
+          sorted(secret(delivered["secret"]["namespace"], delivered["secret"]["name"])) == sorted(delivered["secret"]["keys"]), delivered)
+    executions = {i: latest[f"{path}/{i}/history"]["history"]["requests"][0].get("execution") for i in hers}
+    check("each request has its execution, whatever the engine", all(e and e["id"] and set(e) <= {"id", "began_at", "ended_at"} for e in executions.values()), executions)
+    wrong = invalid(VERSIONS[2], map(json.loads, stage.answers[started:]))
+    check(f"the {len(stage.answers) - started} answers are valid against the schemas of 2027-01-01", not wrong, wrong[:2000])
+
+    stage.declares("carol", VERSIONS[1], kinds=kinds)
+    former = read()
+    check("with a profile of the former versions, each Capacity is in the same state", states(former) == states(latest), (states(former), states(latest)))
+    engines = {i: former[f"{path}/{i}"]["capacity"]["provisioner"] for i in hers}
+    check(f"and names its engine: {engines}", set(engines.values()) == {"terraform", "crossplane", "argocd"}, engines)
+    wrong = invalid(VERSIONS[1], former.values())
+    check("these are valid against the schemas of 2026-12-25", not wrong, wrong[:2000])
+    released(stage, ("carol", "attachment.e2e-a"))
+    released(stage, *(("carol", i) for i in hers if i != "attachment.e2e-a"))
 
 
 def recovery(stage):
@@ -2272,8 +2332,8 @@ def placements(stage):
 
     say("--- an offering is for those whose policy names it")
     offers([place], [tiny, attaching])
-    stage.declares("alice", VERSIONS[-1], placements=["local", "local-b"], kinds={"namespace": {}, "redis": {"values": {"plan": ["small", "tiny"]}}, "attachment": {}})
-    stage.declares("bob", VERSIONS[-1], kinds={"redis": {}})
+    stage.declares("alice", VERSIONS[1], placements=["local", "local-b"], kinds={"namespace": {}, "redis": {"values": {"plan": ["small", "tiny"]}}, "attachment": {}})
+    stage.declares("bob", VERSIONS[1], kinds={"redis": {}})
     writes, kinds = stage.writes(), {agent: stage.call(agent, "GET", "/kinds")[2] for agent in ("alice", "bob")}
     check("alice reads what it is, bob does not, and nobody reads where", tiny["description"] in kinds["alice"] and "tiny" not in kinds["bob"] and
           "local-b" not in kinds["alice"] + kinds["bob"], kinds)
@@ -2282,7 +2342,7 @@ def placements(stage):
     found = stage.outcome("alice", "POST", path, wanted(far, plan="tiny", placement="local"))
     check("no agent chooses the place", found == "invalid_parameters", found)
     check("nothing was written", stage.writes() == writes, stage.writes())
-    stage.declares("bob", VERSIONS[-1], kinds={"redis": {"values": {"plan": ["tiny"]}}})
+    stage.declares("bob", VERSIONS[1], kinds={"redis": {"values": {"plan": ["tiny"]}}})
 
     say("--- the same offering is made where each of them may have it")
     stage.owner.merge(stage.submit("alice", "POST", path, wanted("namespace.e2e-p", cpu_millicores=500, memory_mib=512, pods=5)))
@@ -2499,7 +2559,7 @@ def upgrade(stage):
     for agent in stage.tokens:
         stage.tokens[agent] = stage.a2p("create", "--name", agent, "--owner", "e2e", "--profile", stage.profile(agent), "--policy", stage.policy())
     stage.start()
-    stage.declares("alice", VERSIONS[-1], kinds={i.split(".")[0]: {} for i in wanted}, max_open_changes=len(wanted))
+    stage.declares("alice", VERSIONS[1], kinds={i.split(".")[0]: {} for i in wanted}, max_open_changes=len(wanted))
 
     def create(*identities):
         for i in identities:
