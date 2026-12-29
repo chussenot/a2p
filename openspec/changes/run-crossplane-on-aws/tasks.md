@@ -49,7 +49,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 6. Documentation, review and archive (a2p-5rc.6)
 
-- [ ] 6.1 `docs-curator`: how to add a placement for Crossplane, upgrade a provider, take over resources after a loss of the cluster
+- [ ] 6.1 `docs-curator`: how to add a placement for Crossplane, upgrade a provider, take over resources after a loss of the cluster; that `Available` says when a bucket was made again, in the reference of the API with its kinds
 - [ ] 6.2 A fresh reviewer looks for a way from a requested file to another role; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: crossplane-execution: all; run-plane: all

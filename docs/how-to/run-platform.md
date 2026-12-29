@@ -282,6 +282,34 @@ The groups and the runners are made again. What people put in GitLab by hand is 
 If the backup is older than a request, `push` names the files it lacks. Either send a commit that adds them on top of the backup, or give up those
 resources with `scripts/gitlab.sh push --accept-removal`. Users, merge requests and their comments are not in the backup.
 
+### A GitLab that was restored to an earlier time
+
+Argo CD removes what `main` does not have, with its data, also from an account of AWS. So before a GitLab with an older `main` answers under the address of the former one:
+
+1. Stop Argo CD:
+
+   ```bash
+   kubectl --context kind-a2p -n argocd scale statefulset argocd-application-controller --replicas=0
+   ```
+
+2. Restore GitLab, and name what its `main` lacks of what lives in the cluster:
+
+   ```bash
+   scripts/gitlab.sh missing     # capacity/crossplane-aws/aws-dev-eu/object-storage/stems.json
+   ```
+
+3. Commit these files to `main`. The cluster has those of Argo CD's Applications, here of `a2p-os-stems`:
+
+   ```bash
+   kubectl --context kind-a2p -n argocd get application a2p-os-stems -o json |
+     jq '.metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"] | fromjson | del(.metadata.annotations["argocd.argoproj.io/tracking-id"])'
+   ```
+
+4. When `missing` prints nothing, start Argo CD again: the same command as in step 1, with `--replicas=1`.
+
+What was released since comes back with the older `main`: a service or a cache empty. In AWS, Crossplane's jobs refuse it, because it has ended.
+[Tell a2p](run-the-database.md#after-gitlab-was-made-again) that GitLab was restored.
+
 ## Bump Argo CD, Crossplane or GitLab
 
 `mise run outdated` lists a newer release of each.

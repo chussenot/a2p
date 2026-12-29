@@ -35,6 +35,7 @@ dist/a2p capacity show namespace.team-a
 | Did it fail before it succeeded? | The events `request.failed` and `request.succeeded`: each names its execution. When it failed several times, `request.failed` has the first |
 | When was it provisioned and ready? | The events `capacity.phase_changed` |
 | Was it ever degraded or drifted? | The same events |
+| Was a bucket deleted by hand, and made again empty? | An event `capacity.observed` with `recreated`, in `--json`. Only for what Crossplane makes in AWS |
 | Who released it, and did that succeed? | The request `release`: `BY` and `STATUS`. `succeeded` means that the resources were seen to be gone |
 
 ## Find out why a merged request is not `ready`

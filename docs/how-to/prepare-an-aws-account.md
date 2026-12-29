@@ -63,6 +63,7 @@ This is for the administrator of the account. It is done once, with your own rig
 | Two OpenID Connect providers | GitLab and the cluster, whose tokens the account accepts from now on |
 | The role `a2p-plan` | A job of any branch of the project that plans, or the daily look. It reads settings and states, and the names of objects, never an object |
 | The role `a2p-apply` | A job of protected `main` that applies. It makes and removes buckets `a2p-os-*` and the roles of this placement, and can open none of them by a policy of the bucket |
+| The role `a2p-crossplane`, only with `crossplane = true` in the file | The providers of [Crossplane](make-with-crossplane-on-aws.md) in the cluster with that issuer. It may do to buckets and roles what `a2p-apply` may, and reads no state |
 | The policy `a2p-boundary` | The most that a role made by a2p can do: use the objects of those buckets |
 | The bucket `a2p-state-<account>-<region>` | A state for each Capacity, and its lock |
 
