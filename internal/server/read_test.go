@@ -407,7 +407,7 @@ func TestDatedEvidence(t *testing.T) {
 	ago(27*time.Hour, "unknown evidence_stale")
 	c := w.get("alice", teamA).capacity()["conditions"].([]any)
 	if first, last := c[0].(map[string]any), c[2].(map[string]any); first["status"] != "True" || last["status"] != "Unknown" ||
-		!strings.Contains(last["message"].(string), "It was True then, with the reason observed") {
+		!strings.Contains(last["message"].(string), "It was True then: ") || strings.Contains(last["message"].(string), "observed") {
 		t.Errorf("conditions: %v", c)
 	}
 	ago(3*time.Hour, "ready observed")
