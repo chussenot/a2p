@@ -2156,13 +2156,13 @@ def placements(stage):
     config.write_text(json.dumps(stage.config))
     alive = {far: ("alice", 64), near: ("bob", 64), new: ("alice", 96), late: ("alice", 64), x: ("alice", 0)}
 
-    def recorded():
-        return sql("SELECT json_agg(json_build_array(kind, name, uid, module, format, placement) ORDER BY kind, name) FROM capacity WHERE ended_at IS NULL")
+    def recorded():  # a file of format 1 has no id: the namespace gets another one
+        return sql("SELECT json_agg(json_build_array(kind, name, CASE WHEN format > 1 THEN uid END, module, format, placement) ORDER BY kind, name) FROM capacity WHERE ended_at IS NULL")
     before = recorded()
     run("scripts/database.sh", "drop", "e2e")
     run("scripts/database.sh", "create", "e2e")
     done = subprocess.run([stage.tool, "registry", "import", "--config", str(config), "--database", str(stage.database / "admin.url"), "--apply"], text=True, capture_output=True)
-    check("the import finds each with its id and its place", done.returncode == 0 and recorded() == before, (done.stdout + done.stderr, before, recorded()))
+    check("the import finds each with its place, and with the id that its file has", done.returncode == 0 and recorded() == before, (done.stdout + done.stderr, before, recorded()))
     for agent, policy in {"alice": {"namespace": {}, "redis": {}, "attachment": {}}, "bob": {"redis": {}}}.items():
         stage.former.append(stage.tokens[agent])
         stage.a2p("update", agent, "--owner", "e2e", "--profile", stage.profile(agent), "--policy", stage.policy(kinds=policy))
