@@ -74,7 +74,10 @@ roles of two placements apart. Its output is the document that the pipeline need
 | Policy `a2p-boundary` | The most that any role made by a2p can do: the object actions above on `a2p-os-*`, from the account itself |
 
 `a2p-apply` cannot change the boundary, itself, the providers or the state bucket's policy. To *make* a bucket needs only the name and the region (`aws:RequestedRegion`): it cannot be made in another account, and what `aws:ResourceAccount` is for a bucket
-that does not exist is not documented. All roles together were tried with the life of both kinds against moto, which checks actions and resources and no condition.
+that does not exist is not documented.
+
+The life of both kinds was run with both roles against moto, with an evaluator of our own for the actions, the resources and the conditions of these policies, written from AWS's documentation: moto checks only actions by itself. Nothing that the life needs was refused, and all that the table denies was: the objects of an agent's
+bucket, a bucket policy, a bucket or a role outside the names, a user, a key, a change of the boundary or of these roles, and a write of the state by `a2p-plan`. The one refusal on the way is `iam:GetUser`, which the provider asks once for the account and does without. **This finds a right that was forgotten. It proves nothing about AWS**, whose own evaluation and trust policies only an account can show (`a2p-45r.6`).
 
 **What it can do if it is taken over.** It writes the trust policies of the roles it makes, and AWS has no condition that limits those. So it can make a role that somebody outside trusts, and through it read and write every bucket of this placement: the boundary limits which data, not to whom. This is the limit of least privilege here, and the reason for one account per trust domain. Where the
 account is in an organisation, a resource control policy that refuses principals from outside closes it; `prepare-production` asks for it.
