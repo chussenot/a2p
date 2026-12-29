@@ -11,17 +11,19 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 // world is a GitLab and a Kubernetes that know the two tokens.
 type world struct {
-	t       *testing.T
-	now     time.Time
-	secrets map[string]map[string]any
-	valid   map[string]string // token: its number
-	calls   []string
+	sync.Mutex // an answer that does not arrive orders nothing between the server and the test
+	t          *testing.T
+	now        time.Time
+	secrets    map[string]map[string]any
+	valid      map[string]string // token: its number
+	calls      []string
 	// fails is asked before each call, with what calls has for it: a status, or 0 for none. lost is a call that is
 	// done, and whose answer does not arrive.
 	fails func(call string) int
@@ -62,6 +64,8 @@ func (w *world) answer(rw http.ResponseWriter, call string) bool {
 }
 
 func (w *world) gitlab(rw http.ResponseWriter, r *http.Request) {
+	w.Lock()
+	defer w.Unlock()
 	call := r.Method + " " + r.URL.Path
 	if !w.answer(rw, call) {
 		return
@@ -94,6 +98,8 @@ func (w *world) gitlab(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (w *world) kube(rw http.ResponseWriter, r *http.Request) {
+	w.Lock()
+	defer w.Unlock()
 	call := r.Method + " " + r.URL.RequestURI()
 	if !w.answer(rw, call) {
 		return
@@ -222,6 +228,8 @@ func TestAnswerLost(t *testing.T) {
 	w, r := newWorld(t)
 	w.lost = rotateServer
 	err := r.run(t.Context())
+	w.Lock()
+	defer w.Unlock()
 	if err == nil || !strings.Contains(err.Error(), "a2p-gitlab") {
 		t.Errorf("%v", err)
 	}
