@@ -32,8 +32,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. Format 2 of the module terraform (a2p-3u7.4)
 
-- [ ] 4.1 The file, the search for the newest evidence, the table of executions; the artifact in `internal/gitlab`; the permission of the token
-- [ ] 4.2 `namespace` with both formats; live resources
+- [x] 4.1 The file, the search for the newest evidence, the table of executions; the artifact in `internal/gitlab`; the permission of the token
+- [x] 4.2 `namespace` with both formats; live resources
 - Files: `internal/runplane/terraform/`, `internal/gitlab/`, `scripts/a2p.sh`
 - Requirements: terraform-execution: An execution publishes evidence; The end needs proof; capacity-namespace: A namespace with a state of its own; Live evidence outranks the document; File of a namespace; Execution of a namespace; run-plane: Evidence has a time
 - Depends on: 1, add-offerings-and-placements 3

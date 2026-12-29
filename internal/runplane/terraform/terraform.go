@@ -1,5 +1,6 @@
-// Package terraform executes Capacities with Terraform, which GitLab CI runs on main: a Capacity is
-// an entry of the root module terraform/platform, and all of them have one state.
+// Package terraform executes Capacities with Terraform, which GitLab CI runs on main. In format 1 a Capacity is an
+// entry of the root module terraform/platform, and all of them have one state. In format 2 each has a file for
+// cmd/a2p-terraform and a state of its own (ADR-0020).
 package terraform
 
 import (
@@ -9,6 +10,7 @@ import (
 	"maps"
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/chussenot/a2p/internal/capacity"
@@ -21,8 +23,12 @@ type Pipelines interface {
 	runplane.Commits
 	// Pipelines are those of main, the newest first.
 	Pipelines(context.Context) ([]gitlab.Pipeline, error)
+	// PushOf is the pipeline of the push that brought a commit to main, and false when there is none.
+	PushOf(ctx context.Context, commit string) (gitlab.Pipeline, bool, error)
 	// Job has no status when the pipeline has no such job.
 	Job(ctx context.Context, p gitlab.Pipeline, name string) (gitlab.Job, error)
+	// Artifact is a file that a job published, and false when it has none at this path.
+	Artifact(ctx context.Context, j gitlab.Job, path string) ([]byte, bool, error)
 }
 
 type module struct {
@@ -35,26 +41,68 @@ func New(p Pipelines, o runplane.Objects) runplane.Module { return module{p, o} 
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "terraform", Contract: 2, Format: 1, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
+		Name: "terraform", Contract: 2, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
+		Providers: map[string][]string{"namespace": {"kubernetes"}},
 	}
 }
 
-// file is that of a Capacity, which terraform/platform reads.
+// file is that of a Capacity in format 1, which terraform/platform reads.
 type file struct {
 	Owner      string              `json:"owner"`
 	Parameters capacity.Parameters `json:"parameters"`
 }
 
-// CheckOffering has nothing to check: the module makes what the code offers, and names no provider.
-func (module) CheckOffering(capacity.Offering, []capacity.Placement) []error { return nil }
+// CheckOffering wants the version of the root module, and nothing else: what the jobs must know of a placement is in
+// the project of their pipeline, where a2p cannot read it.
+func (module) CheckOffering(o capacity.Offering, places []capacity.Placement) []error {
+	faults := checkSettings(o.Settings)
+	for _, p := range places {
+		if p.Modules["terraform"] != nil {
+			faults = append(faults, fmt.Errorf("the member terraform of the placement %s: the module reads none, what its jobs need is in the project of their pipeline", p.Name))
+		}
+	}
+	return faults
+}
 
-func (module) File(o runplane.Order) string { return "terraform/platform/capacity/" + o.Name + ".json" }
+func checkSettings(s capacity.Parameters) (faults []error) {
+	for _, name := range slices.Sorted(maps.Keys(s)) {
+		if name != rootModule {
+			faults = append(faults, fmt.Errorf("the module terraform has no setting %s", name))
+		}
+	}
+	if version, _ := s[rootModule].(int); version < 1 {
+		faults = append(faults, fmt.Errorf("the setting %s must be the version of a root module, from 1 on", rootModule))
+	}
+	return faults
+}
+
+func (module) File(o runplane.Order) string {
+	if o.Format == 2 {
+		return pathOf(o.Placement.Name, o.Kind.Name, o.Name)
+	}
+	return "terraform/platform/capacity/" + o.Name + ".json"
+}
 
 func (module) Render(o runplane.Order) ([]byte, error) {
-	return runplane.Marshal(file{o.Owner, o.Parameters})
+	if o.Format != 2 {
+		return runplane.Marshal(file{o.Owner, o.Parameters})
+	}
+	r := Request{Format: 2, Kind: o.Kind.Name, Name: o.Name, UID: o.UID, Owner: o.Owner, Parameters: o.Parameters}
+	if o.Settings != nil {
+		r.Settings = o.Settings.Offering
+	}
+	return runplane.Marshal(r)
 }
 
 func (m module) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
+	if at.Format == 2 {
+		r, err := ReadRequest(at.Placement.Name, m.File(at), content)
+		if err = errors.Join(append(checkSettings(r.Settings), err)...); err != nil {
+			return runplane.Order{}, err
+		}
+		at.UID, at.Settings = r.UID, &capacity.Settings{Offering: r.Settings}
+		return runplane.ReadBack(m, at, content, r.Owner, r.Parameters)
+	}
 	var f file
 	if err := capacity.DecodeStrict(content, &f); err != nil {
 		return runplane.Order{}, err
@@ -65,10 +113,15 @@ func (m module) Parse(at runplane.Order, content []byte) (runplane.Order, error)
 func (module) Connection(runplane.Order) any { return nil }
 
 func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Evidence, err error) {
-	if l.Accepted != "" {
-		if e, err = m.execution(ctx, l.Accepted); err != nil {
-			return e, err
-		}
+	switch {
+	case l.Accepted == "":
+	case l.Format != 2:
+		e, err = m.execution(ctx, l.Accepted)
+	case l.UID != "": // else nobody knows whose file was here, and nothing of it can touch another Capacity
+		e, err = m.published(ctx, l)
+	}
+	if err != nil {
+		return e, err
 	}
 	e.Resources = resources(ctx, runplane.NewSight(l, m.objects))
 	return e, nil
@@ -126,6 +179,9 @@ func (m module) execution(ctx context.Context, accepted string) (runplane.Eviden
 	return best, nil
 }
 
+// uidAnnotation has the id of the Capacity, from format 2 on.
+const uidAnnotation = "a2p.chussenot.github.io/uid"
+
 // object is what the module looks at in any resource.
 type object struct {
 	Metadata struct {
@@ -148,7 +204,8 @@ func resources(ctx context.Context, s *runplane.Sight) []capacity.Resource {
 		s.Resource(ctx, "Namespace", name, path, &namespace, func() bool {
 			return namespace.Status.Phase == "Active" &&
 				namespace.Metadata.Labels["app.kubernetes.io/managed-by"] == "terraform" &&
-				namespace.Metadata.Annotations[capacity.OwnerAnnotation] == s.Owner
+				namespace.Metadata.Annotations[capacity.OwnerAnnotation] == s.Owner &&
+				(s.Format != 2 || namespace.Metadata.Annotations[uidAnnotation] == s.UID)
 		}),
 		s.Resource(ctx, "ResourceQuota", "capacity", path+"/resourcequotas/capacity", &quota, func() bool {
 			memory := fmt.Sprintf("%vMi", s.Parameters["memory_mib"])

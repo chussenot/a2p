@@ -56,7 +56,7 @@ type laterModule struct {
 
 func (m laterModule) Describe() runplane.Description {
 	d := m.Module.Describe()
-	d.Name, d.Kinds = "later", []string{"later"}
+	d.Name, d.Kinds, d.Format, d.Providers = "later", []string{"later"}, 1, nil
 	return d
 }
 

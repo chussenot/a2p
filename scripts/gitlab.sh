@@ -240,7 +240,9 @@ make_schedule() {
 # The files of what agents requested and that lives in the cluster, when COMMIT lacks them.
 missing_requests() {
   local live path crds
-  live="$(k get namespaces -o name | sed -n 's,^namespace/a2p-ns-,terraform/platform/capacity/,p')"
+  # A namespace with an id has a state of its own.
+  live="$(k get namespaces -o json | jq -r '.items[].metadata | select(.name | startswith("a2p-ns-")) |
+    (if .annotations["a2p.chussenot.github.io/uid"] then "capacity/terraform/local/namespace/" else "terraform/platform/capacity/" end) + (.name | ltrimstr("a2p-ns-"))')"
   # Not inside a test: a call that failed is not "none".
   crds="$(k get crd -o name)"
   if [[ "$crds" == *"/applications.argoproj.io"* ]]; then

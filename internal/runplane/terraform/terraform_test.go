@@ -53,5 +53,6 @@ func TestQuantity(t *testing.T) {
 }
 
 func TestConformance(t *testing.T) {
-	runplanetest.Run(t, func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module { return New(g, o) }, nil)
+	runplanetest.Run(t, func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module { return New(g, o) },
+		map[string]capacity.Settings{"namespace": {Offering: capacity.Parameters{"root_module": 1}}})
 }

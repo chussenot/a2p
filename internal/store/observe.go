@@ -423,7 +423,10 @@ func (r *Request) conclude(ctx context.Context, tx pgx.Tx, s *Sight) error {
 // or that the owner refused it.
 func (r *Request) project(ctx context.Context, tx pgx.Tx, state capacity.ChangeState) error {
 	f := capacity.Facts{Action: capacity.Create, State: state}
-	f.ExecutionSource, f.AvailableSource, _ = sourcesOf(tx, r.Way)
+	var readable bool
+	if f.ExecutionSource, f.AvailableSource, readable = sourcesOf(tx, r.Way); !readable {
+		f.ExecutionSource, f.AvailableSource = "gitlab", "gitlab" // which alone says that nothing was accepted
+	}
 	s, _ := capacity.Decide(f)
 	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
 		return err

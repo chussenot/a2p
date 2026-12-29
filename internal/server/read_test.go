@@ -168,7 +168,7 @@ func TestEvidence(t *testing.T) {
 			w.gitlab.edit(func() {
 				for _, status := range statuses {
 					w.gitlab.head++
-					w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{len(w.gitlab.pipelines) + 1, w.gitlab.head, status})
+					w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{id: len(w.gitlab.pipelines) + 1, commit: w.gitlab.head, job: status})
 				}
 			})
 		}

@@ -55,11 +55,13 @@ spec:
   tags: $[[ inputs.apply_tags ]]
   id_tokens: &apply
     A2P_ID_TOKEN: {aud: "a2p:$[[ inputs.placement ]]:apply"}
-  artifacts: &evidence
-    when: always
-    paths: [evidence/]
-    expire_in: 30 days
-    access: developer
+  artifacts:
+    <<: &evidence
+      when: always
+      paths: [evidence/]
+      expire_in: 30 days
+      access: developer
+    expire_in: never # nothing else says whether the commit was carried out, or whether a later look found a drift
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: [capacity/terraform/$[[ inputs.placement ]]/**/*]

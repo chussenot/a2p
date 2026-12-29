@@ -71,7 +71,7 @@ unset KIND_CLUSTER GITLAB_MAIN
 mkdir -p "$tmp/config/a2p" "$tmp/tokens" "$tmp/live" "$tmp/runners"
 echo '[]' | tee "$tmp/tags" >"$tmp/schedules"
 echo 0 >"$tmp/last-runner"
-touch "$tmp/calls" "$tmp/runners-secret" "$tmp/secret" "$tmp/live/namespaces" "$tmp/live/applications" "$tmp/live/groups"
+touch "$tmp/calls" "$tmp/runners-secret" "$tmp/secret" "$tmp/live/applications" "$tmp/live/groups"
 echo 0 >"$tmp/last"
 echo glpat-test >"$tmp/config/a2p/gitlab-token"
 git config --global user.name test
@@ -123,7 +123,12 @@ merged_in() {
 }
 
 # An empty GitLab is not filled with a commit that lacks what lives in the cluster.
-echo namespace/a2p-ns-team >"$tmp/live/namespaces"
+# namespaces [NAME]...: what the cluster has, those called "own-" with a state of their own.
+namespaces() {
+  jq -n '{items: [{metadata: {name: "default"}}, ($ARGS.positional[] | {metadata: {name: "a2p-ns-\(.)", annotations: (
+    {"a2p.chussenot.github.io/owner": "agt-1"} + if startswith("own-") then {"a2p.chussenot.github.io/uid": "cap-1"} else {} end)}})]}' --args "$@" >"$tmp/live/namespaces"
+}
+namespaces team own-team
 # applications [PARENT CHART NAME]...: what Argo CD has, with the platform's own, which are no request.
 applications() {
   jq -n '
@@ -141,7 +146,7 @@ applications a2p-caches cache hot a2p-redis redis orders a2p-redis redis a2p-att
   a2p-placement-local redis tiny a2p-placement-local-b postgresql a2p-redis-m a2p-placement-local-b attachment tiny-team
 echo group.groups.gitlab.m.crossplane.io/a2p-group-crew >"$tmp/live/groups"
 if run push; then fail "an empty GitLab was filled without the files of what lives"; fi
-[ "$(grep '\.json$' "$tmp/out" | sort)" = "$(printf '%s.json\n' terraform/platform/capacity/team platform/a2p-{caches/hot,redis/orders,redis/a2p-att-x} \
+[ "$(grep '\.json$' "$tmp/out" | sort)" = "$(printf '%s.json\n' terraform/platform/capacity/team capacity/terraform/local/namespace/own-team platform/a2p-{caches/hot,redis/orders,redis/a2p-att-x} \
   platform/a2p-{postgresql/ledger,mysql/shop,rabbitmq/jobs,kafka/events,kafka/a2p-redis-l,attachments/orders-team,groups/crew} \
   capacity/argocd/{local/redis/tiny,local-b/postgresql/a2p-redis-m,local-b/attachment/tiny-team} | sort)" ] ||
   fail "the refusal names other files than those of what lives: $(cat "$tmp/out")"
@@ -152,10 +157,10 @@ touch "$tmp/cluster-down"
 if run push; then fail "an empty GitLab was filled although the cluster could not be read"; fi
 rm "$tmp/cluster-down"
 touch "$tmp/crd-down"
-: >"$tmp/live/namespaces"
+namespaces
 if run push; then fail "an empty GitLab was filled although what Argo CD has could not be read"; fi
 rm "$tmp/crd-down"
-echo namespace/a2p-ns-team >"$tmp/live/namespaces"
+namespaces team
 run push --accept-removal || fail "push --accept-removal: $(cat "$tmp/out")"
 [ "$(ours)" = "$(git rev-parse origin/main)" ] || fail "GitLab was not filled"
 grep -q 'squash_option=never' "$tmp/calls" || fail "push does not forbid squashing"
@@ -260,7 +265,7 @@ mv "$tmp/gitlab.git" "$tmp/away.git"
 if run backup "$tmp/none.bundle"; then fail "a backup of a GitLab that git cannot read ended with 0"; fi
 rm -rf "$tmp/away.git"
 git init -q --bare "$tmp/gitlab.git"
-echo namespace/other >"$tmp/live/namespaces"
+namespaces
 : >"$tmp/live/groups"
 if run push; then fail "a new GitLab was filled from GitHub although a cache lives"; fi
 (cd "$tmp" && GITLAB_MAIN=main.bundle work/scripts/gitlab.sh push >"$tmp/out" 2>&1) || fail "push from the backup: $(cat "$tmp/out")"

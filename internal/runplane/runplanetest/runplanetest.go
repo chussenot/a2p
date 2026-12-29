@@ -348,6 +348,18 @@ func (g *GitLab) Job(context.Context, gitlab.Pipeline, string) (gitlab.Job, erro
 	return gitlab.Job{Status: "success"}, g.Err
 }
 
+// PushOf is that of the one pipeline.
+func (g *GitLab) PushOf(ctx context.Context, _ string) (gitlab.Pipeline, bool, error) {
+	all, err := g.Pipelines(ctx)
+	return all[0], err == nil, err
+}
+
+// Artifact is none.
+func (g *GitLab) Artifact(context.Context, gitlab.Job, string) ([]byte, bool, error) {
+	g.Asked++
+	return nil, false, g.Err
+}
+
 // Objects answers a module with the same Answer for every path, and says that there is none without
 // one. With an Err it fails.
 type Objects struct {

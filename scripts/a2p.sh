@@ -96,7 +96,7 @@ fi
 request="$(jq -nc --argjson project "$project" '{name: "a2p serve", expires_at: (now + 30 * 86400 | strftime("%F")),
   granular_scopes: [{access: "selected_memberships", project_ids: [$project], permissions: [
     "read_repository", "read_commit", "create_commit", "read_merge_request", "create_merge_request",
-    "read_pipeline", "read_job"]}]}')"
+    "read_pipeline", "read_job", "read_job_artifact"]}]}')"
 made="$(api "users/$user/personal_access_tokens" --header 'Content-Type: application/json' --data "$request")"
 jq -r '.token // empty' <<<"$made" | keep gitlab-token
 # The new one is in place: revoke those earlier runs made, and no other.
@@ -124,7 +124,8 @@ else
     tls: {certificate_file: "\($dir)/tls.crt", key_file: "\($dir)/tls.key"},
     gitlab: (.gitlab + {token_file: "\($dir)/gitlab-token"}),
     kubernetes: (.kubernetes + {ca_file: "\($dir)/kubernetes-ca.crt", token_file: "\($dir)/kubernetes-token"}),
-    database: .database, log_level: "info"}' <<<"$upstreams" | keep config.json
+    database: .database, log_level: "info",
+    offerings: [{kind: "namespace", module: "terraform", placements: ["local"], settings: {root_module: 1}}]}' <<<"$upstreams" | keep config.json
   echo "configuration: $dir/config.json"
 fi
 

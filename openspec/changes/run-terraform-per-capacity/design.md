@@ -47,11 +47,11 @@ For one Capacity, `apply` does:
 7. **Compare.** `terraform plan -out`, `terraform show -json`: from `resource_changes`, *no-op* is `matching`, *update* and *replace* are `different`, *create* is `absent`; *delete*, which is what a resource gives that is still there after a release, is `different`; from the output `health` of the root module, the health of each resource.
 8. **Write** `evidence/<uid>.json` for what was applied last. The plan files are removed. Then the next Capacity, whatever happened. Without `main`, or with a file that does not say which Capacity it is of, there is no document: a2p has the status of the job.
 
-The job's exit code is that of the worst. Artifacts are kept `when: always`, 30 days, readable by developers of the project.
+The job's exit code is that of the worst. Artifacts are kept `when: always`, readable by developers of the project: those of `apply` for ever, because nothing else says whether the accepted commit was carried out, and a drift that a look finds a year later is told from a failure by it; those of the schedule 30 days.
 
 `plan` does steps 1 to 4 without `main`'s second look. A state of the backend `kubernetes` that does not exist yet would be written by a mere plan, which the plan identity may not do: the program looks for the state's Secret first, and plans a creation with an empty local state.
 
-`refresh` does 1 to 4 and 7 with `-lock=false`, and changes nothing. Its jobs are named `refresh 1/4` and so on; a Capacity belongs to the one that a hash of its id gives.
+`refresh` does 1 to 4 and 7 with `-lock=false`, and changes nothing. It is one job until there are a thousand Capacities; then its parts are named `refresh <placement> 1/4` and so on, and a Capacity belongs to the one that a hash of its id gives.
 
 ### A root module
 
@@ -117,22 +117,24 @@ The evidence states the revision that was read, which contains that of the pipel
 
 ## How a2p finds it
 
-Three places can have the newest evidence for a Capacity, and no other: the pipeline of the push that has the accepted commit; the last one that a person started afterwards; and the last scheduled one that ended, there in `refresh` while the file is on `main` and in `finish` once it is gone. The module reads them. A document counts when it is of this `uid` and read a revision with the accepted commit; one of `refresh` only when it also began after the
-last apply of this Capacity ended, because one that ran beside it saw half of the work. The latest one of those that count is taken. The name of the job follows from the Capacity's id, so this takes at most seven calls an observation: pipelines, three lists of jobs, three artifacts.
+Three places can have the newest evidence for a Capacity, and no other: the pipeline of the push that has the accepted commit; the last one that a person started afterwards; and the last scheduled one that ended, there in `refresh` while the file is on `main` and in `finish` once it is gone. The module reads them, the third one only when the others say no success. The first is found however old it is: it is the oldest pipeline of a push that has the commit, among those since the commit was made. A document counts when it is of this `uid` and read a revision with the accepted commit; one of `refresh` only when it also began after the
+last apply of this Capacity ended, because one that ran beside it saw half of the work. The latest one of those that count is taken. The name of the job follows from the placement, so this takes at most eight calls an observation: two lists of pipelines, three of jobs, three artifacts. Jobs of a pipeline that has ended are remembered.
 
 | What there is | Execution |
 |---|---|
 | No pipeline of `main` contains the commit | `awaiting_execution` |
 | Its apply job waits | `awaiting_execution` |
 | It runs | `executing` |
-| It ended, and the document says `succeeded` | Executed |
+| It ended, and the document says `succeeded` | Executed. For a release only with `ended`; else `execution_unknown` |
 | It ended, and the document says `failed` | Not executed, with its message |
-| It ended without a document for the Capacity | From the job: `execution_failed` or `execution_canceled`. A job that succeeded without one is `execution_unknown` |
+| It ended without a document for the Capacity | From the job: `execution_failed` or `execution_canceled`. A job that succeeded without one is `execution_unknown`, and so is any with a document that a2p cannot use |
 | It failed, and a later `refresh` finds everything `matching`, or a later `finish` says `ended` | Executed: it is as `main` says, however it came |
 | It failed, and a later `refresh` finds a difference | Not executed, as before: what failed is not a drift |
 | It succeeded, and a later `refresh` finds a difference | Executed, and the resources decide: `drifted` |
 
-For `namespace` the resources are read live, as today: the server has that right, and the phase is then seconds old. The document is read too, and a difference between both is a line in the log. For a cloud the document is all there is.
+For `namespace` the resources are read live, as today: the server has that right, and the phase is then seconds old. The document decides about the execution only, and its resources are not compared with the live ones: each observation would say the same again for as long as a drift lasts. For a cloud the document is all there is.
+
+The message of a document is shown to the agent, unless it has the name or the account of a placement: where a Capacity is made is not for agents. Then it is in the log, and the agent reads that the owner has it.
 
 ## Age
 

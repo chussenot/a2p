@@ -40,6 +40,10 @@ var ownerPattern = regexp.MustCompile(`^agt-[0-9a-f]{32}$`)
 // Directory has the files of format 2 of a placement, in one directory for each kind.
 func Directory(placement string) string { return runplane.Root + "/terraform/" + placement + "/" }
 
+func pathOf(placement, kind, name string) string {
+	return Directory(placement) + kind + "/" + name + ".json"
+}
+
 // ReadRequest reads the file of a placement at a path of main. With an error, the request has what could be read:
 // Identified says whether it is enough to end the Capacity.
 func ReadRequest(placement, path string, content []byte) (r Request, err error) {
@@ -65,7 +69,7 @@ func (r Request) Identified(placement, path string) error {
 	switch {
 	case !documentUID.MatchString(r.UID):
 		return errors.New("the file has no uid")
-	case capacity.Lookup(r.Kind) == nil || !capacity.ValidName(r.Name) || path != Directory(placement)+r.Kind+"/"+r.Name+".json":
+	case capacity.Lookup(r.Kind) == nil || !capacity.ValidName(r.Name) || path != pathOf(placement, r.Kind, r.Name):
 		return errors.New("the file is not that of the Capacity which its path names")
 	case !ownerPattern.MatchString(r.Owner):
 		return errors.New("the file has no owner")
