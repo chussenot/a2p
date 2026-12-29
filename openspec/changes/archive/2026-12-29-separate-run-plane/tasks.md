@@ -72,8 +72,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 8. Review and archive (a2p-4sb.8)
 
-- [ ] 8.1 A fresh reviewer reads the merged diff for a behaviour that changed; every finding is corrected
-- [ ] 8.2 The specification is synchronized and the change is archived
+- [x] 8.1 A fresh reviewer reads the merged diff for a behaviour that changed; every finding is corrected
+- [x] 8.2 The specification is synchronized and the change is archived
 - Files: `openspec/`
 - Requirements: run-plane: all
 - Depends on: 6, 7

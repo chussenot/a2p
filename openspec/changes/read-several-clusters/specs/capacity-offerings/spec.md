@@ -20,7 +20,7 @@ The configuration SHALL be able to list further clusters, each with an address, 
 ## MODIFIED Requirements
 
 ### Requirement: Placements are declared
-The configuration SHALL be able to declare placements, each with a name, a provider among `kubernetes`, `aws` and `gcp`, an environment, for a cloud an account, a region and a residency, and what each engine needs to know of the place. `local`, the cluster of the server, SHALL always exist. A placement SHALL hold no credential, and one of the provider `kubernetes` SHALL be in the cluster of the server or in the one that it names. A declaration that is not complete, or that has an unknown member, SHALL prevent the start.
+The configuration SHALL be able to declare placements, each with a name, a provider among `kubernetes`, `aws` and `gcp`, an environment, for a cloud an account, a region and a residency, and what each engine needs to know of the place. `local`, the cluster of the server, SHALL always exist. A placement SHALL hold no credential. A declaration that is not complete, or that has an unknown member, SHALL prevent the start.
 
 #### Scenario: Cloud without a region
 - **WHEN** a placement of the provider `aws` has no region
