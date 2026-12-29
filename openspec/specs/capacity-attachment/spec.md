@@ -75,7 +75,7 @@ An attachment SHALL be accepted only when the service and the namespace it names
 - **THEN** one of them is accepted and the other is refused
 
 ### Requirement: File of an attachment
-The desired state SHALL be `platform/a2p-attachments/<name>.json`, one Argo CD Application named `a2p-att-<name>` that installs the chart `platform/attachment`, with the values `name`, `owner`, `serviceKind`, `service` (the name alone), `serviceNamespace`, `namespace`, `alias` and `rotation`, the owner as an annotation, its three finalizers, and the synchronization policy of a cache with at most 5 retries. The file SHALL contain no credential.
+The desired state SHALL be `platform/a2p-attachments/<name>.json`, or with a declared offering `capacity/argocd/<placement>/attachment/<name>.json`: one Argo CD Application `a2p-att-<name>` of the chart `platform/attachment`, with name, owner, service, both namespaces, alias and rotation as values, in the second case also both ids, the owner as an annotation, its three finalizers, and the synchronization policy of a cache with at most 5 retries. It SHALL contain no credential.
 
 #### Scenario: Finalizers in the file
 - **WHEN** `a2p-attachments` has synchronized an attachment, and the attachment is released
@@ -83,11 +83,11 @@ The desired state SHALL be `platform/a2p-attachments/<name>.json`, one Argo CD A
 
 #### Scenario: Execution
 - **WHEN** the file of an attachment is merged
-- **THEN** the Application `a2p-attachments` delivers it, and the rules of execution of a cache apply with that Application
+- **THEN** the Application of its directory, `a2p-attachments` or that of the placement, delivers it, and the rules of execution of a cache apply with that Application
 
 #### Scenario: Beside the platform's Applications
 - **WHEN** an attachment is requested, rotated and released
-- **THEN** no Application but `a2p-attachments` and its own changes, and the Application of the service does not change
+- **THEN** no Application but the one that delivers it and its own changes, and the Application of the service does not change
 
 ### Requirement: The credential is made in the cluster
 After each complete synchronization of an attachment, a job in the namespace of the service SHALL deliver, unless `The job delivers only when it must` says otherwise: it SHALL make a password, 32 random bytes as 64 hexadecimal digits, create or alter the user `att_<name>` of the attachment inside the service's pod, verify a login through the address of the Service, and then write the Secret `a2p-att-<alias>` in the namespace `a2p-ns-<namespace>`.
@@ -359,3 +359,14 @@ An attachment that `a2p registry import` recorded without the parameters of any 
 #### Scenario: File removed by hand
 - **WHEN** someone removes the file of a service from `main` without the server while an attachment names it
 - **THEN** the attachment stays `releasing` when it is released, and the documentation gives the operator's procedure
+
+### Requirement: A reference is of the negotiated version
+The creation of an attachment SHALL NOT be able to name, as its service, a Capacity of a kind that the negotiated version does not have. The answer SHALL be that to a service of a kind that no version has. An attachment that exists MAY still be changed: its service stays the same, and a credential can always be replaced.
+
+#### Scenario: Service of a later kind
+- **WHEN** an agent owns a Capacity of an attachable kind of `2027-01-01`, and its profile declares `2026-12-25` only
+- **THEN** an attachment to it has the outcome `invalid_parameters` at `$.parameters.service`, with the message for a service of a kind that does not exist, and nothing is written
+
+#### Scenario: Attachment from before
+- **WHEN** this agent made the attachment while its profile declared `2027-01-01`, and asks for a greater rotation in `2026-12-25`
+- **THEN** the change is accepted

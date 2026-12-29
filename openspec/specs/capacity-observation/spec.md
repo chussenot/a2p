@@ -37,11 +37,19 @@ An inspection and a list SHALL be answered from the database alone, for the Capa
 - **THEN** each read is answered, and neither GitLab nor Kubernetes received a call because of them
 
 ### Requirement: Age is visible
-An inspected Capacity SHALL carry the time at which its evidence was read, and each condition its source. When a living Capacity was not observed for 3 minutes, its phase SHALL be `unknown` with the reason `observation_stale` and its conditions `Unknown`, with their last status and time in the message.
+An inspected Capacity SHALL carry the time at which its evidence was read from the system that owns the fact. When a living Capacity was not observed for 3 minutes, its phase SHALL be `unknown` with the reason `observation_stale`. When the evidence itself is older than its placement allows, the phase SHALL be `unknown` with the reason `evidence_stale`. In both cases the conditions that rest on it are `Unknown`, with their last status and time in the message.
 
 #### Scenario: Long absence of GitLab
 - **WHEN** GitLab has not answered for more than 3 minutes
 - **THEN** the phase of a Capacity that was `ready` is `unknown` with the reason `observation_stale`, and it is `ready` again within 60 seconds of GitLab's return
+
+#### Scenario: Evidence too old
+- **WHEN** a2p observes a Capacity whose newest evidence is 27 hours old, and its placement allows 26
+- **THEN** the phase is `unknown` with the reason `evidence_stale`, and `observed_at` is the time of that evidence
+
+#### Scenario: Evidence within its age
+- **WHEN** the newest evidence is 3 hours old, its placement allows 26, and everything matches
+- **THEN** the phase is `ready`, and `observed_at` says 3 hours ago
 
 ### Requirement: Servers share the work
 At one time, one server SHALL observe a Capacity. The work of a server that stopped SHALL be taken over within 60 seconds. An observation that ended late SHALL NOT replace a newer one.
@@ -93,7 +101,7 @@ An observation that cannot be completed because GitLab or the database does not 
 - **THEN** an observation waits for one call only
 
 ### Requirement: Requests are concluded from evidence
-A merged request SHALL become `succeeded` only when an observation that started after its merge found the Capacity `ready`, or `released` for a release, and `failed` when it found it `failed`. A failed one SHALL become `succeeded` when the evidence does. The pipeline that executed it SHALL be recorded when Terraform provides the kind.
+A merged request SHALL become `succeeded` only when an observation that started after its merge found the Capacity `ready`, or `released` for a release, and `failed` when it found it `failed`. A failed one SHALL become `succeeded` when the evidence does. The execution SHALL be recorded as `capacity-execution` says, whatever the engine.
 
 #### Scenario: Terraform applied in part
 - **WHEN** the pipeline fails after it made one of the resources
