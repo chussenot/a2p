@@ -57,7 +57,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 7. Documentation, review and archive (a2p-45r.7)
 
-- [ ] 7.1 `docs-curator`: both kinds, how a pod uses an access, how to prepare an account, what to do with a full bucket
+- [x] 7.1 `docs-curator`: both kinds, how a pod uses an access, how to prepare an account, what to do with a full bucket
 - [ ] 7.2 A review of security by a fresh reviewer: every role, trust and policy against what the specification allows; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: all; capacity-lifecycle: all; agent-access: all; catalog-access: all
