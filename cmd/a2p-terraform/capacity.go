@@ -98,7 +98,7 @@ func (w wish) id() string { return capacity.ID(w.request.Kind, w.request.Name) }
 func (w wish) identity() string { return w.id() + " " + w.request.Owner }
 
 // wants finds out what the files say of a Capacity. With an error, the wish has what could be read.
-func (j *job) wants(ctx context.Context, uid string) (w wish, err error) {
+func (j *job) wants(uid string) (w wish, err error) {
 	w.revision = j.tree.commit
 	file, err := j.tree.with(uid)
 	if err != nil {
@@ -163,7 +163,7 @@ func (j *job) again(ctx context.Context, w *wish) error {
 	if err := j.fetch(ctx); err != nil {
 		return err
 	}
-	now, err := j.wants(ctx, w.request.UID)
+	now, err := j.wants(w.request.UID)
 	if err != nil {
 		return err
 	}
@@ -194,7 +194,7 @@ func (j *job) handle(ctx context.Context, uid string) error {
 				return err
 			}
 		}
-		if w, err = j.wants(ctx, uid); err == nil {
+		if w, err = j.wants(uid); err == nil {
 			fmt.Fprintf(j.log, "\n== %s %s, %s at %s\n", j.command, w.id(), uid, w.revision)
 			r, err = j.carry(ctx, &w)
 		}
