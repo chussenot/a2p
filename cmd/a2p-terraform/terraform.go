@@ -122,6 +122,7 @@ type planned struct {
 		Mode    string `json:"mode"`
 		Type    string `json:"type"`
 		Name    string `json:"name"`
+		Reason  string `json:"action_reason"`
 		Change  struct {
 			Actions []string `json:"actions"`
 		} `json:"change"`

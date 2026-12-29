@@ -317,6 +317,20 @@ func TestOneOfTwoFails(t *testing.T) {
 	p.says(uid(1), whole)
 }
 
+// What holds data exists, and Terraform was told that making it failed: it is not made again.
+func TestMadeAndReportedAsFailed(t *testing.T) {
+	p := newProject(t)
+	team, a := file("team-a"), uid(1)
+	p.push(0, team, namespace("team-a", a, 5, 1))
+	p.states[a] = bytes.ReplaceAll(p.states[a], []byte(`"schema_version"`), []byte(`"status": "tainted", "schema_version"`))
+	p.merge(0, 0, []string{team, namespace("team-a", a, 10, 1)})
+	p.says(a, whole)
+	p.pods("10")
+	if p.wrote("DELETE /api/v1/namespaces/a2p-ns-team-a") != 2 || p.wrote("POST /api/v1/namespaces") != 5 {
+		t.Errorf("what holds no data is made again, and the namespace is not: %q", p.writes)
+	}
+}
+
 // The table of releases in the design.
 func TestReleases(t *testing.T) {
 	team, a := file("team-a"), uid(1)
@@ -332,7 +346,11 @@ func TestReleases(t *testing.T) {
 		p.Setenv("TMPDIR", p.TempDir())
 		p.when(func(call string) int {
 			if call == "POST /api/v1/namespaces/a2p-ns-team-a/resourcequotas" {
-				_ = exec.Command("pkill", "-KILL", "-f", "--", "-chdir="+os.Getenv("TMPDIR")).Run()
+				// With its provider, which would live on.
+				found, _ := exec.Command("pgrep", "-f", "--", "-chdir="+os.Getenv("TMPDIR")).Output()
+				pids := strings.Fields(string(found))
+				children, _ := exec.Command("pgrep", "--parent", strings.Join(pids, ",")).Output()
+				_ = exec.Command("kill", append(append([]string{"-KILL"}, pids...), strings.Fields(string(children))...)...).Run()
 				return 403
 			}
 			return 0

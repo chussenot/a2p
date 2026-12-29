@@ -207,7 +207,11 @@ When a resource of a Capacity exists at the provider and is not in its state, an
 - **THEN** the execution fails with a message that says so, and that namespace is as it was
 
 ### Requirement: What holds data is made once
-While the file of a Capacity is on `main`, an execution SHALL NOT delete or replace a resource that its root module names as holding data, and SHALL NOT make one again that existed and was deleted outside Git. It SHALL fail with a message that says so.
+While the file of a Capacity is on `main`, an execution SHALL NOT delete or replace a resource that its root module names as holding data, and SHALL NOT make one again that existed and was deleted outside Git. It SHALL fail with a message that says so. One that exists although its creation was reported as failed SHALL be kept and completed.
+
+#### Scenario: Creation interrupted after the resource was there
+- **WHEN** the provider made a resource that holds data and the engine recorded its creation as failed
+- **THEN** the next execution keeps it, makes what is missing, and the Capacity becomes `ready`
 
 #### Scenario: Deleted by hand, then a pipeline for another Capacity
 - **WHEN** a namespace was deleted by hand, and the owner starts a pipeline that applies every file
