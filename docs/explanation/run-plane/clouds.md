@@ -58,8 +58,8 @@ sequenceDiagram
 - **A removed file is a destroy** of that one state, and only when a commit of `main` removed it. Loss is prevented in the provider, where a removal of the block does not remove it: no `force_destroy`, protection against deletion for databases, backups that stay. A scheduled job tries a refused release again.
 - **A saved plan is applied**, never a new one, and only if `main` still has the file it was made from. Terraform refuses a plan whose state changed since.
 - **Each job has one audience**, `a2p:<placement>:plan` or `a2p:<placement>:apply`, which the trust of the placement's role names. It is set where a branch cannot write.
-- **Evidence is a second plan.** After an apply, and on a schedule, a read-only plan compares the cloud with the file: *no action* is matching, *update* is different, *create* is absent. A program in the image writes that and the ids
-  to `evidence.json`, by a schema of a2p. The plan file itself, which holds values in clear, is never kept.
+- **Evidence is a second plan.** After an apply, and on a schedule, a read-only plan compares the cloud with the file: *no action* is matching, *update* is different, *create* is absent. A program in the image writes that
+  to `evidence/<uid>.json`, by a schema of a2p. The plan file itself, which holds values in clear, is never kept.
 - **An interrupted apply** leaves a lock and at most some resources that the state lacks. The next one releases a lock that no job can hold any more, asks the provider by name, and takes over what has the `uid` of the Capacity. So neither needs a person who types a name into a job.
 - **What holds data is made once.** While the file is there, an apply refuses to delete, to replace or to make again a bucket, a database or a namespace. What was lost is released and requested anew, so that nobody takes an empty one for the former.
 - **An end is proven at the provider**, not by an empty state, and written into the state.

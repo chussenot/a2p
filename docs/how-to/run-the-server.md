@@ -1,6 +1,6 @@
 ---
 title: Run the server
-description: Make the credentials and the configuration of a2p serve, start it against the kind cluster, rotate or revoke its tokens, accept requests, and repair a Capacity or an attachment that failed.
+description: Make the credentials and the configuration of a2p serve, start it against the kind cluster, rotate or revoke its tokens, accept requests, upgrade it, and repair a Capacity or an attachment that failed.
 audience: contributors
 ---
 
@@ -28,7 +28,7 @@ these files in `~/.config/a2p/serve/`, readable by you alone:
 | `kubernetes-token` | A token of the service account `a2p/server`, for 30 days | Replaces it |
 | `kubernetes-ca.crt` | The cluster's certificate authority | Writes it again |
 | `tls.crt`, `tls.key` | A self-signed certificate for `127.0.0.1` and `localhost`, for a year | Leaves them |
-| `config.json` | The configuration | Leaves it |
+| `config.json` | The configuration. Its one [offering](../reference/cli.md#offerings) gives each `namespace` a Terraform state of its own | Leaves it |
 | `alice.token` | The bearer token of `alice`, an example agent it records when there is none | Leaves it |
 
 To use another directory, set `A2P_SERVE_DIR` for both `setup` and `mise run serve`. The
@@ -81,7 +81,7 @@ replacing a token: if GitLab was made again, [follow this](run-the-database.md#a
 
 A request is a merge request in the cluster's GitLab. Read it and its plan, and merge it in
 [GitLab](run-platform.md#use-gitlab); closing it refuses it. Nothing else is needed: the
-[pipeline](provide-resources-with-terraform.md#add-capacity) of `main` applies a `namespace`, and Argo CD, which reads GitLab's `main`, the
+[pipeline](../reference/a2p-terraform.md#jobs) of `main` applies a `namespace`, and Argo CD, which reads GitLab's `main`, the
 other kinds within a minute or two.
 
 The server sees your decision within seconds, or at its next start when it was stopped.
@@ -138,6 +138,43 @@ For a server from before a2p recorded requests. Its Capacities are on GitLab's `
 
 [What the import takes](run-the-database.md#after-a-restore), and what it leaves.
 
+## Give each namespace a state of its own
+
+For an installation from before the program [`a2p-terraform`](../reference/a2p-terraform.md), whose namespaces share one Terraform state:
+
+1. In a checkout of the new commit, which must be on GitHub's `main`, send it to GitLab. This makes the project `root/a2p-pipelines`, the runners of
+   `root/a2p`, the image and the daily schedule:
+
+   ```bash
+   git fetch origin
+   scripts/gitlab.sh push
+   ```
+
+2. Right after it, replace the server's token:
+
+   ```bash
+   scripts/a2p.sh setup
+   ```
+
+   Until then the merge requests of the server get no pipeline, as its account cannot read the project of the pipelines yet. The former token
+   also lacks the permission `read_job_artifact`: GitLab answers 403 when the server asks what a job did, so the log has `observation` for each
+   namespace with a state of its own, and after 3 minutes its phase is `unknown`, `observation_stale`.
+
+3. Replace [every server](offer-a-plan.md#before-the-first-offering). An older one leaves these namespaces to the others.
+4. Add the offering to `~/.config/a2p/serve/config.json`, which `setup` leaves as it is, and restart every server:
+
+   ```json
+   "offerings": [
+     {"kind": "namespace", "module": "terraform", "placements": ["local"], "settings": {"root_module": 1}}
+   ]
+   ```
+
+From then on a new namespace has its file in `capacity/terraform/local/namespace/`. Those that exist stay in the shared state, and are changed and released there. To move
+one, its agent releases it and requests it again: what is in it is lost.
+
+To go back, remove the offering and restart every server: new namespaces are made in the former way, and the others go on. An older program needs all
+that was made with the offering [released first](run-the-database.md#migrate).
+
 ## When an agent sees an old state
 
 The server looks at every Capacity by itself, at least once a minute. When `observed_at` stays behind, or the phase is `unknown` with the reason
@@ -145,21 +182,20 @@ The server looks at every Capacity by itself, at least once a minute. When `obse
 
 | Log line | Means |
 |---|---|
-| `observation`, with the Capacity | GitLab did not answer (or refused the server's token). The last state stays, and the server looks again within a minute |
+| `observation`, with the Capacity | GitLab did not answer (or refused the server's token: a 403 can mean that it [lacks a permission](#give-each-namespace-a-state-of-its-own)). The last state stays, and the server looks again within a minute |
 | `observer` | The database did not answer |
+| `nothing can be concluded from the document of a job` | A job published something about this namespace that contradicts `main`, or that this version of a2p cannot read. The phase is `unknown` until [another job](repair-a-terraform-capacity.md#apply-again) says better |
 
 One server looks at 4 Capacities at a time and keeps up with several hundred. If `observed_at` lags for all of them, start another server.
 
 ## Repair a Capacity that failed
 
 The agent sees `failed` or `degraded`, and in the conditions the tool's own message when it is
-about that Capacity. For a `namespace` it only names the pipeline: `scripts/gitlab.sh pipeline`
-shows what Terraform said. For the others, a message that is not about that Capacity is in the
-server's log.
+about that Capacity. Another message is in the server's log.
 
 - **The request is wrong**: correct its file on GitLab's `main`, or have the agent ask for a
   change.
-- **Something else was wrong** in a `namespace`: run the job `apply` of `main` again in GitLab.
+- **Something else was wrong** in a `namespace`: [repair what Terraform makes](repair-a-terraform-capacity.md).
 - **Something else was wrong** in any other kind, for example a name that GitLab
   already has or a pod that cannot start: once it is right, Crossplane and Kubernetes go on by
   themselves. An `attachment` does not: [repair it](#repair-a-degraded-attachment).
@@ -303,12 +339,14 @@ The users of its attachments were on that volume. Once the pod is ready, make Ar
 **The GitLab token** cannot merge, approve, comment, change or close a merge request, delete a
 branch, commit to `main`, use git over HTTP, or see another project. It can:
 
-- read the repository, the merge requests, the pipelines and the logs of their jobs;
+- read the repository, the merge requests, the pipelines, and the logs and artifacts of their jobs;
 - commit to any branch that is not protected, also one you are reviewing, and open merge
-  requests;
-- by changing `.gitlab-ci.yml` on such a branch and opening a merge request, run a job on the
-  plan runner. That job can read the cluster, except its Secrets, and Terraform's state. It can
-  write to neither ([why this is accepted](../explanation/decisions/0005-terraform-gitlab-ci.md)).
+  requests. The jobs that this starts run no code from the branch, and a `.gitlab-ci.yml` there has no effect: the jobs are
+  those of `root/a2p-pipelines`, which the token can neither read nor change
+  ([why](../explanation/decisions/0020-terraform-per-capacity.md)).
+
+One way is left: when it commits to a branch of yours, and you then start a pipeline of the merge request, the plan of
+`terraform/platform/` runs what is there. That job can read the cluster, except its Secrets, and Terraform's states. It can write to neither.
 
 Run `scripts/a2p.sh setup`, which revokes it. Then look, in GitLab, for commits and merge
 requests of `a2p-server-N` you do not expect, before you merge anything.

@@ -13,6 +13,8 @@ audience: contributors
 - [Run Argo CD, Crossplane and GitLab in the cluster](run-platform.md)
 - [Add or remove a GitLab group](manage-gitlab-groups.md)
 - [Provide resources with Terraform](provide-resources-with-terraform.md)
+- [Write a root module](write-a-root-module.md)
+- [Repair a Capacity that Terraform makes](repair-a-terraform-capacity.md)
 - [Run the database](run-the-database.md)
 - [Run the server](run-the-server.md)
 - [Manage agents](manage-agents.md)

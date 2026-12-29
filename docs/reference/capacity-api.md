@@ -264,6 +264,9 @@ When GitLab does not answer, the last observation stays. After 3 minutes the pha
 `Unknown`, with its last status in the message; the parameters and the resources stay as last seen. When Kubernetes does not answer, the phase is `unknown`
 with the reason `kubernetes_unavailable`.
 
+What the server cannot read itself, it knows from the last job that looked. `observed_at` is then the time of that look. Once it is older than the
+[placement](cli.md#placements) allows, the phase is `unknown` with the reason `evidence_stale`. No kind of today is concerned: the resources of each are read live.
+
 | Phase | Means |
 |---|---|
 | `requested` | The merge request of the creation is open |
@@ -276,7 +279,7 @@ with the reason `kubernetes_unavailable`.
 | `failed` | Execution failed or canceled. `partially_applied`: some resources match. `release_failed`: some are left |
 | `releasing` | The removal is merged, and something is left or not executed |
 | `released` | The removal was executed and nothing is left. `place_taken`: another Capacity has the name since, and nobody looked at what is left |
-| `unknown` | A system did not answer, the execution is not known, the last observation is too old (`observation_stale`), or there is none yet (`not_observed`) |
+| `unknown` | A system did not answer, the execution is not known, the last observation is too old (`observation_stale`), what a job saw is too old (`evidence_stale`), or there is none yet (`not_observed`) |
 
 `failed` is not final: the phase follows the evidence when the owner runs the job again. A change or
 a release that is not merged leaves the phase as it is: see `change`.

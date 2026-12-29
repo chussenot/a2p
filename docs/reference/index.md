@@ -10,4 +10,5 @@ audience: everyone
 - [Capacity API](capacity-api.md): what an agent can ask for, the phases and the codes
 - [Catalog API](catalog.md): what a reader, such as Backstage, sees of every agent's Capacities
 - [Backstage integration](backstage.md): the settings, the entities, the annotations and the card
+- [Terraform for each Capacity](a2p-terraform.md): the program of GitLab's jobs, its files, its document and its root modules
 - [Development harness](harness.md)

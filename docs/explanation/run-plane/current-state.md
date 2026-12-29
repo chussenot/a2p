@@ -97,11 +97,11 @@ So the baseline is not whole: `gitops` and `attribution` have to pass with the c
 | Where | What | What becomes of it |
 |---|---|---|
 | ADR-0006 and the API | "What the agent needs, not how it is made", yet both released versions *require* `provisioner` (`terraform`, `crossplane`, `argocd`) and name a source and Kubernetes objects in every answer | Kept in those versions; gone from the next one |
-| ADR-0007 | It says that a stolen token can run a job on the plan runner, and that a second repository would close it "at a price" | The price is due before a plan holds a cloud role: [ADR-0020](../decisions/0020-terraform-per-capacity.md) |
+| ADR-0007 | It says that a stolen token can run a job on the plan runner, and that a second repository would close it "at a price" | The price is due before a plan holds a cloud role: [ADR-0020](../decisions/0020-terraform-per-capacity.md). Paid with `run-terraform-per-capacity` |
 | `providing-resources.md` | "Each kind of capacity uses one of them" | Corrected with `add-offerings-and-placements`: an offering chooses the engine, and a Capacity has one |
 | `server/config.go` | Its first lines say that GitLab and Kubernetes "are read for each call"; since the observer they are not | Corrected in phase A |
 | `Parse` compares a file with what `Render` gives *now* | Any change of a format, even of the address of the repository, makes every existing file "not a file a2p writes" | [Versions of a format](target.md#versions) |
-| `terraform/platform/capacity.tf` | One malformed file fails the apply of every agent | [One state per Capacity](../decisions/0020-terraform-per-capacity.md) |
+| `terraform/platform/capacity.tf` | One malformed file fails the apply of every agent | [One state per Capacity](../decisions/0020-terraform-per-capacity.md), since `run-terraform-per-capacity`, for what comes from an offering |
 
 ## True on the local cluster only
 

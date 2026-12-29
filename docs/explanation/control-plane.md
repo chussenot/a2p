@@ -104,7 +104,9 @@ the platform's own included, so Argo CD cannot put it back: apply the file by ha
 This does not cover everything:
 
 - The file of a `gitlab-group` or of a `namespace` is not an Application. A file of a group can hold a group with any values, and only review sees them. A file of a namespace is checked by
-  Terraform's code, and its plan shows what it does.
+  Terraform's code, or by [the program that runs Terraform](../reference/a2p-terraform.md) when it has a state of its own, and its plan shows what it does.
+- What the jobs of Terraform do is not in the merge request. It comes from the project `root/a2p-pipelines` and from their image, so whoever can write to that
+  project, or controls GitLab, controls what is applied ([ADR-0020](decisions/0020-terraform-per-capacity.md)).
 - A merged change of `platform/` can change the policy itself. A request of a2p has one file, in a directory of requests: look at the list of files first.
 
 ## Two planes
@@ -118,7 +120,7 @@ control plane makes the phase from the evidence by the same rules for every engi
 
 | Module | Kinds | Executed by | Read from |
 |---|---|---|---|
-| `terraform` | `namespace` | The pipeline of `main` | GitLab, Kubernetes |
+| `terraform` | `namespace` | The pipeline of `main` | GitLab, with what the job published of the Capacity, and Kubernetes |
 | `crossplane` | `gitlab-group` | Argo CD, then Crossplane | Kubernetes, and GitLab for the history of `main` |
 | `argocd` | `cache`, `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` | Argo CD | Kubernetes, and GitLab for the history of `main` |
 
@@ -134,8 +136,8 @@ a kind that has no module or two.
 
 **Module, format and placement are recorded with each Capacity**, when its request is accepted, and every later step uses what was recorded, not what the configuration says by then. A *format* is a number for the
 content of a module's file: other bytes for the same Capacity are a new format. A module reads every format it ever wrote, and no file is rewritten because a newer
-format exists. The module `argocd` has two: format 1 for what a2p offers itself, and format 2 for what the operator offers, from which the settings can be read back. The others
-have one. A server does not start without the module, the format and the placement of every living Capacity, because it could neither
+format exists. The modules `argocd` and `terraform` have two: format 1 for what a2p offers itself, and format 2 for what the operator offers, from which the settings can be read back.
+`crossplane` has one. A server does not start without the module, the format and the placement of every living Capacity, because it could neither
 observe, change nor release it. One that runs already, beside a newer server, would look for a file where it is not and take the Capacity for released: so it leaves alone what it cannot read.
 
 **An execution is what an engine did for a commit of `main`**: a pipeline, or an operation of Argo CD. It counts for a request when its commit contains that of the
@@ -163,7 +165,7 @@ The commands: [Recover from a loss](../how-to/recover.md).
 ## What it does not do
 
 - **It approves nothing.** Rules for merging small changes without a person would belong to GitLab.
-- **It repairs nothing.** Argo CD and Crossplane do so continuously, Terraform at the next pipeline. a2p says `drifted`.
+- **It repairs nothing.** Argo CD and Crossplane do so continuously, Terraform at the next apply. a2p says `drifted`.
 - **It does not guess.** If a system does not answer, the phase is `unknown`, and if two records of an owner disagree, nobody owns the Capacity.
 
 The reasons: [ADR-0007](decisions/0007-git-only-writes.md) (two writes), [ADR-0009](decisions/0009-gitlab-gitops-source.md) (GitLab as the source),

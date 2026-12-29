@@ -20,7 +20,7 @@ scripts/platform.sh status
 In order, `up`:
 
 1. starts the [kind cluster](run-containers.md) if needed, and loads into its node the images,
-   the [image of the Terraform jobs](provide-resources-with-terraform.md) and the image of the
+   the [images of the Terraform jobs](../reference/harness.md#gitlab-pipeline) and the image of the
    attachments' jobs it lacks, as a node cannot
    download; serves Crossplane's packages from a registry container
    ([why](../explanation/decisions/0004-crossplane-packages.md));
@@ -147,22 +147,28 @@ why it is one container is in
 scripts/gitlab.sh push        # or: mise run gitlab -- push
 ```
 
-It makes an administrator token of `root` and the private project `root/a2p` if they are missing, and
-sends the current branch, the tags, and GitHub's `main` (as `origin` has it: `git fetch origin` first). GitHub
+It makes an administrator token of `root` and the private projects `root/a2p` and `root/a2p-pipelines` if they are missing. To the first it
+sends the current branch and GitHub's `main` (as `origin` has it: `git fetch origin` first), to the second the pipeline of that `main`. GitHub
 stays `origin`, and is where this repository's pull requests are merged.
 
 - GitLab's `main` keeps what it has of its own: when both sides moved, `push` makes a merge commit in GitLab.
   Nothing goes back to GitHub, and your work tree is not touched.
 - If somebody merges in GitLab meanwhile, `main` does not move and `push` says so: run it again.
-- If only your branch or a tag is refused, because it was rewritten, `main` is sent all the same, with a warning.
+- If only your branch is refused, because it was rewritten, `main` is sent all the same, with a warning.
 - On a conflict it sends nothing and names the files. Merge `gitlab/main` into a branch, resolve it, and send
   that branch with `GITLAB_MAIN=BRANCH scripts/gitlab.sh push`.
 - Images and packages that the commit needs are loaded before `main` moves.
+- Tags are not sent, and nobody can make one in `root/a2p`: it could have the name of a branch.
+- The pipeline of `root/a2p` is the file of the other project, so a change of `.gitlab-ci.yml` or of `templates/` counts only once this command
+  has sent it, on `main`.
+- The runners of `root/a2p`, the daily schedule and the [settings of the project](../reference/harness.md#gitlab-pipeline) are set again. After somebody
+  changed them in GitLab, `scripts/gitlab.sh project` does this alone.
 - The project gets fast-forward merges without squashing, so that GitLab adds no commit of its own to a request and
   its author is kept.
 
 A push of `main` that changes `terraform/platform/`, the pipeline or
-its template [applies Terraform](provide-resources-with-terraform.md).
+its template [applies that directory](provide-resources-with-terraform.md). One that changes a file in `capacity/terraform/local/`
+[applies those namespaces](../reference/a2p-terraform.md#jobs).
 
 From then on:
 
@@ -238,6 +244,7 @@ is removed from the cluster.
 | The Application or the Deployment of GitLab was deleted | `scripts/platform.sh up`. The volume is still there: no commit can remove it |
 | A commit broke GitLab | [Repair it](#repair-a-gitlab-that-a-commit-broke) |
 | GitLab lost its volume | [Fill the new one from a backup](#save-and-restore-gitlabs-main) |
+| Jobs stay pending: the runners were deleted in GitLab, or their Secret in the cluster | `scripts/gitlab.sh project` |
 
 ### Repair a GitLab that a commit broke
 
@@ -360,7 +367,7 @@ GitLab cannot reach the internet either: no import from a URL, no mirroring, no
 outgoing webhook or e-mail. It has no container registry, Pages or agent server for
 Kubernetes.
 
-Its runner takes only jobs tagged `terraform-plan` or `terraform-apply`: any other job stays
+Its runners take only jobs of `root/a2p` tagged `terraform-plan` or `terraform-apply`: any other job stays
 pending. A job has no outbound network either, and its image must be loaded into the node.
 On an arm64 machine, name the arm64 helper image in
 `platform/gitlab-runner/deployment.yaml` first.

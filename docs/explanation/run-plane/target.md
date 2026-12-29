@@ -225,7 +225,7 @@ sequenceDiagram
 - **Structured, never a log.** The status of an object, or a document whose schema a2p owns. A module that cannot tell answers `execution_unknown`.
 - **A Capacity of several resources** has one state per resource; it is `ready` when every one matches and works. A bucket whose encryption is missing is `drifted`, though the bucket is there.
 - **What a provider chose does not come back.** The published schemas promise a connection in every phase, made without reading anything. So names are chosen such that they are known before: a bucket by the Capacity's `uid`, a database by the domain of its placement. The engine compares them with what the provider reports, and fails if they differ.
-- **Evidence has its own date.** A live object is read at the time of the observation. Terraform's document is as old as the last pipeline. A module says how old its evidence may get; older evidence makes the phase `unknown`
+- **Evidence has its own date.** A live object is read at the time of the observation. Terraform's document is as old as the last pipeline. A placement says how old the evidence may get; older evidence makes the phase `unknown`
   with `evidence_stale`. The rule of three minutes stays, and says something else: that the *observer* stopped.
 
 ```mermaid

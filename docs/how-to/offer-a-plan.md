@@ -13,6 +13,8 @@ sees the place ([why](../explanation/decisions/0019-offerings-and-placements.md)
 This page offers `tiny`, a redis smaller than `small`, in `local` and in `local-b`. **`local-b` is an example** whose part of the platform is in this repository. It is not
 another cluster: **every placement is in the one cluster that a2p reads**, with a directory of its own for its files, and an Argo CD project that limits what they install.
 
+A `namespace` can be offered too. It has no plan, and Terraform makes it: see [Write a root module](write-a-root-module.md#offer-it).
+
 ## Before the first offering
 
 **Replace every server first.** When you declare the first offering, no server older than schema version 10 may still run:
