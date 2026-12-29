@@ -82,6 +82,7 @@ nav:
       - Make Capacities in AWS with Crossplane: how-to/make-with-crossplane-on-aws.md
       - Make Capacities in Google Cloud with Crossplane: how-to/make-with-crossplane-on-gcp.md
       - Repair a Capacity that Terraform makes: how-to/repair-a-terraform-capacity.md
+      - Empty a bucket whose release waits: how-to/empty-a-bucket.md
       - Run the database: how-to/run-the-database.md
       - Run the server: how-to/run-the-server.md
       - Run a2p in the cluster: how-to/run-a2p-in-the-cluster.md
@@ -91,6 +92,7 @@ nav:
       - Manage readers: how-to/manage-readers.md
       - Request a Capacity: how-to/request-capacity.md
       - Use a service from a pod: how-to/use-a-service.md
+      - Use object storage from a pod: how-to/use-object-storage.md
       - Move an agent to 2027-01-01: how-to/move-to-2027-01-01.md
       - Show Capacity in Backstage: how-to/show-capacity-in-backstage.md
       - Read the history of a Capacity: how-to/read-the-history.md

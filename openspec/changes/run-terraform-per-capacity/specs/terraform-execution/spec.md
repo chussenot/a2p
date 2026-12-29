@@ -22,7 +22,7 @@ Terraform SHALL keep one state for each Capacity of format 2, in the backend of 
 - **THEN** its execution touches nothing of the first one, and fails when a resource of the first one is in its way
 
 ### Requirement: A request brings data and no code
-A job for Capacities SHALL read from the repository of requests only their JSON files. Root modules, providers and the program SHALL come from its image, pinned by digest. A file SHALL be checked before Terraform starts, and its values SHALL reach Terraform as values of variables only.
+A job for Capacities SHALL read from the repository of requests only their JSON files. Root modules, providers and the program SHALL come from its image, whose name in the definition of the jobs has a hash of its content. A file SHALL be checked before Terraform starts, and its values SHALL reach Terraform as values of variables only.
 
 #### Scenario: Branch with other jobs
 - **WHEN** a branch made with a2p's token has another pipeline file, or a Terraform file beside the request

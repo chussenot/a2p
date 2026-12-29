@@ -31,7 +31,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. Proof, documentation, review and archive (a2p-7bz.4)
 
-- [ ] 4.1 The scenario `agents` with a third agent of `2027-01-01`; the words that must not be in its answers
+- [x] 4.1 The scenario `agents` with a third agent of `2027-01-01`; the words that must not be in its answers
 - [x] 4.2 `docs-curator`: the reference, what a client has to do to move
 - [ ] 4.3 A fresh reviewer compares the versions; every finding is corrected; the change is archived
 - Files: `scripts/e2e.py`, `docs/`, `openspec/`

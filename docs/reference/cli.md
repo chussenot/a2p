@@ -53,7 +53,7 @@ A policy is a JSON object. An unknown field, kind or parameter is refused, and s
 
 - **A plan of an [offering](#offerings) must be named** in `values`. No policy without that list has it.
 - Everything that a2p offers itself is in `local`. A policy with `placements` and without `local` closes all of it.
-- An `attachment` is made where its service is, whatever `placements` says.
+- An `attachment` or an `access` is made where its service is, whatever `placements` says.
 - `placements` and the values of `plan` are names of the configuration of a server, which these commands do not read. They check the form only. A name that no server has
   opens nothing.
 - The policy decides on what is new. A change and a release of what the agent has need neither the plan nor the placement in it.
@@ -85,7 +85,7 @@ They need an administrator's connection, like `a2p agent`. `<id>` is that of the
 |---|---|
 | `capacity list [--agent <agent>] [--all] [--json]` | Prints the living Capacities, or every one with `--all`: owner, phase, last observation and open request |
 | `capacity show <id> [--json]` | Prints every Capacity that ever had this id, each with its owner, the module and the format that made it, its placement, its requests, [their executions](#executions) and its events. With `--json` also the policy that allowed each request, and in `settings` what a [placement](#placements) and an offering added to it |
-| `capacity release <id>` | Records a release in the name of the login, and prints its id. A running server submits it as a merge request. Refused while another request is open, and while a living attachment of the same agent names the Capacity: the command names the attachments and exits with 1. The login becomes the author of the commit: letters, digits, `_`, `.` and `-` only |
+| `capacity release <id>` | Records a release in the name of the login, and prints its id. A running server submits it as a merge request. Refused while another request is open, and while a living attachment or access of the same agent names the Capacity: the command names them and exits with 1. The login becomes the author of the commit: letters, digits, `_`, `.` and `-` only |
 | `audit [--agent <agent>] [--capacity <id>] [--request <request>] [--type <type>] [--since <time>] [--limit <number>] [--json]` | Prints the latest events that match, 100 unless told otherwise, the newest last. A time is such as `2026-12-24T10:00:00Z` |
 
 ### Executions
@@ -95,8 +95,8 @@ succeeded or was superseded, another execution can take its place.
 
 | Column | With `--json` | Value |
 |---|---|---|
-| `EXECUTION` | `run_id` | Of the module `terraform`: the number of the pipeline. Of `argocd` and `crossplane`: the commit and the start of Argo CD's operation, or the commit alone when Argo CD had nothing to change |
-| `COMMIT` | `run_revision` | The commit of `main` that it worked on. For a namespace with a [state of its own](a2p-terraform.md), the one that the job read, which can be newer than the one that started it |
+| `EXECUTION` | `run_id` | Of the modules `terraform` and `terraform-aws`: the number of the pipeline. Of `argocd`, `crossplane` and `crossplane-aws`: the commit and the start of Argo CD's operation, or the commit alone when Argo CD had nothing to change |
+| `COMMIT` | `run_revision` | The commit of `main` that it worked on. For what has a [state of its own](a2p-terraform.md), the one that the job read, which can be newer than the one that started it |
 | `BEGAN`, `ENDED` | `run_began_at`, `run_ended_at` | Of the job, `apply <placement>` or `apply terraform/platform`, or of the operation. `-`, or no member, while the engine does not say. An end can stay unknown: when the request succeeded or was superseded while its execution still ran, and another one is the newest by the next observation |
 | `PAGE` | `run_url` | The address of the pipeline. An operation of Argo CD has none |
 
@@ -249,9 +249,10 @@ An offering is one plan of a kind, or a kind without plans, with the module that
 
 They are whole numbers. These limits only stop a typing error: whether a service starts with little memory, or whether the pipeline has the root module, a2p does not check. An `attachment` has no setting.
 
-- A new Capacity is made in the first placement of its offering that the agent's [policy](#policy) lists. There is no other criterion. When none is open, the answer is
+- A new Capacity is made in the first placement of its offering that the agent's [policy](#policy) lists. There is no other criterion.
+  When none is open, the answer is 403 `forbidden` for a kind without plans, such as `namespace`, and for the others
   `limit_exceeded`, and names no placement.
-- A plan is offered once for each kind, and a `namespace` once. An `attachment` or an `access` can be offered once for each placement.
+- A plan is offered once for each kind, and a `namespace` once. An `attachment` can be offered once for each placement, and an `access` once for each module and placement.
 - The offering of a `namespace` takes the place of what a2p offers itself, in every placement: a namespace is then made in its placements only, each with a Terraform
   state of its own. Without one, it is made in `local`, in the state of `terraform/platform/`.
 - The placements of one offering of `object-storage` are in one cloud: the interfaces differ, and a program that speaks one cannot use the other.

@@ -63,6 +63,7 @@ Capacity again: 5 tries at most.
 | `<path> was moved from <path>: a Capacity keeps its file` | The path of a `uid` is the first one that `main` had it at |
 | `<path> was the file of another Capacity: remove that one first` | A commit replaced the `uid`. The former Capacity would end without a release. A commit that puts the former `uid` back corrects it |
 | `<path> and <path> are both for <uid or id>` | Two files have one `uid`, or one kind and name, whatever the engine |
+| `<path> is not a file that a2p writes, and its engine could apply it` | A merge request has a file below `capacity/`, for whatever engine, whose path or content a2p would not have written. `README.md` may be there |
 | `<id> is in use by <path>: nothing is removed` | Another file names the Capacity that would be released |
 | `<id> names as its <parameter> <id>, which is not the one of its owner in this placement: nothing is granted` | What the file names belongs to another agent, or is a later Capacity of the same name. `refresh` does not look at this |
 | `<id> names a <parameter> that is not on main: nothing is granted` | The same, when nothing of that name is there |

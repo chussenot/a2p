@@ -338,6 +338,7 @@ What was released since comes back with the older `main`: a service or a cache e
 
 - **Crossplane's provider for GitLab.** Change the tag of `package:` in
   `platform/gitlab-provider/provider.yaml`.
+- **Crossplane's providers for AWS.** See [Upgrade the providers](make-with-crossplane-on-aws.md#upgrade-the-providers).
 - **PostgreSQL.** See [Bump PostgreSQL](run-the-database.md#bump-postgresql). The postgresql of agents have a
   tag of their own, `image:` in `platform/postgresql/values.yaml`: a minor version replaces their pods, and a
   major one does not start on their data.

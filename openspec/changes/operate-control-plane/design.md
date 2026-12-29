@@ -27,8 +27,8 @@ makes it writes the day into a file. The library is that of Prometheus ([ADR-002
 |---|---|---|
 | Delivery stands still | The oldest delivery waits 10 minutes | GitLab, token, project |
 | Observation stands still | The oldest one is 5 minutes old | Servers, leases, database |
-| Evidence is getting old | 80% of what the placement allows | The schedule of the refresh |
-| Stuck | `provisioning` for 60 minutes, `releasing` for 24 hours | The engine of the label |
+| Evidence is getting old | 95% of what the placement allows: the refresh is daily, and 26 hours are allowed unless the placement says otherwise | The schedule of the refresh |
+| Stuck | `provisioning` or `reconciling` for 60 minutes, `releasing` for 24 hours | The engine of the label |
 | A credential ends | 7 days are left; 10 minutes of the Kubernetes token, which the cluster renews when 12 are left | The renewal |
 | A credential is refused | GitLab or Kubernetes refuses calls for more than 3 minutes. A renewal takes 2 | Who revoked it, the renewal |
 | No numbers | No server gave those of the database for 5 minutes | Whether servers start, the migration, the database |
@@ -71,7 +71,7 @@ can become a2p in GitLab, and is seen, since a2p is refused from then on.
 **The gap.** GitLab revokes the former token in the moment in which it makes the new one. Two tokens side by side would need an identity that can make tokens, which could do more than a2p itself. So there is a gap, until the Secret has reached the servers' files: about a minute, at most two. In it GitLab refuses a2p. That is a case which exists: accepted requests wait, agents read what is recorded, and new
 requests get `upstream_refused`, or `upstream_unavailable`, each with a `Retry-After`: an agent cannot tell a renewal from a token that somebody revoked, and trying again is right in both. a2p reads the file at each use, as today.
 
-**What can go wrong.** The job checks that it can write the Secret before it rotates, and tries for as long as it lives. It never repeats a rotation whose answer it did not get: the token it knows is revoked by then. If the new one is lost, the alert fires, and `scripts/a2p.sh cluster` makes another.
+**What can go wrong.** Somebody makes another token while the job still tries to write its own: the job reads the Secret again before each attempt, and leaves a token that it does not know. The job checks that it can write the Secret before it rotates, and tries for as long as it lives. It never repeats a rotation whose answer it did not get: the token it knows is revoked by then. If the new one is lost, the alert fires, and `scripts/a2p.sh cluster` makes another.
 
 The job is a program, `cmd/a2p-renew`, in the image of the server: its two calls of GitLab and two of Kubernetes are tested against fakes, no token is on a command line, and it needs no image with a shell. The server's own packages cannot write to either (`TestOnlyWrites`), and that stays.
 
@@ -92,11 +92,11 @@ What an engine runs for a Capacity is stated in its file: for Argo CD the revisi
 
 ## Backup
 
-The CronJob `a2p-backup`, daily, writes `pg_dump` to a volume of its own, reads the copy to its end, and keeps the last 14. Its login can read every table and write none. `scripts/database.sh fetch FILE` brings the latest one to the machine; in production, what the platform has. The scenario loses the database, restores the last backup, runs the import, and compares with what was there.
+The CronJob `a2p-backup`, daily, writes `pg_dump` to a volume of its own, reads the copy to its end, and keeps the last 14. Its login can read every table and write none. `scripts/database.sh fetch FILE` brings the latest one to the machine, or one that is named: a database that was made anew is copied too, and that copy is empty; in production, what the platform has. The scenario loses the database, restores the last backup, runs the import, and compares with what was there.
 
 ## Security
 
-`/metrics` has no secret and no name, and is still not for agents: it says how much there is. The renewal can rotate the tokens of a2p and its own, and write two Secrets, by name. The backup has everything that the database has, but no token: only digests. The server's ServiceAccount can still read no Secret. A limit is a way to contain a stolen token of an agent.
+`/metrics` has no secret and no name, and is still not for agents: it says how much there is. It has a port of its own that no Service names, but a pod that knows the address of a server can read it where no network policy holds, as on the local cluster. The renewal can rotate the tokens of a2p and its own, and write two Secrets, by name. The backup has everything that the database has, but no token: only digests. The server's ServiceAccount can still read no Secret. A limit is a way to contain a stolen token of an agent.
 
 ## Migration and compatibility
 
