@@ -24,7 +24,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 3. Documentation, review and archive (a2p-83r.3)
 
 - [x] 3.1 `docs-curator`: the configuration, how to add a cluster, what a silent one looks like
-- [ ] 3.2 A fresh reviewer; every finding is corrected; the change is archived
+- [x] 3.2 A fresh reviewer; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: capacity-offerings: all; serve-command: all
 - Depends on: 2

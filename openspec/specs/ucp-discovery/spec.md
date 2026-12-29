@@ -74,11 +74,19 @@ The server SHALL fetch the agent's profile over HTTPS, without following redirec
 - **THEN** its profile is not fetched again
 
 ### Requirement: Only registered and public profile addresses
-The server SHALL fetch only profile addresses of agents in the registry, once their token was accepted. It SHALL refuse to connect to an address that resolves to a special-use IP, checked at the connection, except loopback when the server itself listens on loopback.
+The server SHALL fetch only profile addresses of agents in the registry, once their token was accepted. It SHALL refuse to connect to an address that resolves to a special-use IP, checked at the connection, except in networks that the configuration lists for this, and loopback when the server itself listens on loopback. No configuration SHALL open link-local addresses, or those where AWS or Google Cloud gives credentials to a machine.
 
 #### Scenario: Private address
 - **WHEN** a configured profile's host resolves to `169.254.169.254` or `10.0.0.1`
 - **THEN** no connection is made and the answer is 424 `profile_unreachable`
+
+#### Scenario: Network of the company
+- **WHEN** the configuration lists `10.20.0.0/16` and the profiles of two agents resolve to `10.20.0.1` and `10.21.0.1`
+- **THEN** the first one is fetched, and no connection is made for the second
+
+#### Scenario: Metadata of a cloud
+- **WHEN** the configuration lists a network that contains `169.254.169.254`
+- **THEN** the server does not start
 
 ### Requirement: Version and capability negotiation
 The server SHALL compare exact versions. When the platform's `ucp.version` is not `2026-08-25`, the answer SHALL be 422 `version_unsupported`. When the platform does not declare the capability `io.github.chussenot.platform.capacity` in a version the server has, the outcome SHALL be `capabilities_incompatible`. When it declares several, the latest one that the server has SHALL be negotiated, from the profile as this server last read it, and the whole answer SHALL follow it.
