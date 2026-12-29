@@ -1,0 +1,77 @@
+{{- /* The same file in each chart of managed resources of AWS, like files/record.sh: a link to that of object-storage-aws. */}}
+{{- define "a2p.managed" }}
+  namespace: a2p-place-{{ .placement }}
+  annotations:
+    crossplane.io/external-name: {{ .external | quote }}
+    # A cluster that is being built may not know this kind yet: the job before the synchronization waits for it.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  # Crossplane adds it once it has read the resource. Without it here, an object that it never read would go at once.
+  finalizers: [finalizer.managedresource.crossplane.io]
+{{- end }}
+{{- $v := .Values }}
+{{- $kind := .Chart.Name | trimPrefix "a2p-" | trimSuffix "-aws" }}
+{{- $said := dict "KIND" $kind "NAME" $v.name "OWNER" $v.owner "CAPACITY" $v.uid "PLACEMENT" $v.placement "ACCOUNT" $v.account }}
+{{- $resources := list }}
+{{- if eq $kind "access" }}
+{{- $said = merge $said (dict "SERVICE" $v.service "SERVICE_UID" $v.serviceUid "NAMESPACE" $v.namespace) }}
+{{- range list "roles" "rolepolicies" }}
+{{- $resources = append $resources (printf "%s.iam.aws.m.upbound.io/a2p-acc-%s" . $v.name) }}
+{{- end }}
+{{- else }}
+{{- range list "buckets" "bucketownershipcontrols" "bucketpublicaccessblocks" "bucketserversideencryptionconfigurations" "bucketversionings" "bucketlifecycleconfigurations" }}
+{{- $resources = append $resources (printf "%s.s3.aws.m.upbound.io/a2p-os-%s" . $v.name) }}
+{{- end }}
+{{- end }}
+{{- range $command, $hook := dict "begin" "PreSync" "made" "Sync" "end" "PostDelete" }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: a2p-{{ $command }}-{{ $v.uid }}
+  namespace: a2p-jobs-{{ $v.placement }}
+  annotations:
+    argocd.argoproj.io/hook: {{ $hook }}
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    spec:
+      serviceAccountName: record
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: record
+          image: {{ $v.image }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              {{- $.Files.Get "files/record.sh" | nindent 14 }}
+            - record.sh
+            - {{ $command }}
+            {{- range $resources }}
+            - {{ . }}
+            {{- end }}
+          env:
+            {{- range $name, $value := $said }}
+            - name: {{ $name }}
+              value: {{ required (printf "%s is required" $name) $value | quote }}
+            {{- end }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+{{- end }}

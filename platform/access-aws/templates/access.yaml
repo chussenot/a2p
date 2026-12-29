@@ -1,0 +1,55 @@
+{{- /* As terraform/modules/aws/access, value for value: scripts/platform_test.sh compares them. */}}
+{{- $v := .Values }}
+{{- $name := printf "a2p-acc-%s" (required "name is required" $v.name) }}
+{{- $role := printf "%s-%s" $name (required "uid is required" $v.uid | trimPrefix "cap-" | trunc 12) }}
+{{- $bucket := printf "arn:aws:s3:::a2p-os-%s-%s" (required "service is required" $v.service) (required "serviceUid is required" $v.serviceUid | trimPrefix "cap-" | trunc 12) }}
+{{- $placement := required "placement is required" $v.placement }}
+{{- $account := required "account is required" $v.account }}
+{{- $subject := printf "system:serviceaccount:a2p-ns-%s:%s" (required "namespace is required" $v.namespace) (required "serviceAccount is required" $v.serviceAccount) }}
+{{- /* Whose tokens are trusted. It comes with the chart, because no request may choose it. */}}
+{{- $issuer := .Files.Get (printf "files/issuers/%s" $placement) | trim | required (printf "the chart has no issuer for the placement %s" $placement) | trimPrefix "https://" }}
+{{- $actions := list "s3:GetObject" "s3:GetObjectVersion" }}
+{{- if eq $v.role "read-write" }}
+{{- $actions = concat $actions (list "s3:PutObject" "s3:DeleteObject" "s3:AbortMultipartUpload" "s3:ListMultipartUploadParts") }}
+{{- else if ne $v.role "read-only" }}
+{{- fail "role is read-only or read-write" }}
+{{- end }}
+{{- /* Never without TLS, and never a bucket of this name in another account. */}}
+{{- $only := dict "Bool" (dict "aws:SecureTransport" "true") "StringEquals" (dict "aws:ResourceAccount" $account) }}
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: {{ $name }}
+  {{- include "a2p.managed" (dict "placement" $placement "external" $role) }}
+spec:
+  managementPolicies: [Observe, Create, Update, Delete]
+  providerConfigRef: {kind: ProviderConfig, name: place}
+  forProvider:
+    path: /a2p/{{ $placement }}/
+    permissionsBoundary: arn:aws:iam::{{ $account }}:policy/a2p-boundary
+    maxSessionDuration: 3600
+    forceDetachPolicies: true # one that somebody attached by hand does not keep the role
+    assumeRolePolicy: {{ dict "Version" "2012-10-17" "Statement" (list (dict
+      "Effect" "Allow" "Action" "sts:AssumeRoleWithWebIdentity"
+      "Principal" (dict "Federated" (printf "arn:aws:iam::%s:oidc-provider/%s" $account $issuer))
+      "Condition" (dict "StringEquals" (dict (printf "%s:aud" $issuer) "sts.amazonaws.com" (printf "%s:sub" $issuer) $subject)))) | toJson | quote }}
+    tags:
+      a2p:uid: {{ $v.uid | quote }}
+      a2p:owner: {{ required "owner is required" $v.owner | quote }}
+      a2p:capacity: {{ printf "access.%s" $v.name | quote }}
+      a2p:placement: {{ $placement | quote }}
+      managed-by: crossplane
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: RolePolicy
+metadata:
+  name: {{ $name }}
+  {{- include "a2p.managed" (dict "placement" $placement "external" "a2p") }}
+spec:
+  managementPolicies: [Observe, Create, Update, Delete]
+  providerConfigRef: {kind: ProviderConfig, name: place}
+  forProvider:
+    role: {{ $role }}
+    policy: {{ dict "Version" "2012-10-17" "Statement" (list
+      (dict "Effect" "Allow" "Action" (list "s3:ListBucket" "s3:GetBucketLocation") "Resource" $bucket "Condition" $only)
+      (dict "Effect" "Allow" "Action" $actions "Resource" (printf "%s/*" $bucket) "Condition" $only)) | toJson | quote }}

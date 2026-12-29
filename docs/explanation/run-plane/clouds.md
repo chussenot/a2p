@@ -75,7 +75,7 @@ A dedicated service such as Atlantis, or a runner of our own, would be another w
 |---|---|
 | Version | [2.5.0](https://github.com/crossplane/crossplane/releases). Claims are legacy: [namespaced composite and managed resources](https://docs.crossplane.io/latest/whats-new/) replace them |
 | Connection details of a composite | [Removed](https://docs.crossplane.io/latest/guides/connection-details-composition/); a managed resource still writes its own Secret |
-| `Synced` and `Ready` | About the last reconciliation. `observedGeneration` says of which specification, and [Argo CD's built-in health check does not look at it](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/resource_customizations/_.crossplane.io/_/health.lua) |
+| `Synced` and `Ready` | About the last reconciliation. `observedGeneration` says of which specification, unless the provider wrote the condition after an operation in the background, and [Argo CD's built-in health check does not look at it](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/resource_customizations/_.crossplane.io/_/health.lua) |
 | A composite that is deleted | By default it **vanishes before its cloud resources do**; [waiting for them](https://docs.crossplane.io/latest/composition/composite-resources/) is an alpha feature, which Argo CD's foreground deletion disables |
 | A managed resource that is deleted | Keeps its finalizer [until the external resource is gone](https://docs.crossplane.io/latest/managed-resources/managed-resources/) |
 | Providers | [AWS 2.11](https://github.com/crossplane-contrib/provider-upjet-aws/releases) and [GCP 3.2](https://github.com/crossplane-contrib/provider-upjet-gcp/releases), Apache-2.0, pulled without an account; one package per service |
@@ -89,12 +89,12 @@ A dedicated service such as Atlantis, or a runner of our own, would be another w
 **A Capacity is one Argo CD `Application` of a chart that holds managed resources**, as every service already is ([ADR-0021](../decisions/0021-crossplane-by-chart.md)). There is no Composition and no composite resource of ours.
 
 - The deletion is honest: Argo CD removes the managed resources and waits for their finalizers, so the Application is gone when the cloud resources are; a job then writes down that it was so, which a cluster that was built anew does not have. With a composite, `released` could be said too early.
-- Delivery, observation, release and repair are what the Argo CD module does already, tried on this platform. New is a health check that compares `observedGeneration`, else a change is `ready` for the moments before Crossplane has seen it.
+- Delivery, observation, release and repair are what the Argo CD module does already, tried on this platform. New is a health check that compares what the provider read in the cloud with the file, else a change is `ready` for the moments before Crossplane has seen it.
 - What a chart cannot do is use a value that only exists once another resource does. Crossplane's references between managed resources cover roles, policies and buckets. The first Capacity they do not cover is the reason to
   write a Composition, inside the chart, unknown to a2p.
 - **One namespace per placement**, with one namespaced `ProviderConfig` that only the platform writes. No `ClusterProviderConfig/default`. An `AppProject` per placement allows a request to install the listed kinds into that namespace only.
 - **Management policies** omit `LateInitialize` where Git states a value. A paused object, or one whose provider is missing, cannot be deleted: that shows as `releasing`, and is a procedure.
-- Upgrades of a provider: `revisionActivationPolicy: Manual`, first in the cluster of a non-production placement.
+- A provider has a fixed version, and a merged change upgrades it, first in the cluster of a non-production placement. `revisionActivationPolicy: Manual` is no safeguard: the former revision stops at once, and the new one waits.
 
 ## Argo CD
 
@@ -198,7 +198,7 @@ flowchart LR
 |---|---|---|---|---|
 | 1 Agent | A token of a2p | Ask for its kinds, plans and placements; see its own | Name an account, reach GitLab or a cloud | Requests in its name, which a person still has to merge |
 | 2 Owner | Not a login: the agent's id in the registry | Own | | |
-| 3 a2p | GitLab account with two writes; a Kubernetes token with `get`; a database role | Propose; read objects and evidence | Merge; read a Secret or a state; **hold any role of AWS or GCP** | False merge requests, for a person to refuse; the names of everything |
+| 3 a2p | GitLab account with two writes; for each cluster, a Kubernetes token with `get`; a database role | Propose; read objects and evidence | Merge; read a Secret or a state; **hold any role of AWS or GCP** | False merge requests, for a person to refuse; the names of everything |
 | 4 Execution | A runner's id token for `main`; a ServiceAccount of a placement | Take the role of its placement | Accept a change; as a job, get another placement's role by a change in the repository of requests | The machine that runs the jobs: every placement whose jobs it runs, for as long as it is held |
 | 5 Role of a placement | Federation | Make the listed kinds of resource, under a boundary | Create a role without the boundary, or a user, or a key, or a policy on a bucket | The data of this placement: it writes the trust of the roles it makes, which least privilege cannot limit. An organisation's policy can |
 | 6 Workload | Its ServiceAccount's token | Use the one resource that was granted | Administer it | That resource, until revoked |
@@ -207,7 +207,7 @@ flowchart LR
 that belongs to GitLab.
 
 **Trust domains.** The unit of isolation is the placement: an account or project with its own role, state bucket, namespace and ProviderConfig. Runners and clusters are shared inside one environment and **not** between
-production and the rest, because one provider process can take the role of each of its placements. A cluster per tenant is possible with the same model and is not built: nothing asks for it.
+production and the rest, because one provider process can take the role of each of its placements. One a2p can read several clusters ([ADR-0025](../decisions/0025-several-clusters.md)). A cluster per tenant is possible with the same model and is not built: nothing asks for it.
 
 **Never in a2p**: keys of a cloud, of any lifetime. Never anywhere: an access key or a service account key. Federation gives sessions of an hour or less.
 

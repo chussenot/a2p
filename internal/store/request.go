@@ -50,15 +50,14 @@ var (
 
 // Refused says why a request was not recorded. It rests on the state of the requests in Open,
 // which GitLab may have decided since; they can be another agent's. The refusals about
-// attachments have none: they rest on the registry alone.
+// what names another Capacity have none: they rest on the registry alone.
 type Refused struct {
 	Reason string
 	Open   []Request
-	// Parameter is the one that InvalidParameters is about: a reference of an attachment, or
-	// its alias.
+	// Parameter is the one that InvalidParameters is about: a reference, or what one of Users has too.
 	Parameter string
-	// Attachments are the names of those of the agent that InUse rests on.
-	Attachments []string
+	// Users are the ids of the Capacities of the agent that InUse rests on.
+	Users []string
 }
 
 // The reasons of a refusal, as the API names them.
@@ -69,6 +68,7 @@ const (
 	InUse             = "in_use"
 	InvalidParameters = "invalid_parameters"
 	TooManyChanges    = "too_many_changes"
+	LimitExceeded     = "limit_exceeded" // the number of Capacities of the kind
 )
 
 func (r *Refused) Error() string { return "refused: " + r.Reason }
@@ -124,9 +124,11 @@ const wayColumns = madeBy + ` AS module, coalesce(c.format, 1) AS format, c.plac
 
 // readable is the condition that a program can read a Capacity whose Ways are this parameter of the
 // statement. Work on another one is left to a server that can: this one would look where the file is not,
-// and take the Capacity for released.
+// and take the Capacity for released. One without a record of its placement is in that of the code.
 func readable(parameter int) string {
-	return fmt.Sprintf(`coalesce(c.format, 1) <= ($%[1]d::jsonb -> 'formats' ->> %[2]s)::integer AND ($%[1]d::jsonb -> 'placements') ? c.placement`, parameter, madeBy)
+	return fmt.Sprintf(`coalesce(c.format, 1) <= ($%[1]d::jsonb -> 'formats' ->> %[2]s)::integer AND ($%[1]d::jsonb -> 'placements') ? c.placement
+		AND NOT EXISTS (SELECT FROM placement p WHERE p.name = c.placement AND ($%[1]d::jsonb -> 'placements' -> p.name) IS DISTINCT FROM
+			jsonb_build_object('provider', p.provider, 'cluster', p.cluster, 'account', p.account, 'region', p.region))`, parameter, madeBy)
 }
 
 const (
@@ -250,7 +252,7 @@ func accept(ctx context.Context, pool *pgxpool.Pool, a *Acceptance) (r *Request,
 		if err != nil {
 			return err
 		}
-		if err := a.attachments(ctx, tx); err != nil {
+		if err := a.references(ctx, tx); err != nil {
 			return err
 		}
 		// An administrator's release does not count.
@@ -308,9 +310,28 @@ func (a *Acceptance) capacity(ctx context.Context, tx pgx.Tx) (string, error) {
 	if !a.NameIsFree {
 		return "", &Refused{Reason: NameUnavailable}
 	}
+	if a.Kind == namespaceKind {
+		granted, err := a.granted(ctx, tx)
+		if err != nil {
+			return "", err
+		}
+		if granted {
+			return "", &Refused{Reason: NameUnavailable}
+		}
+	}
 	if last != nil {
 		if err := last.end(ctx, tx, nameFree); err != nil {
 			return "", err
+		}
+	}
+	// Under the lock of the agent, so that two at once cannot both take the last place.
+	if most := a.Agent.Policy.Kinds[a.Kind].MaxCapacities; most != nil {
+		var living int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM capacity WHERE agent_id = $1 AND kind = $2 AND ended_at IS NULL", a.Agent.ID, a.Kind).Scan(&living); err != nil {
+			return "", err
+		}
+		if living >= *most {
+			return "", &Refused{Reason: LimitExceeded}
 		}
 	}
 	uid := newID(capacityPrefix)
@@ -322,21 +343,51 @@ func (a *Acceptance) capacity(ctx context.Context, tx pgx.Tx) (string, error) {
 	return uid, err
 }
 
-// attachments refuses what the registry says of attachments, under the lock of the agent, which
-// owns all that is compared: the release of what a living attachment names, and the creation of
-// an attachment that names what is not a living Capacity of the agent, or one that is being
-// released, or that has the alias of another one in its namespace. GitLab is not asked.
-func (a *Acceptance) attachments(ctx context.Context, tx pgx.Tx) error {
+const namespaceKind, accessKind = "namespace", "access"
+
+// lockGrants makes the creation of a namespace and that of an access to it wait for each other, which can be
+// of two agents.
+func lockGrants(ctx context.Context, tx pgx.Tx, namespace string) error {
+	return lock(ctx, tx, "grants "+capacity.ID(namespaceKind, namespace))
+}
+
+// granted says whether a living access of another agent names the namespace that is to be made. Its workloads
+// would have that agent's service: the file of the former namespace can have been removed by hand. One of
+// which the registry has no parameters is left to the engine, which looks at the owner of the namespace: it would
+// keep every name from everybody.
+func (a *Acceptance) granted(ctx context.Context, tx pgx.Tx) (found bool, err error) {
+	if err := lockGrants(ctx, tx, a.Name); err != nil {
+		return false, err
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM capacity c JOIN request r ON r.capacity_uid = c.uid
+		                WHERE c.kind = $1 AND c.agent_id <> $2 AND c.ended_at IS NULL AND r.parameters @> $3::jsonb)`,
+		accessKind, a.Agent.ID, capacity.NamedBy(a.Kind, a.Name)).Scan(&found)
+	return found, err
+}
+
+// references refuses what the registry says of the Capacities that connect, under the lock of the agent,
+// which owns all that is compared: the release of what a living one names, and the creation of
+// one that names what is not a living Capacity of the agent, or one that is being
+// released, or that would be the same thing as another one. GitLab is not asked.
+func (a *Acceptance) references(ctx context.Context, tx pgx.Tx) error {
 	if a.Action == capacity.Release {
-		names, err := attachmentsWith(ctx, tx, a.Agent.ID, capacity.NamedBy(a.Kind, a.Name))
-		if err != nil || len(names) == 0 {
+		users, err := usersWith(ctx, tx, a.Agent.ID, capacity.Connecting(), capacity.NamedBy(a.Kind, a.Name))
+		if err != nil || len(users) == 0 {
 			return err
 		}
-		return &Refused{Reason: InUse, Attachments: names}
+		return &Refused{Reason: InUse, Users: users}
 	}
-	references := capacity.Lookup(a.Kind).References(a.Parameters)
+	kind := capacity.Lookup(a.Kind)
+	references := kind.References(a.Parameters)
 	if a.Action != capacity.Create || len(references) == 0 {
 		return nil
+	}
+	if a.Kind == accessKind {
+		namespace, _ := a.Parameters["namespace"].(string)
+		if err := lockGrants(ctx, tx, namespace); err != nil {
+			return err
+		}
 	}
 	for _, reference := range references {
 		if reference.Kind == nil {
@@ -355,31 +406,35 @@ func (a *Acceptance) attachments(ctx context.Context, tx pgx.Tx) error {
 			return ErrReadAgain
 		}
 	}
-	names, err := attachmentsWith(ctx, tx, a.Agent.ID, capacity.SameSecret(a.Parameters))
-	if err != nil || len(names) == 0 {
+	with := capacity.Parameters{}
+	for _, name := range kind.Once {
+		with[name] = a.Parameters[name]
+	}
+	users, err := usersWith(ctx, tx, a.Agent.ID, []string{a.Kind}, with)
+	if err != nil || len(users) == 0 {
 		return err
 	}
-	return &Refused{Reason: InvalidParameters, Parameter: "alias"}
+	return &Refused{Reason: InvalidParameters, Parameter: kind.Once[len(kind.Once)-1], Users: users}
 }
 
-// attachmentsWith returns the names of the living attachments of an agent that were requested
+// usersWith returns the ids of the living Capacities of an agent, of these kinds, that were requested
 // with these parameters among theirs. The first request that the registry has of one decides:
 // its creation, or after an import what main had; a change cannot change what these name. One
 // whose requests have none, as an import records it when GitLab lost its creation, can name
 // anything: it counts. The one being created has no request yet, and does not.
-func attachmentsWith(ctx context.Context, db querier, agentID string, with capacity.Parameters) ([]string, error) {
-	found, err := collect[struct{ Name string }](ctx, db, `
-		SELECT c.name FROM capacity c
-		 WHERE c.kind = $1 AND c.agent_id = $2 AND c.ended_at IS NULL
+func usersWith(ctx context.Context, db querier, agentID string, kinds []string, with capacity.Parameters) ([]string, error) {
+	found, err := collect[struct{ Kind, Name string }](ctx, db, `
+		SELECT c.kind, c.name FROM capacity c
+		 WHERE c.kind = ANY($1) AND c.agent_id = $2 AND c.ended_at IS NULL
 		   AND EXISTS (SELECT FROM request r WHERE r.capacity_uid = c.uid)
 		   AND coalesce((SELECT r.parameters FROM request r WHERE r.capacity_uid = c.uid AND r.parameters IS NOT NULL
 		                  ORDER BY r.created_at LIMIT 1) @> $3::jsonb, true)
-		 ORDER BY c.name`, capacity.Attachment.Name, agentID, with)
-	names := make([]string, len(found))
+		 ORDER BY c.kind, c.name`, kinds, agentID, with)
+	ids := make([]string, len(found))
 	for i := range found {
-		names[i] = found[i].Name
+		ids[i] = capacity.ID(found[i].Kind, found[i].Name)
 	}
-	return names, err
+	return ids, err
 }
 
 func (a *Acceptance) insert(ctx context.Context, tx pgx.Tx, uid string) (*Request, error) {
@@ -458,16 +513,13 @@ func ReleaseCapacity(ctx context.Context, pool *pgxpool.Pool, id string) (reques
 		if last.isOpen() {
 			return fmt.Errorf("%s has an open request, %q, to %s it, merge request %d (0: none yet). This is what the registry knows: GitLab was not asked", id, last.ID, last.Action, last.MergeRequest)
 		}
-		attachments, err := attachmentsWith(ctx, tx, owner, capacity.NamedBy(k.Name, name))
+		users, err := usersWith(ctx, tx, owner, capacity.Connecting(), capacity.NamedBy(k.Name, name))
 		if err != nil {
 			return err
 		}
-		if len(attachments) > 0 {
-			for i, name := range attachments {
-				attachments[i] = capacity.ID(capacity.Attachment.Name, name)
-			}
-			return fmt.Errorf("%s is in use: these attachments of its agent name it: %s. Release them first. This is what the registry knows: GitLab was not asked",
-				id, strings.Join(attachments, ", "))
+		if len(users) > 0 {
+			return fmt.Errorf("%s is in use: these Capacities of its agent name it: %s. Release them first. This is what the registry knows: GitLab was not asked",
+				id, strings.Join(users, ", "))
 		}
 		request = newID(requestPrefix)
 		if _, err := tx.Exec(ctx, `

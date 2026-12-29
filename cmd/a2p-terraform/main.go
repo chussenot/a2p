@@ -10,7 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/signal"
@@ -74,6 +74,9 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		f.Usage()
 		return 2
 	}
+	// Before GitLab ends the job, which then has no documents and leaves the lock of a state.
+	ctx, stop := context.WithTimeout(ctx, j.jobLimit*9/10)
+	defer stop()
 	if err := j.start(ctx, *place, *before, *commit, *shard); err != nil {
 		fmt.Fprintf(out, "\na2p-terraform: %v\n", err)
 		return 1
@@ -82,14 +85,22 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 }
 
 func (j *job) start(ctx context.Context, place, before, commit, shard string) (err error) {
-	if err := capacity.DecodeStrict([]byte(place), &j.place); err != nil || j.placement == "" || j.place.Provider == "" {
-		return errors.Join(errors.New("the job does not say which placement it has, and where that is"), err)
-	}
-	j.identity(os.Getenv("A2P_ID_TOKEN"))
-	// It can be in the repository, and what is in it is published as the word of this job.
+	// It can be in the repository, and what is in it is published as the word of this job, whatever ends it.
 	if err := os.RemoveAll(j.evidence); err != nil {
 		return err
 	}
+	if err := capacity.DecodeStrict([]byte(place), &j.place); err != nil || j.placement == "" || j.place.Provider == "" {
+		return errors.Join(errors.New("the job does not say which placement it has, and where that is"), err)
+	}
+	j.module = terraform.Module(j.place.Provider)
+	j.directory = terraform.Directory(j.module, j.placement)
+	token := os.Getenv("A2P_ID_TOKEN")
+	j.identity(token)
+	end, err := j.session(token, os.Getenv("CI_PIPELINE_ID"))
+	if err != nil {
+		return err
+	}
+	defer end()
 	for _, dir := range []*string{&j.modules, &j.providers} {
 		if *dir, err = filepath.Abs(*dir); err != nil {
 			return err
@@ -119,7 +130,7 @@ func (j *job) start(ctx context.Context, place, before, commit, shard string) (e
 	for _, uid := range uids {
 		err := j.handle(ctx, uid)
 		if ctx.Err() != nil {
-			return errors.New("the job was stopped")
+			return fmt.Errorf("the job was stopped after %d of %d", done, len(uids))
 		}
 		if err == nil {
 			done++
@@ -148,9 +159,29 @@ func add(uids *[]string, content []byte) bool {
 	return true
 }
 
+// named notes the id that a file of main has. One that was removed when nobody could read it any more had those of before.
+func (j *job) named(uids *[]string, path string) error {
+	for _, e := range j.tree.entries {
+		if e.path == path {
+			if !add(uids, e.content) {
+				return fmt.Errorf("%s has no uid", path)
+			}
+			return nil
+		}
+	}
+	found := false
+	for _, c := range j.history {
+		found = c.path == path && add(uids, c.before.content) || found
+	}
+	if !found && strings.HasSuffix(path, ".json") {
+		return fmt.Errorf("%s was removed, and never had a uid", path)
+	}
+	return nil
+}
+
 // pushed are the Capacities whose files a push changed, each to be handled as it is on the newest main.
 func (j *job) pushed(ctx context.Context, before, commit string) (uids []string, faults, err error) {
-	dir := terraform.Directory(j.placement)
+	dir := j.directory
 	if strings.Trim(before, "0") == "" {
 		for _, e := range j.tree.entries {
 			if strings.HasPrefix(e.path, dir) && !add(&uids, e.content) {
@@ -166,18 +197,14 @@ func (j *job) pushed(ctx context.Context, before, commit string) (uids []string,
 	for _, c := range changes {
 		add(&uids, c.before.content)
 		add(&uids, c.after.content)
-		for _, e := range j.tree.entries {
-			if e.path == c.path && !add(&uids, e.content) {
-				faults = errors.Join(faults, fmt.Errorf("%s has no uid", e.path))
-			}
-		}
+		faults = errors.Join(faults, j.named(&uids, c.path))
 	}
 	return uids, faults, nil
 }
 
-// scheduled are the Capacities of main, for refresh, and those that were on main, for finish.
+// scheduled are the Capacities of main, for refresh, and those that were on main and are not any more, for finish.
 func (j *job) scheduled(part, parts int) (uids []string) {
-	dir := terraform.Directory(j.placement)
+	dir := j.directory
 	var there, gone []string
 	for _, e := range j.tree.entries {
 		if strings.HasPrefix(e.path, dir) {
@@ -185,57 +212,60 @@ func (j *job) scheduled(part, parts int) (uids []string) {
 		}
 	}
 	for _, c := range j.history {
-		if strings.HasPrefix(c.path, dir) && c.after.content == nil {
+		if strings.HasPrefix(c.path, dir) {
 			add(&gone, c.before.content)
 		}
 	}
 	all := there
 	if j.command == "finish" {
 		all = slices.DeleteFunc(gone, func(uid string) bool { return slices.Contains(there, uid) })
+		// Those that do not end can take the time of the job, and are not to be the first ones every day.
+		rand.Shuffle(len(all), func(a, b int) { all[a], all[b] = all[b], all[a] })
 	}
 	return slices.DeleteFunc(all, func(uid string) bool { return terraform.Shard(uid, parts) != part })
 }
 
-// proposed makes main as it will be once the merge request is merged, and gives the Capacities that it changes.
+// proposed makes main as git will merge the request into it, and gives the Capacities that this changes.
 func (j *job) proposed(ctx context.Context, commit string) (uids []string, faults, err error) {
-	base, err := j.repo.git(ctx, "", "merge-base", j.tree.commit, commit)
+	// Only a branch with merges can have, now or once main moved, several bases with it. Its merge can then remove a file
+	// although no commit and no diff that GitLab shows does.
+	merges, err := j.repo.git(ctx, "", "rev-list", "--merges", j.tree.commit+".."+commit)
 	if err != nil {
 		return nil, nil, err
 	}
-	changed, err := j.repo.changed(ctx, strings.TrimSpace(string(base)), commit, ".")
+	if len(merges) > 0 {
+		faults = errors.New("the branch has merges, and GitLab does not show all that merging it does: rebase it on main")
+	}
+	out, err := j.repo.git(ctx, "", "merge-tree", "--write-tree", "--no-messages", j.tree.commit, commit)
+	if err != nil {
+		return nil, nil, fmt.Errorf("it cannot be merged: %w", err)
+	}
+	merged := strings.TrimSpace(string(out))
+	step, err := j.repo.changes(ctx, "diff", "--no-renames", "--raw", "--no-abbrev", "-z", j.tree.commit, merged, "--", requests)
 	if err != nil {
 		return nil, nil, err
 	}
-	branch, err := j.repo.tree(ctx, commit)
+	changed, err := j.repo.changed(ctx, j.tree.commit, merged, ".")
 	if err != nil {
 		return nil, nil, err
 	}
-	dir := terraform.Directory(j.placement)
-	merged := tree{commit: j.tree.commit}
-	step := map[string]change{} // of main, by the path, once this is merged
-	for _, e := range j.tree.entries {
-		if !slices.Contains(changed, e.path) {
-			merged.entries = append(merged.entries, e)
-			continue
-		}
-		step[e.path] = change{path: e.path, before: versionOf(append([]byte{}, e.content...))}
-		if strings.HasPrefix(e.path, dir) {
-			add(&uids, e.content)
+	after, err := j.repo.tree(ctx, merged)
+	if err != nil {
+		return nil, nil, err
+	}
+	foreign, err := after.foreign(ctx, j.repo, merged, changed)
+	if err != nil {
+		return nil, nil, err
+	}
+	after.commit = j.tree.commit
+	j.tree, j.history = after, append(step, j.history...)
+	for _, c := range step {
+		if strings.HasPrefix(c.path, j.directory) {
+			add(&uids, c.before.content)
+			faults = errors.Join(faults, j.named(&uids, c.path))
 		}
 	}
-	for _, e := range branch.entries {
-		if !slices.Contains(changed, e.path) {
-			continue
-		}
-		merged.entries = append(merged.entries, e)
-		step[e.path] = change{e.path, step[e.path].before, versionOf(append([]byte{}, e.content...))}
-		if strings.HasPrefix(e.path, dir) && !add(&uids, e.content) {
-			faults = errors.Join(faults, fmt.Errorf("%s has no uid", e.path))
-		}
-	}
-	maps.DeleteFunc(step, func(file string, _ change) bool { return !strings.HasPrefix(file, requests) })
-	j.tree, j.history = merged, append(slices.Collect(maps.Values(step)), j.history...)
-	return uids, errors.Join(faults, merged.twice(changed)), nil
+	return uids, errors.Join(faults, after.twice(changed), foreign), nil
 }
 
 // identity notes what a cloud would read in the token of the job, for whoever writes its trust: never the token.
@@ -254,11 +284,39 @@ func (j *job) identity(token string) {
 	}
 }
 
+// session tells Terraform how to be the role of the placement in its account of AWS: the backend and the provider both
+// exchange the token of the job for a session of an hour, and nothing that lives longer exists. The name leads from the
+// audit log of the account to the pipeline.
+func (j *job) session(token, pipeline string) (end func(), err error) {
+	end = func() {}
+	if j.place.Provider != "aws" {
+		return end, nil
+	}
+	command := "apply"
+	if j.looks() {
+		command = "plan"
+	}
+	role := j.place.Roles[command]
+	if !strings.HasPrefix(role, "arn:aws:iam::"+j.place.Account+":role/") {
+		return end, fmt.Errorf("the placement %s names no role of its account for %s", j.placement, command)
+	}
+	if token == "" || pipeline == "" {
+		return end, errors.New("the job has no identity token, or no pipeline")
+	}
+	file, err := os.CreateTemp("", "identity-") // for this user only
+	if err != nil {
+		return end, err
+	}
+	_, err = file.WriteString(token)
+	j.env = []string{"AWS_ROLE_ARN=" + role, "AWS_WEB_IDENTITY_TOKEN_FILE=" + file.Name(), "AWS_ROLE_SESSION_NAME=a2p-" + pipeline + "-" + j.command}
+	return func() { _ = os.Remove(file.Name()) }, errors.Join(err, file.Close())
+}
+
 const inCluster = "/var/run/secrets/kubernetes.io/serviceaccount/"
 
 // secretExists asks the cluster in which the job runs.
 func secretExists(ctx context.Context, namespace, name string) (bool, error) {
-	c, err := kube.New("https://"+net.JoinHostPort(os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")), inCluster+"ca.crt", inCluster+"token")
+	c, err := kube.New("", "https://"+net.JoinHostPort(os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")), inCluster+"ca.crt", inCluster+"token")
 	if err != nil {
 		return false, err
 	}

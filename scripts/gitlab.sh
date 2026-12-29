@@ -6,8 +6,8 @@
 #                             and keep it in ~/.config/a2p/gitlab-token, outside the repository
 #   scripts/gitlab.sh push    the same, then create the project root/a2p if it is missing, point
 #                             the remote `gitlab` at it, load the images that the commit needs,
-#                             send its pipeline to the branch `pipelines`, and push the current
-#                             branch and main: GitHub's main, merged with what GitLab's main has
+#                             send its pipeline and a2p in the cluster to the branch `pipelines`,
+#                             and push the current branch and main: GitHub's main, merged with what GitLab's main has
 #                             of its own. With what `project` does.
 #                             GITLAB_MAIN=HEAD sends another commit, for good: a commit that
 #                             reverts it is the way back. GITLAB_MAIN=FILE sends a backup.
@@ -15,7 +15,10 @@
 #                             resource that lives in the cluster, which would destroy it;
 #                             `push --accept-removal` does it all the same
 #   scripts/gitlab.sh project    what limits root/a2p, again: its settings, its runners and its schedule
-#   scripts/gitlab.sh main    fetch GitLab's main and print its commit
+#   scripts/gitlab.sh main [BRANCH]   fetch GitLab's main, or another branch, and print its commit
+#   scripts/gitlab.sh missing    the files of what agents requested and the cluster has, that GitLab's main
+#                             lacks: Argo CD removes such a thing, with its data. For a main that
+#                             was restored (docs/how-to/run-platform.md)
 #   scripts/gitlab.sh backup FILE   write GitLab's main to FILE, a git bundle
 #   scripts/gitlab.sh argocd  give Argo CD a new token that can only read root/a2p, and delete
 #                             the former one (--if-needed: when it has none, or it ends within
@@ -84,12 +87,12 @@ remote() {
     "!f() { echo username=root; echo \"password=\$(cat '$store')\"; }; f"
 }
 
-# The commit GitLab's main is at, fetched; nothing for an empty project.
+# gitlab_main [BRANCH]: the commit GitLab's main is at, or another branch, fetched; nothing for an empty project.
 gitlab_main() {
   local commit
   # `set -e` does not reach a function called in $(...).
-  commit="$(git ls-remote gitlab refs/heads/main | cut -f1)" || return
-  [ -z "$commit" ] || git fetch --quiet gitlab main || return
+  commit="$(git ls-remote gitlab "refs/heads/${1:-main}" | cut -f1)" || return
+  [ -z "$commit" ] || git fetch --quiet gitlab "${1:-main}" || return
   echo "$commit"
 }
 
@@ -130,40 +133,57 @@ prepare_main() {
     fi
     target="$(git commit-tree "$merged" -p "$theirs" -p "$sent" -m "Merge GitHub's main into GitLab's")"
   fi
-  # The node cannot download: what Argo CD and the jobs will run must be there before they do. The pipeline names what
-  # the image of a2p-terraform is built from.
+  # The node cannot download: what Argo CD and the jobs will run must be there before they do. The names of the images
+  # that are built here say what they are built from.
   local former
   former="$(git ls-remote gitlab refs/heads/pipelines | cut -f1)"
   make_pipelines "$target" "$former"
   if [ "$pipelines" != "$former" ] || ! git diff --quiet "$theirs" "$target" -- platform terraform; then
-    local tree
+    local tree file
     tree="$(mktemp -d)"
     git archive "$target" | tar -x -C "$tree"
-    pipeline_file "$target" >"$tree/.gitlab-ci.yml"
+    for file in $(installed_files "$target"); do render "$target" "$file" >"$tree/$file"; done
     scripts/platform.sh load "$tree"
     rm -rf "$tree"
   fi
 }
 
-# What the image of a2p-terraform is built from (scripts/platform.sh).
-built_from=(cmd/a2p-terraform internal go.mod go.sum mise.toml terraform/modules platform/terraform-image)
-# pipeline_file COMMIT: its .gitlab-ci.yml with the name of that image, whose tag is a hash of those. There is no
-# registry here that would give it a digest.
-pipeline_file() {
-  local tag
-  tag="$(git ls-tree "$1" -- "${built_from[@]}" | sha256sum | cut -c1-16)"
-  git show "$1:.gitlab-ci.yml" | sed "s,a2p/a2p-terraform:unbuilt,a2p/a2p-terraform:$tag,"
+# What the images that are built here are built from (scripts/platform.sh).
+of_terraform=(cmd/a2p-terraform internal go.mod go.sum mise.toml terraform/modules platform/terraform-image .gitlab-ci.yml)
+of_a2p=(cmd/a2p cmd/a2p-renew internal go.mod go.sum mise.toml platform/a2p-image)
+# hash_of COMMIT PATH...: the tag of an image. There is no registry here that would give it a digest.
+hash_of() { git ls-tree "$1" -- "${@:2}" | sha256sum | cut -c1-16; }
+
+# What the branch `pipelines` has of COMMIT beside the templates: the pipeline, and a2p in the cluster.
+installed_files() { echo .gitlab-ci.yml; git ls-tree -r --name-only "$1" -- platform/a2p-server; }
+# render COMMIT FILE: one of these with what depends on the installation: the names of the images, and in a2p's
+# configuration the number of the project, the address of the node and the network of this machine, where the agents are.
+render() {
+  if [ "$2" != platform/a2p-server/config.json ]; then
+    git show "$1:$2" | sed "s,a2p/a2p-terraform:unbuilt,a2p/a2p-terraform:$(hash_of "$1" "${of_terraform[@]}"),
+      s,a2p/a2p:unbuilt,a2p/a2p:$(hash_of "$1" "${of_a2p[@]}"),"
+    return
+  fi
+  local project networks
+  project="$(api projects/root%2Fa2p | jq .id)"
+  networks="$(docker network inspect kind --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}')"
+  git show "$1:$2" | jq --argjson project "$project" --arg node "${url#http://}" --arg networks "$networks" '
+    .public_url = "https://\($node | sub(":.*"; "")):30443" | .gitlab.project_id = $project | .gitlab.username = "a2p-server-\($project)" |
+    .agent_profile_networks = ($networks | split(" ") | map(select(contains("."))))'
 }
 
-# make_pipelines COMMIT FORMER: sets `pipelines`, a commit with the pipeline of COMMIT and nothing else. It is for the
-# protected branch of this name, from which GitLab takes the pipeline of every branch, and which a2p's account cannot
-# write. It is FORMER, the one that is there, when that has the same.
+# make_pipelines COMMIT FORMER: sets `pipelines`, a commit with the pipeline of COMMIT and a2p in the cluster, and
+# nothing else. It is for the protected branch of this name, from which GitLab takes the pipeline of every branch and
+# Argo CD takes a2p, and which a2p's account cannot write. It is FORMER, the one that is there, when that has the same.
 make_pipelines() {
-  local file index tree
-  file="$(pipeline_file "$1" | git hash-object -w --stdin)"
+  local files file blob index tree
+  files="$(git ls-tree -r "$1" -- templates)"
+  for file in $(installed_files "$1"); do
+    blob="$(render "$1" "$file" | git hash-object -w --stdin)"
+    files+=$'\n'"100644 blob $blob"$'\t'"$file"
+  done
   index="$(mktemp -d)"
-  { printf '100644 blob %s\t.gitlab-ci.yml\n' "$file"; git ls-tree -r "$1" -- templates; } |
-    GIT_INDEX_FILE="$index/index" git update-index --index-info
+  sed '/^$/d' <<<"$files" | GIT_INDEX_FILE="$index/index" git update-index --index-info
   tree="$(GIT_INDEX_FILE="$index/index" git write-tree)"
   rm -rf "$index"
   pipelines="$2"
@@ -190,13 +210,17 @@ make_project() {
 # What limits root/a2p. Its pipeline is the one of the branch `pipelines`, whatever another branch has, and nobody sets
 # variables for it. An apply does only what its push changed, so none is canceled for a newer one. Only its own runners
 # take its jobs, and no fork has jobs. A merge makes a merge commit: what a branch removed and put back on its way was
-# never on main, and a2p-terraform relies on that. No squashing, which would replace the author of an agent's request.
+# never on main, and a2p-terraform relies on that. The message of that commit has no words of the request: "[skip ci]"
+# there would keep it from being applied. Nothing is merged whose pipeline failed, was skipped or is missing: the plan
+# is what says that a merge does more than GitLab shows. No squashing, which would replace the author of an agent's request.
 # Nobody makes a tag: one could have the name of a branch. The subject of an identity token has the number of the
 # project whose job runs: a path can have been another project's, and for such a one GitLab gives no token.
 limit_project() {
   local project
   project="$(api projects/root%2Fa2p | jq .id)"
   api "projects/$project" --request PUT --data merge_method=merge --data squash_option=never \
+    --data only_allow_merge_if_pipeline_succeeds=true --data allow_merge_on_skipped_pipeline=false \
+    --data-urlencode "merge_commit_template=Merge branch '%{source_branch}' into '%{target_branch}'"$'\n\n''See merge request %{full_reference}' \
     --data ci_config_path=.gitlab-ci.yml@root/a2p:pipelines --data ci_pipeline_variables_minimum_override_role=no_one_allowed \
     --data auto_cancel_pending_pipelines=disabled --data shared_runners_enabled=false --data group_runners_enabled=false \
     --data forking_access_level=disabled --data 'ci_id_token_sub_claim_components[]=job_project_id' \
@@ -273,7 +297,9 @@ missing_requests() {
     live+=$'\n'"$(k -n argocd get applications.argoproj.io -o json | jq -r '.items[] |
       ((.metadata.annotations // {})["argocd.argoproj.io/tracking-id"] // ":" | split(":")[0]) as $parent |
       (.spec.source.path // "" | ltrimstr("platform/")) as $chart | .spec.source.helm.valuesObject.name as $name |
-      if ($parent | startswith("a2p-placement-")) then "capacity/argocd/\($parent | ltrimstr("a2p-placement-"))/\($chart)/\($name)"
+      if ($parent | startswith("a2p-placement-")) then
+        (if $chart | endswith("-aws") then "crossplane-aws" else "argocd" end) as $module |
+        "capacity/\($module)/\($parent | ltrimstr("a2p-placement-"))/\($chart | rtrimstr("-aws"))/\($name)"
       elif ($parent | startswith("a2p-")) then "platform/\($parent)/\($name)" else empty end')"
   fi
   if [[ "$crds" == *"/groups.groups.gitlab.m.crossplane.io"* ]]; then
@@ -417,7 +443,15 @@ case "${1:-}" in
     url="$(address)"
     token >&2
     remote
-    gitlab_main
+    gitlab_main "${2:-main}"
+    ;;
+  missing)
+    url="$(address)"
+    token >&2
+    remote
+    commit="$(gitlab_main)"
+    [ -n "$commit" ] || { echo "GitLab has no main" >&2; exit 1; }
+    missing_requests "$commit"
     ;;
   backup)
     file="$(cd "$from" && realpath "${2:?usage: scripts/gitlab.sh backup FILE}")"
@@ -463,7 +497,7 @@ case "${1:-}" in
     echo "argocd: a new token, read_repository only, until $(jq -r '.expires_at[:10]' <<<"$made")"
     ;;
   *)
-    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

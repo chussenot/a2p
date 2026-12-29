@@ -1,0 +1,17 @@
+# Each Application of capacity/crossplane-aws/ gives these ten.
+uid: null
+name: null
+owner: null
+# Where: the namespaces a2p-place-<placement> and a2p-jobs-<placement>, and files/issuers/<placement>.
+placement: null
+account: null
+# The storage and its id: a later one of the same name has another.
+service: null
+serviceUid: null
+# The pods: the name of the agent's namespace Capacity, and of a ServiceAccount in a2p-ns-<namespace>.
+namespace: null
+serviceAccount: null
+# read-only or read-write.
+role: null
+# Built from platform/attach-image/ by scripts/platform.sh: alpine and the kubectl of mise.toml.
+image: a2p/attach:3.25.1-kubectl-1.37.4

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/chussenot/a2p/internal/upstream"
@@ -17,8 +18,8 @@ import (
 // Client reads from one cluster.
 type Client struct{ client upstream.Client }
 
-// New reads the authority's certificate once.
-func New(address, caFile, tokenFile string) (*Client, error) {
+// New reads the authority's certificate once. The name of the cluster is for the metrics, empty for that of a2p.
+func New(name, address, caFile, tokenFile string) (*Client, error) {
 	ca, err := os.ReadFile(caFile)
 	if err != nil {
 		return nil, err
@@ -30,10 +31,13 @@ func New(address, caFile, tokenFile string) (*Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	return &Client{upstream.Client{
-		URL: address, TokenFile: tokenFile, Header: "Authorization", Prefix: "Bearer ",
+		System: System(name), URL: address, TokenFile: tokenFile, Header: "Authorization", Prefix: "Bearer ",
 		HTTP: upstream.HTTPClient(10*time.Second, transport),
 	}}, nil
 }
+
+// System is what metrics and /readyz call a cluster.
+func System(name string) string { return strings.TrimSuffix("kubernetes/"+name, "/") }
 
 // Get reads the object at an API path, and returns false when it does not exist.
 func (c *Client) Get(ctx context.Context, path string, into any) (bool, error) {

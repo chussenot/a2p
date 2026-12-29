@@ -11,7 +11,7 @@ import (
 )
 
 // kind is one of the kinds of the module, with its files.
-func kind(name string) runplanetest.Kind { return runplanetest.Of(New(nil, nil), name) }
+func kind(name string) runplanetest.Kind { return runplanetest.Of(New(nil), name) }
 
 func raw(t *testing.T, s string) map[string]json.RawMessage {
 	t.Helper()
@@ -40,5 +40,5 @@ var decidedFor = func() map[string]capacity.Settings {
 var elsewhere = jsontext.Value(`{"project":"a2p-elsewhere","repository":"https://gitlab.example/platform/charts.git","revision":"v1.2.0"}`)
 
 func TestConformance(t *testing.T) {
-	runplanetest.Run(t, func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module { return New(g, o) }, decidedFor)
+	runplanetest.Run(t, func(g *runplanetest.GitLab) runplane.Module { return New(g) }, decidedFor)
 }

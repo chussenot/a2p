@@ -12,15 +12,14 @@ import (
 
 type module struct {
 	commits runplane.Commits
-	objects runplane.Objects
 }
 
 // New is the module for the kind gitlab-group. It observes with what it is given, and does the rest without.
-func New(c runplane.Commits, o runplane.Objects) runplane.Module { return module{c, o} }
+func New(c runplane.Commits) runplane.Module { return module{c} }
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "crossplane", Contract: 3, Format: 1, Engine: "crossplane", Applied: "argocd", Available: "crossplane", Kinds: []string{"gitlab-group"},
+		Name: "crossplane", Contract: 4, Format: 1, Engine: "crossplane", Applied: "argocd", Available: "crossplane", Kinds: []string{"gitlab-group"},
 	}
 }
 
@@ -79,7 +78,7 @@ func (m module) Parse(at runplane.Order, content []byte) (runplane.Order, error)
 func (module) Connection(runplane.Order) *runplane.Connection { return nil }
 
 func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Evidence, err error) {
-	s := runplane.NewSight(l, m.objects)
+	s := runplane.NewSight(l)
 	if l.Accepted != "" {
 		if e, err = argocd.Delivered(ctx, s, m.commits, "a2p-groups", "Group", groupNamespace); err != nil {
 			return e, err

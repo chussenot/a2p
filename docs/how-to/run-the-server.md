@@ -8,7 +8,7 @@ audience: contributors
 
 `a2p serve` runs on this machine and talks to the GitLab and the Kubernetes API of the
 [kind cluster](run-platform.md). It writes merge requests only; you decide what is merged
-([why](../explanation/decisions/0007-git-only-writes.md)).
+([why](../explanation/decisions/0007-git-only-writes.md)). For the servers that the cluster keeps, see [Run a2p in the cluster](run-a2p-in-the-cluster.md).
 
 ## Set it up
 
@@ -25,6 +25,7 @@ these files in `~/.config/a2p/serve/`, readable by you alone:
 | File | Is | A second `setup` |
 |---|---|---|
 | `gitlab-token` | The token of that account, for 30 days | Replaces it, and revokes the one before |
+| `gitlab-token-expires` | The day on which that token ends, for the [metrics](../reference/metrics.md) | Replaces it |
 | `kubernetes-token` | A token of the service account `a2p/server`, for 30 days | Replaces it |
 | `kubernetes-ca.crt` | The cluster's certificate authority | Writes it again |
 | `tls.crt`, `tls.key` | A self-signed certificate for `127.0.0.1` and `localhost`, for a year | Leaves them |
@@ -61,6 +62,9 @@ the log says which call failed.
 
 A client must trust `tls.crt`.
 
+The numbers for your monitoring are at `http://127.0.0.1:9443/metrics`, [with alerts](answer-an-alert.md). A `config.json` from before has neither `metrics_listen` nor
+`gitlab.token_expires_file`: [add them](../reference/cli.md#configuration-of-serve).
+
 ## Rotate the tokens
 
 Before the 30 days are over, and with the server running if you like:
@@ -69,7 +73,7 @@ Before the 30 days are over, and with the server running if you like:
 scripts/a2p.sh setup
 ```
 
-The server reads its tokens at each call: no restart. For an agent's token, see
+The server reads its tokens at each call: no restart. The token of [another cluster](add-a-cluster.md#say-it-in-the-configuration) is not among them: make that one by hand. For an agent's token, see
 [Replace a token](manage-agents.md#replace-a-token). For the certificate, delete `tls.crt` and `tls.key`, run
 `setup`, restart the server, and give the new `tls.crt` to its clients.
 
@@ -95,7 +99,7 @@ Accepted requests stay in GitLab. They do not go to GitHub, and `scripts/gitlab.
 ## Run several servers
 
 Start each with the same database and the same GitLab project. They share the work by the database: any of them answers any agent, and
-finishes what another one left, within two minutes when it was killed. Nothing else is to be configured.
+finishes what another one left, within two minutes when it was killed. Nothing else is to be configured, but on one machine each needs a `listen` and a `metrics_listen` of its own.
 
 They may have different versions while you replace them, and different [placements](../reference/cli.md#placements) while you restart them. A server leaves alone a Capacity whose
 module, format or placement only another one has: it answers a change or a release of it with 503, and the other one does the work.
@@ -185,12 +189,13 @@ The server looks at every Capacity by itself, at least once a minute. When `obse
 | `observer` | The database did not answer |
 | `nothing can be concluded from the document of a job` | A job published something about this namespace that contradicts `main`, or that this version of a2p cannot read. The phase is `unknown` until [another job](repair-a-terraform-capacity.md#apply-again) says better |
 
-One server looks at 4 Capacities at a time and keeps up with several hundred. If `observed_at` lags for all of them, start another server.
+One server looks at 4 Capacities of each cluster at a time, and keeps up with several hundred there. If `observed_at` lags for all of them, start another server.
 
 ## Repair a Capacity that failed
 
 The agent sees `failed` or `degraded`, and in the conditions the tool's own message when it is
-about that Capacity. Another message is in the server's log.
+about that Capacity. Another message is in the server's log. The commands from here on are for the cluster of a2p: for a Capacity in
+[another one](add-a-cluster.md), put the context of that one in the place of `kind-a2p`.
 
 - **The request is wrong**: correct its file on GitLab's `main`, or have the agent ask for a
   change.
@@ -359,6 +364,8 @@ kubectl -n a2p delete serviceaccount server
 kubectl -n a2p get serviceaccount server      # until Argo CD has made it again
 scripts/a2p.sh setup
 ```
+
+The token of [another cluster](add-a-cluster.md) can do the same there. End it in the same way, with the context of that cluster, and make another one by hand.
 
 **The database's password**, in `server.url`, can read every record: who the agents are, their policies and what they did, and digests of
 tokens, not tokens. It cannot change an agent, a policy, an event, or who asked for what. It can say that a request was merged or refused when it was

@@ -161,7 +161,7 @@ func TestRabbitmqConnection(t *testing.T) {
 // and its connection names the keys of the Secret, with the vhost beside those of a redis.
 func TestAttachmentToARabbitmq(t *testing.T) {
 	k := kind("rabbitmq")
-	if !k.Attachable || !strings.Contains(k.Description, "request an attachment to use it") {
+	if k.ConnectsBy != "attachment" || !strings.Contains(k.Description, "request an attachment to use it") {
 		t.Errorf("rabbitmq is not attachable, or does not say how it is used: %s", k.Description)
 	}
 	asked := raw(t, `{"service": "rabbitmq.orders", "namespace": "team-a", "alias": "db", "rotation": 1}`)

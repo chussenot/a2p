@@ -30,7 +30,9 @@ func (p *Policy) Opened() []string {
 // Limits are those of a kind. A parameter that is not named has the range of the kind, and
 // every value that the code lists: a plan that an operator added must be named.
 type Limits struct {
-	Max map[string]int `json:"max,omitempty"`
+	// MaxCapacities is how many the agent can have at a time. Without it there is no limit.
+	MaxCapacities *int           `json:"max_capacities,omitempty"`
+	Max           map[string]int `json:"max,omitempty"`
 	// Values are those the agent may use, for a parameter with listed values.
 	Values map[string][]string `json:"values,omitempty"`
 }
@@ -68,6 +70,9 @@ func (p *Policy) Check() error {
 		if k == nil {
 			return fmt.Errorf("there is no kind %q", name)
 		}
+		if n := limits.MaxCapacities; n != nil && *n < 1 {
+			return fmt.Errorf("%s: max_capacities must be at least 1. An agent cannot request a kind that its policy does not name", name)
+		}
 		for parameter, limit := range limits.Max {
 			i := slices.IndexFunc(k.Parameters, func(p Parameter) bool { return p.Name == parameter && p.Type == "integer" })
 			if i < 0 {
@@ -78,7 +83,7 @@ func (p *Policy) Check() error {
 			}
 		}
 		for parameter, values := range limits.Values {
-			i := slices.IndexFunc(k.Parameters, func(p Parameter) bool { return p.Name == parameter && len(p.Values) > 0 })
+			i := slices.IndexFunc(k.Parameters, func(p Parameter) bool { return p.Name == parameter && (len(p.Values) > 0 || p.Name == planName) })
 			if i < 0 {
 				return fmt.Errorf("%s has no listed values for %q", name, parameter)
 			}

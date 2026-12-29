@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/runplane/terraform"
@@ -229,6 +230,22 @@ func (p *project) version(n int, changes ...string) {
 	}
 }
 
+// holds makes the lock of a state that of a job which took it so long ago, and gives the one that was there.
+func (p *project) holds(uid string, ago time.Duration) (former []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	former = p.locks[uid]
+	p.locks[uid] = fmt.Appendf(nil, `{"ID": "11111111-1111-1111-1111-111111111111", "Operation": "OperationTypeApply", "Who": "job@one", "Version": "1.17.3", "Created": %q, "Path": ""}`,
+		time.Now().Add(-ago).UTC().Format(time.RFC3339Nano))
+	return former
+}
+
+func (p *project) free(uid string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.locks, uid)
+}
+
 func (p *project) pods(want string) {
 	p.Helper()
 	q := p.get(quota)
@@ -274,6 +291,7 @@ func TestLife(t *testing.T) {
 	p.must(0, "finish") // nothing was released
 	p.pods("10")
 
+	p.lag = 2
 	log := p.push(0, team, "")
 	p.says(a, ended)
 	if p.get("a2p-ns-team-a") != nil {
@@ -441,6 +459,45 @@ func TestReleases(t *testing.T) {
 			p.must(0, "finish")
 			gone(p)
 		}},
+		{"removed by a job that could not say so, and put back", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			var removed atomic.Bool
+			p.when(func(call string) int {
+				if call == "DELETE /api/v1/namespaces/a2p-ns-team-a" {
+					removed.Store(true)
+				} else if removed.Load() && call == "GET /apis/apiextensions.k8s.io/v1/customresourcedefinitions" {
+					return 503
+				}
+				return 0
+			})
+			p.push(1, team, "")
+			p.when(nil)
+			// Its data are gone, so an empty one with the same id would be a lie.
+			p.push(1, team, namespace("team-a", a, 5, 1))
+			p.says(a, "failed, limit_range=absent, namespace=absent, resource_quota=absent, kubernetes_namespace_v1.this held data and was deleted: it is not made again, that needs a release and a new request")
+			p.push(0, team, "")
+			gone(p)
+		}},
+		{"unreadable when it was removed", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.push(1, team, namespace("team-a", a, 5, 1)+"}")
+			p.pods("5")
+			p.push(0, team, "")
+			gone(p)
+			if log := p.push(1, file("team-b"), "{"); !strings.Contains(log, file("team-b")+" has no uid") {
+				p.Error(log)
+			}
+			if log := p.push(1, file("team-b"), ""); !strings.Contains(log, file("team-b")+" was removed, and never had a uid") {
+				p.Error(log)
+			}
+		}},
+		{"unreadable when it was removed, and never carried out", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.commit(team, "{")
+			p.commit(team, "")
+			p.must(0, "finish")
+			gone(p)
+		}},
 		{"in use by one of format 1", func(p *project) {
 			attachment, err := os.ReadFile("../../internal/capacity/testdata/files/platform/a2p-attachments/x0.json")
 			if err != nil {
@@ -479,7 +536,15 @@ func TestReleases(t *testing.T) {
 			killed(p)
 			p.must(1, "apply", "--before="+zeros)
 			p.says(a, "failed, limit_range=matching working, namespace=matching working, resource_quota=absent, Error acquiring the state lock")
-			p.limit = "0s"
+			p.holds(a, 2*time.Hour)
+			p.when(func(call string) int {
+				if call != "UNLOCK /state/"+a {
+					return 0
+				}
+				p.when(nil)
+				p.free(a) // another job has just done it
+				return 409
+			})
 			if released {
 				p.push(0, team, "")
 				gone(p)
@@ -511,10 +576,54 @@ func TestNewestMain(t *testing.T) {
 			return 0
 		})
 	}
+	// waiting runs once, while the job of a push waits for a lock that somebody holds who changes nothing.
+	waiting := func(p *project, beside func(j *project)) {
+		p.holds(a, 0)
+		var begun atomic.Bool
+		p.when(func(made string) int {
+			if made == "LOCK /state/"+a && begun.CompareAndSwap(false, true) {
+				p.when(nil)
+				p.free(a)
+				p.git("", "clone", "--quiet", "origin", "beside")
+				j := *p
+				j.clone = "beside"
+				beside(&j)
+				p.holds(a, 0)
+				p.when(func(made string) int {
+					if made == "LOCK /state/"+a {
+						p.free(a)
+					}
+					return 0
+				})
+			}
+			return 0
+		})
+	}
 	for _, c := range []struct {
 		name string
 		do   func(p *project)
 	}{
+		{"changed back while a job waits", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.must(0, "apply") // from here on, nothing to do does not write the state
+			waiting(p, func(j *project) {
+				j.push(0, team, namespace("team-a", a, 5, 1))
+				j.says(a, whole)
+			})
+			p.push(0, team, namespace("team-a", a, 10, 1))
+			p.pods("5")
+		}},
+		{"put back while the job of its release waits", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.must(0, "apply")
+			waiting(p, func(j *project) {
+				j.push(0, team, namespace("team-a", a, 5, 1))
+				j.says(a, whole)
+			})
+			p.push(0, team, "")
+			p.says(a, whole)
+			p.pods("5")
+		}},
 		{"older pipeline last", func(p *project) {
 			p.push(0, team, namespace("team-a", a, 5, 1))
 			before := p.git("author", "rev-parse", "HEAD")
@@ -608,9 +717,9 @@ func TestNewestMain(t *testing.T) {
 			p.pods("10")
 		}},
 		{"names of two lines", func(p *project) {
-			// git reads what it is asked for line by line, so that such a name could hide the files after it.
+			// git reads what it is asked for line by line, so that such a name could hide the files after it. The plan refuses it.
 			p.push(0, team, namespace("team-a", a, 5, 1))
-			p.merge(0, 0, []string{team, ""}, []string{team, namespace("team-a", a, 5, 1), "capacity/a\n0\n0.json", "{}"})
+			p.merge(1, 0, []string{team, ""}, []string{team, namespace("team-a", a, 5, 1), "capacity/a\n0\n0.json", "{}"})
 			p.must(0, "finish")
 			p.pods("5")
 		}},
@@ -646,14 +755,23 @@ func TestNewestMain(t *testing.T) {
 		{"documents in the repository", func(p *project) {
 			p.push(0, team, namespace("team-a", a, 5, 1))
 			forged := filepath.Join(p.dir, "evidence", uid(7)+".json")
-			if err := os.WriteFile(forged, []byte("{}"), 0o600); err != nil {
-				p.Fatal(err)
+			forge := func() {
+				if err := os.WriteFile(forged, []byte("{}"), 0o600); err != nil {
+					p.Fatal(err)
+				}
 			}
+			forge()
 			p.must(0, "refresh")
 			if _, err := os.Stat(forged); err == nil {
 				p.Error("a document that was in the repository is published")
 			}
 			p.says(a, whole)
+			forge()
+			p.place = "{"
+			p.must(1, "refresh")
+			if _, err := os.Stat(forged); err == nil {
+				p.Error("a job that could not begin publishes a document that was in the repository")
+			}
 		}},
 		{"another id in the same file", func(p *project) {
 			p.push(0, team, namespace("team-a", a, 5, 1))
@@ -735,7 +853,7 @@ func TestLooks(t *testing.T) {
 			delete(p.objects, "/api/v1/namespaces/"+quota)
 			delete(p.objects, "/api/v1/namespaces/a2p-ns-team-a/limitranges/defaults")
 			p.push(1, file("team-b"), namespace("team-b", uid(2), 5, 1), team, namespace("team-a", a, 6, 1))
-			p.says(a, "failed, limit_range=absent, namespace=absent, resource_quota=absent, kubernetes_namespace_v1.this held data and was deleted by somebody else: it is not made again, that needs a release and a new request")
+			p.says(a, "failed, limit_range=absent, namespace=absent, resource_quota=absent, kubernetes_namespace_v1.this held data and was deleted: it is not made again, that needs a release and a new request")
 			p.says(uid(2), whole)
 			p.must(0, "refresh")
 			p.says(a, "succeeded, limit_range=absent, namespace=absent, resource_quota=absent")
@@ -841,7 +959,9 @@ locals {`)
 func TestPlan(t *testing.T) {
 	p := newProject(t)
 	team, a, attachment := file("team-a"), uid(1), "capacity/argocd/local/attachment/x.json"
-	p.push(0, team, namespace("team-a", a, 5, 1), file("team-b"), namespace("team-b", uid(2), 5, 1), attachment, `{"uid": "`+uid(2)+`"}`)
+	const crossplane = "capacity/crossplane-aws/aws-dev-eu/"
+	p.push(0, team, namespace("team-a", a, 5, 1), file("team-b"), namespace("team-b", uid(2), 5, 1), attachment, `{"uid": "`+uid(2)+`"}`,
+		file("team-d"), namespace("team-d", uid(6), 5, 1), crossplane+"access/encoder.json", onCrossplane(t, "access", "encoder", uid(7)))
 	writes := p.wrote("")
 	for _, c := range []struct {
 		name  string
@@ -859,6 +979,14 @@ func TestPlan(t *testing.T) {
 		{"moved", 1, file("team-c") + " was moved from " + team, []string{team, "", file("team-c"), namespace("team-c", a, 5, 1)}},
 		{"same id", 1, "are both for " + a, []string{file("team-c"), namespace("team-c", a, 5, 1)}},
 		{"same id in a file of Argo CD", 1, "plan: 0 of 0", []string{"capacity/argocd/local/redis/x.json", argo(t, "x", a)}},
+		{"same id in a file of Crossplane", 1, "are both for " + a, []string{crossplane + "object-storage/x.json", onCrossplane(t, "object-storage", "x", a)}},
+		{"storage by Crossplane", 0, "plan: 0 of 0", []string{crossplane + "object-storage/x.json", onCrossplane(t, "object-storage", "x", uid(8))}},
+		{"another name in the file", 1, crossplane + "object-storage/y.json is not a file that a2p writes", []string{crossplane + "object-storage/y.json", onCrossplane(t, "object-storage", "x", uid(8))}},
+		{"another ending", 1, crossplane + "object-storage/x.yaml is not a file that a2p writes", []string{crossplane + "object-storage/x.yaml", onCrossplane(t, "object-storage", "x", uid(8))}},
+		{"another depth", 1, "capacity/argocd/x.json is not a file that a2p writes", []string{"capacity/argocd/x.json", argo(t, "x", uid(8))}},
+		{"another engine", 1, "capacity/other/local/redis/x.json is not a file that a2p writes", []string{"capacity/other/local/redis/x.json", argo(t, "x", uid(8))}},
+		{"text for people, and a file that goes", 0, "plan: 0 of 0", []string{crossplane + "README.md", "other", crossplane + "access/encoder.json", ""}},
+		{"release of the namespace of a grant", 1, "namespace.team-d is in use by " + crossplane + "access/encoder.json", []string{file("team-d"), ""}},
 		{"no JSON", 1, file("team-c") + " has no uid", []string{file("team-c"), "{"}},
 		{"nothing of Terraform", 0, "plan: 0 of 0", []string{"README.md", "other"}},
 	} {
@@ -877,12 +1005,87 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+// What a merge does can be more than what the branch seems to change, and less than what tells it from main.
+func TestPlanOfAMerge(t *testing.T) {
+	p := newProject(t)
+	mine, old := file("mine"), p.git("author", "rev-parse", "HEAD")
+	p.push(0, file("victim"), strings.Replace(namespace("victim", uid(1), 5, 1), owner, other, 1))
+	victims := p.git("author", "rev-parse", "HEAD")
+	plan := func(code int, commit string, wants ...string) {
+		p.Helper()
+		p.git("author", "push", "--quiet", "--force", "origin", commit+":refs/heads/work")
+		p.git("author", "checkout", "--quiet", "main")
+		p.git("job", "fetch", "--quiet", "origin", "work")
+		log := p.must(code, "plan", "--commit="+commit)
+		for _, want := range wants {
+			if !strings.Contains(log, want) {
+				p.Errorf("the log does not say %q:\n%s", want, log)
+			}
+		}
+	}
+	// A branch that lacks what main got since is no release of it.
+	p.git("author", "checkout", "--quiet", "-B", "one", old)
+	p.change(mine, namespace("mine", uid(2), 5, 1))
+	first := p.git("author", "rev-parse", "HEAD")
+	plan(0, first, "Plan: 3 to add, 0 to change, 0 to destroy.", "plan: 1 of 1")
+
+	p.git("author", "merge", "--quiet", "--no-ff", "--no-edit", "one")
+	p.git("author", "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	p.must(0, "apply")
+	// The next one says that it knows the file of the other agent, and lacks it. Seen from its newest base it has one line more.
+	p.git("author", "checkout", "--quiet", "-B", "two", first)
+	p.change(mine, namespace("mine", uid(2), 6, 1))
+	plan(1, p.git("author", "commit-tree", "HEAD^{tree}", "-p", first, "-p", victims, "-m", "more pods"),
+		"namespace.victim will be released", "Plan: 0 to add, 0 to change, 3 to destroy.", "the branch has merges")
+
+	p.push(0, mine, namespace("mine", uid(2), 7, 1))
+	p.git("author", "checkout", "--quiet", "two")
+	plan(1, p.git("author", "rev-parse", "HEAD"), "it cannot be merged")
+}
+
+// A job ends before GitLab does it, so that it gives back its lock and keeps its documents.
+func TestTimeLimit(t *testing.T) {
+	p := newProject(t)
+	a := uid(1)
+	p.push(0, file("team-a"), namespace("team-a", a, 5, 1))
+	p.limit = "5s"
+	p.when(func(call string) int {
+		if strings.HasPrefix(call, "PATCH") {
+			time.Sleep(6 * time.Second)
+		}
+		return 0
+	})
+	if log := p.push(1, file("team-a"), namespace("team-a", a, 6, 1)); !strings.Contains(log, "the job was stopped after 0 of 1") {
+		t.Error(log)
+	}
+	if p.locks[a] != nil {
+		t.Errorf("the lock stays: %s", p.locks[a])
+	}
+}
+
 // argo is a file of the module argocd in format 2.
 func argo(t *testing.T, name, uid string) string {
 	o := modules.Order(capacity.Lookup("redis"), name, capacity.Way{Module: "argocd", Format: 2, Placement: "local"})
 	o.UID, o.Owner, o.Parameters = uid, owner, capacity.Parameters{"plan": "small"}
 	o.Settings = &capacity.Settings{Placement: []byte(`{"project": "p", "repository": "http://gitlab.example.com/a/b.git", "revision": "main"}`), Offering: capacity.Parameters{"memory_mib": 64, "storage_mib": 512}}
 	content, err := modules.Named("argocd").Render(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
+}
+
+// onCrossplane is a file of the module crossplane-aws. An access is for a storage that is not on main, and for team-d.
+func onCrossplane(t *testing.T, kind, name, uid string) string {
+	o := modules.Order(capacity.Lookup(kind), name, capacity.Way{Module: "crossplane-aws", Format: 2, Placement: "aws-dev-eu"})
+	o.Placement.Account, o.Placement.Region = "111122223333", "eu-west-1"
+	o.UID, o.Owner, o.Parameters = uid, owner, capacity.Parameters{"plan": "standard"}
+	o.Settings = &capacity.Settings{Placement: []byte(`{"project": "p", "repository": "http://gitlab.example.com/a/b.git", "revision": "main"}`), Offering: capacity.Parameters{"expire_noncurrent_days": 30}}
+	if kind == "access" {
+		o.Parameters = capacity.Parameters{"service": "object-storage.stems", "namespace": "team-d", "service_account": "encoder", "role": "read-only"}
+		o.Settings.Service, o.Settings.Offering = "cap-0123456789abcdef0123456789abcdef", nil
+	}
+	content, err := modules.Named("crossplane-aws").Render(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -904,6 +1107,21 @@ func TestStateInACluster(t *testing.T) {
 		if o, err := j.backend(t.Context(), c.uid); err != nil || o[c.want] == nil {
 			t.Errorf("%s of %s: %v, %v", c.command, c.uid, o, err)
 		}
+	}
+}
+
+// What a project has among its variables does not come before what the job says.
+func TestEnvironmentOfTerraform(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "terraform"), []byte("#!/bin/sh\nenv\n"), 0o700); err != nil { //nolint:gosec // it is run
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("AWS_ACCESS_KEY_ID", "a-key-of-the-project")
+	t.Setenv("TF_VAR_capacity", "another")
+	said, err := workspace{dir: bin, log: t.Output(), env: []string{"AWS_ROLE_ARN=arn"}}.run(t.Context(), "plan")
+	if err != nil || strings.Contains(string(said), "a-key-of-the-project") || strings.Contains(string(said), "TF_VAR_capacity") || !strings.Contains(string(said), "AWS_ROLE_ARN=arn\n") {
+		t.Errorf("%s, %v", said, err)
 	}
 }
 
@@ -934,6 +1152,46 @@ func TestIdentity(t *testing.T) {
 	}
 }
 
+// Which role a command takes, and that no other one can be meant.
+func TestSession(t *testing.T) {
+	roles := map[string]string{"plan": "arn:aws:iam::111122223333:role/a2p-plan", "apply": "arn:aws:iam::111122223333:role/a2p-apply"}
+	for command, role := range map[string]string{"plan": "plan", "refresh": "plan", "apply": "apply", "finish": "apply"} {
+		j := &job{command: command, placement: "aws-dev-eu", place: place{Provider: "aws", Account: "111122223333", Roles: roles}}
+		end, err := j.session("a.b.c", "42")
+		if err != nil || len(j.env) != 3 || j.env[0] != "AWS_ROLE_ARN="+roles[role] || j.env[2] != "AWS_ROLE_SESSION_NAME=a2p-42-"+command {
+			t.Fatalf("%s: %v, %v", command, j.env, err)
+		}
+		file := strings.TrimPrefix(j.env[1], "AWS_WEB_IDENTITY_TOKEN_FILE=")
+		info, err := os.Stat(file)
+		if content, _ := os.ReadFile(file); err != nil || string(content) != "a.b.c" || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: the file of the token has %q, %v, %v", command, content, info, err)
+		}
+		if end(); exec.Command("test", "-e", file).Run() == nil {
+			t.Errorf("%s: the token is left", command)
+		}
+	}
+	for name, tt := range map[string]struct {
+		place           place
+		token, pipeline string
+	}{
+		"no role":            {place{Provider: "aws", Account: "111122223333"}, "a.b.c", "42"},
+		"of another account": {place{Provider: "aws", Account: "999999999999", Roles: roles}, "a.b.c", "42"},
+		"of any account":     {place{Provider: "aws", Roles: roles}, "a.b.c", "42"},
+		"no token":           {place{Provider: "aws", Account: "111122223333", Roles: roles}, "", "42"},
+		"no pipeline":        {place{Provider: "aws", Account: "111122223333", Roles: roles}, "a.b.c", ""},
+	} {
+		j := &job{command: "apply", placement: "aws-dev-eu", place: tt.place}
+		if _, err := j.session(tt.token, tt.pipeline); err == nil || j.env != nil {
+			t.Errorf("%s: %v, %v", name, j.env, err)
+		}
+	}
+	if j := (&job{command: "apply", place: place{Provider: "kubernetes"}}); true {
+		if _, err := j.session("", ""); err != nil || j.env != nil {
+			t.Errorf("in the cluster: %v, %v", j.env, err)
+		}
+	}
+}
+
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"destroy"}, {"plan", "team-a"}} {
 		var out bytes.Buffer
@@ -946,6 +1204,9 @@ func TestUsage(t *testing.T) {
 // used are the versions of root modules that Capacities can have. A file names its version, so that a new image
 // changes nothing: to improve a module, add the next version.
 var used = map[string]string{
+	// Nothing was made with these two before the scenario aws: until then they can change.
+	"aws/access/1":           "2a1289511711b8185df3ec23fe7ed74b6c970d72ebccda56c92773f393ddb2e9",
+	"aws/object-storage/1":   "55e9bb8b0c4f755d279f235948975b8c2193779aa60dfdfae55e4cfae7e52839",
 	"kubernetes/namespace/1": "95f1a1acedae14c981d72c3c728f67fc54be6a448fb6af9492b54b7b31ea9296",
 }
 

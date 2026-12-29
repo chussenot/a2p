@@ -7,7 +7,7 @@ How an agent discovers the server and agrees with it on what both support, follo
 ## Requirements
 
 ### Requirement: Business profile
-`GET /.well-known/ucp` SHALL answer, without authentication, with a business profile that is valid against the official schema of UCP 2026-08-25. It SHALL declare the version `2026-08-25`, one service `io.github.chussenot.platform` with the transport `rest`, one capability `io.github.chussenot.platform.capacity`, each with one entry for each version the server has, `2026-12-24` and `2026-12-25`, and an empty `payment_handlers`. The entries of the service SHALL have the same endpoint.
+`GET /.well-known/ucp` SHALL answer, without authentication, with a business profile that is valid against the official schema of UCP 2026-08-25. It SHALL declare that version, one service `io.github.chussenot.platform` with the transport `rest` and one capability `io.github.chussenot.platform.capacity`, each with one entry per version of the server, `2026-12-24`, `2026-12-25` and `2027-01-01`, one endpoint, and empty `payment_handlers`.
 
 #### Scenario: Discovery
 - **WHEN** a client requests `/.well-known/ucp`
@@ -18,8 +18,12 @@ How an agent discovers the server and agrees with it on what both support, follo
 - **THEN** it declares no `dev.ucp.*` service or capability, no other transport, no `supported_versions` and no signing key
 
 #### Scenario: Two versions
+- **WHEN** a client that knows the two former versions reads the profile
+- **THEN** their entries are those it read before, apart from the entry that was added
+
+#### Scenario: Three versions
 - **WHEN** the profile is read
-- **THEN** the service and the capability have two entries each, every entry names the schema of its own version, all name the one page of the specification, which says what came with each version, and the two entries of the service have one endpoint
+- **THEN** the service and the capability have three entries each, every entry names the schema of its own version, all name the one page of the specification, which says what came with each version, and the entries of the service have one endpoint
 
 ### Requirement: Profile caching
 The profile SHALL be served with `Cache-Control: public, max-age=300` and an `ETag`, SHALL answer a matching `If-None-Match` with 304, and SHALL never redirect.
@@ -70,11 +74,19 @@ The server SHALL fetch the agent's profile over HTTPS, without following redirec
 - **THEN** its profile is not fetched again
 
 ### Requirement: Only registered and public profile addresses
-The server SHALL fetch only profile addresses of agents in the registry, once their token was accepted. It SHALL refuse to connect to an address that resolves to a special-use IP, checked at the connection, except loopback when the server itself listens on loopback.
+The server SHALL fetch only profile addresses of agents in the registry, once their token was accepted. It SHALL refuse to connect to an address that resolves to a special-use IP, checked at the connection, except in networks that the configuration lists for this, and loopback when the server itself listens on loopback. No configuration SHALL open link-local addresses, or those where AWS or Google Cloud gives credentials to a machine.
 
 #### Scenario: Private address
 - **WHEN** a configured profile's host resolves to `169.254.169.254` or `10.0.0.1`
 - **THEN** no connection is made and the answer is 424 `profile_unreachable`
+
+#### Scenario: Network of the company
+- **WHEN** the configuration lists `10.20.0.0/16` and the profiles of two agents resolve to `10.20.0.1` and `10.21.0.1`
+- **THEN** the first one is fetched, and no connection is made for the second
+
+#### Scenario: Metadata of a cloud
+- **WHEN** the configuration lists a network that contains `169.254.169.254`
+- **THEN** the server does not start
 
 ### Requirement: Version and capability negotiation
 The server SHALL compare exact versions. When the platform's `ucp.version` is not `2026-08-25`, the answer SHALL be 422 `version_unsupported`. When the platform does not declare the capability `io.github.chussenot.platform.capacity` in a version the server has, the outcome SHALL be `capabilities_incompatible`. When it declares several, the latest one that the server has SHALL be negotiated, from the profile as this server last read it, and the whole answer SHALL follow it.
@@ -123,3 +135,14 @@ The documentation SHALL state which rules of UCP 2026-08-25 were verified, by wh
 #### Scenario: Reader checks a claim
 - **WHEN** a reader opens the UCP reference page
 - **THEN** each claim names the test that proves it, and the unverified rules are listed
+
+### Requirement: The latest common version of three
+An agent whose profile declares several versions SHALL get the latest that the server has, and SHALL be able to stay at a former one by not declaring a later one.
+
+#### Scenario: All three
+- **WHEN** the platform's profile declares the capability in all three versions
+- **THEN** the envelope names `2027-01-01`
+
+#### Scenario: Agent that stays
+- **WHEN** the platform's profile declares `2026-12-24` and `2026-12-25`
+- **THEN** the envelope names `2026-12-25`, as before

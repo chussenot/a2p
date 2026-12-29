@@ -13,8 +13,9 @@ PORT="${address#*:}"
 export T="$tmp" PORT="${PORT%%/*}"
 DOCKER="$(command -v docker)"
 GO="$(command -v go)"
+KUBECTL="$(command -v kubectl)"
 CONTAINER="$(docker ps --filter "publish=$PORT" --format '{{.Names}}')"
-export DOCKER GO CONTAINER XDG_CONFIG_HOME="$tmp/config"
+export DOCKER GO KUBECTL CONTAINER XDG_CONFIG_HOME="$tmp/config"
 unset KIND_CLUSTER A2P_DATABASE
 
 mkdir "$tmp/bin"
@@ -40,10 +41,24 @@ SH
 cat >"$tmp/bin/kubectl" <<'SH'
 #!/bin/bash
 . "$T/bin/look"
+# A Secret, as a file with its namespace and name.
+if [ "$1 $2 $3 $4" = "--context kind-a2p apply --server-side" ]; then
+  secret="$(cat)"
+  echo "$secret" >"$T/secrets/$(jq -r '"\(.metadata.namespace).\(.metadata.name)"' <<<"$secret")"
+  exit
+fi
 [ "$1 $2 $3 $4" = "--context kind-a2p --namespace a2p-database" ] || exit 9
 shift 4
 case "$*" in
   "rollout status statefulset/a2p-database "*) exit ;;
+  "get secret "*" --ignore-not-found -o json") cat "$T/secrets/a2p-database.$3" 2>/dev/null; exit 0 ;;
+  "delete pod a2p-fetch "* | "wait --for=condition=Ready pod/a2p-fetch "*) exit ;;
+  "create -f -") jq -e '.kind == "Pod"' < <("$KUBECTL" --kubeconfig /dev/null annotate --local -f - test=1 -o json) >/dev/null; exit ;;
+  "exec a2p-fetch -- "* | "exec -i a2p-fetch -- "*)
+    while [ "$1" != -- ]; do shift; done
+    shift
+    if [ -n "${CUT:-}" ] && [ "$1" = cat ]; then "$DOCKER" exec "$CONTAINER" "$@" | head -c "$CUT"; exit 0; fi
+    exec "$DOCKER" exec -i "$CONTAINER" "$@" ;;
   "get service a2p-database "*) echo "$PORT"; exit ;;
   "exec -i a2p-database-0 -- "*) shift 4 ;;
   *) exit 9 ;;
@@ -74,8 +89,11 @@ fi
 exec "$DOCKER" exec -i "$CONTAINER" "$@"
 SH
 chmod +x "$tmp/bin/"*
+mkdir "$tmp/secrets"
 touch "$tmp/seen" "$tmp/out" "$tmp/outputs"
 
+# pod_url FILE: the connection string in a Secret.
+pod_url() { [ ! -e "$1" ] || jq -r '.data.url | @base64d' "$1"; }
 # run ARGUMENT...: the script, in a process group of its own.
 run() {
   local code=0
@@ -87,6 +105,7 @@ run() {
   cat "$tmp/out" >>"$tmp/outputs"
   # Every password there ever was, for the last check.
   cat "$tmp"/config/a2p/database/*.url 2>/dev/null >>"$tmp/urls" || true
+  for name in "$tmp"/secrets/*; do pod_url "$name" >>"$tmp/urls"; done
   return "$code"
 }
 # refused WHAT TEXT ARGUMENT...: it exits with 1 and says why.
@@ -130,16 +149,31 @@ if ! works server.url || ! works admin.url; then fail "a credential of setup doe
 q a2p "SET ROLE a2p_admin; CREATE TABLE record (id int PRIMARY KEY, data text);
   INSERT INTO record SELECT i, md5(i::text) FROM generate_series(1, 5000) i"
 
+# The logins of the pods, by the address in the cluster.
+[ "$(ls "$tmp/secrets")" = "$(printf '%s\n' a2p-database.a2p-backup a2p-database.a2p-migration a2p.a2p-database)" ] || fail "setup made other Secrets: $(ls "$tmp/secrets")"
+# pod SECRET SQL: as that login. PostgreSQL asks for the password at the address of its container, not at 127.0.0.1.
+pod() {
+  [[ "$(pod_url "$tmp/secrets/$1")" =~ ^postgres://([a-z0-9_]+):([0-9a-f]{32})@a2p-database.a2p-database.svc:5432/a2p\?sslmode=disable$ ]] || fail "$1 is not a connection string for a pod"
+  docker exec -i -e "PGPASSWORD=${BASH_REMATCH[2]}" "$CONTAINER" psql -qtAX -v ON_ERROR_STOP=1 -h "$(docker exec "$CONTAINER" hostname -i)" -U "${BASH_REMATCH[1]}" -d a2p -c "$2" 2>&1
+}
+[ "$(pod a2p.a2p-database 'SELECT current_user')" = a2p_server ] || fail "the server's Secret does not work"
+[ "$(pod a2p-database.a2p-migration 'SELECT pg_has_role(current_user, $$a2p_admin$$, $$MEMBER$$)')" = t ] || fail "the login of the migration is not an administrator"
+[ "$(pod a2p-database.a2p-backup 'SELECT count(*) FROM record')" = 5000 ] || fail "the login of the backup cannot read a table made after it"
+for change in 'DELETE FROM record' 'CREATE TABLE mine (id int)' 'CREATE SCHEMA mine' 'SET ROLE a2p_admin'; do
+  [[ "$(pod a2p-database.a2p-backup "$change" || true)" == *"permission denied"* ]] || fail "the login of the backup can do: $change"
+done
+
 # Again: nothing changes.
-before="$(cat "$dir"/*.url; records; q a2p "SELECT * FROM schema_migration"; databases)"
+before="$(cat "$dir"/*.url "$tmp"/secrets/*; records; q a2p "SELECT * FROM schema_migration"; databases)"
 run setup || fail "setup, again"
-[ "$(cat "$dir"/*.url; records; q a2p "SELECT * FROM schema_migration"; databases)" = "$before" ] || fail "a second setup changed something"
+[ "$(cat "$dir"/*.url "$tmp"/secrets/*; records; q a2p "SELECT * FROM schema_migration"; databases)" = "$before" ] || fail "a second setup changed something"
 works server.url || fail "a second setup broke the server's credential"
 # A lost file, and a password that somebody changed.
 rm "$dir/server.url"
 q postgres "ALTER ROLE operator PASSWORD 'other'"
 run setup || fail "setup, to repair"
 if ! works server.url || ! works admin.url; then fail "setup did not repair the credentials"; fi
+[ "$(pod a2p.a2p-database 'SELECT 1')" = 1 ] || fail "the server in the cluster has the former password"
 
 # Administrators.
 run admin alice || fail "admin alice"
@@ -158,7 +192,7 @@ before="$(roles)"
 for name in postgres template1; do
   if docker exec "$CONTAINER" psql -U a2p_server -d "$name" -c 'SELECT 1' >"$tmp/out" 2>&1; then fail "the server's role can connect to $name"; fi
 done
-for name in a2p_server a2p_admin a2p_other pg_monitor postgres; do refused "admin $name" "is reserved" admin "$name"; done
+for name in a2p_server a2p_admin a2p_other pg_monitor postgres platform; do refused "admin $name" "is reserved" admin "$name"; done
 for name in Alice 'x"y' "x'y" ../x "$(printf 'x%.0s' {1..64})"; do refused "admin $name" "is not a name" admin "$name"; done
 refused "a name PostgreSQL reserves" "reserved" admin none
 [ "$(roles)" = "$before" ] || fail "a refused administrator changed a right"
@@ -186,6 +220,37 @@ CUT=3000 refused "a backup whose end is lost" "is not whole" backup "$tmp/a2p.du
 if KILL_AT=3 run backup "$tmp/killed.dump"; then fail "the backup was not killed"; fi
 [ ! -e "$tmp/killed.dump" ] || fail "a killed backup looks whole"
 A2P_DATABASE=typo refused "a backup of no database" "no database typo" backup "$tmp/typo.dump"
+
+# The copy that the cluster makes by itself: the job's own command, as it runs in the pod, with its login.
+nightly="$(kubectl --kubeconfig /dev/null annotate --local -f platform/a2p-database/backup.yaml test=1 -o json |
+  jq -r 'select(.kind == "CronJob").spec.jobTemplate.spec.template.spec.containers[0].command[-1]')"
+docker exec "$CONTAINER" sh -c 'mkdir -p /backups /run/a2p/database && chown postgres /backups && echo "$(hostname -i) a2p-database.a2p-database.svc" >>/etc/hosts'
+pod_url "$tmp/secrets/a2p-database.a2p-backup" | tr -d '\n' | docker exec -i "$CONTAINER" sh -c 'cat >/run/a2p/database/url'
+night() { docker exec --user postgres "$CONTAINER" bash -euo pipefail -c "$nightly" >"$tmp/out" 2>&1; }
+copies() { docker exec "$CONTAINER" ls /backups; }
+refused "fetch before the first night" "made no copy of a2p yet" fetch "$tmp/fetched.dump"
+night || fail "the nightly backup"
+run fetch "$tmp/fetched.dump" || fail "fetch"
+[ "$(stat -c %a "$tmp/fetched.dump")" = 600 ] || fail "others can read a copy that was fetched"
+[ "$(docker exec -i "$CONTAINER" pg_restore --list <"$tmp/fetched.dump" | grep -v '^;' | cut -d' ' -f4- | sort)" = \
+  "$(docker exec -i "$CONTAINER" pg_restore --list <"$tmp/a2p.dump" | grep -v '^;' | cut -d' ' -f4- | sort)" ] || fail "the nightly backup has other contents than one by hand"
+CUT=3000 refused "a copy whose end is lost" "is not whole" fetch "$tmp/fetched.dump"
+# Two weeks stay, and what an interrupted night left goes. The latest one is not the last that was written.
+docker exec --user postgres "$CONTAINER" bash -c 'cd /backups && rm a2p-*.dump && for d in {10..31}; do echo $d >a2p-202601${d}T011300Z.dump; done; touch a2p-20260901T011300Z.dump.new'
+night || fail "the nightly backup, with others"
+[ "$(copies | wc -l) $(copies | head -1)" = "14 a2p-20260119T011300Z.dump" ] || fail "other copies stay than the last 14: $(copies)"
+# After a loss the latest copy can be that of the new database, which is empty: the list is there, and a copy by its name.
+latest="$(copies | tail -1)"
+docker exec --user postgres "$CONTAINER" cp "/backups/$latest" /backups/a2p-20260131T011300Z.dump
+run fetch "$tmp/fetched.dump" a2p-20260131T011300Z.dump && grep -q '^a2p-20260131T011300Z.dump is in' "$tmp/out" || fail "fetch of an older copy"
+run fetch "$tmp/fetched.dump" && grep -q "^$latest is in" "$tmp/out" && grep -qx a2p-20260119T011300Z.dump "$tmp/out" || fail "fetch lists the copies"
+refused "a copy that does not exist" "there is no copy a2p-20200101T000000Z.dump" fetch "$tmp/fetched.dump" a2p-20200101T000000Z.dump
+# A night that fails leaves those of before, and no copy that looks whole.
+before="$(copies)"
+q postgres "ALTER ROLE a2p_backup NOLOGIN"
+if night; then fail "a nightly backup without a login ended with 0"; fi
+[ "$(copies | grep -v '\.new$')" = "$before" ] || fail "a nightly backup that failed changed the copies"
+q postgres "ALTER ROLE a2p_backup LOGIN"
 
 # From here on the database in use differs from the backup.
 q a2p "DELETE FROM record WHERE id % 2 = 0; UPDATE record SET data = 'later'"
@@ -221,7 +286,8 @@ refused "no file" "cannot read" restore "$tmp/none.dump"
 docker exec -i "$CONTAINER" psql -qtAX -U postgres >"$tmp/watched" <<<"SELECT count(*) FROM pg_database WHERE datname = 'a2p' \watch 0.01" &
 watcher=$!
 sleep 0.5
-run restore "$tmp/a2p.dump" || fail "restore"
+# The nightly copy, for the first one.
+run restore "$tmp/fetched.dump" || fail "restore"
 steps="$(cat "$tmp/step")"
 [ "$steps" -ge 8 ] || fail "a restore has $steps steps"
 grep -q '^record: 5000 records$' "$tmp/out" || fail "a restore does not end with the status"
@@ -254,6 +320,16 @@ run backup "$tmp/e2e.dump" || fail "backup of another database"
 run restore "$tmp/e2e.dump" || fail "restore of an older backup"
 unset A2P_DATABASE
 [ "$(rights e2e)" = "$(rights a2p)" ] || fail "an older backup was not migrated"
+# The pods can have another database, whose copies are not taken for those of a2p.
+before="$(copies | grep -v '\.new$')"
+A2P_DATABASE=e2e run logins || fail "logins, for another database"
+pod_url "$tmp/secrets/a2p-database.a2p-backup" | tr -d '\n' | docker exec -i "$CONTAINER" sh -c 'cat >/run/a2p/database/url'
+night || fail "the nightly backup of another database"
+[ "$(copies | grep -v '^e2e-')" = "$before" ] || fail "the copy of another database changed those of a2p"
+A2P_DATABASE=e2e run fetch "$tmp/fetched.dump" && grep -q '^e2e-2' "$tmp/out" || fail "fetch, of another database"
+run fetch "$tmp/fetched.dump" && grep -q '^a2p-2' "$tmp/out" || fail "fetch, beside the copies of another database"
+run logins || fail "logins, again"
+[[ "$(pod_url "$tmp/secrets/a2p.a2p-database")" == */a2p\?* ]] || fail "the pods do not have a2p again"
 [ "$(records)" = "$saved" ] || fail "the restore of another database changed a2p"
 # An administrator owns the database, and must not get the rights of those who set it up or restore it.
 docker exec -i "$CONTAINER" psql -q -v ON_ERROR_STOP=1 -U alice -d e2e <<'SQL'

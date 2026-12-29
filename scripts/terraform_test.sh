@@ -10,10 +10,36 @@ terraform fmt -check -diff -recursive terraform || fail "run: terraform fmt -rec
 terraform -chdir=terraform/platform init -backend=false -input=false -lockfile=readonly >/dev/null
 terraform -chdir=terraform/platform validate -no-color >/dev/null
 
+# The root modules of a2p-terraform, and what prepares an account for them. What one declares is compared with terraform/tests/, by a provider that asks nobody.
+modules="$(mktemp -d)"
+trap 'rm -rf "$modules"' EXIT
+export TF_PLUGIN_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/a2p/terraform-providers"
+mkdir -p "$TF_PLUGIN_CACHE_DIR"
+for module in terraform/modules/*/*/* terraform/bootstrap/*; do
+  name="${module#terraform/}"
+  copy="$modules/$name"
+  mkdir -p "$copy"
+  cp -R "$module/." "$copy"
+  tests="terraform/tests/${name#modules/}"
+  if [ -d "$tests" ]; then cp "$tests"/* "$copy"; fi
+  dirs=("$copy")
+  # `find` runs with the lock file of its module.
+  if [ -d "$copy/find" ]; then
+    cp "$module/.terraform.lock.hcl" "$copy/find"
+    dirs+=("$copy/find")
+  fi
+  for dir in "${dirs[@]}"; do
+    terraform -chdir="$dir" init -backend=false -input=false -lockfile=readonly >/dev/null
+    terraform -chdir="$dir" validate -no-color >/dev/null
+  done
+  output="$(terraform -chdir="$copy" test -no-color 2>&1)" || fail "$module does not declare what terraform/tests/ says: $output"
+done
+unset TF_PLUGIN_CACHE_DIR
+
 # What an agent's file plans, and the files that are refused: in a copy, with a stand-in for
 # the cluster.
 copy="$(mktemp -d)"
-trap 'rm -rf "$copy"' EXIT
+trap 'rm -rf "$modules" "$copy"' EXIT
 cp terraform/platform/*.tf terraform/platform/.terraform.lock.hcl "$copy"
 mkdir "$copy/capacity"
 cp terraform/platform/capacity/README.md "$copy/capacity"

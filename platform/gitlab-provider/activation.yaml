@@ -1,0 +1,9 @@
+# The kinds of provider-gitlab that are in use. A provider brings the definitions of everything it can make, and Crossplane's
+# chart activates them all, in a policy of this name, which it makes once: platform/apps/crossplane.yaml has it make none.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: default
+spec:
+  activate:
+    - groups.groups.gitlab.m.crossplane.io

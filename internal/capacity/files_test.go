@@ -20,7 +20,7 @@ import (
 )
 
 func withModule(t *testing.T, kind string) runplanetest.Kind {
-	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil, nil), crossplane.New(nil, nil), terraform.New(nil, nil))
+	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil), crossplane.New(nil), terraform.New(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +34,9 @@ func withModule(t *testing.T, kind string) runplanetest.Kind {
 func TestFilesOnMain(t *testing.T) {
 	seen, connections := map[string]bool{}, map[string]any{}
 	for kind, parameters := range runplanetest.Examples() {
+		if capacity.Lookup(kind).Declared { // its module has files of its own to compare
+			continue
+		}
 		k := withModule(t, kind)
 		for i, p := range parameters {
 			name := fmt.Sprintf("x%d", i)

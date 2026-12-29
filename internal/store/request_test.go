@@ -401,6 +401,47 @@ func TestLimitAtOnce(t0 *testing.T) {
 	}
 }
 
+// The number of Capacities of a kind, which two servers do not exceed together, and which ends nothing.
+func TestMostCapacities(t0 *testing.T) {
+	t := newRequestTest(t0)
+	most := func(n int) {
+		t.Helper()
+		p := cpu(700)
+		limits := p.Kinds["namespace"]
+		limits.MaxCapacities = &n
+		p.Kinds["namespace"], p.MaxOpenChanges = limits, 100
+		update(t.T, t.admin, "alice", store.AgentChanges{Policy: p})
+		t.alice.Policy = p
+		t.alice.PolicyVersion++
+	}
+	most(3)
+	first := t.merged(t.ask(t.alice, capacity.Create, "one"), 1)
+	t.accept(t.ask(t.alice, capacity.Create, "two"))
+	t.accept(t.ask(t.bob, capacity.Create, "of-another")) // which does not count
+	var all []store.Acceptance
+	for i := range 20 {
+		all = append(all, t.ask(t.alice, capacity.Create, fmt.Sprint("team-", i)))
+	}
+	winners, others := t.together(all)
+	if len(winners) != 1 {
+		t.Fatalf("%d winners", len(winners))
+	}
+	for _, o := range others {
+		if r, ok := errors.AsType[*store.Refused](o.err); !ok || r.Reason != store.LimitExceeded {
+			t.Fatalf("%v", o.err)
+		}
+	}
+	// A lower one leaves what exists, which can be changed and released.
+	most(1)
+	t.merged(t.ask(t.alice, capacity.Change, "one"), 2)
+	t.refused(t.ask(t.alice, capacity.Create, "four"), store.LimitExceeded)
+	t.merged(t.ask(t.alice, capacity.Release, "one"), 3)
+	most(3)
+	t.refused(t.ask(t.alice, capacity.Create, "four"), store.LimitExceeded) // its release has not ended
+	t.sql("UPDATE capacity SET ended_at = now() WHERE uid = '" + first.CapacityUID + "'")
+	t.accept(t.ask(t.alice, capacity.Create, "four"))
+}
+
 // The indexes hold the rules, also against a server that does not check.
 func TestIndexes(t0 *testing.T) {
 	t := newRequestTest(t0)

@@ -18,7 +18,7 @@ A Capacity SHALL be identified by `<kind>.<name>`. The kind is one the server su
 - **THEN** the outcome is `invalid_parameters` and nothing is written
 
 ### Requirement: Desired state is the file on main
-The desired state of a Capacity SHALL be one file, at a path derived from its kind and name, on the branch `main` of the GitLab project. It holds the owner and the parameters. A file on another branch, or an open merge request, SHALL NOT be reported as desired state.
+The desired state of a Capacity SHALL be one file, at a path derived from its kind and name and from the module and the placement that were recorded for it, on the branch `main` of the GitLab project. It holds the owner and the parameters, and the settings of its offering when it has any. A file on another branch, or an open merge request, SHALL NOT be reported as desired state.
 
 #### Scenario: Request not merged
 - **WHEN** the merge request that adds the file is open
@@ -28,12 +28,16 @@ The desired state of a Capacity SHALL be one file, at a path derived from its ki
 - **WHEN** the file is on `main`
 - **THEN** the condition `Accepted` is `True` with the source `gitlab`
 
+#### Scenario: Same name in two placements
+- **WHEN** an agent has `redis.orders` in one placement and anyone requests `redis.orders` that would be made in another
+- **THEN** the outcome is that of a name that is taken, also when the database does not know the first one and only `main` has its file
+
 ### Requirement: Conditions name their source
-Every inspected Capacity SHALL report three conditions, `Accepted`, `Applied` and `Available`, each with a status `True`, `False` or `Unknown`, a machine-readable reason, a message and its source: `gitlab`, `argocd`, `crossplane` or `kubernetes`. A condition SHALL be what its source said at the time of the observation. One whose source did not answer SHALL be `Unknown`, never a guess.
+Every inspected Capacity SHALL report three conditions, `Accepted`, `Applied` and `Available`, each with a status `True`, `False` or `Unknown`, a machine-readable reason, a message and, before `2027-01-01`, its source: `gitlab`, `argocd`, `crossplane` or `kubernetes`. A condition SHALL be what its source said at the time of the observation, or of the dated evidence that counts. One whose source did not answer SHALL be `Unknown`, never a guess.
 
 #### Scenario: Kubernetes does not answer
 - **WHEN** GitLab answers and the Kubernetes API does not
-- **THEN** `Available` is `Unknown` with the reason `kubernetes_unavailable`, the phase is `unknown`, and the desired state is still reported
+- **THEN** `Available` is `Unknown` with the reason `kubernetes_unavailable`, or `provider_unavailable` from `2027-01-01` on, the phase is `unknown`, and the desired state is still reported
 
 ### Requirement: Phases of a Capacity
 The server SHALL report exactly one phase, from the evidence of its last observation: `requested`, `rejected`, `provisioning`, `reconciling`, `ready`, `degraded`, `drifted`, `failed`, `releasing`, `released` or `unknown`. The phase SHALL come with a reason. The rules of this specification SHALL be applied in the order given in the design's phase table.
@@ -65,8 +69,8 @@ Between the merge and the end of the execution, while the resources do not match
 - **WHEN** the executing system is working on a revision that contains the accepted one, and the resources do not match yet
 - **THEN** the phase is `provisioning` with the reason `executing`
 
-### Requirement: Ready needs live evidence
-The phase SHALL be `ready` only when every resource of the Capacity was read from the live system in the same observation, matches the desired parameters, and is reported as working by its provider. A merged request, a successful pipeline or a synchronised application SHALL NOT be enough. For an attachment, the resource is its Application, and what is read from it is the operation that ran the job, as `capacity-attachment` says: the Secret is not read.
+### Requirement: Ready needs evidence of what exists
+The phase SHALL be `ready` only when every resource of the Capacity was read live in the same observation or stands in dated evidence that counts, matches the desired parameters, and is reported as working by its provider. A merged request, a successful pipeline or a synchronised application SHALL NOT be enough. For an attachment, the resource is its Application, and what is read from it is the operation that ran the job, as `capacity-attachment` says: the Secret is not read.
 
 #### Scenario: Pipeline succeeded, resource absent
 - **WHEN** the execution succeeded and a resource of the Capacity does not exist
@@ -122,7 +126,7 @@ When an execution that contains the accepted revision succeeded and a resource d
 - **THEN** the phase is `drifted` and the resource is listed as `absent`
 
 ### Requirement: Release ends when the resources are gone
-Once the file has been removed from `main`, the phase SHALL be `released` only when no resource of the Capacity exists and an execution that contains the removal succeeded. Before that it SHALL be `releasing`, or `failed` with the reason `release_failed` when the execution ended without success and a resource remains. A release that is not merged SHALL NOT change the phase.
+Once the file has been removed from `main`, the phase SHALL be `released` only when no resource of the Capacity exists and an execution that contains the removal succeeded. Before that it SHALL be `releasing`, or `failed` with the reason `release_failed` when the execution ended without success or the end cannot be proven; and `unknown`, as in any other phase, while the evidence cannot be read or is too old. A release that is not merged SHALL NOT change the phase.
 
 #### Scenario: Release requested
 - **WHEN** a Capacity is `ready` and the merge request that removes its file is open
@@ -166,3 +170,14 @@ An inspected Capacity SHALL report its latest change: its number, action, addres
 #### Scenario: Conflict with main
 - **WHEN** GitLab reports that the merge request conflicts with `main` or is behind it
 - **THEN** the change reports `conflict` or `needs_rebase`
+
+### Requirement: Dated evidence
+Evidence that an engine wrote down at a time SHALL count only when it is one document, made from a revision that contains the accepted one, and not older than its placement allows (`capacity-observation`). Every phase SHALL follow from it by the rules for live evidence.
+
+#### Scenario: Dated evidence
+- **WHEN** the newest evidence of the engine is from after the accepted revision, every resource matches in it, and its age is allowed
+- **THEN** the phase is `ready`
+
+#### Scenario: Dated evidence from before the change
+- **WHEN** the newest evidence is from before the accepted revision
+- **THEN** the phase is not `ready`

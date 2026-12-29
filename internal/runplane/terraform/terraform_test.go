@@ -10,7 +10,7 @@ import (
 )
 
 func TestFile(t *testing.T) {
-	kind := runplanetest.Of(New(nil, nil), "namespace")
+	kind := runplanetest.Of(New(nil), "namespace")
 	if path := kind.Path("team-a"); path != "terraform/platform/capacity/team-a.json" {
 		t.Errorf("the file of a2p-ns-team-a is %s", path)
 	}
@@ -53,6 +53,6 @@ func TestQuantity(t *testing.T) {
 }
 
 func TestConformance(t *testing.T) {
-	runplanetest.Run(t, func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module { return New(g, o) },
+	runplanetest.Run(t, func(g *runplanetest.GitLab) runplane.Module { return New(g) },
 		map[string]capacity.Settings{"namespace": {Offering: capacity.Parameters{"root_module": 1}}})
 }

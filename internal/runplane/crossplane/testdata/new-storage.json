@@ -1,0 +1,370 @@
+[
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "BucketLifecycleConfiguration",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-refused:s3.aws.m.upbound.io/BucketLifecycleConfiguration:a2p-place-aws-eu/a2p-os-refused",
+        "crossplane.io/external-create-pending": "2026-12-29T05:01:42Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T05:01:42Z",
+        "crossplane.io/external-name": "a2p-os-refused-666666666666"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-refused",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "bucket": "a2p-os-refused-666666666666",
+        "region": "eu-west-1",
+        "rule": [
+          {
+            "abortIncompleteMultipartUpload": [
+              {
+                "daysAfterInitiation": 7
+              }
+            ],
+            "expiration": [
+              {
+                "expiredObjectDeleteMarker": true
+              }
+            ],
+            "filter": [
+              {
+                "prefix": ""
+              }
+            ],
+            "id": "a2p",
+            "noncurrentVersionExpiration": [
+              {
+                "noncurrentDays": 30
+              }
+            ],
+            "status": "Enabled"
+          }
+        ]
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {},
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T05:01:42Z",
+          "message": "async create failed: resource creation call returned error diags: creating S3 Bucket (a2p-os-refused-666666666666) Lifecycle Configuration: operation error S3: PutBucketLifecycleConfiguration, https response error StatusCode: 403, RequestID: , HostID: , api error AccessDenied: refused for the test",
+          "reason": "AsyncCreateFailure",
+          "status": "False",
+          "type": "LastAsyncOperation"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T05:01:42Z",
+          "message": "create failed: async create failed: resource creation call returned error diags: creating S3 Bucket (a2p-os-refused-666666666666) Lifecycle Configuration: operation error S3: PutBucketLifecycleConfiguration, https response error StatusCode: 403, RequestID: , HostID: , api error AccessDenied: refused for the test",
+          "reason": "ReconcileError",
+          "status": "False",
+          "type": "Synced"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "BucketOwnershipControls",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-refused:s3.aws.m.upbound.io/BucketOwnershipControls:a2p-place-aws-eu/a2p-os-refused",
+        "crossplane.io/external-create-pending": "2026-12-29T05:01:42Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T05:01:42Z",
+        "crossplane.io/external-name": "a2p-os-refused-666666666666"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-refused",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "bucket": "a2p-os-refused-666666666666",
+        "region": "eu-west-1",
+        "rule": {
+          "objectOwnership": "BucketOwnerEnforced"
+        }
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {},
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T05:01:42Z",
+          "observedGeneration": 2,
+          "reason": "Creating",
+          "status": "False",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T05:01:42Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "BucketPublicAccessBlock",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-refused:s3.aws.m.upbound.io/BucketPublicAccessBlock:a2p-place-aws-eu/a2p-os-refused",
+        "crossplane.io/external-create-pending": "2026-12-29T05:01:42Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T05:01:42Z",
+        "crossplane.io/external-name": "a2p-os-refused-666666666666"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-refused",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "blockPublicAcls": true,
+        "blockPublicPolicy": true,
+        "bucket": "a2p-os-refused-666666666666",
+        "ignorePublicAcls": true,
+        "region": "eu-west-1",
+        "restrictPublicBuckets": true
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {},
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T05:01:42Z",
+          "observedGeneration": 2,
+          "reason": "Creating",
+          "status": "False",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T05:01:42Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "Bucket",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-refused:s3.aws.m.upbound.io/Bucket:a2p-place-aws-eu/a2p-os-refused",
+        "crossplane.io/external-create-pending": "2026-12-29T05:01:42Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T05:01:42Z",
+        "crossplane.io/external-name": "a2p-os-refused-666666666666"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-refused",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "region": "eu-west-1",
+        "tags": {
+          "a2p:capacity": "object-storage.refused",
+          "a2p:owner": "alice",
+          "a2p:placement": "aws-eu",
+          "a2p:uid": "cap-666666666666666666666",
+          "managed-by": "crossplane"
+        }
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update",
+        "Delete"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {},
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T05:01:42Z",
+          "observedGeneration": 2,
+          "reason": "Creating",
+          "status": "False",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T05:01:42Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "BucketServerSideEncryptionConfiguration",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-refused:s3.aws.m.upbound.io/BucketServerSideEncryptionConfiguration:a2p-place-aws-eu/a2p-os-refused",
+        "crossplane.io/external-create-pending": "2026-12-29T05:01:43Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T05:01:43Z",
+        "crossplane.io/external-name": "a2p-os-refused-666666666666"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-refused",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "bucket": "a2p-os-refused-666666666666",
+        "region": "eu-west-1",
+        "rule": [
+          {
+            "applyServerSideEncryptionByDefault": {
+              "sseAlgorithm": "AES256"
+            }
+          }
+        ]
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {},
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T05:01:43Z",
+          "observedGeneration": 2,
+          "reason": "Creating",
+          "status": "False",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T05:01:43Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "BucketVersioning",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-refused:s3.aws.m.upbound.io/BucketVersioning:a2p-place-aws-eu/a2p-os-refused",
+        "crossplane.io/external-create-pending": "2026-12-29T05:01:46Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T05:01:46Z",
+        "crossplane.io/external-name": "a2p-os-refused-666666666666"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-refused",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "bucket": "a2p-os-refused-666666666666",
+        "region": "eu-west-1",
+        "versioningConfiguration": {
+          "status": "Enabled"
+        }
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {},
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T05:01:46Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T05:01:46Z",
+          "observedGeneration": 2,
+          "reason": "Creating",
+          "status": "False",
+          "type": "Ready"
+        }
+      ]
+    }
+  }
+]

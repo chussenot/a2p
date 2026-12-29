@@ -2,6 +2,7 @@ package capacity
 
 import (
 	"fmt"
+	"maps"
 	"time"
 )
 
@@ -28,10 +29,18 @@ type Way struct {
 	Placement string
 }
 
-// Ways are those that a program can read: the formats of each module up to this one, in these placements.
+// Ways are those that a program can read: the formats of each module up to this one, in these placements. What
+// their names stand for goes with them: a program with another configuration would look elsewhere.
 type Ways struct {
-	Formats    map[string]int `json:"formats"`
-	Placements []string       `json:"placements"`
+	Formats    map[string]int   `json:"formats"`
+	Placements map[string]Place `json:"placements"`
+}
+
+// In are the same ways, but only in the placements of one cluster.
+func (w Ways) In(cluster string) Ways {
+	w.Placements = maps.Clone(w.Placements)
+	maps.DeleteFunc(w.Placements, func(_ string, p Place) bool { return p.Cluster != cluster })
+	return w
 }
 
 // Execution is what the system that applies main did with the accepted revision. Its values
@@ -141,7 +150,7 @@ func Decide(f Facts) (Status, bool) {
 		s.Phase, s.Reason = Unknown, evidenceStale
 		for i, c := range s.Conditions[1:] {
 			s.Conditions[i+1].Status, s.Conditions[i+1].Reason = "Unknown", evidenceStale
-			s.Conditions[i+1].Message = fmt.Sprintf("The last evidence is of %s. It was %s then, with the reason %s: %s", f.EvidenceAt.UTC().Format(time.RFC3339), c.Status, c.Reason, c.Message)
+			s.Conditions[i+1].Message = fmt.Sprintf("The last evidence is of %s. It was %s then: %s", f.EvidenceAt.UTC().Format(time.RFC3339), c.Status, c.Message)
 		}
 	}
 	return s, true
@@ -153,12 +162,15 @@ const evidenceStale = "evidence_stale"
 
 func decide(f Facts) (phase, reason, message string) {
 	exists, matching, wanted, unread := 0, 0, 0, false
-	health, healthMessage, silence := Working, "", ""
+	health, healthMessage, silence, difference := Working, "", "", "The resources differ from what was applied."
 	for _, r := range f.Resources {
 		if f.OnMain && r.Owned {
 			continue
 		}
 		wanted++
+		if (r.State == Different || r.State == Absent) && r.Message != "" {
+			difference = r.Message
+		}
 		switch r.State {
 		case Unread:
 			unread, silence = true, r.Message
@@ -219,7 +231,7 @@ func decide(f Facts) (phase, reason, message string) {
 	case ended:
 		return Failed, execution, "The resources do not match."
 	case f.Execution == Executed:
-		return Drifted, "differs_from_main", "The resources differ from what was applied."
+		return Drifted, "differs_from_main", difference
 	default:
 		return Unknown, string(NotKnown), "The resources do not match, and whether main was applied is not known."
 	}

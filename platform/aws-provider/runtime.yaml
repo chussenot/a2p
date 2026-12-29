@@ -1,0 +1,66 @@
+# How the providers run. The ServiceAccounts have fixed names, else each version has another: platform/placement-aws/ gives
+# two of them the right to take the token of a placement. They may do nothing in AWS themselves.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-family-aws
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-family-aws
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              resources:
+                requests: {cpu: 10m, memory: 400Mi}
+                limits: {memory: 1Gi}
+---
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-aws-s3
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-aws-s3
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              args:
+                # A bucket that somebody deleted comes back without its settings until the next look at them.
+                - --poll=1m
+                # The charts say every tag, as Terraform does.
+                - --skip-default-tags
+                # No configuration names a Secret, so it need not have all of the cluster in memory.
+                - --no-enable-secret-cache
+              resources:
+                requests: {cpu: 10m, memory: 400Mi}
+                limits: {memory: 1Gi}
+---
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-aws-iam
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-aws-iam
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              args: [--skip-default-tags, --no-enable-secret-cache]
+              resources:
+                requests: {cpu: 10m, memory: 400Mi}
+                limits: {memory: 1Gi}

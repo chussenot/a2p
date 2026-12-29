@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -16,8 +17,10 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,6 +37,7 @@ import (
 const (
 	bodyLimit = 64 << 10
 	readyFor  = 5 * time.Second
+	servesFor = time.Second
 	prefix    = "/v1"
 )
 
@@ -43,9 +47,10 @@ type Server struct {
 	database *pgxpool.Pool
 	log      *slog.Logger
 	gitlab   *gitlab.Project
-	kube     *kube.Client
+	kube     map[string]*kube.Client // by the cluster of a placement
 	modules  *runplane.Registry
 	profiles *ucp.Resolver
+	metrics  metrics
 	routes   http.Handler
 	catalog  *catalog // for readers, apart: it has the database only
 
@@ -56,19 +61,24 @@ type Server struct {
 	readyMu sync.Mutex
 	readyAt time.Time
 	ready   map[string]string
+
+	servesMu sync.Mutex
+	servesAt time.Time
+	serves   bool
+	stopping atomic.Bool
 }
 
-// New prepares a server with the registry in database. The modules execute every kind, with the same
-// clients. It logs JSON lines to logs.
-func New(c *Config, project *gitlab.Project, cluster *kube.Client, modules *runplane.Registry, database *pgxpool.Pool, logs io.Writer) *Server {
+// New prepares a server with the registry in database. The modules execute every kind. It logs JSON lines to logs.
+func New(c *Config, project *gitlab.Project, clusters map[string]*kube.Client, modules *runplane.Registry, database *pgxpool.Pool, logs io.Writer) *Server {
 	s := &Server{
 		config:   c,
 		database: database,
 		log:      slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: c.LogLevel})),
 		gitlab:   project,
-		kube:     cluster,
+		kube:     clusters,
 		modules:  modules,
-		profiles: ucp.NewResolver(c.loopback()),
+		profiles: ucp.NewResolver(c.loopback(), c.AgentProfileNetworks...),
+		metrics:  newMetrics(),
 
 		requestLimit:  45 * time.Second,
 		databaseLimit: 10 * time.Second,
@@ -81,6 +91,7 @@ func New(c *Config, project *gitlab.Project, cluster *kube.Client, modules *runp
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}})
 	mux.Handle("/readyz", methods{http.MethodGet: s.readyz})
+	mux.Handle("/servez", methods{http.MethodGet: s.servez})
 	mux.Handle(prefix+"/kinds", methods{http.MethodGet: s.operation("", s.listKinds)})
 	mux.Handle(prefix+"/capacities", methods{http.MethodGet: s.operation("", s.list), http.MethodPost: s.operation(capacity.Create, s.create)})
 	mux.Handle(prefix+"/capacities/{id}", methods{http.MethodGet: s.operation("", s.inspect), http.MethodPut: s.operation(capacity.Change, s.change)})
@@ -128,12 +139,28 @@ func (s *Server) Run(ctx context.Context) error {
 	defer background.Wait()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	if s.config.MetricsListen != "" {
+		apart, err := net.Listen("tcp", s.config.MetricsListen)
+		if err != nil {
+			return err
+		}
+		s.log.Info("metrics", "address", apart.Addr().String())
+		numbers := &http.Server{Handler: s.metricsHandler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second}
+		background.Go(func() {
+			if err := numbers.Serve(apart); !errors.Is(err, http.ErrServerClosed) {
+				s.log.Error("metrics", "error", err.Error())
+			}
+		})
+		context.AfterFunc(ctx, func() { _ = numbers.Close() })
+	}
 	for range deliverers {
 		background.Go(func() { s.deliverDue(ctx) })
 	}
 	background.Go(func() { s.follow(ctx) })
-	for range observing {
-		background.Go(func() { s.observeDue(ctx) })
+	for cluster := range s.kube {
+		for range observing {
+			background.Go(func() { s.observeDue(ctx, cluster) })
+		}
 	}
 	ended := make(chan error, 1)
 	go func() {
@@ -149,6 +176,7 @@ func (s *Server) Run(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 	s.log.Info("stopping")
+	s.stopping.Store(true)
 	limit, cancel := context.WithTimeout(context.Background(), s.stopLimit)
 	defer cancel()
 	if err := server.Shutdown(limit); err != nil {
@@ -221,6 +249,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		c.log.Info("request", "method", r.Method, "route", r.Pattern, "status", c.status,
 			"duration_ms", time.Since(start).Milliseconds(), who, name)
+		method := r.Method
+		if !slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut}, method) {
+			method = "other" // a client can send any word
+		}
+		s.metrics.duration.WithLabelValues(method, r.Pattern, strconv.Itoa(c.status)).Observe(time.Since(start).Seconds())
 	}()
 	if r.URL.Path != path.Clean(r.URL.Path) {
 		// The mux would answer with a redirect.
@@ -245,43 +278,6 @@ func (m methods) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(allowed)
 	w.Header().Set("Allow", strings.Join(allowed, ", "))
 	writeError(w, &ucp.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Content: "This path has no such method."})
-}
-
-func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
-	log := r.Context().Value(callKey{}).(*call).log
-	s.readyMu.Lock()
-	defer s.readyMu.Unlock()
-	if time.Since(s.readyAt) > readyFor {
-		systems := []string{"database", "gitlab", "kubernetes"}
-		errs := make([]error, len(systems))
-		var wg sync.WaitGroup
-		wg.Go(func() {
-			ctx, cancel := context.WithTimeout(r.Context(), s.databaseLimit)
-			defer cancel()
-			errs[0] = s.database.Ping(ctx)
-		})
-		wg.Go(func() { errs[1] = s.gitlab.Ping(r.Context()) })
-		wg.Go(func() {
-			var namespace struct{}
-			_, errs[2] = s.kube.Get(r.Context(), "/api/v1/namespaces/default", &namespace)
-		})
-		wg.Wait()
-		s.ready, s.readyAt = map[string]string{}, time.Now()
-		for i, name := range systems {
-			s.ready[name] = "ok"
-			if errs[i] != nil {
-				s.ready[name] = "unavailable"
-				log.Warn("not ready", "system", name, "error", errs[i].Error())
-			}
-		}
-	}
-	status := http.StatusOK
-	for _, state := range s.ready {
-		if state != "ok" {
-			status = http.StatusServiceUnavailable
-		}
-	}
-	writeJSON(w, status, s.ready)
 }
 
 // request is an operation asked by an authenticated agent.
@@ -337,9 +333,11 @@ func (s *Server) operation(action string, f func(context.Context, request) (answ
 			c.log.Info("write", "agent", c.agent, "action", action, "capacity", shortened(r.PathValue("id")), "outcome", codeOf(err))
 		}
 		if err != nil {
+			s.metrics.requests.WithLabelValues(cmp.Or(action, "read"), codeOf(err)).Inc()
 			s.fail(w, c, err)
 			return
 		}
+		s.metrics.requests.WithLabelValues(cmp.Or(action, "read"), "ok").Inc()
 		result.body["ucp"] = ucp.Success(c.version)
 		if result.location != "" {
 			w.Header().Set("Location", result.location)
@@ -422,6 +420,9 @@ func (s *Server) fail(w http.ResponseWriter, c *call, err error) {
 		protocol = &ucp.Error{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Content: "A system the server depends on did not answer. Try again."}
 	default:
 		c.log.Error("upstream", "error", err.Error())
+		if errors.Is(err, upstream.ErrRefused) { // as while the platform renews the credential, which takes about a minute
+			w.Header().Set("Retry-After", "30")
+		}
 		protocol = &ucp.Error{Status: http.StatusBadGateway, Code: "upstream_refused", Content: "A system the server depends on refused the server's request."}
 	}
 	if business != nil && !ucp.HasOutcome(c.version, business.code) {

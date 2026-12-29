@@ -77,17 +77,25 @@ nav:
       - Add or remove a GitLab group: how-to/manage-gitlab-groups.md
       - Provide resources with Terraform: how-to/provide-resources-with-terraform.md
       - Write a root module: how-to/write-a-root-module.md
+      - Prepare an AWS account: how-to/prepare-an-aws-account.md
+      - Make Capacities in AWS with Crossplane: how-to/make-with-crossplane-on-aws.md
       - Repair a Capacity that Terraform makes: how-to/repair-a-terraform-capacity.md
+      - Empty a bucket whose release waits: how-to/empty-a-bucket.md
       - Run the database: how-to/run-the-database.md
       - Run the server: how-to/run-the-server.md
+      - Run a2p in the cluster: how-to/run-a2p-in-the-cluster.md
       - Manage agents: how-to/manage-agents.md
       - Offer a plan: how-to/offer-a-plan.md
+      - Add a cluster: how-to/add-a-cluster.md
+      - Roll out a version: how-to/roll-out-a-version.md
       - Manage readers: how-to/manage-readers.md
       - Request a Capacity: how-to/request-capacity.md
       - Use a service from a pod: how-to/use-a-service.md
+      - Use object storage from a pod: how-to/use-object-storage.md
       - Move an agent to 2027-01-01: how-to/move-to-2027-01-01.md
       - Show Capacity in Backstage: how-to/show-capacity-in-backstage.md
       - Read the history of a Capacity: how-to/read-the-history.md
+      - Answer an alert: how-to/answer-an-alert.md
       - Recover from a loss: how-to/recover.md
       - Configure the GitHub repository: how-to/configure-github.md
       - Write documentation: how-to/write-documentation.md
@@ -99,6 +107,7 @@ nav:
       - Catalog API: reference/catalog.md
       - Backstage integration: reference/backstage.md
       - Terraform for each Capacity: reference/a2p-terraform.md
+      - Metrics: reference/metrics.md
       - Development harness: reference/harness.md
   - Explanation:
       - explanation/index.md
@@ -137,3 +146,5 @@ nav:
           - explanation/decisions/0021-crossplane-by-chart.md
           - explanation/decisions/0022-cloud-identities.md
           - explanation/decisions/0023-engine-neutral-capability.md
+          - explanation/decisions/0024-metrics.md
+          - explanation/decisions/0025-several-clusters.md

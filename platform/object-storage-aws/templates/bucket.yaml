@@ -1,0 +1,51 @@
+{{- $name := printf "a2p-os-%s" (required "name is required" .Values.name) }}
+{{- /* As terraform/modules/aws/object-storage, value for value: scripts/platform_test.sh compares them. A part of the id is in
+     the name, so that a later Capacity of the same name does not meet this bucket. */}}
+{{- $bucket := printf "%s-%s" $name (required "uid is required" .Values.uid | trimPrefix "cap-" | trunc 12) }}
+{{- $region := required "region is required" .Values.region }}
+{{- $placement := required "placement is required" .Values.placement }}
+{{- $days := int (required "expireNoncurrentDays is required" .Values.expireNoncurrentDays) }}
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: Bucket
+metadata:
+  name: {{ $name }}
+  {{- include "a2p.managed" (dict "placement" $placement "external" $bucket) }}
+spec:
+  # Without LateInitialize: what Git does not state is not filled in. Without forceDestroy, S3 refuses to delete a
+  # bucket that has an object, a former version or a delete marker.
+  managementPolicies: [Observe, Create, Update, Delete]
+  providerConfigRef: {kind: ProviderConfig, name: place}
+  forProvider:
+    region: {{ $region }}
+    tags:
+      a2p:uid: {{ .Values.uid | quote }}
+      a2p:owner: {{ required "owner is required" .Values.owner | quote }}
+      a2p:capacity: {{ printf "object-storage.%s" .Values.name | quote }}
+      a2p:placement: {{ $placement | quote }}
+      managed-by: crossplane
+{{- /* The rest are settings of the bucket. Without Delete they stay on it while it waits to be empty, and end with it. */}}
+{{- range $kind, $settings := dict
+  "BucketOwnershipControls" (dict "rule" (dict "objectOwnership" "BucketOwnerEnforced"))
+  "BucketPublicAccessBlock" (dict "blockPublicAcls" true "blockPublicPolicy" true "ignorePublicAcls" true "restrictPublicBuckets" true)
+  "BucketServerSideEncryptionConfiguration" (dict "rule" (list (dict "applyServerSideEncryptionByDefault" (dict "sseAlgorithm" "AES256"))))
+  "BucketVersioning" (dict "versioningConfiguration" (dict "status" "Enabled"))
+  "BucketLifecycleConfiguration" (dict "rule" (list (dict
+    "id" "a2p" "status" "Enabled" "filter" (list dict)
+    "noncurrentVersionExpiration" (dict "noncurrentDays" $days | list)
+    "expiration" (dict "expiredObjectDeleteMarker" true | list)
+    "abortIncompleteMultipartUpload" (dict "daysAfterInitiation" 7 | list))))
+}}
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: {{ $kind }}
+metadata:
+  name: {{ $name }}
+  {{- include "a2p.managed" (dict "placement" $placement "external" $bucket) }}
+spec:
+  managementPolicies: [Observe, Create, Update]
+  providerConfigRef: {kind: ProviderConfig, name: place}
+  forProvider:
+    bucket: {{ $bucket }}
+    region: {{ $region }}
+    {{- toYaml $settings | nindent 4 }}
+{{- end }}

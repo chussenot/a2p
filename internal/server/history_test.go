@@ -466,7 +466,7 @@ func observedHistory(t *testing.T, seed uint64) {
 			}
 		}
 		for i := 0; i < 5; i++ {
-			found, err := s.observeNext(t.Context())
+			found, err := s.observeNext(t.Context(), "")
 			if err != nil {
 				t.Error(err)
 			}

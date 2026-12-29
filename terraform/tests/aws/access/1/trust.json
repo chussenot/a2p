@@ -1,0 +1,18 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Principal": {
+        "Federated": "arn:aws:iam::111122223333:oidc-provider/oidc.example.com/id/a2p"
+      },
+      "Condition": {
+        "StringEquals": {
+          "oidc.example.com/id/a2p:aud": "sts.amazonaws.com",
+          "oidc.example.com/id/a2p:sub": "system:serviceaccount:a2p-ns-team-a:encoder"
+        }
+      }
+    }
+  ]
+}

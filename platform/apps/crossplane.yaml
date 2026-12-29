@@ -1,4 +1,4 @@
-# Crossplane, from the chart in platform/crossplane/ with its default values.
+# Crossplane, from the chart in platform/crossplane/.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -14,6 +14,10 @@ spec:
     path: platform/crossplane
     helm:
       releaseName: crossplane
+      valuesObject:
+        provider:
+          # Not every kind that a provider can make: platform/gitlab-provider/activation.yaml says which.
+          defaultActivations: []
   destination:
     server: https://kubernetes.default.svc
     namespace: crossplane-system

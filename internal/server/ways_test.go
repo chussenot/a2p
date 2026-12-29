@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/chussenot/a2p/internal/gitlab"
-	"github.com/chussenot/a2p/internal/kube"
 	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/runplane/terraform"
 )
@@ -32,8 +31,8 @@ func (m laterFormat) File(o runplane.Order) string {
 // newer is a server of a later a2p on the systems of this one.
 func (w *world) newer() *Server {
 	w.t.Helper()
-	added = append(added, func(project *gitlab.Project, cluster *kube.Client) runplane.Module {
-		return laterFormat{terraform.New(project, cluster)}
+	added = append(added, func(project *gitlab.Project) runplane.Module {
+		return laterFormat{terraform.New(project)}
 	})
 	defer func() { added = nil }()
 	return w.start()
@@ -256,6 +255,7 @@ func TestExecutionByAnOperation(t *testing.T) {
 		"of a commit before": {argo{compared: 1, phase: "Succeeded", operation: 1, began: `"2026-12-24T10:00:00Z"`}, "merged"},
 		"not begun":          {argo{compared: 2, own: "OutOfSync", phase: "Succeeded", operation: 1, began: `"2026-12-24T10:00:00Z"`}, "merged"},
 		"under way":          {argo{compared: 3, own: "OutOfSync", phase: "Running", operation: 2, began: `"2026-12-24T10:00:00Z"`}, "merged 2T10:00:00Z 2 10:00:00"},
+		"tried again":        {argo{compared: 3, own: "OutOfSync", phase: "Running", operation: 2, began: `"2026-12-24T10:00:00Z"`, ended: `"2026-12-24T10:00:05Z"`}, "merged 2T10:00:00Z 2 10:00:00"},
 		"failed": {argo{compared: 2, own: "OutOfSync", phase: "Failed", operation: 2, began: `"2026-12-24T10:00:00Z"`, ended: `"2026-12-24T10:00:05Z"`},
 			"failed 2T10:00:00Z 2 10:00:00 to 10:00:05"},
 		"done": {argo{compared: 3, own: "Synced", phase: "Succeeded", operation: 3, began: `"2026-12-24T10:00:00Z"`, ended: `"2026-12-24T10:00:05Z"`},

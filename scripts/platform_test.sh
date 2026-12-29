@@ -4,6 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "platform_test: $*" >&2; exit 1; }
+# A placement has the charts of a former commit, and the checkout of a GitHub runner has the last one only.
+[ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow origin
 
 built="$(kubectl kustomize platform/argocd)" || fail "platform/argocd does not build"
 
@@ -18,8 +20,11 @@ built="$(kubectl kustomize platform/argocd)" || fail "platform/argocd does not b
 for app in platform/root.yaml platform/apps/*.yaml; do
   path="$(awk '$1 == "path:" {print $2}' "$app")"
   [ -d "$path" ] || fail "$app points at '$path', which is not a directory"
-  grep -q '^    repoURL: http://gitlab.gitlab.svc/root/a2p.git$' "$app" && grep -q '^    targetRevision: main$' "$app" ||
-    fail "$app does not read GitLab's main"
+  # a2p itself, with the names of the images that were built for it, from the branch that no request reaches.
+  branch=main
+  [ "$app" != platform/apps/a2p-server.yaml ] || branch=pipelines
+  grep -q '^    repoURL: http://gitlab.gitlab.svc/root/a2p.git$' "$app" && grep -q "^    targetRevision: $branch$" "$app" ||
+    fail "$app does not read GitLab's $branch"
 done
 
 # What agents requested is in GitLab's volume: no commit may remove it.
@@ -31,7 +36,9 @@ done
 # a2p's records are in a volume Argo CD does not own: the claim is made from the StatefulSet's
 # template and stays when the StatefulSet goes, and `up` makes the namespace and the Secret.
 KUBECONFIG=/dev/null kubectl annotate --local -f platform/a2p-database test=1 -o json | jq -s -e '
-  (map(.kind) | sort) == ["Service", "StatefulSet"] and all(.[]; .metadata.namespace == "a2p-database") and
+  (map(.kind) | sort) == ["CronJob", "PersistentVolumeClaim", "Service", "StatefulSet"] and all(.[]; .metadata.namespace == "a2p-database") and
+  (map(select(.kind == "PersistentVolumeClaim"))[0].metadata.annotations |
+    .["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false" and .["argocd.argoproj.io/ignore-healthcheck"] == "true") and
   (map(select(.kind == "Service"))[0].spec.ports | map([.port, .nodePort])) == [[5432, 30432]] and
   (map(select(.kind == "StatefulSet"))[0].spec | .template.spec as $p | $p.containers[0] as $c |
     (.persistentVolumeClaimRetentionPolicy.whenDeleted // "Retain") == "Retain" and
@@ -42,6 +49,37 @@ KUBECONFIG=/dev/null kubectl annotate --local -f platform/a2p-database test=1 -o
     $c.securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and
     $c.resources.requests.memory != null and $c.resources.limits.memory != null and $c.readinessProbe != null)
 ' >/dev/null || fail "platform/a2p-database: Argo CD could remove the volume, or the pod has more rights than it needs"
+
+# a2p in the cluster. Every pod has the image that is built for it, no right of a user or of the machine, no token that
+# Kubernetes mounts by itself unless it is the renewal's, and a limit on its memory.
+served="$(kubectl kustomize platform/a2p-server | KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json | jq -s .)" || fail "platform/a2p-server does not build"
+jq -s -e '
+  .[0] as $s | .[1] as $d | ($s | map(select(.kind == "Deployment"))[0]) as $server |
+  def pods: map({kind, name: .metadata.name, spec: (if .kind == "CronJob" then .spec.jobTemplate.spec.template.spec else .spec.template.spec? end)} | select(.spec));
+  ($s | pods | map(.name) | sort) == ["a2p-migrate", "a2p-renew", "a2p-server"] and
+  all(($s + $d | pods)[]; (.spec.automountServiceAccountToken == false or .name == "a2p-renew") and .spec.securityContext.runAsNonRoot and
+    .spec.securityContext.seccompProfile.type == "RuntimeDefault" and all(.spec.containers[];
+      .securityContext == {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}} and .resources.limits.memory != null)) and
+  all(($s | pods)[]; all(.spec.containers[]; .image == "a2p/a2p:unbuilt")) and
+  $server.spec.template.spec.serviceAccountName == "server" and $server.spec.replicas == 2 and $server.spec.strategy.rollingUpdate.maxUnavailable == 0 and
+  ($s | map(select(.kind == "PodDisruptionBudget"))[0].spec | .minAvailable == 1 and .selector == $server.spec.selector) and
+  ($server.spec.template.spec.containers[0] | .readinessProbe.httpGet.path == "/servez" and .livenessProbe.httpGet.path == "/healthz") and
+  # A token that lasts an hour, not the year that Kubernetes writes into the one it mounts by itself.
+  any($server.spec.template.spec.volumes[]; .projected.sources[0].serviceAccountToken.expirationSeconds? == 3600) and
+  # The number of the token stays with the renewal.
+  any($server.spec.template.spec.volumes[]; .secret.secretName? == "a2p-gitlab" and (.secret.items | map(.key)) == ["token", "expires"]) and
+  ($s | map(select(.kind == "Job"))[0].metadata.annotations["argocd.argoproj.io/hook"] == "PreSync") and
+  # Who renews has two Secrets, by name, and can make, list and delete none.
+  ($s | map(select(.kind | test("Role$"))) | map([.kind, .metadata.namespace, .rules]) ==
+    [["Role", "a2p", [{apiGroups: [""], resources: ["secrets"], resourceNames: ["a2p-gitlab", "a2p-renewer"], verbs: ["get", "update"]}]]]) and
+  ($s | map(select(.kind | test("RoleBinding$"))) | map([.kind, .metadata.namespace, .roleRef.name, .subjects]) ==
+    [["RoleBinding", "a2p", "a2p-renewer", [{kind: "ServiceAccount", name: "renewer", namespace: "a2p"}]]])
+' <(echo "$served") <(KUBECONFIG=/dev/null kubectl annotate --local -f platform/a2p-database test=1 -o json | jq -s .) >/dev/null ||
+  fail "platform/a2p-server or a2p-database: a pod has more rights than it needs, or losing one server would be noticed"
+# The configuration names the files that the pod has.
+jq -e --argjson served "$served" '($served | map(select(.kind == "Deployment"))[0].spec.template.spec.containers[0].volumeMounts | map(.mountPath)) as $paths |
+  [.tls[], .gitlab.token_file, .gitlab.token_expires_file, .kubernetes.ca_file, .kubernetes.token_file, .database.url_file] |
+  all(.[]; (split("/")[:-1] | join("/")) as $dir | any($paths[]; . == $dir))' platform/a2p-server/config.json >/dev/null || fail "platform/a2p-server/config.json names a file that no volume has"
 
 # Outside the two upstream directories, scripts/platform.sh loads the images the manifests
 # name: each must be pinned, and none may be pulled by the node.
@@ -148,7 +186,7 @@ jq -e '
   $p.failurePolicy == "Fail" and
   $p.matchConstraints.resourceRules == [{apiGroups: ["argoproj.io"], apiVersions: ["*"], operations: ["CREATE", "UPDATE"], resources: ["applications"]}] and
   ($p.matchConditions | map(.expression)) == ["oldObject == null || object.spec != oldObject.spec || " +
-      "[\u0027a2p.chussenot.github.io/owner\u0027, \u0027argocd.argoproj.io/tracking-id\u0027, \u0027kubectl.kubernetes.io/last-applied-configuration\u0027].exists(name, " +
+      "[\u0027a2p.chussenot.github.io/owner\u0027, \u0027argocd.argoproj.io/tracking-id\u0027, \u0027kubectl.kubernetes.io/last-applied-configuration\u0027, \u0027argocd.argoproj.io/sync-options\u0027].exists(name, " +
       "object.metadata.?annotations[?name].orValue(\u0027\u0027) != oldObject.metadata.?annotations[?name].orValue(\u0027\u0027))",
     "object.metadata.?annotations[?\u0027argocd.argoproj.io/tracking-id\u0027].orValue(\u0027\u0027) != " +
       "(object.metadata.name == \u0027platform\u0027 ? \u0027\u0027 : \u0027platform:argoproj.io/Application:argocd/\u0027 + object.metadata.name)"] and
@@ -156,12 +194,17 @@ jq -e '
     paramRef: {name: "a2p-applications", namespace: "argocd", parameterNotFoundAction: "Deny"}, validationActions: ["Deny"]}
 ' <<<"$rights" >/dev/null || fail "platform/a2p/applications.yaml lets an Application through that is not compared"
 lists="$(jq -c 'map(select(.kind == "ConfigMap" and .metadata.name == "a2p-applications"))[0].data' <<<"$rights")"
-[ "$(jq -r 'keys[] | select(startswith("parent.")) | ltrimstr("parent.")' <<<"$lists")" = "$(grep -lx '  project: a2p-requests' platform/apps/*.yaml | xargs -n1 basename -s .yaml | sort)" ] ||
-  fail "platform/a2p/applications.yaml does not list the Applications of platform/apps/ that are in the project a2p-requests"
+[ "$(jq -r 'keys[] | select(startswith("parent.")) | ltrimstr("parent.")' <<<"$lists")" = "$(grep -lx '  project: a2p-requests' platform/*/*.yaml | xargs -n1 basename -s .yaml | sort)" ] ||
+  fail "platform/a2p/applications.yaml does not list the Applications of platform/apps/, and of the directories of other clusters, that are in the project a2p-requests"
 jq -r 'to_entries[] | select(.key | startswith("chart.")) | "\(.key | ltrimstr("chart.")) \(.value)"' <<<"$lists" | while read -r chart _ values; do
   # The image is not one of them, nor is anything else that decides what runs.
   [ "$(tr ' ' '\n' <<<"$values" | sort)" = "$(sed -nE 's/^([a-zA-Z]+):.*/\1/p' "platform/$chart/values.yaml" | grep -vx image | sort)" ] ||
     fail "platform/a2p/applications.yaml has other values for the chart $chart than platform/$chart/values.yaml"
+done
+# A placement has the charts of a commit, not of a branch: a new one is given to a Capacity by its file (scripts/rollout.sh).
+jq -r 'to_entries[] | select(.key | startswith("parent.a2p-placement-")).value' <<<"$lists" | while read -r _ _ revision charts; do
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$revision" HEAD || fail "platform/a2p/applications.yaml lists $revision, which is no commit of this history"
+  for chart in $charts; do git cat-file -e "$revision:platform/$chart/Chart.yaml" || fail "the commit $revision has no chart $chart"; done
 done
 # What agents asked for is an Application, and what one installs in a placement has no right for the whole cluster.
 jq -e 'map(select(.kind == "AppProject")) | (map(select(.metadata.name == "a2p-requests"))[0].spec | has("clusterResourceWhitelist") | not) and
@@ -202,12 +245,14 @@ done
 # Each placement has one Application, for one directory, and is known to the policy of the Applications.
 for app in platform/apps/a2p-placement-*.yaml; do
   placement="$(basename "$app" .yaml)" && placement="${placement#a2p-placement-}"
-  [ "$(sed "s/a2p-placement-$placement\>/a2p-placement-local/; s/placement $placement,/placement local,/; s,capacity/argocd/$placement\>,capacity/argocd/local," "$app")" = "$(cat platform/apps/a2p-placement-local.yaml)" ] ||
+  module=argocd
+  [ ! -e "platform/apps/placement-$placement.yaml" ] || module=crossplane-aws # scripts/placement.sh wrote both
+  [ "$(sed "s/a2p-placement-$placement\>/a2p-placement-local/; s/placement $placement,/placement local,/; s,capacity/$module/$placement\>,capacity/argocd/local," "$app")" = "$(cat platform/apps/a2p-placement-local.yaml)" ] ||
     fail "$app differs from that of the placement local in more than the name"
-  grep -qx '  project: a2p-requests' "$app" && [ -f "capacity/argocd/$placement/README.md" ] || fail "$app is not in the project a2p-requests, or its directory has no README.md"
+  grep -qx '  project: a2p-requests' "$app" && [ -f "capacity/$module/$placement/README.md" ] || fail "$app is not in the project a2p-requests, or its directory has no README.md"
   while read -r file; do
     [ "$(jq -r .kind "$file" 2>/dev/null)" = Application ] || fail "$file is not an Application of an agent"
-  done < <(find "capacity/argocd/$placement" -type f -not -name README.md)
+  done < <(find "capacity/$module/$placement" -type f -not -name README.md)
 done
 
 # The image scripts/platform.sh loads for Crossplane is built from these two values.
@@ -286,6 +331,18 @@ done
 for values in name=demo,owner=alice,memoryMiB=64 name=demo,owner=alice,storageMiB=512 name=demo,memoryMiB=64,storageMiB=512; do
   if helm template a2p-redis-demo platform/redis --set "$values" >/dev/null 2>&1; then fail "a redis renders with $values only"; fi
 done
+# A chart that is listed needs its image, as long as it is, though the one of today has another.
+former="$(mktemp -d "$tmp/former.XXXX")"
+mkdir "$former/scripts" "$former/platform"
+cp scripts/platform.sh "$former/scripts/"
+cp -R platform/{root.yaml,argocd,crossplane,a2p,redis,attach-image} "$former/platform/"
+sed -i 's,^image: .*,image: example.com/redis:former,' "$former/platform/redis/values.yaml"
+git -C "$former" init --quiet
+git -C "$former" add platform
+git -C "$former" -c user.name=test -c user.email=test@example.com commit --quiet --no-verify -m former
+cp platform/redis/values.yaml "$former/platform/redis/"
+sed -i -E "s/\b[0-9a-f]{40}\b/$(git -C "$former" rev-parse HEAD)/" "$former/platform/a2p/applications.yaml"
+[ "$("$former/scripts/platform.sh" images | grep 'redis:' | paste -sd ' ')" = "example.com/redis:former $argocd_redis" ] || fail "the image of a chart that is still listed is not loaded"
 [ "$(grep -c '/redis:' <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list Redis once"
 
 # The start of a redis, on a users' file as ACL SAVE leaves it: every user, in the order of the names.
@@ -1788,6 +1845,7 @@ fi
 mkdir "$tmp/bin" "$tmp/scripts"
 cp scripts/platform.sh "$tmp/scripts/"
 ln -s "$PWD/platform" "$PWD/.gitlab-ci.yml" "$tmp/"
+echo "gitdir: $(git rev-parse --absolute-git-dir)" >"$tmp/.git" # it has the charts that are listed
 cat >"$tmp/bin/kubectl" <<'SH'
 #!/bin/bash
 if [ "$1" = kustomize ]; then exec "$KUBECTL" "$@"; fi
@@ -1806,15 +1864,17 @@ case "$*" in
   *"get application a2p-placement-local-b "*) echo application.argoproj.io/a2p-placement-local-b ;;
   # Those of a placement end when they are named, unless one is stuck.
   *"delete application.argoproj.io/a2p-att-"*) if grep -q stuck "$T/placed"; then exit 1; fi; : >"$T/placed" ;;
+  *"get applications.argoproj.io -o json"*) cat "$T/sources" ;;
   *"get applications -o name"*) printf 'application.argoproj.io/%s\n' platform a2p-attachments a2p-redis; cat "$T/left" "$T/placed" ;;
   *"patch application.argoproj.io/a2p-att-"*) sed -i "\,^$4\$,d" "$T/left" "$T/placed" ;;
-  *"get application "*sync.revision*) echo "Synced/Healthy http://gitlab.gitlab.svc/root/a2p.git $(head -1 "$T/revisions")"; sed -i '1{$!d}' "$T/revisions" ;;
+  *"get application "*sync.revision*) echo "Synced/Healthy http://gitlab.gitlab.svc/root/a2p.git main $(head -1 "$T/revisions")"; sed -i '1{$!d}' "$T/revisions" ;;
 esac
 SH
 printf '#!/bin/sh\necho "docker $*" >>"$T/calls"; case "$*" in *State.Running*) echo true ;; *IPAddress*) echo 192.0.2.2 ;; port*) echo 127.0.0.1:5000 ;; esac\n' >"$tmp/bin/docker"
 printf '#!/bin/sh\n' | tee "$tmp/bin/curl" "$tmp/bin/sleep" "$tmp/bin/pkill" >"$tmp/scripts/kind.sh"
 printf '#!/bin/sh\necho "gitlab.sh $*" >>"$T/calls"; [ "$1" != main ] || echo new; [ ! -e "$T/fail-$1" ]\n' >"$tmp/scripts/gitlab.sh"
 printf '#!/bin/sh\necho "database.sh $*" >>"$T/calls"; [ ! -e "$T/fail-database" ]\n' >"$tmp/scripts/database.sh"
+printf '#!/bin/sh\necho "a2p.sh $*" >>"$T/calls"; [ ! -e "$T/fail-a2p" ]\n' >"$tmp/scripts/a2p.sh"
 chmod +x "$tmp/bin/"* "$tmp/scripts/"*
 KUBECTL="$(command -v kubectl)"
 export KUBECTL T="$tmp"
@@ -1834,6 +1894,7 @@ reset() {
   echo found >"$tmp/database"
   echo persistentvolumeclaim/data-a2p-database-0 >"$tmp/records"
   echo new >"$tmp/revisions"
+  echo '{"items": [{"metadata": {"name": "a2p-redis-orders"}, "spec": {"source": {"path": "platform/redis"}}}, {"metadata": {"name": "own"}, "spec": {"sources": []}}]}' >"$tmp/sources"
   : >"$tmp/left"
   : >"$tmp/placed"
 }
@@ -1845,6 +1906,8 @@ printf 'old\nold\nnew\n' >"$tmp/revisions"
 platform up || fail "up: $(tail -3 "$tmp/out")"
 if called "apply -f $tmp/scripts/../platform/gitlab"; then fail "up applied GitLab's manifests over a GitLab that exists"; fi
 [ "$(grep -c 'get application platform ' "$tmp/calls")" = 3 ] || fail "up took the comparison with a former commit for that of GitLab's main"
+[ "$(line "get application a2p-database ")" -lt "$(line "a2p.sh cluster")" ] && [ "$(line "a2p.sh cluster")" -lt "$(line "get application a2p-server ")" ] ||
+  fail "up does not make the Secrets of a2p's servers between the database and them"
 [ ! -e "$tmp/state/a2p/platform.log" ] || fail "after an up that worked, status still tells the failure of an earlier one"
 if grep -E 'create (namespace a2p-database|secret generic superuser)' "$tmp/calls"; then fail "up replaces the database's namespace or Secret"; fi
 : >"$tmp/deployment"
@@ -1917,6 +1980,11 @@ for case in "the database could not be saved" "the backup failed" "GitLab's Depl
   case "$case" in *Deployment*) : >"$tmp/deployment" ;; *cluster*) touch "$tmp/down" ;; esac
   if platform down || called delete; then fail "down removed something although $case"; fi
 done
+# With its Application, Crossplane would delete it in AWS too.
+reset
+echo '{"items": [{"metadata": {"name": "a2p-acc-encoder"}, "spec": {"source": {"path": "platform/access-aws"}}}]}' >"$tmp/sources"
+if platform down --no-backup || called delete; then fail "down removed something although a Capacity in AWS lives"; fi
+grep -qx a2p-acc-encoder "$tmp/out" || fail "down does not name the Capacity in AWS: $(tail -3 "$tmp/out")"
 reset
 touch "$tmp/fail-backup" "$tmp/fail-database"
 platform down --no-backup || fail "down --no-backup: $(tail -3 "$tmp/out")"

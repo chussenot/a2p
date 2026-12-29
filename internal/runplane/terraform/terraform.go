@@ -32,16 +32,16 @@ type Pipelines interface {
 }
 
 type module struct {
-	gitlab  Pipelines
-	objects runplane.Objects
+	name   string
+	gitlab Pipelines
 }
 
 // New is the module for the kind namespace. It observes with what it is given, and does the rest without.
-func New(p Pipelines, o runplane.Objects) runplane.Module { return module{p, o} }
+func New(p Pipelines) runplane.Module { return module{name, p} }
 
-func (module) Describe() runplane.Description {
+func (m module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "terraform", Contract: 3, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
+		Name: m.name, Contract: 4, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
 		Providers: map[string][]string{"namespace": {"kubernetes"}},
 	}
 }
@@ -52,33 +52,41 @@ type file struct {
 	Parameters capacity.Parameters `json:"parameters"`
 }
 
-// CheckOffering wants the version of the root module, and nothing else: what the jobs must know of a placement is in
-// the project of their pipeline, where a2p cannot read it.
-func (module) CheckOffering(o capacity.Offering, places []capacity.Placement) []error {
-	faults := checkSettings(o.Settings)
+// CheckOffering wants the version of the root module and what that one asks for, and nothing else: what the jobs must
+// know of a placement is in the project of their pipeline, where a2p cannot read it.
+func (m module) CheckOffering(o capacity.Offering, places []capacity.Placement) []error {
+	faults := m.checkSettings(o.Kind, o.Settings)
 	for _, p := range places {
-		if p.Modules["terraform"] != nil {
-			faults = append(faults, fmt.Errorf("the member terraform of the placement %s: the module reads none, what its jobs need is in the project of their pipeline", p.Name))
+		if p.Modules[m.name] != nil {
+			faults = append(faults, fmt.Errorf("the member %s of the placement %s: the module reads none, what its jobs need is in the project of their pipeline", m.name, p.Name))
 		}
 	}
 	return faults
 }
 
-func checkSettings(s capacity.Parameters) (faults []error) {
-	for _, name := range slices.Sorted(maps.Keys(s)) {
-		if name != rootModule {
-			faults = append(faults, fmt.Errorf("the module terraform has no setting %s", name))
+// wanted are the settings of a kind beside the version of its root module, all of them days.
+var wanted = map[string][]string{"object-storage": {"expire_noncurrent_days"}}
+
+func (m module) checkSettings(kind string, s capacity.Parameters) (faults []error) {
+	for _, setting := range slices.Sorted(maps.Keys(s)) {
+		if setting != rootModule && !slices.Contains(wanted[kind], setting) {
+			faults = append(faults, fmt.Errorf("the module %s has no setting %s for the kind %s", m.name, setting, kind))
 		}
 	}
 	if version, _ := s[rootModule].(int); version < 1 {
 		faults = append(faults, fmt.Errorf("the setting %s must be the version of a root module, from 1 on", rootModule))
 	}
+	for _, setting := range wanted[kind] {
+		if days, _ := s[setting].(int); days < 1 || days > 365 {
+			faults = append(faults, fmt.Errorf("the setting %s must be a number of days from 1 to 365", setting))
+		}
+	}
 	return faults
 }
 
-func (module) File(o runplane.Order) string {
+func (m module) File(o runplane.Order) string {
 	if o.Format == 2 {
-		return pathOf(o.Placement.Name, o.Kind.Name, o.Name)
+		return Directory(m.name, o.Placement.Name) + o.Kind.Name + "/" + o.Name + ".json"
 	}
 	return "terraform/platform/capacity/" + o.Name + ".json"
 }
@@ -89,18 +97,21 @@ func (module) Render(o runplane.Order) ([]byte, error) {
 	}
 	r := Request{Format: 2, Kind: o.Kind.Name, Name: o.Name, UID: o.UID, Owner: o.Owner, Parameters: o.Parameters}
 	if o.Settings != nil {
-		r.Settings = o.Settings.Offering
+		r.Settings, r.ServiceUID = o.Settings.Offering, o.Settings.Service
+	}
+	if o.Placement.Account != "" {
+		r.Target = &Target{Account: o.Placement.Account, Region: o.Placement.Region}
 	}
 	return runplane.Marshal(r)
 }
 
 func (m module) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
 	if at.Format == 2 {
-		r, err := ReadRequest(at.Placement.Name, m.File(at), content)
-		if err = errors.Join(append(checkSettings(r.Settings), err)...); err != nil {
+		r, err := ReadRequest(Directory(m.name, at.Placement.Name), m.File(at), content)
+		if err = errors.Join(append(m.checkSettings(at.Kind.Name, r.Settings), err)...); err != nil {
 			return runplane.Order{}, err
 		}
-		at.UID, at.Settings = r.UID, &capacity.Settings{Offering: r.Settings}
+		at.UID, at.Settings = r.UID, &capacity.Settings{Offering: r.Settings, Service: r.ServiceUID}
 		return runplane.ReadBack(m, at, content, r.Owner, r.Parameters)
 	}
 	var f file
@@ -118,12 +129,12 @@ func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Eviden
 	case l.Format != 2:
 		e, err = m.execution(ctx, l.Accepted)
 	case l.UID != "": // else nobody knows whose file was here, and nothing of it can touch another Capacity
-		e, err = m.published(ctx, l)
+		e, _, err = m.published(ctx, l, true)
 	}
 	if err != nil {
 		return e, err
 	}
-	e.Resources = resources(ctx, runplane.NewSight(l, m.objects))
+	e.Resources = resources(ctx, runplane.NewSight(l))
 	return e, nil
 }
 

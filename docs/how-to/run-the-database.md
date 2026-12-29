@@ -53,6 +53,21 @@ scripts/database.sh backup FILE     # while servers work
 scripts/database.sh restore FILE    # stop the servers first
 ```
 
+Stop [those in the cluster](run-a2p-in-the-cluster.md#stop-them) too.
+
+The cluster makes a copy by itself every night and keeps the last 14 (the job `a2p-backup`). It lies beside the database, on the same disk of this machine, so it helps after a lost
+database, not after a lost cluster. This writes one to a file, for `restore` or for another place, and lists those that are there:
+
+```bash
+scripts/database.sh fetch FILE           # the latest one
+scripts/database.sh fetch FILE COPY      # the one with this name
+```
+
+After a loss, take the last copy from before it by its name: a new database is copied every night too, and is empty.
+
+No alert says that copies fail. Fetch one from time to time, and look at the date in its name. A volume that is full stays full until you remove a copy: the job removes the oldest only
+after it made a new one.
+
 `restore` fills a copy, migrates it, and only then puts it in the place of `a2p`. Until that moment
 nothing changes, so a command that failed or was stopped can be run again. The former database
 stays, under the name the command prints. Remove it when you no longer need it:
@@ -138,7 +153,8 @@ Migrate before you start a newer server: it refuses an older schema. The server 
 works on the schema of the next release.
 
 **To go back**, stop the newer servers and start the former program. The schema stays as it is, and you need no restore: a migration only adds,
-and the former program ignores what it does not know. It cannot work on a Capacity whose module or format it does not have, and does not start
+and the former program ignores what it does not know in the database. In the configuration it refuses a member that it does not know: start it with
+the file that it had. It cannot work on a Capacity whose module or format it does not have, and does not start
 while one lives:
 
 ```text
@@ -154,6 +170,9 @@ go run ./cmd/a2p capacity list --json --database ~/.config/a2p/database/admin.ur
 
 Everything that was made with an [offering](offer-a-plan.md) has format 2. Remove `offerings` and `placements` from the configuration too: a program that needs a
 schema older than version 10 does not start with them. It also ignores `placements` in a policy, so an agent that you had closed `local` to can request there again.
+
+A program that needs a schema older than version 11 does not start with [`clusters`](add-a-cluster.md). Without them it does not notice that a placement was in another cluster, and takes
+what lives there for released. So have it released first.
 
 ## Bump PostgreSQL
 

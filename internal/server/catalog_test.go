@@ -183,17 +183,18 @@ func TestCatalogOfTwoAgents(t *testing.T) {
 		t.Errorf("the catalog has %q", got)
 	}
 
-	// The kinds are those of the table, whatever an agent may request: alice has one.
+	// The kinds are those that somebody offers, whatever an agent may request: alice has one.
 	later := addLater(t, ucp.Version20261225)
 	w.server = w.start()
 	kinds := w.catalog(token, catalogOfKinds)
 	w.want(kinds, 200, "")
 	list := kinds.body["kinds"].([]any)
-	if len(kinds.body) != 1 || len(list) != len(capacity.Kinds()) || len(list) < 7 {
+	offered := slices.DeleteFunc(slices.Clone(capacity.Kinds()), func(k *capacity.Kind) bool { return k.Declared }) // by nobody here
+	if len(kinds.body) != 1 || len(list) != len(offered) || len(list) < 7 {
 		t.Fatalf("kinds: %s", kinds.raw)
 	}
-	for i, k := range capacity.Kinds() {
-		want := map[string]any{"name": k.Name, "description": k.Description, "provisioner": ofTheCode().For(k.Name).Describe().Engine, "attachable": k.Attachable}
+	for i, k := range offered {
+		want := map[string]any{"name": k.Name, "description": k.Description, "provisioner": ofTheCode().For(k.Name).Describe().Engine, "attachable": k.ConnectsBy == "attachment"}
 		if !reflect.DeepEqual(list[i], want) {
 			t.Errorf("the kind %s is %v", k.Name, list[i])
 		}

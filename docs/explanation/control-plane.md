@@ -72,7 +72,7 @@ A change and a release take the same way. An administrator has no other one eith
 |---|---|---|---|
 | Agent | A token of a2p, of which the database has the digest only | Ask for the kinds and plans in its policy, within its limits; see and release its own | See another agent's, or learn that they exist; choose or see a placement; reach GitLab |
 | Reader, such as Backstage | A token of a2p for the [catalog](../reference/catalog.md) only, of which the database has the digest | See the Capacities of every agent | Request, change or release one; see a policy, a request or the history; read a Secret |
-| Server | A GitLab account for one project; a database role; a Kubernetes identity that only reads | Create branches and merge requests; record | Merge, approve, close, write to `main`; change an agent, a policy or an event; read a Secret; write to the cluster |
+| Server | A GitLab account for one project; a database role; in each cluster, a Kubernetes identity that only reads | Create branches and merge requests; record | Merge, approve, close, write to `main`; change an agent, a policy or an event; read a Secret; write to a cluster |
 | Administrator of a2p | A database login of their own | Make, limit, suspend and revoke agents; make and revoke readers; read everything; ask for the release of any Capacity | Get around the merge request; change or remove an event, unless they first remove the trigger that refuses it |
 | Owner | The GitLab project | Accept or refuse; correct `main` | |
 | Argo CD, Terraform's runner | A token that reads; the runner's own rights | Apply `main` | Write to Git |
@@ -91,7 +91,7 @@ branch that somebody changes later, without another merge, or give a chart anoth
 - **The admission policy `a2p-application`** looks at every new Application and at every change of what one says. The platform's own pass: those that its root Application delivered, which
   Argo CD notes itself, not those that have a name of the platform. Any other one must come from a listed directory of requests. Its project, repository, revision and chart must
   be together in the list for that directory. It has only the values that a2p gives this chart, each a whole number or one word, and the name that belongs to them. It installs into this
-  cluster, and has no member that a2p does not write. Nor can it take over the Application of another directory. When the list is missing, everything is refused.
+  cluster, and has no member that a2p does not write. One that is there keeps its `uid`: the file of another Capacity needs a release first. Nor can it take over the Application of another directory. When the list is missing, everything is refused.
 - **The project `a2p-requests`** holds these directories, and lets them have Applications only. In Argo CD's project `default`, where they were before, a merged file could hold a
   right for the whole cluster, which a policy on Applications does not see. The project `a2p-groups` does the same for the directory of the groups.
 - **A project for each declared placement**, such as `a2p-local-b`, limits what its Applications install: the kinds of object that the charts have, in the namespaces that they make
@@ -121,13 +121,16 @@ control plane makes the phase from the evidence by the same rules for every engi
 | Module | Kinds | Executed by | Read from |
 |---|---|---|---|
 | `terraform` | `namespace` | The pipeline of `main` | GitLab, with what the job published of the Capacity, and Kubernetes |
+| `terraform-aws` | `object-storage`, `access`: unproven | The pipeline of `main` | What the jobs published, which is as old as the last of them. Kubernetes for the namespace of an `access` |
+| `crossplane-aws` | `object-storage`, `access`: unproven | Argo CD, then Crossplane | Kubernetes, where Crossplane says what it last read in AWS, and GitLab for the history of `main` |
 | `crossplane` | `gitlab-group` | Argo CD, then Crossplane | Kubernetes, and GitLab for the history of `main` |
 | `argocd` | `cache`, `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` | Argo CD | Kubernetes, and GitLab for the history of `main` |
 
 An *offering* binds a plan of a kind to a module and to *placements*, the places where it can be made. a2p has its own for the placement `local`; the operator declares others in the
 [configuration](../reference/cli.md#offerings), and the policy of an agent opens them. The control plane takes the first placement that the policy lists. It weighs nothing, and takes no other one
-when that is down, for this would be a decision about data. The agent chooses the plan and never sees the placement. Every placement is in one cluster today
-([ADR-0019](decisions/0019-offerings-and-placements.md)).
+when that is down, for this would be a decision about data. The agent chooses the plan and never sees the placement. A placement can be in
+another cluster than a2p: the tools of that cluster make what is requested there, and a2p reads it. What is used together is in one cluster
+([ADR-0019](decisions/0019-offerings-and-placements.md), [ADR-0025](decisions/0025-several-clusters.md)).
 
 The contract is the interface `Module` in `internal/runplane` ([what it says of a connection](run-plane/target.md#a-connection)). A kind is added in
 `internal/capacity` and in the module that executes it. A new engine
@@ -141,7 +144,7 @@ can make only kinds that those versions do not have.
 **Module, format and placement are recorded with each Capacity**, when its request is accepted, and every later step uses what was recorded, not what the configuration says by then. A *format* is a number for the
 content of a module's file: other bytes for the same Capacity are a new format. A module reads every format it ever wrote, and no file is rewritten because a newer
 format exists. The modules `argocd` and `terraform` have two: format 1 for what a2p offers itself, and format 2 for what the operator offers, from which the settings can be read back.
-`crossplane` has one. A server does not start without the module, the format and the placement of every living Capacity, because it could neither
+`crossplane` has the first only, and `terraform-aws` and `crossplane-aws` the second only. A server does not start without the module, the format and the placement of every living Capacity, because it could neither
 observe, change nor release it. One that runs already, beside a newer server, would look for a file where it is not and take the Capacity for released: so it leaves alone what it cannot read.
 
 **An execution is what an engine did for a commit of `main`**: a pipeline, or an operation of Argo CD. It counts for a request when its commit contains that of the
@@ -162,8 +165,8 @@ The reasons are in [ADR-0018](decisions/0018-execution-modules.md), and what com
 | GitLab, for good | Run on | As above | Restore it, or make it again from its `main` |
 | The database, for a time | Run on | Refused with 503 | Nothing to do |
 | The database, for good | Run on | Refused | Restore a backup; `a2p registry import` takes the rest from GitLab |
-| Kubernetes' answer | | Accepted; the phase is `unknown` | Nothing to do |
-| The cluster | Lost | | Make it again: Argo CD and the pipeline apply `main` |
+| The answer of a cluster | Run on | A creation there is refused with 503, since nobody can say whether its name is free. The others are accepted; the phase is `unknown`. Other clusters are as before | Nothing to do |
+| A cluster | What is in it is lost | As above | Make it again: Argo CD and the pipeline apply `main` |
 
 The commands: [Recover from a loss](../how-to/recover.md).
 

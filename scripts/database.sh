@@ -4,7 +4,10 @@
 #   scripts/database.sh setup   make the roles and the database `a2p`, migrate it, and write, in
 #                               ~/.config/a2p/database/, the connection strings server.url (a2p
 #                               serve) and admin.url (the administrator `operator`). Again: the
-#                               passwords of these files and every record stay
+#                               passwords of these files and every record stay. With the logins of
+#                               the pods, in Secrets: a2p/a2p-database, a2p-database/a2p-migration
+#                               and a2p-database/a2p-backup
+#   scripts/database.sh logins   the same, without the migration. With $A2P_DATABASE the pods get that database
 #   scripts/database.sh admin NAME   make the administrator NAME, or give it a new password, and
 #                               write admin-NAME.url (admin.url for `operator`)
 #   scripts/database.sh create NAME   make one more database, migrated, with the same roles, and
@@ -12,11 +15,13 @@
 #   scripts/database.sh drop NAME   remove it with its files, or one that a restore replaced;
 #                               never `a2p`
 #   scripts/database.sh backup FILE   write a copy of the database to FILE, while servers work
+#   scripts/database.sh fetch FILE [COPY]   write a copy that the cluster made by itself, every night, to
+#                               FILE (platform/a2p-database/backup.yaml): the latest, or the one named COPY
 #   scripts/database.sh restore FILE   replace the database by the copy, and keep the former one as
 #                               NAME_before_TIME until it is dropped. Refused while anyone is
 #                               connected: stop the servers first
 #
-# backup and restore are for the database $A2P_DATABASE, or `a2p`. No password goes to the output
+# backup, fetch and restore are for the database $A2P_DATABASE, or `a2p`. No password goes to the output
 # or a command line: SQL and connection strings go through pipes and private files.
 set -euo pipefail
 shopt -s inherit_errexit # a failure inside $(...) counts too
@@ -57,6 +62,13 @@ oid_of() { echo "SELECT oid FROM pg_database WHERE datname = '$1'" | sql postgre
 make_database() {
   echo "SELECT 'CREATE DATABASE \"$1\"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '$1') \gexec" | sql postgres
   sql "$1" <"$root/internal/store/roles.sql"
+  # The login of the scheduled copy (platform/a2p-database/backup.yaml) reads every table and changes none. Not from
+  # inside this database, whose owner can have made functions that would get a superuser's rights.
+  sql postgres <<SQL
+SELECT 'CREATE ROLE a2p_backup' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'a2p_backup') \gexec
+GRANT pg_read_all_data TO a2p_backup;
+GRANT CONNECT ON DATABASE "$1" TO a2p_backup;
+SQL
 }
 
 # The password in one of the files setup wrote, or nothing.
@@ -71,6 +83,20 @@ url() {
   echo "postgres://$1:$2@${node%:*}:$port/$3?sslmode=disable"
 }
 
+# secret NAMESPACE NAME ROLE PASSWORD: the connection string for the pods, as the key `url` of a Secret. Server-side: a
+# client-side apply would repeat it in an annotation.
+secret() {
+  printf %s "postgres://$3:$4@a2p-database.a2p-database.svc:5432/${A2P_DATABASE:-a2p}?sslmode=disable" |
+    jq -Rs --arg namespace "$1" --arg name "$2" '{apiVersion: "v1", kind: "Secret", metadata: {$namespace, $name}, data: {url: @base64}}' |
+    kubectl --context "kind-${KIND_CLUSTER:-a2p}" apply --server-side --force-conflicts --field-manager=a2p -f - >/dev/null
+}
+# password_of NAME: the one in such a Secret of the database's namespace, or a new one.
+password_of() {
+  local found
+  found="$(k get secret "$1" --ignore-not-found -o json | jq -r '.data.url // empty | @base64d' | sed -nE 's,^postgres://[^:]+:([0-9a-f]{32})@.*,\1,p')"
+  echo "${found:-$(openssl rand -hex 16)}"
+}
+
 # credential ROLE FILE PASSWORD: gives the role the password, then replaces the file at once, for a
 # server that is running.
 credential() {
@@ -81,7 +107,7 @@ credential() {
   echo "$1: $dir/$2"
 }
 
-# administrator NAME FILE PASSWORD
+# administrator NAME
 administrator() {
   sql postgres <<SQL
 BEGIN;
@@ -89,7 +115,31 @@ SELECT 'CREATE ROLE "$1"' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname =
 GRANT a2p_admin TO "$1";
 COMMIT;
 SQL
-  credential "$@"
+}
+
+# The database `a2p` with the logins of the people and of the pods.
+logins() {
+  local password
+  check_database "${A2P_DATABASE:-a2p}"
+  k rollout status statefulset/a2p-database --timeout=10m >/dev/null || fail "the database does not run: scripts/platform.sh up"
+  make_database a2p
+  # A session in template1 stops every CREATE DATABASE, and nobody of a2p has work in these two.
+  echo 'REVOKE CONNECT, TEMPORARY ON DATABASE postgres, template1 FROM PUBLIC' | sql postgres
+  password="$(password_in server.url)"
+  password="${password:-$(openssl rand -hex 16)}"
+  credential a2p_server server.url "$password"
+  secret a2p a2p-database a2p_server "$password"
+  password="$(password_in admin.url)"
+  administrator operator
+  credential operator admin.url "${password:-$(openssl rand -hex 16)}"
+  # Of the job that migrates before each delivery, and of the one that saves.
+  administrator platform
+  password="$(password_of a2p-migration)"
+  printf "ALTER ROLE platform LOGIN PASSWORD '%s';\n" "$password" | sql postgres
+  secret a2p-database a2p-migration platform "$password"
+  password="$(password_of a2p-backup)"
+  printf "ALTER ROLE a2p_backup LOGIN PASSWORD '%s';\n" "$password" | sql postgres
+  secret a2p-database a2p-backup a2p_backup "$password"
 }
 
 # The password of the administrator `operator`.
@@ -112,26 +162,21 @@ a2p() {
 
 case "${1:-}" in
   setup)
-    k rollout status statefulset/a2p-database --timeout=10m >/dev/null || fail "the database does not run: scripts/platform.sh up"
-    make_database a2p
-    # A session in template1 stops every CREATE DATABASE, and nobody of a2p has work in these two.
-    echo 'REVOKE CONNECT, TEMPORARY ON DATABASE postgres, template1 FROM PUBLIC' | sql postgres
-    password="$(password_in server.url)"
-    password="${password:-$(openssl rand -hex 16)}"
-    credential a2p_server server.url "$password"
-    password="$(password_in admin.url)"
-    password="${password:-$(openssl rand -hex 16)}"
-    administrator operator admin.url "$password"
+    logins
     a2p migrate a2p
+    ;;
+  logins)
+    logins
     ;;
   admin)
     name="${2:?usage: scripts/database.sh admin NAME}"
     check_name "$name"
-    case "$name" in a2p_* | pg_* | postgres) fail "$name is reserved: no right changed" ;; esac
+    case "$name" in a2p_* | pg_* | postgres | platform) fail "$name is reserved: no right changed" ;; esac
     file="admin-$name.url"
     [ "$name" != operator ] || file=admin.url
     password="$(openssl rand -hex 16)"
-    administrator "$name" "$file" "$password"
+    administrator "$name"
+    credential "$name" "$file" "$password"
     ;;
   create)
     name="${2:?usage: scripts/database.sh create NAME}"
@@ -173,6 +218,45 @@ case "${1:-}" in
     sync "$file.new"
     mv -f "$file.new" "$file"
     echo "the database $name is in $file"
+    ;;
+  fetch)
+    file="${2:?usage: scripts/database.sh fetch FILE [COPY]}"
+    name="${A2P_DATABASE:-a2p}"
+    check_database "$name"
+    k delete pod a2p-fetch --ignore-not-found >/dev/null # of one that was interrupted
+    trap 'rm -f "$tmp"; k delete pod a2p-fetch --ignore-not-found --wait=false >/dev/null' EXIT
+    # A pod of its own, as the volume belongs to no other one. It ends by itself.
+    k create -f - >/dev/null <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata: {name: a2p-fetch}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  activeDeadlineSeconds: 900
+  terminationGracePeriodSeconds: 0
+  securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: fetch
+      image: postgres:18.7-alpine
+      imagePullPolicy: IfNotPresent
+      command: [sleep, "900"]
+      resources: {limits: {memory: 256Mi}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumeMounts: [{name: backups, mountPath: /backups, readOnly: true}]
+  volumes: [{name: backups, persistentVolumeClaim: {claimName: a2p-backups}}]
+YAML
+    k wait --for=condition=Ready pod/a2p-fetch --timeout=2m >/dev/null
+    copies="$(k exec a2p-fetch -- find /backups -name "$name-2*.dump" | sed 's,.*/,,' | sort)"
+    [ -n "$copies" ] || fail "the cluster made no copy of $name yet"
+    copy="${3:-$(tail -n 1 <<<"$copies")}"
+    grep -qxF -- "$copy" <<<"$copies" || fail "there is no copy $copy. The cluster has:"$'\n'"$copies"
+    k exec a2p-fetch -- cat "/backups/$copy" >"$file.new"
+    # Read to its end, as above. Not in the database's pod, which may be what is lost.
+    k exec -i a2p-fetch -- pg_restore --file=/dev/null <"$file.new" || fail "what came of $copy is not whole: $file was not written"
+    mv -f "$file.new" "$file"
+    echo "$copy is in $file. The cluster has:"
+    echo "$copies"
     ;;
   restore)
     file="${2:?usage: scripts/database.sh restore FILE}"
@@ -224,7 +308,7 @@ SQL
     a2p status "$name"
     ;;
   *)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

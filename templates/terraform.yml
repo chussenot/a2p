@@ -24,7 +24,7 @@ spec:
       type: array
       default: []
     data_only:
-      description: The accounts whose merge requests bring data and no code, as a regular expression. Their plan has the code of the default branch and, of the merge request, only the files capacity/*.json in the directory.
+      description: The accounts whose merge requests bring data and no code, as a regular expression. Their plan has the code of the default branch and only the files capacity/*.json in the directory, as they are once it is merged.
       default: /^$/
 ---
 "plan $[[ inputs.directory ]]":
@@ -33,9 +33,11 @@ spec:
     name: $[[ inputs.image ]]
     entrypoint: [""]
   tags: $[[ inputs.plan_tags ]]
-  variables: &variables
-    TF_IN_AUTOMATION: "true"
-    TF_INPUT: "false"
+  variables:
+    <<: &variables
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+    GIT_DEPTH: "0" # to merge
   interruptible: true
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_USER_LOGIN =~ $[[ inputs.data_only ]]
@@ -55,8 +57,9 @@ spec:
         git checkout --quiet --force --detach refs/a2p/code
         git clean --quiet -ffdx
         rm -f "$[[ inputs.directory ]]"/capacity/*.json
+        merged="$(git merge-tree --write-tree --no-messages refs/a2p/code "$CI_COMMIT_SHA")"
         # 100644: a symbolic link could lead to a file of the job.
-        git ls-tree "$CI_COMMIT_SHA" "$[[ inputs.directory ]]/capacity/" | while read -r mode _ blob path; do
+        git ls-tree "$merged" "$[[ inputs.directory ]]/capacity/" | while read -r mode _ blob path; do
           case "$mode $path" in "100644 "*.json) git cat-file blob "$blob" >"$path" ;; esac
         done
       fi

@@ -549,7 +549,7 @@ func TestServerCannotForgeRequests(t0 *testing.T) {
 			"UPDATE": of("status reason project_id commit_sha attempts lease_until updated_at run_id run_url run_revision run_began_at run_ended_at" + state),
 		},
 		"follower":  {"INSERT": of("project_id since"), "UPDATE": of("since")},
-		"placement": {"INSERT": of("name provider account region")},
+		"placement": {"INSERT": of("name provider account region cluster")},
 	}
 	columns := 0
 	for table, rights := range may {
@@ -577,7 +577,7 @@ func TestServerCannotForgeRequests(t0 *testing.T) {
 			}
 		}
 	}
-	if columns != 6+10+2+1+34+5+1+2+5 {
+	if columns != 6+10+2+1+34+5+1+2+6 {
 		t.Errorf("%d columns", columns)
 	}
 

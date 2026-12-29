@@ -154,6 +154,10 @@ func TestDatabaseStopped(t *testing.T) {
 		w.server.readyAt = time.Time{}
 		return send(w.server, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	}
+	serves := func() int {
+		w.server.servesAt = time.Time{}
+		return send(w.server, httptest.NewRequest(http.MethodGet, "/servez", nil)).status
+	}
 	for name, silent := range map[string]bool{"stopped": false, "silent": true} {
 		t.Run(name, func(t *testing.T) {
 			w.server.databaseLimit = 10 * time.Second
@@ -188,6 +192,9 @@ func TestDatabaseStopped(t *testing.T) {
 			if a := send(w.server, httptest.NewRequest(http.MethodGet, "/healthz", nil)); a.status != 200 {
 				t.Errorf("healthz without the database: %d", a.status)
 			}
+			if status := serves(); status != 503 {
+				t.Errorf("servez without the database: %d", status)
+			}
 
 			if silent {
 				database.stop()
@@ -197,6 +204,9 @@ func TestDatabaseStopped(t *testing.T) {
 			w.want(w.get("alice", teamA), 200, "")
 			if a := ready(); a.status != 200 || a.body["database"] != "ok" {
 				t.Errorf("readyz with the database back: %d %s", a.status, a.raw)
+			}
+			if status := serves(); status != 200 {
+				t.Errorf("servez with the database back: %d", status)
 			}
 		})
 	}
@@ -281,4 +291,18 @@ func TestRegistryChanges(t *testing.T) {
 	if len(w.gitlab.files) != 1 {
 		t.Errorf("files on main: %v", w.gitlab.files)
 	}
+}
+
+// An agent reads why it gets no more of a kind, and keeps what it has.
+func TestMostOfAKind(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	w.policy("alice", `{"kinds":{"namespace":{"max_capacities":1},"cache":{}}}`)
+	a := w.send("alice", http.MethodPost, capacities, strings.Replace(createA, "team-a", "team-b", 1), 2)
+	w.want(a, 200, "limit_exceeded")
+	if !strings.Contains(a.raw, "You may have 1 of the kind namespace at a time.") {
+		t.Errorf("the limit is not named: %s", a.raw)
+	}
+	w.wantWrites(2) // those of the first
+	w.want(w.change("alice", 3), 202, "")
 }

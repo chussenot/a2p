@@ -14,7 +14,7 @@ var postgresql = service(Kind{
 		"Every pod of the cluster can reach its port and a2p does not encrypt the connection, so the password is the only protection. " +
 		"It is one pod with one volume and no backup, and a full volume stops the service until an operator enlarges or empties it. " +
 		"A pod that does not start shows as reconciling until it starts or the postgresql is released.",
-	Attachable: true,
+	ConnectsBy: "attachment",
 	Interface:  "postgresql",
 	SecretKeys: []string{"host", "port", "username", "password", "database", "url", "rotation"},
 	Loss:       "the postgresql, its database, its volume and its roles: nothing of them can be restored",

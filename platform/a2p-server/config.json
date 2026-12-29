@@ -1,0 +1,22 @@
+{
+  "listen": ":8443",
+  "public_url": "https://a2p.invalid",
+  "metrics_listen": ":9090",
+  "agent_profile_networks": [],
+  "tls": {"certificate_file": "/run/a2p/certificate/tls.crt", "key_file": "/run/a2p/certificate/tls.key"},
+  "gitlab": {
+    "url": "http://gitlab.gitlab.svc",
+    "project_id": 0,
+    "username": "",
+    "token_file": "/run/a2p/gitlab/token",
+    "token_expires_file": "/run/a2p/gitlab/expires"
+  },
+  "kubernetes": {
+    "url": "https://kubernetes.default.svc",
+    "ca_file": "/run/a2p/kubernetes/ca.crt",
+    "token_file": "/run/a2p/kubernetes/token"
+  },
+  "database": {"url_file": "/run/a2p/database/url"},
+  "log_level": "info",
+  "offerings": [{"kind": "namespace", "module": "terraform", "placements": ["local"], "settings": {"root_module": 1}}]
+}

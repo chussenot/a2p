@@ -9,7 +9,7 @@ audience: users
 How an agent requests, inspects, changes and releases Capacity through `a2p serve`. The server
 writes nothing but a branch and a merge request in GitLab
 ([ADR-0007](../explanation/decisions/0007-git-only-writes.md)): a person decides, and the
-kind's own tool provisions: Terraform a `namespace`, Crossplane a `gitlab-group`, Argo CD the other kinds.
+kind's own tool provisions: Terraform a `namespace`, Crossplane a `gitlab-group`, either of them what is in a cloud, and Argo CD the other kinds.
 
 The payloads are defined, for each [version](#versions) of the capability, by the two files of its
 directory, which have examples:
@@ -46,7 +46,7 @@ The server has three versions of the capability, side by side at one endpoint
 |---|---|
 | `2026-12-24` | The operations, the outcomes and the kinds `namespace`, `gitlab-group` and `cache` |
 | `2026-12-25` | The kinds `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka` and `attachment`, `values` and `immutable` of a parameter and `attachable` of a kind in `GET /kinds`, `connection` of an inspected Capacity, the outcome `in_use` |
-| `2027-01-01` | No kind. Answers that name no engine and no object of Kubernetes but the Secret of an attachment, a description of each plan, one form for every `connection` |
+| `2027-01-01` | The kinds [`object-storage`](#object-storage) and [`access`](#access), which were added to it later. Answers that name no engine and no object of Kubernetes but the Secret of an attachment, a description of each plan, one form for every `connection` |
 
 A kind belongs to a version: one that is added later belongs to `2027-01-01`, whose files do not change for it. To an agent whose profile declares a former
 version only, a later kind does not exist: it is not in the kinds, its Capacities are not in the
@@ -59,19 +59,19 @@ What you send, the operations, the phases, the types and statuses of the conditi
 
 | | `2026-12-24` | `2026-12-25` | `2027-01-01` |
 |---|---|---|---|
-| Kinds | 3 | 9 | The same 9, and each one that is added |
+| Kinds | 3 | 9 | The same 9, `object-storage`, `access`, and each one that is added |
 | `provisioner` of a kind and of a Capacity | Yes | Yes | No |
 | `values`, `immutable` of a parameter | No | Yes | Yes |
 | What a plan is | | In the `description` of the parameter `plan` | [`plans`](#a-kind) |
 | A kind that can be attached | | `"attachable": true` | `"connects_by": "attachment"` |
-| [`connection`](#a-connection) of a service | | `host`, `port` | `interface`, and `attributes` with both |
+| [`connection`](#a-connection) of a [service](#services) | | `host`, `port` | `interface`, and `attributes` with both |
 | `connection` of an attachment | | `secret` | `interface` and `secret` |
 | `source` of a condition and of an event | Yes | Yes | No |
 | `resources` of a Capacity and of an event | Yes | Yes | No |
 | Kubernetes does not answer | `kubernetes_unavailable` | `kubernetes_unavailable` | `provider_unavailable` |
 | GitLab refused a request for good, in the history | `gitlab_refused` | `gitlab_refused` | `change_refused` |
 | [`execution`](#a-past-request-and-an-event) of a past request | `pipeline` and `url`, when it was a pipeline | The same | `id`, `began_at`, `ended_at`, whatever it was |
-| A release that attachments prevent | 403 `forbidden` | `in_use` | `in_use` |
+| A release that attachments or accesses prevent | 403 `forbidden` | `in_use` | `in_use` |
 
 A `message`, a `description` and the `content` of a refusal are for people. They can name a system in every version, and can change.
 
@@ -110,7 +110,7 @@ A receipt means that a merge request exists, and nothing more: read the Capacity
 
 ### Repeating a request
 
-Repeat a write with the same key and the same bytes whenever its answer is missing or is 503: it
+Repeat a write with the same key and the same bytes whenever its answer is missing, is 503, or is 502 with `Retry-After`: it
 gets the receipt of the first time, and there is still one merge request. The same key with
 another request is refused with 409. A refusal does not use up its key.
 
@@ -160,10 +160,10 @@ An entry of `GET /kinds`, without its `description`:
 | Member | Value |
 |---|---|
 | `description` | For people. Of a service, it ends with the interface and the attributes of its connection |
-| `connects_by` | How a workload gets to use a Capacity of this kind. `attachment`: through a Capacity of the kind [`attachment`](#attachment), which has a credential in a Secret. `access`, for the identity of a workload, is in the schema and no kind has it yet. Absent when neither is needed |
+| `connects_by` | How a workload gets to use a Capacity of this kind. `attachment`: through a Capacity of the kind [`attachment`](#attachment), which has a credential in a Secret. `access`: through one of the kind [`access`](#access), for the identity of a workload, without a credential. Absent when neither is needed |
 | `parameters` | `name`, `type`, `required` and `description` of each, and `minimum`, `maximum`, `values` and `immutable` where they apply to this agent. For a `string`, `minimum` and `maximum` are numbers of characters |
 | `plans` | Of the parameter `plan` only: for each of its `values`, `plan` and `description` |
-| `region`, `residency` of a plan | Where the data of a new Capacity of this agent would be, and the jurisdiction that it stays in. Absent when nothing is promised, which is so for every plan today: only a [placement](cli.md#placements) in a cloud has them, and nothing can be made there yet |
+| `region`, `residency` of a plan | Where the data of a new Capacity of this agent would be, and the jurisdiction that it stays in. Absent when nothing is promised: only a [placement](cli.md#placements) in a cloud has them |
 
 ### A Capacity
 
@@ -199,8 +199,8 @@ What a client needs to use a Capacity: references, never a credential. It is in 
 
 | Member | Value |
 |---|---|
-| `interface` | What it speaks: `redis`, `postgresql`, `mysql`, `amqp` for a `rabbitmq`, `kafka`. An attachment has the one of its service |
-| `attributes` | Of a service. `host`, a string, and `port`, a whole number: its address inside the cluster |
+| `interface` | What it speaks: `redis`, `postgresql`, `mysql`, `amqp` for a `rabbitmq`, `kafka`, `s3` for an `object-storage`. An attachment has the one of its service. `aws-role` for an `access` |
+| `attributes` | Of a [service](#services), `host`, a string, and `port`, a whole number: its address inside the cluster. Of an [`object-storage`](#object-storage), `bucket` and `region`. Of an [`access`](#access), `role_arn` and `audience` |
 | `secret` | Of an attachment. `namespace` and `name` of the [Secret](#attachment) with the credential, and `keys`, the names in its data |
 
 A `namespace`, a `gitlab-group` and a `cache` have no `connection`. An attribute that is added is a string or a whole number too.
@@ -242,6 +242,8 @@ An event has an `id`, `at`, when it was recorded, and a `type`. `request`, `from
 | `rabbitmq` | Argo CD | `plan`, which a change cannot change: `small` (384 MiB of memory, 1024 MiB of storage) or `medium` (1024 MiB, 4096 MiB) | The RabbitMQ `rabbitmq.a2p-rmq-<name>.svc:5672`, its queues, its messages, its volume and its users: nothing of them can be restored |
 | `kafka` | Argo CD | `plan`, which a change cannot change: `small` (768 MiB of memory, 2048 MiB of storage) or `medium` (2048 MiB, 8192 MiB) | The Kafka `kafka.a2p-kafka-<name>.svc:9092`, its topics, its messages, its volume and its users: nothing of them can be restored |
 | `attachment` | Argo CD | `service`, the id of one of the agent's [services](#services), as `redis.orders`; `namespace`, the name of one of its `namespace` Capacities; `alias`, 1 to 20 lower-case letters, digits and hyphens; `rotation` 1 to 1000000, which only goes up. A change cannot change the three first | The user `att_<name>` of the service and its password, in the Secret `a2p-att-<alias>` of the namespace `a2p-ns-<namespace>`. The data of the service stays |
+| [`object-storage`](#object-storage) | Terraform or Crossplane, as the operator chose | `plan`, which a change cannot change: one that the operator offers. a2p has none itself | The bucket, and only when it is empty |
+| [`access`](#access) | What made its service | `service`, the id of one of the agent's Capacities that connect by access, as `object-storage.stems`; `namespace`, the name of one of its `namespace` Capacities; `service_account`, 1 to 63 lower-case letters, digits and hyphens, starting and ending with a letter or a digit; `role`, `read-only` or `read-write`. A change can change `role` only | The role in the cloud. The data of the service stays |
 
 The plans of this table, `small` and `medium`, are those of a2p itself, and so are the numbers of this page that depend on a plan. The operator can
 [offer others](../how-to/offer-a-plan.md). `GET /kinds` lists the plans that this agent can have, in `values` of the parameter `plan`, and says [what each of them is](#what-differs). No answer names the
@@ -252,7 +254,7 @@ write it: keep no secret in it. It is reachable inside the cluster only, keeps n
 and evicts the least recently used keys when it is full. A change of its memory empties it and
 interrupts it for some seconds.
 
-Argo CD applies every kind but `namespace` from GitLab's `main`, which it reads every 30 seconds. Until it
+Argo CD applies every kind that Terraform does not make from GitLab's `main`, which it reads every 30 seconds. Until it
 has read a merge, the phase is `provisioning`, or `releasing` for a release, with the reason
 `awaiting_execution`.
 
@@ -261,7 +263,7 @@ requested again at once.
 
 ### Services
 
-The kinds `redis`, `postgresql`, `mysql`, `rabbitmq` and `kafka` are services: an attachment can name one. The [`connection`](#a-connection) of an
+The kinds `redis`, `postgresql`, `mysql`, `rabbitmq` and `kafka` are services in the cluster: an attachment can name one. The [`connection`](#a-connection) of an
 inspected one has its address. Only the users of its [attachments](#attachment) can log in. What is said here holds for each of them:
 
 | Property | Value |
@@ -373,7 +375,9 @@ The name of an attachment to a `mysql` has at most 28 characters: a longer one i
 merged, have the agent's id as the owner of their file on `main`, and have no release that is
 requested or merged: otherwise the outcome is `invalid_parameters` at that parameter, with one
 message whatever the cause, `service` first. A file from before the registry names its agent
-and not its id: any merged change of that Capacity writes the id. One alias in one namespace is
+and not its id: any merged change of that Capacity writes the id. A `namespace` that is in another
+cluster than the service is `invalid_parameters` too, at `$.parameters.namespace`, and the content
+says so: take another namespace, or ask the owner, as no request chooses a cluster. One alias in one namespace is
 one Secret, so a second attachment of the agent with both is `invalid_parameters` at
 `$.parameters.alias`. A rotation checks none of this again. While an attachment lives, from the
 acceptance of its creation until its end was observed, a release of its service or of its
@@ -406,6 +410,74 @@ it is released while Argo CD still tries to deliver it, if the service answers.
 While the service does not answer, Argo CD tries again without end, and what the attachment names stays `in_use`. When the
 service is gone for good, [an operator ends it](../how-to/run-the-server.md#end-an-attachment-that-cannot-be-removed).
 
+### `object-storage`
+
+A bucket in a cloud, for objects. **Unproven**: no account of AWS has seen one. It exists only where the operator [offers a plan](../how-to/offer-a-plan.md) of it.
+Only pods with an [`access`](#access) can use it: [how](../how-to/use-object-storage.md).
+
+| Property | Value |
+|---|---|
+| Name of the bucket | `a2p-os-<name>-` and 12 digits that are this Capacity's own: a later one with the same name has another bucket |
+| Place | `region` and `residency` of the plan, in `GET /kinds` |
+| Who can reach it | The pods with an access, over TLS. Every kind of public access is blocked |
+| Encryption | At rest, with keys that S3 keeps |
+| Objects | They stay until somebody deletes them. An upload in parts that was not finished goes after 7 days |
+| Former versions | An object that is overwritten or deleted keeps its former version for the days of the plan. There is no other backup |
+| Size | a2p sets no limit |
+
+Its `connection`:
+
+```json
+{"interface": "s3", "attributes": {"bucket": "a2p-os-stems-3f9a1c20b7e4", "region": "eu-west-1"}}
+```
+
+**Made again.** When somebody deletes the bucket in the cloud, what happens depends on the tool. The phase says it, or the message of the condition `Available`:
+
+| Made by | After the bucket was deleted |
+|---|---|
+| Crossplane | It makes an empty one with the same name. The phase is `ready`, and the message goes on after `Every resource matches and works.`: `It was made again (<time>), because it had been removed: nothing that it held is left.` The message stays until the file on `main` changes. An event `capacity.observed` of the history has that condition, and stays. Neither is there when the server had not yet seen the former bucket work |
+| Terraform | `drifted`. It is not made again: release it, and request another one |
+
+**Release.** The bucket is removed only when it has no object, no former version and no delete marker. Otherwise nothing is removed, the phase is `failed` with the reason
+`release_failed`, and the name is not free. The release is tried again by itself, and ends once the bucket is empty: when the objects were deleted
+[before the release](../how-to/use-object-storage.md#release-it) and the last former version has expired, or when
+[an administrator of the account has emptied it](../how-to/empty-a-bucket.md).
+
+### `access`
+
+The use of an [`object-storage`](#object-storage) by the pods that run as one ServiceAccount of one `namespace` of the agent. **Unproven**, as the storage.
+There is no key and no Secret: a pod exchanges the token of its ServiceAccount for a session in the cloud, with what the `connection` says:
+
+```json
+{
+  "interface": "aws-role",
+  "attributes": {
+    "role_arn": "arn:aws:iam::111122223333:role/a2p/aws-dev-eu/a2p-acc-encoder-77b0e4159c2d",
+    "audience": "sts.amazonaws.com"
+  }
+}
+```
+
+`role_arn` is the role to take, and `audience` the one that the token must have. A session lasts one hour at most.
+
+| `role` | Allows |
+|---|---|
+| `read-only` | To list the objects and to read them, and to read a former version when its number is known |
+| `read-write` | That, and to write and delete objects, in parts too |
+
+Neither allows to list or delete former versions, or to change the bucket.
+
+**What it names.** Its `service` and its `namespace` follow the rules of an [attachment](#attachment), with the same refusals: each must be merged, be of the agent, and have no release under way.
+Both are `in_use` while the access lives. The ServiceAccount need not exist: a2p does not make it, and does not look for it. A second living access of the agent with the same service, namespace
+and `service_account` is `invalid_parameters` at `$.parameters.service_account`, whose content names the first one: change its `role` instead.
+
+**Where it is made.** Where its service is, by the same tool, whatever the policy says of placements.
+
+**Phases.** `ready` says that the role is in the cloud as `main` says. It does not say that a pod has used it. An access whose namespace is gone or belongs to another agent is `drifted`, with
+`The namespace of this access is gone or belongs to another agent, whose pods could use it: it must be released.`
+
+**Change and release.** After a release or a change to `read-only`, how long a session that a pod already has keeps its former rights was not measured.
+
 ## Phases
 
 The server observes every Capacity by itself, in GitLab and in the live resources: every 5 seconds after a change,
@@ -420,7 +492,8 @@ When GitLab does not answer, the last observation stays. After 3 minutes the pha
 with the reason `provider_unavailable`.
 
 What the server cannot read itself, it knows from the last job that looked. `observed_at` is then the time of that look. Once it is older than the
-[placement](cli.md#placements) allows, the phase is `unknown` with the reason `evidence_stale`. No kind of today is concerned: the resources of each are read live.
+[placement](cli.md#placements) allows, the phase is `unknown` with the reason `evidence_stale`, and the conditions `Applied` and `Available` say `The last evidence is of <time>. It was <status> then: <message>`.
+This is so for what Terraform makes in a cloud, which only its jobs can read. Everything else is read live.
 
 | Phase | Reason | Means |
 |---|---|---|
@@ -428,12 +501,12 @@ What the server cannot read itself, it knows from the last job that looked. `obs
 | `rejected` | `closed_without_merge` | It was closed without being merged |
 | `provisioning` | `awaiting_execution`, `executing` | Merged, not applied yet |
 | `reconciling` | `awaiting_provider` | Applied, and the provider has not reported success yet |
-| `ready` | `observed` | Every resource was read, matches `main` and works |
+| `ready` | `observed` | Every resource was read, matches `main` and works. The message of `Available` also says when a bucket [was made again](#object-storage), empty |
 | `degraded` | `provider_error` | Every resource matches, and the provider reports an error |
 | `drifted` | `differs_from_main` | Applied, then changed or deleted outside git. Not repaired by the server |
 | `failed` | `execution_failed`, `execution_canceled` | The execution failed or was canceled |
 | `failed` | `partially_applied` | It failed, and some resources match |
-| `failed` | `release_failed` | The removal was not executed, and some resources are left |
+| `failed` | `release_failed` | The removal was not executed, and some resources are left. So it is for a bucket that [is not empty](#object-storage) |
 | `releasing` | `awaiting_provider`, or a reason of the condition `Applied` | The removal is merged, and something is left or not executed |
 | `released` | `resources_gone` | The removal was executed and nothing is left |
 | `released` | `place_taken` | Another Capacity has the name since, and nobody looked at what is left |
@@ -472,13 +545,13 @@ A request that was understood and cannot be satisfied is answered with **200**, 
 
 | Code | Means |
 |---|---|
-| `invalid_parameters` | A field is unknown, missing, of another type, out of range or not a value that the kind lists, or a change would change a parameter that is `immutable`, or an attachment names what is not a merged Capacity of the agent, or an alias that another of its attachments has in the namespace. `path` names it |
-| `limit_exceeded` | Above this agent's limit, or a value that its policy does not list. The content states the limit or the allowed values |
+| `invalid_parameters` | A field is unknown, missing, of another type, out of range or not a value that the kind lists, or a change would change a parameter that is `immutable`, or an attachment or an access names what is not a merged Capacity of the agent, or an alias that another of its attachments has in the namespace, or a ServiceAccount that has an access to that service. `path` names it |
+| `limit_exceeded` | Above this agent's limit, or a value that its policy does not list, or one more of a kind than it may have at a time. The content states the limit or the allowed values |
 | `change_in_progress` | The Capacity has an open merge request |
 | `too_many_changes` | The agent has too many open merge requests |
 | `no_change` | The parameters are already those of `main` |
-| `in_use` | From `2026-12-25` on. A release of a Capacity that living attachments of the agent name as their service or their namespace. The content has their ids: release them first. It rests on the registry alone, so it lasts until a server has observed the end of the attachment. To an agent whose profile declares `2026-12-24` only, the answer is 403 `forbidden`, whose content says why and names no attachment |
-| `name_unavailable` | In use, or its resources or its removal are not finished |
+| `in_use` | From `2026-12-25` on. A release of a Capacity that living attachments or accesses of the agent name as their service or their namespace. The content has their ids: release them first. Of those whose kind only a later version has, it says how many there are. It rests on the registry alone, so it lasts until a server has observed their end. To an agent whose profile declares `2026-12-24` only, the answer is 403 `forbidden`, whose content says why and names none of them |
+| `name_unavailable` | In use, or its resources or its removal are not finished. Of a `namespace`, also when a living access of another agent still names a former one |
 | `already_released` | Nothing to change or release any more |
 | `not_found` | No such Capacity for this agent |
 | `capabilities_incompatible` | The profile does not declare the capability in a version the server has |
@@ -500,7 +573,7 @@ An object with `code` and `content`.
 | 422 | `profile_malformed`, `version_unsupported` |
 | 424 | `profile_unreachable` |
 | 500 | `internal_error` |
-| 502 | `upstream_refused`: GitLab refuses the server. The owner must act |
+| 502 | `upstream_refused`. With `Retry-After`: a system refuses the server. GitLab does so for about a minute, at most two, each time the platform [renews the server's token](../how-to/run-a2p-in-the-cluster.md#renew-the-credentials). Repeat with the same key. When it lasts longer the owner must act, and [an alert](../how-to/answer-an-alert.md#a2pcredentialisrefused) says so. Without `Retry-After`: GitLab did not take this request, and repeating it with the same key changes nothing. The [history](#reading-the-history) has the reason |
 | 503 | `upstream_unavailable`; `outcome_unknown`: the write may have happened. Repeat with the same key |
 
 ## What of UCP is verified

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/chussenot/a2p/internal/store"
+	"github.com/chussenot/a2p/internal/store/storetest"
 )
 
 func TestConfig(t *testing.T) {
@@ -38,6 +39,18 @@ func TestConfig(t *testing.T) {
 		"no database":            {w.database.ServerFile, ``},
 		"not JSON":               {`{"listen"`, `"listen"`},
 		"twice":                  {`"}}`, `"}} {}`},
+		"metrics for agents":     {`"listen"`, `"metrics_listen":"127.0.0.1:0","listen"`},
+		"metrics without a port": {`"listen"`, `"metrics_listen":"127.0.0.1","listen"`},
+		"metadata of a cloud":    {`"listen"`, `"agent_profile_networks":["10.0.0.0/8","169.0.0.0/8"],"listen"`},
+		"every network":          {`"listen"`, `"agent_profile_networks":["::/0"],"listen"`},
+		"address in a network":   {`"listen"`, `"agent_profile_networks":["10.0.0.1/8"],"listen"`},
+		"no day of the token":    {`"username"`, `"token_expires_file":"` + w.path("gitlab") + `","username"`},
+		"kubernetes without TLS": {`"kubernetes":{"url":"https`, `"kubernetes":{"url":"http`},
+		"cluster without TLS":    {`"listen"`, `"clusters":{"other":{"url":"http://x","ca_file":"` + w.path("ca") + `","token_file":"` + w.path("kube") + `"}},"listen"`},
+		"cluster without a file": {`"listen"`, `"clusters":{"other":{"url":"https://x","ca_file":"` + w.path("ca") + `"}},"listen"`},
+		"cluster not listed":     {`"listen"`, `"placements":[{"name":"far","provider":"kubernetes","cluster":"other","environment":"development"}],"listen"`},
+		"cluster of a2p":         {`"listen"`, `"clusters":{"other":{"url":"` + w.kube.URL + `","ca_file":"` + w.path("ca") + `","token_file":"` + w.path("kube") + `"}},"listen"`},
+		"cluster without a name": {`"listen"`, `"clusters":{"":{"url":"https://x","ca_file":"` + w.path("ca") + `","token_file":"` + w.path("kube") + `"}},"listen"`},
 	} {
 		if !strings.Contains(w.config, edit[0]) {
 			t.Fatalf("%s: the configuration has no %s", name, edit[0])
@@ -51,7 +64,11 @@ func TestConfig(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 			continue
 		}
-		wanted := map[string]string{"agents": "a2p agent import", "no database": "database.url_file is missing", "token file": w.path("absent")}
+		wanted := map[string]string{"agents": "a2p agent import", "no database": "database.url_file is missing", "token file": w.path("absent"),
+			"metrics for agents": "metrics_listen", "metrics without a port": "metrics_listen", "no day of the token": "gitlab.token_expires_file",
+			"kubernetes without TLS": "kubernetes.url: ", "cluster without TLS": "clusters.other.url", "cluster without a file": "clusters.other.token_file",
+			"cluster not listed": `placement "far": clusters has no "other"`, "cluster without a name": "clusters: ", "cluster of a2p": "clusters.other.url is that of kubernetes",
+			"metadata of a cloud": "agent_profile_networks: 169.0.0.0/8", "every network": "agent_profile_networks", "address in a network": "agent_profile_networks"}
 		if !strings.Contains(err.Error(), wanted[name]) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -73,8 +90,20 @@ func TestHealth(t *testing.T) {
 	if a := get("/readyz"); a.status != 503 || a.body["gitlab"] != "unavailable" || a.body["kubernetes"] != "ok" {
 		t.Errorf("readyz without GitLab: %d %s", a.status, a.raw)
 	}
-	if a := get("/healthz"); a.status != 200 {
-		t.Errorf("healthz without GitLab: %d", a.status)
+	for _, path := range []string{"/healthz", "/servez"} {
+		if a := get(path); a.status != 200 {
+			t.Errorf("%s without GitLab: %d", path, a.status)
+		}
+	}
+	w.server.stopping.Store(true)
+	if a := get("/servez"); a.status != 503 {
+		t.Errorf("servez of a server that stops: %d", a.status)
+	}
+	// What a failover leaves behind: it answers, and accepts no request.
+	storetest.Exec(t, w.database.URL, "ALTER DATABASE "+strings.TrimPrefix(w.database.URL.Path, "/")+" SET default_transaction_read_only = on")
+	w.server = w.start()
+	if a := get("/servez"); a.status != 503 || a.raw != "{\"status\":\"unavailable\"}\n" {
+		t.Errorf("servez with a database that is read-only: %d %q", a.status, a.raw)
 	}
 }
 

@@ -90,6 +90,7 @@ type attached struct {
 
 	phase, message string // of the last operation: none without a phase, and what Argo CD says of such a one without a message
 	synced         int    // the rotation of the source it synchronized, when it is not the file's
+	former         bool   // it synchronized the chart of another commit
 	some           string // the kind of the one resource it synchronized, as a repair does: all without
 	asked          string // more of the operation, as `"dryRun":true`
 	refused        string // what Kubernetes answered about an object
@@ -128,6 +129,10 @@ func (w *world) attached(a attached) {
 			w.t.Fatalf("the source has no %s: %s", was, desired)
 		}
 		return strings.Replace(string(desired), was, fmt.Sprintf(`"rotation":%d`, rotation), 1)
+	}
+	synced := source(a.synced)
+	if a.former {
+		synced = strings.Replace(synced, `"targetRevision":"main"`, `"targetRevision":"`+sha(1)+`"`, 1)
 	}
 	if a.sync == "" {
 		a.sync = "Synced"
@@ -172,7 +177,7 @@ func (w *world) attached(a attached) {
 			}
 		}
 		operation = fmt.Sprintf(`,"operationState":{"phase":%q,"message":%q,"operation":{"sync":{"prune":true,"revision":%q,"source":%s%s}},"syncResult":{"revision":%q,"source":%s,"resources":[%s]}}`,
-			a.phase, a.message, sha(2), source(a.synced), some, sha(2), source(a.synced), results)
+			a.phase, a.message, sha(2), synced, some, sha(2), synced, results)
 	}
 	content, _ := json.Marshal(object) // the keys in their order: spec is the last
 	live := fmt.Sprintf(`%s,"status":{"sync":{"status":%q,"comparedTo":{"source":%s}},"health":{"status":%q},"resources":%s,"conditions":%s%s}}`,
@@ -496,8 +501,11 @@ func TestAttachmentEvidence(t *testing.T) {
 		// 5. Ready when the last operation was for the desired source.
 		{"rule 5: a whole operation that succeeded for this rotation", &attached{phase: "Succeeded", message: wholeSync}, "ready observed", ""},
 		{"rule 5: the same, asked for in Argo CD", &attached{phase: "Succeeded", asked: `"syncStrategy":{"hook":{}}`}, "ready observed", ""},
+		{"rule 5: a new commit of the chart that changes nothing", &attached{phase: "Succeeded", former: true}, "ready observed", ""},
 		// 6. Reconciling.
 		{"rule 6: no operation yet", &attached{}, "reconciling awaiting_provider", "Argo CD has not delivered the credential of this rotation yet."},
+		{"rule 6: a new commit of the chart and another rotation", &attached{phase: "Succeeded", former: true, synced: 9}, "reconciling awaiting_provider", "Argo CD has not delivered the credential of this rotation yet."},
+		{"rule 1: a new commit of the chart that Argo CD has yet to apply", &attached{sync: "OutOfSync", phase: "Succeeded", former: true}, "reconciling awaiting_provider", "OutOfSync, Healthy"},
 		{"rule 6: the operation of the former rotation", &attached{phase: "Succeeded", synced: 9}, "reconciling awaiting_provider", "Argo CD has not delivered the credential of this rotation yet."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -1,0 +1,102 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetAccelerateConfiguration",
+        "s3:GetBucketAcl",
+        "s3:GetBucketCORS",
+        "s3:GetBucketLocation",
+        "s3:GetBucketLogging",
+        "s3:GetBucketObjectLockConfiguration",
+        "s3:GetBucketOwnershipControls",
+        "s3:GetBucketPolicy",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketRequestPayment",
+        "s3:GetBucketTagging",
+        "s3:GetBucketVersioning",
+        "s3:GetBucketWebsite",
+        "s3:GetEncryptionConfiguration",
+        "s3:GetLifecycleConfiguration",
+        "s3:GetReplicationConfiguration",
+        "s3:ListTagsForResource"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceAccount": "111122223333"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::a2p-os-*"
+    },
+    {
+      "Action": [
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole",
+        "iam:ListRolePolicies"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:iam::111122223333:role/a2p/aws-dev-eu/*"
+    },
+    {
+      "Action": "s3:CreateBucket",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "eu-west-1"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::a2p-os-*"
+    },
+    {
+      "Action": [
+        "s3:DeleteBucket",
+        "s3:PutBucketOwnershipControls",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketTagging",
+        "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutLifecycleConfiguration",
+        "s3:TagResource",
+        "s3:UntagResource"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceAccount": "111122223333"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::a2p-os-*"
+    },
+    {
+      "Action": [
+        "iam:CreateRole",
+        "iam:PutRolePermissionsBoundary",
+        "iam:PutRolePolicy"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::111122223333:policy/a2p-boundary"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:iam::111122223333:role/a2p/aws-dev-eu/*"
+    },
+    {
+      "Action": [
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateRole"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:iam::111122223333:role/a2p/aws-dev-eu/*"
+    }
+  ]
+}

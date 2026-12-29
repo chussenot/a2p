@@ -122,7 +122,8 @@ func TestSettingsOfAnOffering(t *testing.T) {
 		}
 		return p
 	}
-	good := []capacity.Placement{at("elsewhere", string(elsewhere)), at(capacity.Local, "")}
+	const charts = `{"project":"a2p-elsewhere","repository":"https://gitlab.example/platform/charts.git","revision":"%s"}`
+	good := []capacity.Placement{at("elsewhere", fmt.Sprintf(charts, strings.Repeat("a1", 20)))}
 	numbers := func(memory, storage any) capacity.Parameters {
 		return capacity.Parameters{"memory_mib": memory, "storage_mib": storage}
 	}
@@ -139,12 +140,17 @@ func TestSettingsOfAnOffering(t *testing.T) {
 		"no connections":       {"mysql", numbers(64, 256), good, "the setting max_connections must be a whole number from 10 to 1000"},
 		"not one of the kind":  {"redis", capacity.Parameters{"memory_mib": 64, "storage_mib": 256, "max_connections": 20}, good, "the module argocd has no setting max_connections for a redis"},
 		"none for this module": {"redis", numbers(64, 256), []capacity.Placement{at("bare", "")}, "the member argocd of the placement bare: there is none"},
-		"not known":            {"redis", numbers(64, 256), []capacity.Placement{at("a", `{"token":"x"}`)}, `the member argocd of the placement a: json: unknown field "token"`},
+		"none, in local":       {"redis", numbers(64, 256), []capacity.Placement{at(capacity.Local, "")}, "the member argocd of the placement local: there is none"},
+		"a branch or a tag": {"redis", numbers(64, 256), []capacity.Placement{at("a", fmt.Sprintf(charts, "main")), at("b", string(elsewhere))},
+			"the member argocd of the placement a: revision must be a commit, with its 40 digits: \"main\"\nthe member argocd of the placement b: revision must be a commit, with its 40 digits: \"v1.2.0\""},
+		"a part of a commit": {"redis", numbers(64, 256), []capacity.Placement{at("a", fmt.Sprintf(charts, "a1a1a1a"))},
+			"the member argocd of the placement a: revision must be a commit, with its 40 digits: \"a1a1a1a\""},
+		"not known": {"redis", numbers(64, 256), []capacity.Placement{at("a", `{"token":"x"}`)}, `the member argocd of the placement a: json: unknown field "token"`},
 		"no form": {"redis", numbers(64, 256), []capacity.Placement{at("a", `{"project":"A","repository":"https://a:b@x/y","revision":"-x"}`)},
 			"the member argocd of the placement a: project has not the form of one: \"A\"\nthe member argocd of the placement a: repository has not the form of one: \"https://a:b@x/y\"\nthe member argocd of the placement a: revision has not the form of one: \"-x\""},
 	} {
 		got := ""
-		if err := errors.Join(New(nil, nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, tt.places)...); err != nil {
+		if err := errors.Join(New(nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, tt.places)...); err != nil {
 			got = err.Error()
 		}
 		if got != tt.want {
@@ -157,8 +163,8 @@ func TestSettingsOfAnOffering(t *testing.T) {
 func TestParentOfAPlacement(t *testing.T) {
 	for name, k := range map[string]runplanetest.Kind{"a2p-redis": kind("redis"), "a2p-placement-elsewhere": placed("redis")} {
 		o := &runplanetest.Objects{}
-		_, err := New(&runplanetest.GitLab{}, o).Observe(context.Background(), runplane.Look{
-			Order: k.Whole("x", "alice", capacity.Parameters{"plan": "small"}), OnMain: true, Accepted: strings.Repeat("a", 40), Log: slog.New(slog.DiscardHandler),
+		_, err := New(&runplanetest.GitLab{}).Observe(context.Background(), runplane.Look{
+			Order: k.Whole("x", "alice", capacity.Parameters{"plan": "small"}), OnMain: true, Accepted: strings.Repeat("a", 40), Cluster: o, Log: slog.New(slog.DiscardHandler),
 		})
 		if err != nil || len(o.Asked) == 0 || o.Asked[0] != applicationPath(name) {
 			t.Errorf("asked for %v, want %s first: %v", o.Asked, name, err)

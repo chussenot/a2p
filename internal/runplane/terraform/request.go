@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/runplane"
@@ -20,6 +21,8 @@ type Request struct {
 	// UID is what the state is kept under, and what says that a resource belongs to this Capacity.
 	UID   string `json:"uid"`
 	Owner string `json:"owner"`
+	// ServiceUID is the id of the Capacity that the parameter service names: another one can have its name later.
+	ServiceUID string `json:"service_uid,omitempty"`
 	// Target is where a placement in a cloud is, as a2p knows it, and nil for another one.
 	Target     *Target             `json:"target,omitempty"`
 	Parameters capacity.Parameters `json:"parameters"`
@@ -37,22 +40,34 @@ const rootModule = "root_module"
 
 var ownerPattern = regexp.MustCompile(`^agt-[0-9a-f]{32}$`)
 
-// Directory has the files of format 2 of a placement, in one directory for each kind.
-func Directory(placement string) string { return runplane.Root + "/terraform/" + placement + "/" }
+// name is that of the module for the placements in the cluster. The one for a cloud has the provider after it.
+const name = "terraform"
 
-func pathOf(placement, kind, name string) string {
-	return Directory(placement) + kind + "/" + name + ".json"
+// Module is the name of the one whose Capacities are made in the placements of a provider.
+func Module(provider string) string {
+	if provider == "kubernetes" {
+		return name
+	}
+	return name + "-" + provider
 }
 
-// ReadRequest reads the file of a placement at a path of main. With an error, the request has what could be read:
-// Identified says whether it is enough to end the Capacity.
-func ReadRequest(placement, path string, content []byte) (r Request, err error) {
+// IsModule says whether a module has files of this form.
+func IsModule(module string) bool { return module == name || strings.HasPrefix(module, name+"-") }
+
+// Directory has the files of format 2 of a placement, in one directory for each kind.
+func Directory(module, placement string) string {
+	return runplane.Root + "/" + module + "/" + placement + "/"
+}
+
+// ReadRequest reads the file at a path of main, in the directory of a module and a placement. With an error, the
+// request has what could be read: Identified says whether it is enough to end the Capacity.
+func ReadRequest(directory, path string, content []byte) (r Request, err error) {
 	if err := capacity.DecodeStrict(content, &r); err != nil {
 		r = Request{}
 		_ = json.Unmarshal(content, &r)
 		return r, err
 	}
-	if err := r.Identified(placement, path); err != nil {
+	if err := r.Identified(directory, path); err != nil {
 		return r, err
 	}
 	switch {
@@ -60,16 +75,18 @@ func ReadRequest(placement, path string, content []byte) (r Request, err error) 
 		return r, fmt.Errorf("the file has format %d", r.Format)
 	case r.Target != nil && (r.Target.Account == "" || r.Target.Region == ""):
 		return r, errors.New("the file has half a target")
+	case r.ServiceUID != "" && !documentUID.MatchString(r.ServiceUID):
+		return r, errors.New("the file has no id of its service")
 	}
 	return r, capacity.Lookup(r.Kind).Fits(r.Parameters)
 }
 
 // Identified says whether the file names one Capacity, its owner and its root module, and is where it belongs.
-func (r Request) Identified(placement, path string) error {
+func (r Request) Identified(directory, path string) error {
 	switch {
 	case !documentUID.MatchString(r.UID):
 		return errors.New("the file has no uid")
-	case capacity.Lookup(r.Kind) == nil || !capacity.ValidName(r.Name) || path != pathOf(placement, r.Kind, r.Name):
+	case capacity.Lookup(r.Kind) == nil || !capacity.ValidName(r.Name) || path != directory+r.Kind+"/"+r.Name+".json":
 		return errors.New("the file is not that of the Capacity which its path names")
 	case !ownerPattern.MatchString(r.Owner):
 		return errors.New("the file has no owner")

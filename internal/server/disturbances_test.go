@@ -165,7 +165,7 @@ func disturbedHistory(t *testing.T, seed uint64) {
 			}
 		}
 		for range 6 {
-			found, err := s.observeNext(t.Context())
+			found, err := s.observeNext(t.Context(), "")
 			if err != nil {
 				t.Error(err)
 			}

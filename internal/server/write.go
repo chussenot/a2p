@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"regexp"
@@ -312,6 +313,10 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 	if r, err := w.replay(ctx, s); r != nil || err != nil {
 		return r, false, err
 	}
+	// A server that runs with a former configuration would look for the Capacity, and write its file, for another place.
+	if err := store.CheckPlacements(ctx, s.database, s.modules.Placements); err != nil {
+		return nil, false, databaseError(err)
+	}
 	latest, err := store.LatestRequest(ctx, s.database, w.kind.Name, w.name)
 	if err != nil {
 		return nil, false, databaseError(err)
@@ -371,14 +376,15 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 // its placements that the policy lists, or where the service is that it names. The transaction finds out when
 // the policy, or one of the references, is not the same any more.
 func (s *Server) place(ctx context.Context, w *write, a *store.Acceptance) error {
-	service, err := s.checkReferences(ctx, w, a)
+	named, err := s.checkReferences(ctx, w, a)
 	if err != nil {
 		return err
 	}
+	service, namespace := named["service"], named["namespace"]
 	var offering capacity.Offering
 	var offered bool
 	if service != nil {
-		offering, offered = s.modules.At(w.kind, service.Placement)
+		offering, offered = s.modules.At(w.kind, service.Module, service.Placement)
 		a.Placement = s.modules.Placements[service.Placement]
 	} else {
 		plan, _ := w.parameters["plan"].(string)
@@ -386,6 +392,9 @@ func (s *Server) place(ctx context.Context, w *write, a *store.Acceptance) error
 	}
 	if !offered { // a kind without plans: checkPolicy has seen those of the others
 		return errForbidden
+	}
+	if namespace != nil && s.modules.Placements[namespace.Placement].Cluster != a.Placement.Cluster {
+		return invalid(capacity.Problem{Path: "$.parameters.namespace", Content: "the service cannot be used from this namespace, which is in another cluster"})
 	}
 	way := s.modules.Way(offering, a.Placement.Name)
 	if a.Module, a.Format = way.Module, way.Format; !offering.Declared {
@@ -401,9 +410,10 @@ func (s *Server) place(ctx context.Context, w *write, a *store.Acceptance) error
 // checkReferences reads on main the files of what a creation names, as the file of a Capacity
 // that is changed is read: each must be there, with the id of the agent as its owner. It comes
 // after the policy and before the name's availability, and the store asks the registry in the
-// transaction. The first refusal alone is reported. The service is that of an attachment, else nil.
-func (s *Server) checkReferences(ctx context.Context, w *write, a *store.Acceptance) (service *store.Request, err error) {
+// transaction. The first refusal alone is reported. It returns the latest request of each, by the parameter.
+func (s *Server) checkReferences(ctx context.Context, w *write, a *store.Acceptance) (map[string]*store.Request, error) {
 	a.Named = map[string]string{}
+	named := map[string]*store.Request{}
 	for _, reference := range w.kind.References(w.parameters) {
 		latest, err := store.LatestRequest(ctx, s.database, reference.Kind.Name, reference.Name)
 		if err != nil {
@@ -420,12 +430,9 @@ func (s *Server) checkReferences(ctx context.Context, w *write, a *store.Accepta
 		if t.owner != w.agent.ID || t.parameters == nil { // the file can be of another Capacity of the agent
 			return nil, notYours(reference.Parameter)
 		}
-		a.Named[reference.Parameter] = latest.CapacityUID
-		if reference.Kind.Attachable {
-			service = latest
-		}
+		a.Named[reference.Parameter], named[reference.Parameter] = latest.CapacityUID, latest
 	}
-	return service, nil
+	return named, nil
 }
 
 // notYours refuses what an attachment names: one message whether it does not exist, is another
@@ -436,9 +443,33 @@ func notYours(parameter string) *outcome {
 		Content: parameter + " must name a Capacity of yours that is merged and has no release under way"})
 }
 
-// namedByAttachments says why a release is refused to an agent whose version of the capability
-// has no in_use: it names no attachment, a kind that does not exist for it.
-const namedByAttachments = "Attachments name this Capacity: release them first. A profile that declares 2026-12-25 sees them."
+// namedByOthers says why a release is refused to an agent for whose version of the capability the kinds do not
+// exist that it rests on.
+const namedByOthers = "Other Capacities name this one: release them first. A profile that declares a later version sees them."
+
+// inUse refuses a release because of these Capacities. A version reads of those whose kind it has, and that there
+// are others.
+func inUse(version string, users []string) *outcome {
+	what, content := "attachments", namedByOthers
+	var seen []string
+	for _, id := range users {
+		if k, _ := capacity.ParseID(id); k.In(version) {
+			seen = append(seen, id)
+			if k != capacity.Attachment {
+				what = "Capacities"
+			}
+		}
+	}
+	if len(seen) > 0 {
+		content = fmt.Sprintf("These %s name it: %s. Release them first.", what, strings.Join(seen, ", "))
+		if others := len(users) - len(seen); others > 0 {
+			content += fmt.Sprintf(" Others that name it: %d. A profile that declares a later version sees them.", others)
+		}
+	}
+	o := refuse(store.InUse, "%s", content)
+	o.former = namedByOthers
+	return o
+}
 
 var errReleased = refuse("already_released", "This Capacity is released or being released.")
 
@@ -463,6 +494,8 @@ func (w *write) refusal(r *store.Refused) error {
 	switch r.Reason {
 	case store.NameUnavailable:
 		return refuse(r.Reason, "The name %s is in use, or not yet free again.", w.name)
+	case store.LimitExceeded:
+		return refuse(r.Reason, "You may have %d of the kind %s at a time. One that you release counts until it is released.", *w.agent.Policy.Kinds[w.kind.Name].MaxCapacities, w.kind.Name)
 	case store.TooManyChanges:
 		return refuse(r.Reason, "You have %d open changes, and may have %d.", len(r.Open), w.agent.Policy.MaxOpenChanges)
 	case store.ChangeInProgress:
@@ -471,16 +504,11 @@ func (w *write) refusal(r *store.Refused) error {
 		}
 		return refuse(r.Reason, "A request for this Capacity is being submitted.")
 	case store.InUse:
-		ids := make([]string, len(r.Attachments))
-		for i, name := range r.Attachments {
-			ids[i] = capacity.ID(capacity.Attachment.Name, name)
-		}
-		o := refuse(r.Reason, "These attachments name it: %s. Release them first.", strings.Join(ids, ", "))
-		o.former = namedByAttachments
-		return o
+		return inUse(w.call.version, r.Users)
 	case store.InvalidParameters:
-		if r.Parameter == "alias" {
-			return invalid(capacity.Problem{Path: "$.parameters.alias", Content: "alias must not be that of another attachment of yours in the same namespace"})
+		if len(r.Users) > 0 {
+			return invalid(capacity.Problem{Path: "$.parameters." + r.Parameter,
+				Content: fmt.Sprintf("%s %s: %s", r.Parameter, w.kind.Taken, strings.Join(r.Users, ", "))})
 		}
 		return notYours(r.Parameter)
 	}
@@ -497,7 +525,10 @@ func (s *Server) checkPolicy(w *write, latest *store.Request) error {
 	if w.action == capacity.Create {
 		values = map[string][]string{}
 		maps.Copy(values, policy.Values)
-		offered, _ := s.modules.Parameters(w.kind, w.agent.Policy)
+		offered, ok := s.modules.Parameters(w.kind, w.agent.Policy)
+		if !ok && w.kind.Declared { // nobody offers it to this agent, so that its list does not have it either
+			return errForbidden
+		}
 		for _, p := range offered {
 			if p.Name == "plan" { // those in a placement that the policy opens
 				values[p.Name] = p.Values

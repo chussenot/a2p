@@ -10,8 +10,8 @@ A namespace that an [offering](../reference/cli.md#offerings) made comes from a 
 [`terraform/modules/`](../../terraform/modules/). A version that is in use never changes: an improvement is the next version.
 What each file must have is in the [reference](../reference/a2p-terraform.md#root-module).
 
-This page gives containers a greater default limit of memory with version 2 of `kubernetes/namespace`. The module `terraform` of a2p makes a
-`namespace` of the provider `kubernetes` and nothing else: another kind or another provider needs code in
+This page gives containers a greater default limit of memory with version 2 of `kubernetes/namespace`. The modules `terraform` and `terraform-aws` of a2p make a
+`namespace` of the provider `kubernetes`, an `object-storage` and an `access` of `aws`, and nothing else: another kind or another provider needs code in
 [`internal/runplane/terraform/`](../../internal/runplane/terraform/) first.
 
 ## Write the version
@@ -109,4 +109,4 @@ file names its version.
 
 A version that the image lacks shows here: `the image has no version 2 of the root module for a namespace`.
 
-A namespace that exists keeps its version, also when its agent changes it later. There is no command yet that gives it the new one.
+A namespace that exists keeps its version, also when its agent changes it later. [Roll the new one out](roll-out-a-version.md#a-root-module) to give it to those that exist.

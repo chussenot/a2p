@@ -59,7 +59,9 @@ type application struct {
 
 // syncRetry is how often Argo CD makes a failed synchronization again, and how long it waits.
 type syncRetry struct {
-	Limit   int `json:"limit"`
+	Limit int `json:"limit"`
+	// Refresh has each attempt take the values that main has by then.
+	Refresh bool `json:"refresh,omitempty"`
 	Backoff struct {
 		Duration    string `json:"duration"`
 		Factor      int    `json:"factor"`
@@ -91,6 +93,18 @@ func newApplication(o runplane.Order, chart string, values any) application {
 	a.Spec.Source.Helm.ValuesObject, _ = json.Marshal(values) // strings and whole numbers: it cannot fail
 	a.Spec.Destination.Server = "https://kubernetes.default.svc"
 	a.Spec.SyncPolicy.Automated.Prune, a.Spec.SyncPolicy.Automated.SelfHeal = true, true
+	return a
+}
+
+// withJobs is for a chart with a job that runs after a deletion.
+func (a application) withJobs() application {
+	// Argo CD adds the two of that job, and the parent removes what the file does not have: without
+	// them here, the job would not run.
+	a.Metadata.Finalizers = append(a.Metadata.Finalizers, "post-delete-finalizer.argocd.argoproj.io", "post-delete-finalizer.argocd.argoproj.io/cleanup")
+	// A deletion waits for the retries of a failing synchronization: five, with the waits of a2p-caches.
+	a.Spec.SyncPolicy.Retry = &syncRetry{Limit: 5}
+	b := &a.Spec.SyncPolicy.Retry.Backoff
+	b.Duration, b.Factor, b.MaxDuration = "10s", 2, "1m"
 	return a
 }
 
@@ -200,15 +214,7 @@ var attachment = format{
 		if o.Format > 1 && o.Settings != nil {
 			v.UID, v.ServiceUID = o.UID, o.Settings.Service
 		}
-		a := newApplication(o, "attachment", v)
-		// Argo CD adds the two of the job that drops the user, and a2p-attachments removes
-		// what the file does not have: without them here, the user would stay.
-		a.Metadata.Finalizers = append(a.Metadata.Finalizers, "post-delete-finalizer.argocd.argoproj.io", "post-delete-finalizer.argocd.argoproj.io/cleanup")
-		// A deletion waits for the retries of a failing synchronization: five, with the waits of a2p-caches.
-		retry := &syncRetry{Limit: 5}
-		retry.Backoff.Duration, retry.Backoff.Factor, retry.Backoff.MaxDuration = "10s", 2, "1m"
-		a.Spec.SyncPolicy.Retry = retry
-		return a
+		return newApplication(o, "attachment", v).withJobs()
 	},
 	parse: func(at runplane.Order, content []byte) (runplane.Order, error) {
 		var v attachmentValues

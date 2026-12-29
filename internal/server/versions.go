@@ -29,7 +29,7 @@ func kindIn(version string, k *capacity.Kind, engine string, parameters []capaci
 			}
 		}
 		d := map[string]any{"kind": k.Name, "description": k.Description, "provisioner": engine, "parameters": parameters}
-		if added && k.Attachable {
+		if added && k.ConnectsBy == "attachment" {
 			d["attachable"] = true
 		}
 		return d
@@ -48,8 +48,8 @@ func kindIn(version string, k *capacity.Kind, engine string, parameters []capaci
 	if len(k.Attributes) > 0 {
 		d["description"] = fmt.Sprintf("%s Its connection has the interface %s and the attributes %s.", k.Description, k.Interface, listed(k.Attributes))
 	}
-	if k.Attachable {
-		d["connects_by"] = "attachment"
+	if k.ConnectsBy != "" {
+		d["connects_by"] = k.ConnectsBy
 	}
 	return d
 }

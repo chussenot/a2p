@@ -57,13 +57,15 @@ type syncedResource struct {
 	Message   string `json:"message"`
 }
 
-// withoutPlace keeps from an agent where its Capacity is. Argo CD's own words can name the project of the
-// placement: they are for the log then.
+// withoutPlace keeps from an agent where its Capacity is. Argo CD's own words can name the placement, or the project,
+// the repository or the revision that it has: they are for the log then.
 func withoutPlace(s *runplane.Sight, message string) string {
 	if s.Format == 1 || message == "" {
 		return message
 	}
-	if p, err := placeOf(s.Settings); err == nil && (p.Project == ofTheCode.Project || !strings.Contains(message, p.Project)) {
+	if p, err := placeOf(s.Settings); err == nil && !slices.ContainsFunc([][2]string{
+		{s.Placement.Name, capacity.Local}, {p.Project, ofTheCode.Project}, {p.Repository, ""}, {p.Revision, ofTheCode.Revision},
+	}, func(of [2]string) bool { return of[0] != of[1] && strings.Contains(message, of[0]) }) {
 		return message
 	}
 	s.Log.Warn("argocd", "application", s.ResourceName(), "message", message)
@@ -146,7 +148,9 @@ func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits,
 		return &runplane.Run{ID: revision + " " + began.UTC().Format(time.RFC3339), Revision: revision, Began: began, Ended: ended}
 	}
 	if covered && !operation.StartedAt.IsZero() {
-		run = runOf(revision, operation.StartedAt, operation.FinishedAt)
+		if run = runOf(revision, operation.StartedAt, operation.FinishedAt); operation.Phase == "Running" {
+			run.Ended = time.Time{} // it is the end of an attempt, and the operation tries again
+		}
 	}
 	applied := runplane.Evidence{Execution: capacity.Executed, Message: "Argo CD applied it.", Run: run}
 	name := s.ResourceName()
