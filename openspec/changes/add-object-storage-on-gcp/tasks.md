@@ -15,7 +15,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [ ] 2.1 The two root modules, the backend, the provider in the image, the module `terraform-gcp`, the jobs with Google's federation
 - Files: `terraform/modules/gcp/`, `internal/runplane/terraform/`, `cmd/a2p-terraform/`, `templates/a2p-terraform.yml`
-- Requirements: capacity-object-storage: all; capacity-access: An identity is one workload of one trust domain; An access is no more than its role; cloud-placement: Clouds are told apart where they differ
+- Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: Clouds are told apart where they differ
 - Depends on: add-object-storage-on-aws 4, add-object-storage-on-aws 5
 - Proof: `mise run check`
 
@@ -23,7 +23,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [ ] 3.1 The two charts, the packages, the placement's namespace and configuration, the module `crossplane-gcp`; the same names as Terraform's
 - Files: `platform/{object-storage-gcp,access-gcp,gcp-provider,placement-gcp}/`, `internal/runplane/crossplane/`, `scripts/placement.sh`, `terraform/bootstrap/gcp/`
-- Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: A name proves nothing; cloud-placement: Another role replaces the former one
+- Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: A name proves nothing; cloud-placement: What an engine takes over is stated; cloud-placement: Another role replaces the former one
 - Depends on: 2, run-crossplane-on-aws 4
 - Proof: `mise run check`
 

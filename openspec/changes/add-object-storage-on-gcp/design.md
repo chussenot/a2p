@@ -11,7 +11,7 @@ Decisions as for AWS. What is different, and only that.
 
 A bucket has all its settings in one resource: uniform access, public access prevention *enforced*, versioning, expiry of former versions, a location that is one region, and soft delete with the days of the plan. The API accepts plain HTTP by default. The bootstrap sets the policy `storage.secureHttpTransport` on the project, and the scenario tries it.
 
-Settings of an offering: `expire_noncurrent_days` from 1 to 365; `soft_delete_days` from 7 to 90. Google allows 0; an offering does not, because a writer can delete versions here (see [Access](#access)).
+Settings of an offering: `expire_noncurrent_days` from 1 to 365; `soft_delete_days` from 7 to 90. Google allows 0; an offering does not, because a writer can delete versions here (see [Access](#access)). The root module and the chart refuse other values too, because a person can write a file. On AWS that is not needed: S3 itself refuses 0 days.
 
 - **Name**: as on AWS, `a2p-os-<name>-<uid12>`. Names are global here too, and a name says nothing about the project. Google's provider for Crossplane adopts a bucket of that name in *any* project that lets it (read in its source: it only records the number of the project). Somebody who reads the merge request could make it first and get the agent's objects. So the number of the project and the label with the `uid` are part of the evidence: a bucket
   without the placement's number is `failed`, never `ready`, and the job that checks a grant refuses it too, for which it gets `get` on `Bucket`, as `find` does for Terraform.
@@ -23,6 +23,8 @@ Settings of an offering: `expire_noncurrent_days` from 1 to 365; `soft_delete_da
 The member is the principal of the ServiceAccount:
 
 `principal://iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/subject/ns/<namespace>/sa/<name>` for GKE, and `…/subject/system:serviceaccount:<namespace>:<name>` for a pool that trusts another cluster.
+
+Google refuses a subject of more than 127 characters, and the longest names that a2p takes give 133. The root module and the chart refuse such a pair: a grant to it would look right, and no pod could ever use it.
 
 | Role | Roles of Cloud Storage |
 |---|---|
@@ -47,12 +49,13 @@ The project must be in an organisation, and its administrator needs the right to
 | Only a2p's buckets | The custom role for buckets is bound with a condition on the name of the resource. The right to create knows no name: a custom constraint of the organisation refuses every bucket of the project whose name begins with neither `a2p-os-` nor `a2p-state-`, or that is in another region |
 | Only listed grants | Setting the policy of a bucket is in the custom role; the condition on `iam.googleapis.com/modifiedGrantsByRole` allows two roles. Google documents that attribute for Cloud Storage in the policy of a project; the scenario tries it |
 | No plain HTTP | Policy `storage.secureHttpTransport` |
-| No account keys, no HMAC keys | Policies `iam.disableServiceAccountKeyCreation`, and `storage.restrictAuthTypes` for signatures with an HMAC key |
+| No account keys, no HMAC keys | Policies `iam.disableServiceAccountKeyCreation` and `iam.disableServiceAccountKeyUpload`, and `storage.restrictAuthTypes` for signatures with an HMAC key |
+| No rights by a basic role | Google gives Viewers, Editors and Owners of a project rights on each new bucket. `iam.automaticIamGrantsForDefaultServiceAccounts` makes no default account an Editor. That nobody else is one, an administrator looks at |
 | Two trust domains | Two projects, because one pool gives the same identity to the same names in all its clusters |
 
-The conditions are in the policy of the project, on which `a2p-apply` has no right: it cannot take one off itself. It chooses *whom* it gives one of the two roles, and no condition limits that. So a stolen `a2p-apply` can open the buckets of its placement to anyone; `iam.managed.allowedPolicyMembers` closes that, for an administrator who can list all members of the project. The documentation says so.
+The conditions are in the policy of the project, on which `a2p-apply` has no right: it cannot take one off itself. It chooses *whom* it gives one of the two roles, and no condition limits that. So a stolen `a2p-apply` can open the buckets of its placement to anyone; `iam.managed.allowedPolicyMembers` closes that, for an administrator who can list all members of the project. Both engines look only at their own grant on a bucket, so a2p sees no other. Google's audit log has each change of a policy, with the account and the job behind it. The documentation says so.
 
-Deleted pools and custom roles keep their ids for about a month. A second bootstrap of one project in that time has to bring them back first.
+A deleted pool or provider keeps its id for 30 days, and can be brought back for as long. A custom role can be brought back for 7 days only, and its id is free after up to 44. So a second bootstrap of one project brings them back first, or, for the roles, waits.
 
 With `crossplane = true`, the project also trusts the provider of Crossplane, see [Crossplane](#crossplane).
 
@@ -83,7 +86,7 @@ proves what this provider sends and what it reads back, and nothing about Google
 
 - **Values**: those of AWS, and `softDeleteDays` for a storage. `account` is the id of the project. `number` is its number, and `audience` is what the agent is told. The admission policy lets a value be one word, so the audience of a pool is `NUMBER.POOL.PROVIDER` there, and that of GKE is as it is.
 - **The pool** whose pods are meant is a file of the chart, `platform/access-gcp/files/pools/<placement>`. No request may choose it. The pool has the number of the project in its name, and an access whose file has another number is not rendered: the job compares the bucket with that number.
-- **The object of a grant** has the role in its name: `a2p-acc-<name>-read-only` or `a2p-acc-<name>-read-write`. So another role is another object. Argo CD makes it and then removes the former one, `PruneLast`, so the pods always have one. As long as both are there, or the former one only, the Capacity is not `ready`.
+- **The object of a grant** has the role in its name: `a2p-acc-<name>-read-only` or `a2p-acc-<name>-read-write`. So another role is another object. Argo CD makes it and then removes the former one, `PruneLast`, so the pods always have one. As long as both are there, or the former one only, the Capacity is not `ready`. This holds within one cluster: when it is lost in between, the new one makes only the object of the new role, and the grant of the former one stays at Google unseen. The recovery has a step for it.
 - **The chart states the external name** of a grant, so that a new cluster finds it before a release can remove its object.
 - **The script of the jobs** is the same file for both clouds. It knows Google by `NUMBER`, which only these charts give.
 
@@ -107,7 +110,7 @@ The table of AWS, and before "`Ready` is not `True`":
 | `status.atProvider.labels` has another id or owner | `matching` | Broken |
 | The object of the other role is there | `different` | |
 
-The first two are about a bucket that somebody else made. The provider takes it over, and with rights on it writes the labels too, so the number is what counts. The job `begin` of an access waits until the bucket of its service was read, and refuses one with another number or another id. So nobody gets a grant on a bucket of a stranger.
+The first two are about a bucket that somebody else made. The provider takes it over, and with rights on it writes the labels too, so the number is what counts. The labels are only seen until then: in the project of the placement, a file with the name and the id of a bucket that Terraform made, or that another file had, gets the bucket within moments. Only the review of a file that a2p did not write prevents that, as on AWS. The job `begin` of an access waits until the bucket of its service was read, and refuses one with another number or another id. So nobody gets a grant on a bucket of a stranger.
 
 The messages with the name of the placement, the project or its number are for the log, those of an access too: its connection does not say the project, as the name of a role on AWS does.
 

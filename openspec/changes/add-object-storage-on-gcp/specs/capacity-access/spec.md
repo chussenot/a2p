@@ -25,3 +25,10 @@ A grant SHALL be for the ServiceAccount of one cluster, or of clusters that trus
 #### Scenario: Same names in a foreign cluster
 - **WHEN** a cluster that the placement does not trust has the same namespace and ServiceAccount
 - **THEN** its pods are refused
+
+### Requirement: An identity that the cloud cannot take is refused
+Where a cloud limits the length of an identity, an access whose namespace and ServiceAccount have longer names SHALL be refused before a grant is made, with the reason, and the documentation SHALL state the limit.
+
+#### Scenario: Longest names
+- **WHEN** an access on Google Cloud, for a pool of its own, names a namespace of 40 characters and a ServiceAccount of 63
+- **THEN** there is no grant, and the message names the limit of 127 characters

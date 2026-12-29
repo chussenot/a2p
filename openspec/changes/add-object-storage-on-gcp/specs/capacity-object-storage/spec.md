@@ -19,3 +19,10 @@ When a provider keeps deleted storage for a time, the merge request of the relea
 #### Scenario: Soft delete
 - **WHEN** a storage on GCP with 7 days of soft delete is released
 - **THEN** the merge request says that Google keeps it for 7 days, and the phase is `released` once the bucket is deleted
+
+### Requirement: No file turns recovery off
+On Google Cloud, former versions SHALL be kept for 1 to 365 days and what was deleted for 7 to 90. Where Google takes another value, the engine SHALL refuse it itself, whoever wrote the file.
+
+#### Scenario: File written by hand
+- **WHEN** a file on `main` that a2p did not write says 0 days for one of the two
+- **THEN** the engine makes and changes nothing
