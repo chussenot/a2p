@@ -37,8 +37,8 @@ audience: contributors, maintainers
 | 2 | Usage error |
 
 The log has, for each Capacity, `== <command> <id>, <uid> at <commit>`, Terraform's plan, the errors of Terraform with
-their details, and `FAILED: <uid>: <message>`. Then it counts: `apply: 2 of 3`. Its first line has the audience,
-`job_project_id` and `ref_protected` of the job's GitLab id token, never the token.
+their details, and `FAILED: <uid>: <message>`. Then it counts: `apply: 2 of 3`. Its first line has the audience
+and the subject of the job's GitLab id token, never the token.
 
 Before it changes something, the program reads `main` again. When `main` or the state changed meanwhile, it starts that
 Capacity again: 5 tries at most.

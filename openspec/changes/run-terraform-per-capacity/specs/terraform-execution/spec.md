@@ -48,11 +48,15 @@ The definition of the jobs SHALL be in a project that a2p's account cannot write
 - **THEN** it has a pipeline from the pipelines project, though a2p's token can neither read nor write that project
 
 ### Requirement: Tokens of a job are for one placement and one command
-An identity token that a job can exchange in a cloud SHALL name, in its audience, one placement and whether the job plans or applies. The definition of the job SHALL set it. A job SHALL have no token for a placement whose Capacities it does not handle.
+An identity token that a job can exchange in a cloud SHALL name, in its audience, one placement and whether the job plans or applies. The definition of the job SHALL set it. Its subject SHALL begin with the number of the project whose job runs, not with a path, which can have been another project's, and SHALL say whether the branch is protected. A job SHALL have no token for a placement whose Capacities it does not handle.
 
 #### Scenario: Token of a scheduled look
 - **WHEN** the claims of the token of a `refresh` job are read
 - **THEN** its audience is the one for planning in this placement, though the job runs on protected `main`
+
+#### Scenario: Project at a path that another one had
+- **WHEN** `root/a2p` was renamed and a new project has this path
+- **THEN** its jobs get tokens, with a subject that differs from that of the former project
 
 ### Requirement: An execution converges on the newest main
 An execution SHALL bring a Capacity to what the newest `main` says, whatever commit started it. When `main` or the state changed after it read the file, it SHALL begin again and SHALL NOT apply what it had read. It SHALL remove resources only when a merged commit removed the file of this very Capacity; that the file could not be read, or is not there for another reason, SHALL be a failure.

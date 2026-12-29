@@ -166,6 +166,8 @@ cluster once that person starts a pipeline there, as today. That identity can on
 
 The project in the token must be the one whose job runs. GitLab's `project_id` is not that: in a pipeline for a merge request between forks it is the project of the branch, so somebody could run a job of their own in a fork and get a token with the number of `root/a2p`. `job_project_id` is, since GitLab 19.5 (read in the source of our 19.7), and `root/a2p` allows no forks.
 
+`sub` has it, because AWS can test nothing else beside `aud`: `scripts/gitlab.sh` sets `ci_id_token_sub_claim_components` to `job_project_id`, `ref_type`, `ref`, `ref_protected`. GitLab's default begins with the path. A path can go to another project, so our GitLab refuses to run a job with an identity token there (`id_token_burned_project_path`, found by the first run on the cluster), and a role that trusts a path would trust whoever has it next. The program prints audience and subject, for whoever writes the trust.
+
 Every job on `main` has the same `sub` in its identity token, so `sub` alone would let a job of one placement take the role of another, and the refresh take the role that applies. GitLab lets the *definition of the job* name the audience, and a cloud can test it: each job gets `aud: a2p:<placement>:<plan|apply>`. Because definitions are out of
 reach of a2p and of branches, and a runner gets only the jobs with its tags, a runner of one placement never sees a token for another. The change for each cloud tests both claims.
 

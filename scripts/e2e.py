@@ -1018,8 +1018,9 @@ def states(stage):
           and quota_of("e2e-p")["pods"] == "40", document)
     logs = {name: owner.said(night[name]) for name in night} | {"apply local": owner.said(jobs[0])}
     for name, command in ("refresh local", "plan"), ("finish local", "apply"), ("apply local", "apply"):
-        found = re.search(r"identity: audience (\S+), job_project_id (\d+), ref_protected (\w+)", logs[name])
-        check(f"the token of {name} is for {command} alone, in this placement", found and found.groups() == (f"a2p:local:{command}", str(stage.project["id"]), "true"), found and found.groups())
+        found = re.search(r"identity: audience (\S+), subject (\S+)", logs[name])
+        check(f"the token of {name} is for {command} alone, in this placement, and names this project by its number", found and found.groups() == (
+            f"a2p:local:{command}", f"job_project_id:{stage.project['id']}:ref_type:branch:ref:main:ref_protected:true"), found and found.groups())
 
     say("--- a namespace is deleted by hand, and a state is lost")
     kubectl("delete", "namespace", "a2p-ns-e2e-q", "--timeout=120s")

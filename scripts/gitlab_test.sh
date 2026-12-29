@@ -174,7 +174,7 @@ sent="$(pipelines show main:.gitlab-ci.yml)"
 [[ "$sent" =~ ^image:\ a2p/a2p-terraform:[0-9a-f]{16}$ ]] && [ "$sent" = "$(cat "$tmp/loaded")" ] || fail "the pipeline does not name the image that was loaded: $sent, $(cat "$tmp/loaded")"
 [ "$(pipelines ls-tree -r --name-only main | paste -sd ' ')" = ".gitlab-ci.yml templates/job.yml" ] || fail "root/a2p-pipelines has other files than the pipeline's"
 for setting in ci_config_path=.gitlab-ci.yml@root/a2p-pipelines ci_pipeline_variables_minimum_override_role=no_one_allowed auto_cancel_pending_pipelines=disabled \
-  shared_runners_enabled=false group_runners_enabled=false forking_access_level=disabled 'name=\* --data create_access_level=0'; do
+  shared_runners_enabled=false group_runners_enabled=false forking_access_level=disabled 'ci_id_token_sub_claim_components\[\]=job_project_id --data .*=ref_type --data .*=ref --data .*=ref_protected' 'name=\* --data create_access_level=0'; do
   grep -qE -- "--data $setting" "$tmp/calls" || fail "push does not set $setting"
 done
 [ "$(jq -r '.data | map_values(@base64d) | "\(.plan) \(.apply)"' "$tmp/runners-secret")" = "glrt-secret-1 glrt-secret-2" ] || fail "the Secret does not have the tokens of the runners"

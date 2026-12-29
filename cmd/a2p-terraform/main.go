@@ -245,13 +245,12 @@ func (j *job) identity(token string) {
 		return
 	}
 	var claims struct {
-		Audience  any    `json:"aud"`
-		Project   string `json:"job_project_id"`
-		Protected string `json:"ref_protected"`
+		Audience any    `json:"aud"`
+		Subject  string `json:"sub"`
 	}
 	text, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err == nil && json.Unmarshal(text, &claims) == nil {
-		fmt.Fprintf(j.log, "identity: audience %v, job_project_id %s, ref_protected %s\n", claims.Audience, claims.Project, claims.Protected)
+		fmt.Fprintf(j.log, "identity: audience %v, subject %s\n", claims.Audience, claims.Subject)
 	}
 }
 

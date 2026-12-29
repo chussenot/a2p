@@ -183,14 +183,18 @@ make_project() {
 # What limits root/a2p. Its pipeline is the one of root/a2p-pipelines, whatever a branch has, and nobody sets variables
 # for it. An apply does only what its push changed, so none is canceled for a newer one. Only its own runners take its
 # jobs, and no fork has jobs. Fast-forward merges, so that GitLab adds no commit of its own, and no squashing, which
-# would replace the author of an agent's request. Nobody makes a tag: one could have the name of a branch.
+# would replace the author of an agent's request. Nobody makes a tag: one could have the name of a branch. The subject of
+# an identity token has the number of the project whose job runs: a path can have been another project's, and for such a
+# one GitLab gives no token.
 limit_project() {
   local project
   project="$(api projects/root%2Fa2p | jq .id)"
   api "projects/$project" --request PUT --data merge_method=ff --data squash_option=never \
     --data ci_config_path=.gitlab-ci.yml@root/a2p-pipelines --data ci_pipeline_variables_minimum_override_role=no_one_allowed \
     --data auto_cancel_pending_pipelines=disabled --data shared_runners_enabled=false --data group_runners_enabled=false \
-    --data forking_access_level=disabled >/dev/null
+    --data forking_access_level=disabled --data 'ci_id_token_sub_claim_components[]=job_project_id' \
+    --data 'ci_id_token_sub_claim_components[]=ref_type' --data 'ci_id_token_sub_claim_components[]=ref' \
+    --data 'ci_id_token_sub_claim_components[]=ref_protected' >/dev/null
   if ! api "projects/$project/protected_tags" | jq -e 'any(.[]; .name == "*" and all(.create_access_levels[]; .access_level == 0))' >/dev/null; then
     api "projects/$project/protected_tags/%2A" --request DELETE >/dev/null 2>&1 || true
     api "projects/$project/protected_tags" --data name='*' --data create_access_level=0 >/dev/null
