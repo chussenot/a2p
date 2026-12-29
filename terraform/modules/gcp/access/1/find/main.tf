@@ -17,12 +17,20 @@ variable "capacity" {
     uid         = string
     account     = string
     service_uid = string
-    parameters  = object({ service = string })
+    parameters  = object({ service = string, role = string })
   })
 }
 
 locals {
   bucket = "a2p-os-${split(".", var.capacity.parameters.service)[1]}-${substr(var.capacity.service_uid, 4, 12)}"
+  role   = var.capacity.parameters.role == "read-write" ? "roles/storage.objectUser" : "roles/storage.objectViewer"
+  grants = flatten([
+    for bucket, policy in data.google_storage_bucket_iam_policy.service : [
+      for binding in try(jsondecode(policy.policy_data).bindings, []) : [
+        for member in binding.members : { id = "b/${bucket} ${binding.role} ${member} ${var.capacity.uid}", role = binding.role, owner = try(binding.condition.description, null) }
+      ] if try(binding.condition.title, "") == var.capacity.uid
+    ]
+  ])
 }
 
 data "google_storage_buckets" "service" {
@@ -43,12 +51,8 @@ output "account" {
 output "found" {
   description = "What exists, by its address in the module: the grant that has the id of this Capacity."
   value = {
-    for i, one in flatten([
-      for bucket, policy in data.google_storage_bucket_iam_policy.service : [
-        for binding in try(jsondecode(policy.policy_data).bindings, []) : [
-          for member in binding.members : { id = "b/${bucket} ${binding.role} ${member} ${var.capacity.uid}", owner = try(binding.condition.description, null) }
-        ] if try(binding.condition.title, "") == var.capacity.uid
-      ]
-    ]) : "google_storage_bucket_iam_member.this" => { id = one.id, uid = var.capacity.uid, owner = one.owner } if i == 0 # of two, after a change of the role that was stopped, one after the other
+    # Of two, after a change of the role that was stopped, the one with the former role: then the change replaces it.
+    for i, one in concat([for one in local.grants : one if one.role != local.role], local.grants) :
+    "google_storage_bucket_iam_member.this" => { id = one.id, uid = var.capacity.uid, owner = one.owner } if i == 0
   }
 }

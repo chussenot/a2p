@@ -139,11 +139,19 @@ for missing in uid name owner placement account number region; do
   if storage_on_gcp "$(tr , '\n' <<<"$stems_on_gcp" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then fail "a storage in Google Cloud renders without $missing"; fi
 done
 if storage_on_gcp "$stems_on_gcp" null >/dev/null 2>&1 || storage_on_gcp "$stems_on_gcp" 30 null >/dev/null 2>&1; then fail "a storage in Google Cloud renders without its days"; fi
+for days in "0 7" "366 7" "30 0" "30 6" "30 91"; do
+  read -r former deleted <<<"$days"
+  if storage_on_gcp "$stems_on_gcp" "$former" "$deleted" >/dev/null 2>&1; then fail "a storage in Google Cloud renders with former versions for $former days and what was deleted for $deleted"; fi
+done
 for missing in uid name owner placement account number service serviceUid namespace serviceAccount role; do
   if access_on_gcp "$(tr , '\n' <<<"$encoder_on_gcp,placement=gcp-dev-eu,role=read-only" | grep -v "^$missing=" | paste -sd,)" >/dev/null 2>&1; then fail "an access in Google Cloud renders without $missing"; fi
 done
 if access_on_gcp "$encoder_on_gcp,placement=gcp-dev-eu,role=admin" >/dev/null 2>&1; then fail "an access in Google Cloud renders for a role that a2p does not know"; fi
 if access_on_gcp "$encoder_on_gcp,placement=gcp-dev-eu,role=read-only,number=12345678901" >/dev/null 2>&1; then fail "an access in Google Cloud renders with the number of another project"; fi
+# Google refuses a subject of more than 127 characters. The longest names that a2p takes, 40 and 63, would give 133.
+long_on_gcp="${encoder_on_gcp/namespace=team-a,serviceAccount=encoder/namespace=$(printf 'n%.0s' {1..40}),serviceAccount=$(printf 'a%.0s' {1..57})}"
+access_on_gcp "$long_on_gcp,placement=gcp-dev-eu,role=read-only" >/dev/null || fail "an access in Google Cloud does not render with a subject of 127 characters"
+if access_on_gcp "${long_on_gcp/serviceAccount=/serviceAccount=a},placement=gcp-dev-eu,role=read-only" >/dev/null 2>&1; then fail "an access in Google Cloud renders with a subject of 128 characters"; fi
 if access_on_gcp "$encoder_on_gcp,placement=gcp-other,role=read-only" >/dev/null 2>&1; then fail "an access renders for a placement whose pool the chart does not have"; fi
 
 # The three jobs of the four charts: in the namespace from which no role can be taken, with what the file says as their environment.

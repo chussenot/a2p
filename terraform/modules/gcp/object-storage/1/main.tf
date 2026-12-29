@@ -27,6 +27,16 @@ variable "capacity" {
       soft_delete_days       = number
     })
   })
+
+  # The limits of an offering, once more: Google takes a zero, and then nothing that was deleted can be brought back.
+  validation {
+    condition     = var.capacity.settings.expire_noncurrent_days >= 1 && var.capacity.settings.expire_noncurrent_days <= 365
+    error_message = "expire_noncurrent_days must be 1 to 365."
+  }
+  validation {
+    condition     = var.capacity.settings.soft_delete_days >= 7 && var.capacity.settings.soft_delete_days <= 90
+    error_message = "soft_delete_days must be 7 to 90."
+  }
 }
 
 resource "google_storage_bucket" "this" {

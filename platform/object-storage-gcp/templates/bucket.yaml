@@ -3,6 +3,12 @@
      the name, so that a later Capacity of the same name does not meet this bucket. */}}
 {{- $bucket := printf "%s-%s" $name (required "uid is required" .Values.uid | trimPrefix "cap-" | trunc 12) }}
 {{- $placement := required "placement is required" .Values.placement }}
+{{- /* The limits of an offering, once more: Google takes a zero, and then nothing that was deleted can be brought back. */}}
+{{- $former := int (required "expireNoncurrentDays is required" .Values.expireNoncurrentDays) }}
+{{- $deleted := int (required "softDeleteDays is required" .Values.softDeleteDays) }}
+{{- if or (lt $former 1) (gt $former 365) (lt $deleted 7) (gt $deleted 90) }}
+{{- fail (printf "expireNoncurrentDays must be 1 to 365 and softDeleteDays 7 to 90, not %d and %d" $former $deleted) }}
+{{- end }}
 apiVersion: storage.gcp.m.upbound.io/v1beta2
 kind: Bucket
 metadata:
@@ -23,12 +29,12 @@ spec:
       enabled: true
     # What a writer deletes, former versions included, can be brought back for these days, and so can the bucket.
     softDeletePolicy:
-      retentionDurationSeconds: {{ mul 86400 (int (required "softDeleteDays is required" .Values.softDeleteDays)) }}
+      retentionDurationSeconds: {{ mul 86400 $deleted }}
     lifecycleRule:
       - action:
           type: Delete
         condition:
-          daysSinceNoncurrentTime: {{ int (required "expireNoncurrentDays is required" .Values.expireNoncurrentDays) }}
+          daysSinceNoncurrentTime: {{ $former }}
           withState: ARCHIVED
       - action:
           type: AbortIncompleteMultipartUpload

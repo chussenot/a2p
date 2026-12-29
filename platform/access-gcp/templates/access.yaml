@@ -15,6 +15,9 @@
 {{- if hasSuffix ".svc.id.goog" $pool }}
 {{- $subject = printf "ns/%s/sa/%s" $namespace $account }}
 {{- end }}
+{{- if gt (len $subject) 127 }}
+{{- fail "the names of the namespace and of the ServiceAccount are too long together: Google gives no token to a subject of more than 127 characters" }}
+{{- end }}
 {{- $member := printf "principal://iam.googleapis.com/%s/subject/%s" $pool $subject }}
 {{- $role := get (dict "read-only" "roles/storage.objectViewer" "read-write" "roles/storage.objectUser") (toString $v.role) | required "role is read-only or read-write" }}
 {{- $uid := required "uid is required" $v.uid }}

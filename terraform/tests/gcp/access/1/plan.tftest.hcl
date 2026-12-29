@@ -74,3 +74,37 @@ run "bucket_of_another_capacity" {
   }
   expect_failures = [google_storage_bucket_iam_member.this]
 }
+
+# Google refuses a subject of more than 127 characters. The longest names that a2p takes, 40 and 63, would give 133.
+run "service_account_that_just_fits" {
+  command = plan
+  variables {
+    capacity = {
+      uid         = "cap-77b0e4159c2d00000000000000000000"
+      owner       = "agt-0123456789abcdef0123456789abcdef"
+      account     = "a2p-dev"
+      service_uid = "cap-3f9a1c20b7e400000000000000000000"
+      workloads   = { pool = "projects/123456789012/locations/global/workloadIdentityPools/a2p-clusters" }
+      parameters  = { service = "object-storage.stems", namespace = "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", service_account = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", role = "read-only" }
+    }
+  }
+  assert {
+    condition     = length(split("/subject/", google_storage_bucket_iam_member.this.member)[1]) == 127
+    error_message = "the subject is not as long as this test means"
+  }
+}
+
+run "service_account_that_is_too_long" {
+  command = plan
+  variables {
+    capacity = {
+      uid         = "cap-77b0e4159c2d00000000000000000000"
+      owner       = "agt-0123456789abcdef0123456789abcdef"
+      account     = "a2p-dev"
+      service_uid = "cap-3f9a1c20b7e400000000000000000000"
+      workloads   = { pool = "projects/123456789012/locations/global/workloadIdentityPools/a2p-clusters" }
+      parameters  = { service = "object-storage.stems", namespace = "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", service_account = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", role = "read-only" }
+    }
+  }
+  expect_failures = [google_storage_bucket_iam_member.this]
+}

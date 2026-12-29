@@ -65,6 +65,10 @@ resource "google_storage_bucket_iam_member" "this" {
       ])
       error_message = "The bucket of the service is not in this project, or belongs to another Capacity."
     }
+    precondition {
+      condition     = length(local.subject) <= 127
+      error_message = "The names of the namespace and of the ServiceAccount are too long together: Google gives no token to a subject of more than 127 characters."
+    }
   }
 }
 

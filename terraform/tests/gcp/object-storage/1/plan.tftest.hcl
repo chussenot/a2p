@@ -53,3 +53,76 @@ run "plan" {
     error_message = "wrong expiry: only former versions end, never an object"
   }
 }
+
+# Google takes a zero, and then nothing that was deleted can be brought back. a2p never writes such a file, but a person can.
+run "former_versions_that_end_at_once" {
+  command = plan
+  variables {
+    capacity = {
+      uid           = "cap-3f9a1c20b7e400000000000000000000"
+      owner         = "agt-0123456789abcdef0123456789abcdef"
+      kind          = "object-storage"
+      name          = "stems"
+      resource_name = "a2p-os-stems"
+      placement     = "gcp-dev-eu"
+      account       = "a2p-dev"
+      region        = "europe-west1"
+      settings      = { expire_noncurrent_days = 0, soft_delete_days = 7 }
+    }
+  }
+  expect_failures = [var.capacity]
+}
+
+run "former_versions_for_more_than_a_year" {
+  command = plan
+  variables {
+    capacity = {
+      uid           = "cap-3f9a1c20b7e400000000000000000000"
+      owner         = "agt-0123456789abcdef0123456789abcdef"
+      kind          = "object-storage"
+      name          = "stems"
+      resource_name = "a2p-os-stems"
+      placement     = "gcp-dev-eu"
+      account       = "a2p-dev"
+      region        = "europe-west1"
+      settings      = { expire_noncurrent_days = 366, soft_delete_days = 7 }
+    }
+  }
+  expect_failures = [var.capacity]
+}
+
+run "deleted_objects_that_end_at_once" {
+  command = plan
+  variables {
+    capacity = {
+      uid           = "cap-3f9a1c20b7e400000000000000000000"
+      owner         = "agt-0123456789abcdef0123456789abcdef"
+      kind          = "object-storage"
+      name          = "stems"
+      resource_name = "a2p-os-stems"
+      placement     = "gcp-dev-eu"
+      account       = "a2p-dev"
+      region        = "europe-west1"
+      settings      = { expire_noncurrent_days = 30, soft_delete_days = 0 }
+    }
+  }
+  expect_failures = [var.capacity]
+}
+
+run "deleted_objects_for_more_than_google_keeps" {
+  command = plan
+  variables {
+    capacity = {
+      uid           = "cap-3f9a1c20b7e400000000000000000000"
+      owner         = "agt-0123456789abcdef0123456789abcdef"
+      kind          = "object-storage"
+      name          = "stems"
+      resource_name = "a2p-os-stems"
+      placement     = "gcp-dev-eu"
+      account       = "a2p-dev"
+      region        = "europe-west1"
+      settings      = { expire_noncurrent_days = 30, soft_delete_days = 91 }
+    }
+  }
+  expect_failures = [var.capacity]
+}
