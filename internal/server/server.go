@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,6 +37,7 @@ import (
 const (
 	bodyLimit = 64 << 10
 	readyFor  = 5 * time.Second
+	servesFor = time.Second
 	prefix    = "/v1"
 )
 
@@ -59,6 +61,11 @@ type Server struct {
 	readyMu sync.Mutex
 	readyAt time.Time
 	ready   map[string]string
+
+	servesMu sync.Mutex
+	servesAt time.Time
+	serves   bool
+	stopping atomic.Bool
 }
 
 // New prepares a server with the registry in database. The modules execute every kind, with the same
@@ -71,7 +78,7 @@ func New(c *Config, project *gitlab.Project, cluster *kube.Client, modules *runp
 		gitlab:   project,
 		kube:     cluster,
 		modules:  modules,
-		profiles: ucp.NewResolver(c.loopback()),
+		profiles: ucp.NewResolver(c.loopback(), c.AgentProfileNetworks...),
 		metrics:  newMetrics(),
 
 		requestLimit:  45 * time.Second,
@@ -85,6 +92,7 @@ func New(c *Config, project *gitlab.Project, cluster *kube.Client, modules *runp
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}})
 	mux.Handle("/readyz", methods{http.MethodGet: s.readyz})
+	mux.Handle("/servez", methods{http.MethodGet: s.servez})
 	mux.Handle(prefix+"/kinds", methods{http.MethodGet: s.operation("", s.listKinds)})
 	mux.Handle(prefix+"/capacities", methods{http.MethodGet: s.operation("", s.list), http.MethodPost: s.operation(capacity.Create, s.create)})
 	mux.Handle(prefix+"/capacities/{id}", methods{http.MethodGet: s.operation("", s.inspect), http.MethodPut: s.operation(capacity.Change, s.change)})
@@ -167,6 +175,7 @@ func (s *Server) Run(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 	s.log.Info("stopping")
+	s.stopping.Store(true)
 	limit, cancel := context.WithTimeout(context.Background(), s.stopLimit)
 	defer cancel()
 	if err := server.Shutdown(limit); err != nil {
@@ -268,43 +277,6 @@ func (m methods) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(allowed)
 	w.Header().Set("Allow", strings.Join(allowed, ", "))
 	writeError(w, &ucp.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Content: "This path has no such method."})
-}
-
-func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
-	log := r.Context().Value(callKey{}).(*call).log
-	s.readyMu.Lock()
-	defer s.readyMu.Unlock()
-	if time.Since(s.readyAt) > readyFor {
-		systems := []string{"database", "gitlab", "kubernetes"}
-		errs := make([]error, len(systems))
-		var wg sync.WaitGroup
-		wg.Go(func() {
-			ctx, cancel := context.WithTimeout(r.Context(), s.databaseLimit)
-			defer cancel()
-			errs[0] = s.database.Ping(ctx)
-		})
-		wg.Go(func() { errs[1] = s.gitlab.Ping(r.Context()) })
-		wg.Go(func() {
-			var namespace struct{}
-			_, errs[2] = s.kube.Get(r.Context(), "/api/v1/namespaces/default", &namespace)
-		})
-		wg.Wait()
-		s.ready, s.readyAt = map[string]string{}, time.Now()
-		for i, name := range systems {
-			s.ready[name] = "ok"
-			if errs[i] != nil {
-				s.ready[name] = "unavailable"
-				log.Warn("not ready", "system", name, "error", errs[i].Error())
-			}
-		}
-	}
-	status := http.StatusOK
-	for _, state := range s.ready {
-		if state != "ok" {
-			status = http.StatusServiceUnavailable
-		}
-	}
-	writeJSON(w, status, s.ready)
 }
 
 // request is an operation asked by an authenticated agent.

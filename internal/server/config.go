@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -20,11 +21,14 @@ import (
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
 	"github.com/chussenot/a2p/internal/kube"
+	"github.com/chussenot/a2p/internal/ucp"
 )
 
 // Config is the configuration file. docs/reference/cli.md describes it.
 type Config struct {
 	Listen string `json:"listen"`
+	// AgentProfileNetworks are the networks that are not public and from which profiles of agents are fetched.
+	AgentProfileNetworks []netip.Prefix `json:"agent_profile_networks"`
 	// MetricsListen is where /metrics is, in plain HTTP. Without it the server has none.
 	MetricsListen string     `json:"metrics_listen"`
 	PublicURL     string     `json:"public_url"`
@@ -121,6 +125,11 @@ func (c *Config) check() error {
 	}
 	if c.TLS != nil && (c.TLS.CertificateFile == "" || c.TLS.KeyFile == "") {
 		return errors.New("tls needs certificate_file and key_file")
+	}
+	for _, network := range c.AgentProfileNetworks {
+		if !network.IsValid() || network != network.Masked() || ucp.NeverAllowed(network) {
+			return fmt.Errorf("agent_profile_networks: %s is not a network, or contains addresses of this machine or of its link", network)
+		}
 	}
 	if err := checkURL(c.PublicURL, "https"); err != nil {
 		return fmt.Errorf("public_url: %w", err)

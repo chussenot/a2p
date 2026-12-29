@@ -154,6 +154,10 @@ func TestDatabaseStopped(t *testing.T) {
 		w.server.readyAt = time.Time{}
 		return send(w.server, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	}
+	serves := func() int {
+		w.server.servesAt = time.Time{}
+		return send(w.server, httptest.NewRequest(http.MethodGet, "/servez", nil)).status
+	}
 	for name, silent := range map[string]bool{"stopped": false, "silent": true} {
 		t.Run(name, func(t *testing.T) {
 			w.server.databaseLimit = 10 * time.Second
@@ -188,6 +192,9 @@ func TestDatabaseStopped(t *testing.T) {
 			if a := send(w.server, httptest.NewRequest(http.MethodGet, "/healthz", nil)); a.status != 200 {
 				t.Errorf("healthz without the database: %d", a.status)
 			}
+			if status := serves(); status != 503 {
+				t.Errorf("servez without the database: %d", status)
+			}
 
 			if silent {
 				database.stop()
@@ -197,6 +204,9 @@ func TestDatabaseStopped(t *testing.T) {
 			w.want(w.get("alice", teamA), 200, "")
 			if a := ready(); a.status != 200 || a.body["database"] != "ok" {
 				t.Errorf("readyz with the database back: %d %s", a.status, a.raw)
+			}
+			if status := serves(); status != 200 {
+				t.Errorf("servez with the database back: %d", status)
 			}
 		})
 	}

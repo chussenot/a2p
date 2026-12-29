@@ -100,18 +100,31 @@ type cached struct {
 
 var errSpecialUse = errors.New("special-use address")
 
-// NewResolver returns a resolver that connects to public addresses only, and to loopback
-// if allowLoopback.
-func NewResolver(allowLoopback bool) *Resolver {
+// NeverAllowed says whether a network has addresses that no configuration opens: this machine, the
+// link-local ones, and where AWS and Google Cloud give credentials to a machine.
+func NeverAllowed(network netip.Prefix) bool {
+	for _, block := range []string{"127.0.0.0/8", "169.254.0.0/16", "::1/128", "fe80::/10", "fd00:ec2::/32", "fd20:ce::/32"} {
+		if network.Overlaps(netip.MustParsePrefix(block)) {
+			return true
+		}
+	}
+	return false
+}
+
+// NewResolver returns a resolver that connects to public addresses, to those in networks, and to loopback if
+// allowLoopback. The networks are never NeverAllowed.
+func NewResolver(allowLoopback bool, networks ...netip.Prefix) *Resolver {
 	dialer := &net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
 		ap, err := netip.ParseAddrPort(address)
 		if err != nil {
 			return err
 		}
-		if ip := ap.Addr().Unmap(); !public(ip) && (!allowLoopback || !ip.IsLoopback()) {
-			return errSpecialUse
+		ip := ap.Addr().Unmap()
+		if public(ip) || allowLoopback && ip.IsLoopback() ||
+			slices.ContainsFunc(networks, func(n netip.Prefix) bool { return n.Contains(ip) }) {
+			return nil
 		}
-		return nil
+		return errSpecialUse
 	}}
 	return &Resolver{
 		client: &http.Client{

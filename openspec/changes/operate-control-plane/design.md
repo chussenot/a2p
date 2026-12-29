@@ -37,21 +37,44 @@ Rules are a file, `platform/alerts/a2p.yaml`, tested with `promtool`. One of two
 
 ## Two servers
 
-A Deployment with two replicas on different nodes where there are several, a budget that keeps one, a rolling update in which a new server is ready before an old one ends. Sharing the work exists (`capacity-observation`), and so does a stop that finishes calls. `readyz` says today that GitLab and Kubernetes answer too. A balancer that asks it would take every server away when GitLab is down, though agents can still read and get receipts. So the Deployment asks a second path, `/servez`, which tests the database only; `readyz` stays what it is, for people and alerts (`serve-command`).
+The Application `a2p-server` delivers `platform/a2p-server/`: a Deployment with two replicas on different nodes where there are several, a budget that keeps one, a rolling update in which a new server is ready before an old one ends. Sharing the work exists (`capacity-observation`), and so does a stop that finishes calls. A server that is told to stop
+waits 5 seconds first, so that no balancer still sends it a call.
 
-The migration of the database is a job before the update, with the login of the owner of the schema, not the server's.
+`readyz` says today that GitLab and Kubernetes answer too. A balancer that asks it would take every server away when GitLab is down, though agents can still read and get receipts. So the Deployment asks a second path, `/servez`, which tests the database only, and that it can be written: a failover can leave a server on a replica. `readyz` stays what it is, for people and alerts (`serve-command`).
+
+- **Migration**: a job before each delivery (`PreSync`), with the login of an administrator of its own, `platform`, in the namespace of the database. The server's login cannot do it. A migration that fails leaves the former servers.
+- **Image**: the program alone, without a shell. Its tag is a hash of what it is built from, which `scripts/gitlab.sh` writes into the manifest in the protected branch that has the pipeline already, since no registry gives a digest here. So a rollout, and the way back, are commits, and a request of an agent can name no image.
+- **Configuration and Secrets** are made by `scripts/a2p.sh cluster`, which `scripts/platform.sh up` calls: the number of the project in GitLab is not known before. Four objects, by who reads them: `a2p-server` (ConfigMap) and `a2p-server` (the database, the certificate) for the server, `a2p-gitlab` (its token) for the server and the renewal, `a2p-renewer` for the renewal.
+- **Replicas can be set to 0** for a restore: Argo CD leaves the number as it finds it.
+
+The scripts that run a2p on the machine stay for development, with a token of their own.
+
+### The profiles of agents
+
+A server that does not listen on loopback fetches profiles from public addresses only. In a company the profile of an agent is at an internal one, so no such agent could be served. `agent_profile_networks` lists the networks that are allowed besides, empty by default. The addresses come from the registry of agents, which only an administrator writes, and not from a request. Still the server does not reach
+`169.254.0.0/16`, loopback and the like, whatever the list says: nobody has a profile there, and the credentials of a cloud are.
 
 ## Credentials
 
 | Credential | Renewed by | Every |
 |---|---|---|
 | Kubernetes token | The cluster: a projected token | an hour, by itself |
-| GitLab token | A job of the platform, by GitLab's rotation of a token by itself | 20 of 30 days |
-| Database password | The same job | 30 days |
+| GitLab token | The job `a2p-renew` of the platform, once a day | when 10 of 30 days are left |
+| The job's own GitLab token | The same job, after that of a2p | the same |
+| Database password | Nobody: it has no end. `scripts/a2p.sh cluster` gives another one after a leak | |
 | Tokens of agents | The administrator, as today | their choice; the metric says when |
 
-GitLab revokes the former token in the moment in which it makes the new one. Two tokens side by side would need an identity that can make tokens for others, which could do more than a2p itself. So there is a gap, until the Secret has reached the servers' files: about a minute, at most two. In it GitLab refuses a2p. That is a case which exists: accepted requests wait, agents read what is recorded, and new requests get `upstream_refused` or
-`upstream_unavailable` with a time to try again. The job checks that it can write the Secret before it rotates, and tries for as long as it lives; if it is lost in between, the alert fires and an administrator makes a token by the how-to. a2p reads the file at each use, as today. Task 3 tries first whether a fine-grained token can rotate itself; if not, the administrator's job makes the new one.
+**Who may renew.** GitLab lets a fine-grained token rotate itself only when the token has that right, and then a2p would have it: whoever steals the token could keep it for ever and lock a2p out. So the job has an account of its own, a Maintainer of the project, whose token has one permission: to rotate the tokens of the project's service accounts. It can read no file and merge nothing. A thief of it
+can become a2p in GitLab, and is seen, since a2p is refused from then on.
+
+**The gap.** GitLab revokes the former token in the moment in which it makes the new one. Two tokens side by side would need an identity that can make tokens, which could do more than a2p itself. So there is a gap, until the Secret has reached the servers' files: about a minute, at most two. In it GitLab refuses a2p. That is a case which exists: accepted requests wait, agents read what is recorded, and new
+requests get `upstream_refused` or `upstream_unavailable` with a time to try again. a2p reads the file at each use, as today.
+
+**What can go wrong.** The job checks that it can write the Secret before it rotates, and tries for as long as it lives. It never repeats a rotation whose answer it did not get: the token it knows is revoked by then. If the new one is lost, the alert fires, and `scripts/a2p.sh cluster` makes another.
+
+The job is a program, `cmd/a2p-renew`, in the image of the server: its two calls of GitLab and two of Kubernetes are tested against fakes, no token is on a command line, and it needs no image with a shell. The server's own packages cannot write to either (`TestOnlyWrites`), and that stays.
+
+A password of the database that ends would need a renewal with another gap, or two roles. What PostgreSQL is in production, and whether it knows an identity of the platform instead of a password, is decided in `prepare-production`. The metric is there for a password that ends.
 
 ## Limit on Capacities
 
@@ -68,11 +91,11 @@ What an engine runs for a Capacity is stated in its file: for Argo CD the revisi
 
 ## Backup
 
-A CronJob with `scripts/database.sh backup` to a volume outside the database's; in production, to what the platform has. The scenario `restore` loses the database, restores the last backup, runs the import, and compares with what was there.
+The CronJob `a2p-backup`, daily, writes `pg_dump` to a volume of its own, reads the copy to its end, and keeps the last 14. Its login can read every table and write none. `scripts/database.sh fetch FILE` brings the latest one to the machine; in production, what the platform has. The scenario loses the database, restores the last backup, runs the import, and compares with what was there.
 
 ## Security
 
-`/metrics` has no secret and no name, and is still not for agents: it says how much there is. The rotation job can rotate one token, which is a2p's own, and write one Secret. A limit is a way to contain a stolen token of an agent.
+`/metrics` has no secret and no name, and is still not for agents: it says how much there is. The renewal can rotate the tokens of a2p and its own, and write two Secrets, by name. The backup has everything that the database has, but no token: only digests. The server's ServiceAccount can still read no Secret. A limit is a way to contain a stolen token of an agent.
 
 ## Migration and compatibility
 

@@ -21,11 +21,12 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 3. a2p in the cluster (a2p-94g.3)
 
-- [ ] 3.1 Image, Deployment, budget, the job of the migration, `/servez`; `scripts/a2p.sh` keeps working for development
-- [ ] 3.2 The renewal of the GitLab token and of the database's password; the projected token
-- [ ] 3.3 The backup on a schedule
-- Files: `platform/a2p/`, `platform/apps/`, `scripts/{a2p,database}.sh`, `internal/server/health.go`
-- Requirements: control-plane-operation: Losing one server is not noticed; Credentials are renewed before they end; A backup is worth its restore; serve-command: Whether agents can be served
+- [x] 3.1 `/servez`; the networks of agents' profiles
+- [ ] 3.2 Image, Deployment, budget, the job of the migration, the projected token; `scripts/a2p.sh cluster`, and `setup` keeps working for development
+- [ ] 3.3 The renewal of the GitLab token
+- [ ] 3.4 The backup on a schedule
+- Files: `platform/a2p-server/`, `platform/a2p-database/`, `platform/apps/`, `cmd/a2p-renew/`, `scripts/{a2p,database,gitlab,platform}.sh`, `internal/server/{config,health}.go`, `internal/ucp/resolver.go`
+- Requirements: control-plane-operation: Losing one server is not noticed; Credentials are renewed before they end; A backup is worth its restore; serve-command: Whether agents can be served; ucp-discovery: Only registered and public profile addresses
 - Depends on: 1
 - Proof: `mise run check && scripts/platform.sh up`
 

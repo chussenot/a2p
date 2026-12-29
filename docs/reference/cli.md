@@ -131,6 +131,7 @@ nothing. `scripts/a2p.sh setup` writes a first one ([how](../how-to/run-the-serv
 | Field | Value |
 |---|---|
 | `listen` | Address and port, such as `127.0.0.1:8443`. Without `tls` it must be loopback |
+| `agent_profile_networks` | Networks, such as `["10.20.0.0/16"]`, from which profiles of agents are fetched besides public addresses. Empty by default. One that contains loopback, a link-local address or the address where AWS or Google Cloud gives credentials is refused |
 | `metrics_listen` | Address and port of the [metrics](metrics.md), such as `127.0.0.1:9443`: plain HTTP, without a credential. Optional: without it there are none |
 | `public_url` | `https://host[:port]`, without a path: what the profile announces |
 | `tls.certificate_file`, `tls.key_file` | PEM files. TLS 1.3 only. Optional on loopback, for development |
@@ -247,7 +248,8 @@ They are whole numbers. These limits only stop a typing error: whether a service
 | Path | Answer |
 |---|---|
 | `GET /healthz` | 200 while the process serves |
-| `GET /readyz` | 200 when the database, GitLab and Kubernetes accept the server's credentials, else 503 with the one that does not. A result is reused for 5 seconds |
+| `GET /servez` | 200 while agents can be served: the server can write to its database, and does not stop. Else 503. For a balancer, since agents can read and get receipts while GitLab is away. A result is reused for a second |
+| `GET /readyz` | For people and monitoring. 200 when the database, GitLab and Kubernetes accept the server's credentials, else 503 with the one that does not. A result is reused for 5 seconds |
 
 ## Logs
 
