@@ -31,7 +31,7 @@ func (m module) attachmentResources(ctx context.Context, s *runplane.Sight) []ca
 // healthy: it is so while the job that delivers the credential runs, and after a repair that
 // ran none. Only a whole operation that succeeded for the desired source is the evidence. Its
 // chart can be of another commit: where that changes nothing, Argo CD begins no operation.
-func (a liveApplication) delivered(desired any) (capacity.Health, string) {
+func (a liveApplication) delivered(desired map[string]any) (capacity.Health, string) {
 	operation := a.Status.OperationState
 	sync := operation.Operation.Sync
 	said := "Argo CD: " + operation.Message
@@ -49,9 +49,8 @@ func (a liveApplication) delivered(desired any) (capacity.Health, string) {
 }
 
 // ofAnyCommit is a source without the commit of its chart.
-func ofAnyCommit(source any) map[string]any {
-	object, _ := source.(map[string]any)
-	object = maps.Clone(object)
-	delete(object, "targetRevision")
-	return object
+func ofAnyCommit(source map[string]any) map[string]any {
+	source = maps.Clone(source)
+	delete(source, "targetRevision")
+	return source
 }
