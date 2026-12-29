@@ -1,6 +1,6 @@
 # The pipeline of the requests of agents, and of Terraform's own directory: planned on a merge request, applied
-# once merged. scripts/gitlab.sh sends this file and templates/ to the project root/a2p-pipelines, which a2p's account
-# cannot write, and root/a2p takes its pipeline from there: the copy in root/a2p has no effect.
+# once merged. scripts/gitlab.sh sends this file and templates/ to the branch `pipelines` of root/a2p, which a2p's account
+# cannot write, and GitLab takes the pipeline of every branch from there: the copy on another branch has no effect.
 # The checks of the code run on GitHub (.github/workflows/ci.yml).
 include:
   - local: /templates/terraform.yml

@@ -22,7 +22,7 @@ before it is relied on is listed in [Risks](migration.md#risks-and-assumptions).
 | One resource fails | The others go on; nothing is rolled back |
 | `prevent_destroy` | [Does not protect once the block is removed](https://developer.hashicorp.com/terraform/language/block/resource), which is what removing a file does |
 | `terraform plan` | Runs code: an `external` data source or a provider of the branch [executes with the plan's credentials](https://www.runatlantis.io/docs/security.html) |
-| The pipeline's file | Can be [in another project](https://docs.gitlab.com/ci/pipelines/settings/), in every edition of GitLab. Then a branch cannot change the jobs |
+| The pipeline's file | Can be [in another project or on another branch](https://docs.gitlab.com/ci/pipelines/settings/), in every edition of GitLab. Then a branch cannot change the jobs |
 | GitLab's token for AWS | From a self-managed GitLab, a trust policy can test [`sub` and `aud` only](https://docs.gitlab.com/ci/cloud_services/aws/); more claims can be put into `sub`. GCP can test [any claim](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines) |
 | Order | `resource_group` [serialises, it does not order](https://docs.gitlab.com/ci/resource_groups/) |
 
@@ -203,7 +203,7 @@ flowchart LR
 | 5 Role of a placement | Federation | Make the listed kinds of resource, under a boundary | Create a role without the boundary, or a user, or a key, or a policy on a bucket | The data of this placement: it writes the trust of the roles it makes, which least privilege cannot limit. An organisation's policy can |
 | 6 Workload | Its ServiceAccount's token | Use the one resource that was granted | Administer it | That resource, until revoked |
 
-**A compromised control plane reaches no account.** This follows from what it holds, not from care in its code. GitLab is another matter: who controls it, or the project of the pipelines, controls every placement that trusts it. That is the price of delivery by Git, and it is why production can have a GitLab and an a2p of its own. Two things would break it, and are refused by design: a cloud role for observation, and a merge without a person or a rule
+**A compromised control plane reaches no account.** This follows from what it holds, not from care in its code. GitLab is another matter: who controls it, or is a Maintainer of the project of requests, controls every placement that trusts it. That is the price of delivery by Git, and it is why production can have a GitLab and an a2p of its own. Two things would break it, and are refused by design: a cloud role for observation, and a merge without a person or a rule
 that belongs to GitLab.
 
 **Trust domains.** The unit of isolation is the placement: an account or project with its own role, state bucket, namespace and ProviderConfig. Runners and clusters are shared inside one environment and **not** between

@@ -44,10 +44,12 @@ else
 fi
 scripts/gitlab.sh token >/dev/null
 project="$(api projects/root%2Fa2p | jq .id)" || fail "GitLab has no project root/a2p: scripts/gitlab.sh push"
-# A Developer is limited only as long as `main` is.
-api "projects/$project/protected_branches/main" |
-  jq -e 'all(.push_access_levels[], .merge_access_levels[]; .access_level == 0 or .access_level >= 40)' >/dev/null ||
-  fail "main of root/a2p accepts pushes or merges from less than a Maintainer: protect it in GitLab"
+# A Developer is limited only as long as these are.
+for branch in main pipelines; do
+  api "projects/$project/protected_branches/$branch" |
+    jq -e 'all(.push_access_levels[], .merge_access_levels[]; .access_level == 0 or .access_level >= 40)' >/dev/null ||
+    fail "$branch of root/a2p accepts pushes or merges from less than a Maintainer: scripts/gitlab.sh project, or protect it in GitLab"
+done
 
 # The account belongs to the project, so its name has the project's number: another
 # project root/a2p, after this one was renamed, gets an account of its own.
@@ -58,17 +60,11 @@ if [ -z "$user" ]; then
   api "projects/$project/service_accounts" --data name=a2p-server --data "username=$username" >/dev/null
   user="$(account)"
 fi
-# member PROJECT LEVEL
-member() {
-  if api "projects/$1/members/$user" >/dev/null 2>&1; then
-    api "projects/$1/members/$user" --request PUT --data "access_level=$2" >/dev/null
-  else
-    api "projects/$1/members" --data "user_id=$user" --data "access_level=$2" >/dev/null
-  fi
-}
-member "$project" 30
-# A Reporter there: GitLab starts a pipeline only for somebody who can read its file. The token below cannot.
-member root%2Fa2p-pipelines 20
+if api "projects/$project/members/$user" >/dev/null 2>&1; then
+  api "projects/$project/members/$user" --request PUT --data access_level=30 >/dev/null
+else
+  api "projects/$project/members" --data "user_id=$user" --data access_level=30 >/dev/null
+fi
 
 # Former setups exempted their accounts from GitLab's limit on searches. The server makes none
 # any more. The other accounts on the list stay.

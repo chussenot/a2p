@@ -22,14 +22,14 @@ A job for Capacities SHALL read from the repository of requests only their JSON 
 
 #### Scenario: Branch with other jobs
 - **WHEN** a branch made with a2p's token has another pipeline file, or a Terraform file beside the request
-- **THEN** the jobs of the merge request are those of the pipelines project, and nothing of these files is executed
+- **THEN** the jobs of the merge request are those of the protected branch `pipelines`, and nothing of these files is executed
 
 #### Scenario: Expression in a value
 - **WHEN** a file of `main` has the value `${file("/etc/passwd")}`
 - **THEN** the file is refused, and with the check switched off Terraform takes it as text
 
 ### Requirement: The pipeline is out of a2p's reach
-The definition of the jobs SHALL be in a project that a2p's account cannot write. Variables of a pipeline SHALL NOT be overridable, and nobody SHALL be able to make a tag. No job that runs code of a branch SHALL be made for a2p's account. The runners SHALL serve the project of requests only. A newer commit SHALL NOT cancel a pipeline of `main`.
+The definition of the jobs SHALL be where a2p's account cannot write. Variables of a pipeline SHALL NOT be overridable, and nobody SHALL be able to make a tag. No job that runs code of a branch SHALL be made for a2p's account. The runners SHALL serve the project of requests only. A newer commit SHALL NOT cancel a pipeline of `main`.
 
 #### Scenario: Two merges in quick succession
 - **WHEN** two requests are merged within a second, and the pipeline of the first still waits
@@ -45,7 +45,7 @@ The definition of the jobs SHALL be in a project that a2p's account cannot write
 
 #### Scenario: Pipeline of a request
 - **WHEN** a2p opens a merge request for a Capacity of Terraform
-- **THEN** it has a pipeline from the pipelines project, though a2p's token can neither read nor write that project
+- **THEN** it has a pipeline from the branch `pipelines`, though a2p's token can neither commit to that branch nor delete it
 
 ### Requirement: Tokens of a job are for one placement and one command
 An identity token that a job can exchange in a cloud SHALL name, in its audience, one placement and whether the job plans or applies. The definition of the job SHALL set it. Its subject SHALL begin with the number of the project whose job runs, not with a path, which can have been another project's, and SHALL say whether the branch is protected. A job SHALL have no token for a placement whose Capacities it does not handle.
@@ -59,7 +59,7 @@ An identity token that a job can exchange in a cloud SHALL name, in its audience
 - **THEN** its jobs get tokens, with a subject that differs from that of the former project
 
 ### Requirement: An execution converges on the newest main
-An execution SHALL bring a Capacity to what the newest `main` says, whatever commit started it. When `main` or the state changed after it read the file, it SHALL begin again and SHALL NOT apply what it had read. It SHALL remove resources only when a merged commit removed the file of this very Capacity; that the file could not be read, or is not there for another reason, SHALL be a failure.
+An execution SHALL bring a Capacity to what the newest `main` says, whatever commit started it. When `main` or the state changed after it read the file, it SHALL begin again and SHALL NOT apply what it had read. It SHALL remove resources only when a merged commit removed the file of this very Capacity; that the file could not be read, or is not there for another reason, SHALL be a failure. What a branch did on its way SHALL NOT count, only what its merge changed on `main`.
 
 #### Scenario: Older pipeline runs last
 - **WHEN** a change from 5 to 10 pods and one from 10 to 20 are merged, and the pipeline of the first runs after that of the second
@@ -76,6 +76,14 @@ An execution SHALL bring a Capacity to what the newest `main` says, whatever com
 #### Scenario: Another id in the same file
 - **WHEN** a commit changes the `uid` in a file, with or without its parameters
 - **THEN** its plan and its apply fail, and the former Capacity is as it was
+
+#### Scenario: Removed and put back on a branch
+- **WHEN** one commit of a merged branch removes the file of a Capacity and a later one puts it back, with the same `uid` or another one, beside a file with any name
+- **THEN** nothing of that Capacity is removed
+
+#### Scenario: Copy of a file
+- **WHEN** a file with the `uid` of a living Capacity is merged at another path, and removed again
+- **THEN** the Capacity can be changed and released as before
 
 #### Scenario: File moved or put back
 - **WHEN** a commit moves the file of a Capacity to another path, or a release is reverted before it was carried out
@@ -121,6 +129,10 @@ After an apply, whether it succeeded or not, the job SHALL publish one document 
 #### Scenario: Resource that exists and does not work
 - **WHEN** a resource is as its file says and its provider reports it as stopped
 - **THEN** the document has it as `matching` and `broken`, and the phase is `degraded`
+
+#### Scenario: Document in the repository
+- **WHEN** the repository has a file where the job writes its documents
+- **THEN** the job does not publish it
 
 #### Scenario: Look beside an apply
 - **WHEN** a scheduled look began before an apply of the same Capacity ended, and its document says `different`

@@ -142,7 +142,7 @@ For a server from before a2p recorded requests. Its Capacities are on GitLab's `
 
 For an installation from before the program [`a2p-terraform`](../reference/a2p-terraform.md), whose namespaces share one Terraform state:
 
-1. In a checkout of the new commit, which must be on GitHub's `main`, send it to GitLab. This makes the project `root/a2p-pipelines`, the runners of
+1. In a checkout of the new commit, which must be on GitHub's `main`, send it to GitLab. This makes the branch `pipelines`, the runners of
    `root/a2p`, the image and the daily schedule:
 
    ```bash
@@ -156,8 +156,7 @@ For an installation from before the program [`a2p-terraform`](../reference/a2p-t
    scripts/a2p.sh setup
    ```
 
-   Until then the merge requests of the server get no pipeline, as its account cannot read the project of the pipelines yet. The former token
-   also lacks the permission `read_job_artifact`: GitLab answers 403 when the server asks what a job did, so the log has `observation` for each
+   The former token lacks the permission `read_job_artifact`: GitLab answers 403 when the server asks what a job did, so the log has `observation` for each
    namespace with a state of its own, and after 3 minutes its phase is `unknown`, `observation_stale`.
 
 3. Replace [every server](offer-a-plan.md#before-the-first-offering). An older one leaves these namespaces to the others.
@@ -342,11 +341,11 @@ branch, commit to `main`, use git over HTTP, or see another project. It can:
 - read the repository, the merge requests, the pipelines, and the logs and artifacts of their jobs;
 - commit to any branch that is not protected, also one you are reviewing, and open merge
   requests. The jobs that this starts run no code from the branch, and a `.gitlab-ci.yml` there has no effect: the jobs are
-  those of `root/a2p-pipelines`, which the token can neither read nor change
+  those of the protected branch `pipelines`, which the token cannot change
   ([why](../explanation/decisions/0020-terraform-per-capacity.md)).
 
-One way is left: when it commits to a branch of yours, and you then start a pipeline of the merge request, the plan of
-`terraform/platform/` runs what is there. That job can read the cluster, except its Secrets, and Terraform's states. It can write to neither.
+One way is left: when it commits to a branch, yours or its own, and you then start a pipeline of the merge request, for instance with GitLab's
+button for a rebase, the plan of `terraform/platform/` runs what is there. That job can read the cluster, except its Secrets, and Terraform's states. It can write to neither.
 
 Run `scripts/a2p.sh setup`, which revokes it. Then look, in GitLab, for commits and merge
 requests of `a2p-server-N` you do not expect, before you merge anything.

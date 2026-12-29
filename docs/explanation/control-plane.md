@@ -105,8 +105,8 @@ This does not cover everything:
 
 - The file of a `gitlab-group` or of a `namespace` is not an Application. A file of a group can hold a group with any values, and only review sees them. A file of a namespace is checked by
   Terraform's code, or by [the program that runs Terraform](../reference/a2p-terraform.md) when it has a state of its own, and its plan shows what it does.
-- What the jobs of Terraform do is not in the merge request. It comes from the project `root/a2p-pipelines` and from their image, so whoever can write to that
-  project, or controls GitLab, controls what is applied ([ADR-0020](decisions/0020-terraform-per-capacity.md)).
+- What the jobs of Terraform do is not in the merge request. It comes from the protected branch `pipelines` and from their image, so whoever is a Maintainer
+  of `root/a2p`, or controls GitLab, controls what is applied ([ADR-0020](decisions/0020-terraform-per-capacity.md)).
 - A merged change of `platform/` can change the policy itself. A request of a2p has one file, in a directory of requests: look at the list of files first.
 
 ## Two planes

@@ -175,8 +175,8 @@ An example of both lists. `local-b` is an example too: its part of the platform 
 | `read_pipeline`, `read_job` | The plan of a request, and what applied it |
 | `read_job_artifact` | The [document](a2p-terraform.md#document) of a job about a namespace with a state of its own |
 
-The account is a Developer of `root/a2p`, and a Reporter of `root/a2p-pipelines`: GitLab starts a [pipeline](harness.md#gitlab-pipeline) only for somebody who can
-read its file. The token cannot read that project.
+The account is a Developer of `root/a2p`, and GitLab lets it be a member of no other project. It can write neither to `main` nor to `pipelines`, where the
+[pipeline](harness.md#gitlab-pipeline) is.
 
 ### Placements
 

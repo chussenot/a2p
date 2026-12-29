@@ -25,7 +25,7 @@ audience: contributors, maintainers
 | `--place` | [Where it is](#place), in JSON | None: required |
 | `--repository` | The clone of the project of requests, with its whole history | `.` |
 | `--modules`, `--providers` | The directories of the [root modules](#root-module) and of Terraform's providers | `/modules`, `/providers` |
-| `--evidence` | The directory for the documents | `evidence` |
+| `--evidence` | The directory for the documents. It is emptied first | `evidence` |
 | `--job-limit` | How long a job can live. An older lock is of a job that was killed: it is given back | `1h` |
 | `--lock-timeout` | How long to wait for the lock of a job that may live. Then `Error acquiring the state lock` | `10m` |
 | `--shard` | `N/M`: which part of the Capacities `finish` and `refresh` handle | `1/1` |
@@ -40,6 +40,9 @@ The log has, for each Capacity, `== <command> <id>, <uid> at <commit>`, Terrafor
 their details, and `FAILED: <uid>: <message>`. Then it counts: `apply: 2 of 3`. Its first line has the audience
 and the subject of the job's GitLab id token, never the token.
 
+The program follows the first parents of `main`, so the project of requests must merge with a merge commit or squash: with fast-forward merges every commit
+of a branch would count. `scripts/gitlab.sh` sets this on the local platform.
+
 Before it changes something, the program reads `main` again. When `main` or the state changed meanwhile, it starts that
 Capacity again: 5 tries at most.
 
@@ -47,10 +50,10 @@ Capacity again: 5 tries at most.
 
 | Message | Meaning |
 |---|---|
-| `main has no file of <uid>, and no commit that removed one: nothing is done` | Only a commit of `main` that removes the file releases |
+| `main has no file of <uid>, and no commit that removed one: nothing is done` | Only a commit of `main` that removes the file releases. What happened inside a merged branch does not count |
 | `<path> has no uid` | It is missing, or is not one |
-| `<path> was moved from <path>: a Capacity keeps its file` | The same `uid` has another path |
-| `<path> was the file of another Capacity: remove that one first` | One commit replaced the `uid`. The former Capacity would end without a release |
+| `<path> was moved from <path>: a Capacity keeps its file` | The path of a `uid` is the first one that `main` had it at |
+| `<path> was the file of another Capacity: remove that one first` | A commit replaced the `uid`. The former Capacity would end without a release. A commit that puts the former `uid` back corrects it |
 | `<path> and <path> are both for <uid or id>` | Two files have one `uid`, or one kind and name, whatever the engine |
 | `<id> is in use by <path>: nothing is removed` | Another file names the Capacity that would be released |
 | `<id> has ended, and does not come back: it needs a new request` | The file of a released Capacity is there again |

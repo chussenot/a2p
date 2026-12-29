@@ -18,7 +18,8 @@ plan: harmless while it can only read this cluster, not once it has a role in a 
 - **GitLab CI stays the executor.** Reviewed plan, protected branch, two runners with two identities, logs, retries.
 - **One state per Capacity.** Its key is the `uid` of the Capacity, so that a name which had another owner leads to no state of theirs; it is in the backend of the placement: a bucket of that account or project, or, for `local`, a Secret of the cluster.
 - **A request is data**, once it has a state of its own. The repository that a2p writes to holds JSON. Root modules, providers and the program that runs Terraform are in an image, pinned by digest, and the jobs are defined in a file that a2p's token cannot
-  write: GitLab's setting for a pipeline file in another project. Pipeline variables cannot be overridden. The code in `terraform/platform` is an exception as long as it exists: written by the platform, for this cluster, and planned for no branch of a2p.
+  write: the protected branch `pipelines`, which GitLab's setting for the pipeline's file names. Pipeline variables cannot be overridden. The code in `terraform/platform` is an exception as long as it exists: written by the platform, for this cluster, and planned for no branch of a2p.
+- **A merge is one step of `main`**: GitLab makes a merge commit, and the program follows first parents. What a branch removed and put back on its way releases nothing.
 - **A job works on the Capacities that a push changed**, each on its own: init, apply, plan again, write its evidence. One that fails fails the job at its end, not the others.
 - **An apply reads the newest `main`**, not the commit of its pipeline. Then an old pipeline that runs late does nothing wrong, and a retry is always right. It applies a saved plan, after a second look at `main`; Terraform refuses the plan if another job changed the state meanwhile, and the job begins again.
 - **What holds data is made once**, and never replaced or made again while its file is there.
@@ -34,6 +35,8 @@ plan: harmless while it can only read this cluster, not once it has a role in a 
 ## Alternatives not kept
 
 - **One state per placement and kind.** Fewer states, but one agent's database would lock all databases, and a plan would list the resources of others.
+- **The pipeline in a project of its own**, the first plan. GitLab lets the service account of a project be a member of no other one, and starts no pipeline for who cannot read its file.
+- **Fast-forward merges**, as before. Each commit of a branch would have been on `main`: a branch with an empty diff could release a Capacity.
 - **State in GitLab.** A backend for every placement at once: it would be the one place whose loss is everybody's.
 - **Atlantis, or a runner of our own.** They run the same image. Neither gives more than GitLab's plan and approval, and each is another service with credentials. If GitLab cannot be used somewhere, one of them can write the same document.
 - **Parsing the log, or `terraform show`.** A log is not an interface, and the state holds what a2p must not have.
@@ -44,6 +47,6 @@ plan: harmless while it can only read this cluster, not once it has a role in a 
 - A namespace that exists stays in the shared state until it is released. New ones have their own. Both formats are read.
 - A thousand Capacities are a thousand states. A refresh plans each: at some seconds each, with several jobs, that sets the shortest useful schedule.
 - Evidence can be as old as the schedule. A Capacity says when it was observed, and is `unknown` when that is too long ago.
-- Whoever can write to the project of the pipelines, or controls GitLab, can apply anything in every placement that trusts it.
+- Whoever is a Maintainer of the project of requests, or controls GitLab, can apply anything in every placement that trusts it.
 - A lock that an interrupted job left is released once no job can hold it any more, after an hour or two.
 - `prevent_destroy` does not protect against a removed file. What protects data is a property of the resource itself, and each root module must set it.

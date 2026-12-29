@@ -4,11 +4,11 @@
 #
 #   scripts/gitlab.sh token   make an administrator token if the kept one no longer works,
 #                             and keep it in ~/.config/a2p/gitlab-token, outside the repository
-#   scripts/gitlab.sh push    the same, then create the projects root/a2p and root/a2p-pipelines
-#                             if they are missing, point the remote `gitlab` at the first, load
-#                             the images that the commit needs, send the pipeline to the second,
-#                             and push the current branch and main: GitHub's main, merged with
-#                             what GitLab's main has of its own. Then as `project`.
+#   scripts/gitlab.sh push    the same, then create the project root/a2p if it is missing, point
+#                             the remote `gitlab` at it, load the images that the commit needs,
+#                             send its pipeline to the branch `pipelines`, and push the current
+#                             branch and main: GitHub's main, merged with what GitLab's main has
+#                             of its own. With what `project` does.
 #                             GITLAB_MAIN=HEAD sends another commit, for good: a commit that
 #                             reverts it is the way back. GITLAB_MAIN=FILE sends a backup.
 #                             A new GitLab is not filled with a commit that lacks a requested
@@ -93,10 +93,10 @@ gitlab_main() {
   echo "$commit"
 }
 
-# prepare_main COMMIT [--accept-removal]: sets `target`, what GitLab's main becomes, and
-# makes the cluster ready for it.
+# prepare_main COMMIT [--accept-removal]: sets `theirs`, where GitLab's main is, `target`, what it becomes, and
+# `pipelines`, and makes the cluster ready for them.
 prepare_main() {
-  local sent="$1" theirs missing
+  local sent="$1" missing
   if ! grep -q "repoURL: $source\$" <<<"$(git show "$sent:platform/root.yaml")"; then
     echo "nothing was sent: platform/root.yaml of $sent does not read $source, and Argo CD would stop following it" >&2
     return 1
@@ -115,10 +115,12 @@ prepare_main() {
       echo "these will be destroyed" >&2
     fi
     target="$sent"
-  elif git merge-base --is-ancestor "$theirs" "$sent"; then
-    target="$sent"
   elif git merge-base --is-ancestor "$sent" "$theirs"; then
     target="$theirs"
+  # GitLab's main stays among the first parents, where a2p-terraform looks for what was removed. It would not when what
+  # was merged in GitLab came back through a merge commit of GitHub.
+  elif git rev-list --first-parent "$sent" | grep -x "$theirs" >/dev/null; then
+    target="$sent"
   else
     local merged
     if ! merged="$(git merge-tree --write-tree --name-only --no-messages "$theirs" "$sent")"; then
@@ -126,11 +128,14 @@ prepare_main() {
       tail -n +2 <<<"$merged" >&2
       return 1
     fi
-    # GitLab's main first: the history of what is provisioned.
     target="$(git commit-tree "$merged" -p "$theirs" -p "$sent" -m "Merge GitHub's main into GitLab's")"
   fi
-  # The node cannot download: what Argo CD and the jobs will run must be there before they do.
-  if [ -z "$theirs" ] || ! git diff --quiet "$theirs" "$target" -- platform terraform .gitlab-ci.yml "${built_from[@]}"; then
+  # The node cannot download: what Argo CD and the jobs will run must be there before they do. The pipeline names what
+  # the image of a2p-terraform is built from.
+  local former
+  former="$(git ls-remote gitlab refs/heads/pipelines | cut -f1)"
+  make_pipelines "$target" "$former"
+  if [ "$pipelines" != "$former" ] || ! git diff --quiet "$theirs" "$target" -- platform terraform; then
     local tree
     tree="$(mktemp -d)"
     git archive "$target" | tar -x -C "$tree"
@@ -150,47 +155,49 @@ pipeline_file() {
   git show "$1:.gitlab-ci.yml" | sed "s,a2p/a2p-terraform:unbuilt,a2p/a2p-terraform:$tag,"
 }
 
-# send_pipelines COMMIT: the pipeline of root/a2p goes to root/a2p-pipelines, which a2p's account cannot write.
-send_pipelines() {
-  local to="$url/root/a2p-pipelines.git" file index tree former
+# make_pipelines COMMIT FORMER: sets `pipelines`, a commit with the pipeline of COMMIT and nothing else. It is for the
+# protected branch of this name, from which GitLab takes the pipeline of every branch, and which a2p's account cannot
+# write. It is FORMER, the one that is there, when that has the same.
+make_pipelines() {
+  local file index tree
   file="$(pipeline_file "$1" | git hash-object -w --stdin)"
   index="$(mktemp -d)"
   { printf '100644 blob %s\t.gitlab-ci.yml\n' "$file"; git ls-tree -r "$1" -- templates; } |
     GIT_INDEX_FILE="$index/index" git update-index --index-info
   tree="$(GIT_INDEX_FILE="$index/index" git write-tree)"
   rm -rf "$index"
-  former="$(git ls-remote "$to" refs/heads/main | cut -f1)"
-  if [ -n "$former" ]; then
-    git fetch --quiet "$to" refs/heads/main
-    [ "$(git rev-parse "$former^{tree}")" != "$tree" ] || return 0
+  pipelines="$2"
+  if [ -n "$2" ]; then
+    git fetch --quiet gitlab refs/heads/pipelines
+    [ "$(git rev-parse "$2^{tree}")" != "$tree" ] || return 0
   fi
-  git -c push.negotiate=false push --quiet "$to" "$(git commit-tree "$tree" ${former:+-p "$former"} -m "The pipeline of $1"):refs/heads/main"
+  pipelines="$(git commit-tree "$tree" ${2:+-p "$2"} -m "The pipeline of $1")"
 }
 
 # check_pipelines: GitLab takes a file that it cannot read, and then makes no pipeline for what is merged.
 check_pipelines() {
   local said
-  said="$(api projects/root%2Fa2p-pipelines/ci/lint)"
+  said="$(api projects/root%2Fa2p/ci/lint --data 'content=include: {project: root/a2p, ref: pipelines, file: .gitlab-ci.yml}')"
   jq -e .valid <<<"$said" >/dev/null || { echo "GitLab cannot read the pipeline: $(jq -r '.errors | join("; ")' <<<"$said")" >&2; return 1; }
 }
 
-# make_project NAME: root/NAME, if it is missing. GitLab redirects the former path of a renamed project: that is not it.
+# root/a2p, if it is missing. GitLab redirects the former path of a renamed project: that is not it.
 make_project() {
-  api "projects/root%2F$1" 2>/dev/null | jq -e --arg path "root/$1" '.path_with_namespace == $path' >/dev/null 2>&1 ||
-    api projects --data "name=$1" --data visibility=private --data auto_devops_enabled=false >/dev/null
+  api projects/root%2Fa2p 2>/dev/null | jq -e '.path_with_namespace == "root/a2p"' >/dev/null 2>&1 ||
+    api projects --data name=a2p --data visibility=private --data auto_devops_enabled=false >/dev/null
 }
 
-# What limits root/a2p. Its pipeline is the one of root/a2p-pipelines, whatever a branch has, and nobody sets variables
-# for it. An apply does only what its push changed, so none is canceled for a newer one. Only its own runners take its
-# jobs, and no fork has jobs. Fast-forward merges, so that GitLab adds no commit of its own, and no squashing, which
-# would replace the author of an agent's request. Nobody makes a tag: one could have the name of a branch. The subject of
-# an identity token has the number of the project whose job runs: a path can have been another project's, and for such a
-# one GitLab gives no token.
+# What limits root/a2p. Its pipeline is the one of the branch `pipelines`, whatever another branch has, and nobody sets
+# variables for it. An apply does only what its push changed, so none is canceled for a newer one. Only its own runners
+# take its jobs, and no fork has jobs. A merge makes a merge commit: what a branch removed and put back on its way was
+# never on main, and a2p-terraform relies on that. No squashing, which would replace the author of an agent's request.
+# Nobody makes a tag: one could have the name of a branch. The subject of an identity token has the number of the
+# project whose job runs: a path can have been another project's, and for such a one GitLab gives no token.
 limit_project() {
   local project
   project="$(api projects/root%2Fa2p | jq .id)"
-  api "projects/$project" --request PUT --data merge_method=ff --data squash_option=never \
-    --data ci_config_path=.gitlab-ci.yml@root/a2p-pipelines --data ci_pipeline_variables_minimum_override_role=no_one_allowed \
+  api "projects/$project" --request PUT --data merge_method=merge --data squash_option=never \
+    --data ci_config_path=.gitlab-ci.yml@root/a2p:pipelines --data ci_pipeline_variables_minimum_override_role=no_one_allowed \
     --data auto_cancel_pending_pipelines=disabled --data shared_runners_enabled=false --data group_runners_enabled=false \
     --data forking_access_level=disabled --data 'ci_id_token_sub_claim_components[]=job_project_id' \
     --data 'ci_id_token_sub_claim_components[]=ref_type' --data 'ci_id_token_sub_claim_components[]=ref' \
@@ -198,6 +205,11 @@ limit_project() {
   if ! api "projects/$project/protected_tags" | jq -e 'any(.[]; .name == "*" and all(.create_access_levels[]; .access_level == 0))' >/dev/null; then
     api "projects/$project/protected_tags/%2A" --request DELETE >/dev/null 2>&1 || true
     api "projects/$project/protected_tags" --data name='*' --data create_access_level=0 >/dev/null
+  fi
+  if ! api "projects/$project/protected_branches/pipelines" 2>/dev/null |
+    jq -e 'all(.push_access_levels[], .merge_access_levels[]; .access_level == 0 or .access_level >= 40)' >/dev/null; then
+    api "projects/$project/protected_branches/pipelines" --request DELETE >/dev/null 2>&1 || true
+    api "projects/$project/protected_branches" --data name=pipelines --data push_access_level=40 --data merge_access_level=0 >/dev/null
   fi
   make_runners "$project"
 }
@@ -366,8 +378,7 @@ case "${1:-}" in
   push)
     url="$(address)"
     token
-    make_project a2p-pipelines
-    make_project a2p
+    make_project
     remote
     main="${GITLAB_MAIN:-refs/remotes/origin/main}"
     if file="$(cd "$from" && realpath -e "$main" 2>/dev/null)" && [ -f "$file" ]; then
@@ -376,14 +387,17 @@ case "${1:-}" in
     fi
     sent="$(git rev-parse --verify "$main^{commit}")"
     prepare_main "$sent" "${2:-}"
-    # Before main moves, which starts a pipeline.
-    send_pipelines "$target"
-    check_pipelines
     limit_project
     # push.negotiate, set on a cloud machine, fails against an empty repository.
+    # Before main moves, which starts a pipeline. Except in a new project, whose first branch becomes the default one.
+    if [ -n "$theirs" ]; then
+      git -c push.negotiate=false push gitlab "$pipelines:refs/heads/pipelines"
+      check_pipelines
+    fi
     # Never forced: a request merged in GitLab since prepare_main read its main refuses this.
-    git -c push.negotiate=false push gitlab "$target:refs/heads/main" ||
+    git -c push.negotiate=false push --atomic gitlab "$pipelines:refs/heads/pipelines" "$target:refs/heads/main" ||
       { echo "GitLab's main was not moved. If somebody merged there meanwhile, run this again" >&2; exit 1; }
+    [ -n "$theirs" ] || check_pipelines
     make_schedule
     branch="$(git branch --show-current)"
     if [ -n "$branch" ] && [ "$branch" != main ]; then

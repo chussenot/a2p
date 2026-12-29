@@ -26,7 +26,7 @@ Run with `mise run <task>`. Defined in [`mise.toml`](../../mise.toml).
 | `docs-serve` | Local preview with live reload | |
 | `kind` | `mise run kind -- up \| load IMAGE... \| down`: the kind cluster ([`scripts/kind.sh`](../../scripts/kind.sh)) | |
 | `platform` | `mise run platform -- up [--no-wait] \| status \| repair-gitlab \| load [DIRECTORY] \| down [--no-backup]`: Argo CD, Crossplane, GitLab, its groups and its runner in the kind cluster ([`scripts/platform.sh`](../../scripts/platform.sh)) | |
-| `gitlab` | `mise run gitlab -- push [--accept-removal] \| project \| main \| backup FILE \| argocd [--if-needed] \| pipeline \| token \| secret \| groups \| url`: this repository in the cluster's GitLab, as the remote `gitlab`; `push` sends GitHub's `main` to it (`GITLAB_MAIN` names another commit, or a backup), and the [pipeline](#gitlab-pipeline) to `root/a2p-pipelines`; `project` sets the settings, the runners and the schedule of `root/a2p` again; `main` fetches its `main` and prints the commit, `backup` writes it to a file, `argocd` renews the token Argo CD reads it with, `pipeline` prints the last pipeline, its jobs and the end of their logs (`BRANCH=name` limits it to one branch), `secret` gives Crossplane's provider its token, `groups` lists GitLab's groups except those being removed ([`scripts/gitlab.sh`](../../scripts/gitlab.sh)) | |
+| `gitlab` | `mise run gitlab -- push [--accept-removal] \| project \| main \| backup FILE \| argocd [--if-needed] \| pipeline \| token \| secret \| groups \| url`: this repository in the cluster's GitLab, as the remote `gitlab`; `push` sends GitHub's `main` to it (`GITLAB_MAIN` names another commit, or a backup), and the [pipeline](#gitlab-pipeline) to its branch `pipelines`; `project` sets the settings, the runners and the schedule of `root/a2p` again; `main` fetches its `main` and prints the commit, `backup` writes it to a file, `argocd` renews the token Argo CD reads it with, `pipeline` prints the last pipeline, its jobs and the end of their logs (`BRANCH=name` limits it to one branch), `secret` gives Crossplane's provider its token, `groups` lists GitLab's groups except those being removed ([`scripts/gitlab.sh`](../../scripts/gitlab.sh)) | |
 | `database` | `mise run database -- setup \| admin NAME \| create NAME \| drop NAME \| backup FILE \| restore FILE`: a2p's PostgreSQL in the cluster ([how](../how-to/run-the-database.md), [`scripts/database.sh`](../../scripts/database.sh)); `A2P_DATABASE` names another database than `a2p` for the last two | |
 | `serve` | Builds a2p and runs `a2p serve` with `config.json` of `~/.config/a2p/serve/` or `$A2P_SERVE_DIR`, which [`scripts/a2p.sh setup`](../../scripts/a2p.sh) made ([how](../how-to/run-the-server.md)) | |
 | `e2e` | [`e2e.sh`](../../scripts/e2e.sh) proves `a2p serve` on the kind cluster: `mise run e2e terraform`, `crossplane`, `argocd`, `gitops`, `agents`, `recovery`, `observe`, `attribution`, `catalog`, `backstage`, `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `placements` or `upgrade`, or several; or `all`, in eleven runs; or `rebuild` alone, which deletes the cluster first. It merges as the owner, in a project and a database of its own, and refuses to start while a Capacity exists. `A2P_FORMER` names another commit for `upgrade` to start from and go back to | |
@@ -87,12 +87,12 @@ proposes updates weekly. It does not read `mise.toml`: the `tools` workflow cove
 
 ## GitLab pipeline
 
-The cluster's GitLab has two projects:
+The project `root/a2p` of the cluster's GitLab has two protected branches:
 
-| Project | Has |
+| Branch | Has |
 |---|---|
-| `root/a2p` | This repository, with the requests of agents. Its CI/CD setting names the file of the other project: a `.gitlab-ci.yml` in `root/a2p` has no effect |
-| `root/a2p-pipelines` | [`.gitlab-ci.yml`](../../.gitlab-ci.yml) and [`templates/`](../../templates/) of the commit that `scripts/gitlab.sh push` sent, with the name of the image that it built |
+| `main` | This repository, with the requests of agents. Its `.gitlab-ci.yml` has no effect by itself, nor has that of any other branch |
+| `pipelines` | The pipeline of every branch, by the CI/CD setting of the project: [`.gitlab-ci.yml`](../../.gitlab-ci.yml) and [`templates/`](../../templates/) of the commit that `scripts/gitlab.sh push` sent, with the name of the image that it built |
 
 The pipeline includes two templates:
 
@@ -128,9 +128,9 @@ The two runners belong to `root/a2p` and take the jobs of no other project:
 | Image of the jobs of `a2p-terraform` | `a2p/a2p-terraform:<hash of its sources>`, from [`a2p-terraform.Dockerfile`](../../platform/terraform-image/a2p-terraform.Dockerfile). `.gitlab-ci.yml` says `unbuilt`, and `push` writes the tag |
 | Rights of the runners | [`platform/gitlab-runner/`](../../platform/gitlab-runner/). Their tokens are in the Secret `gitlab-runner/runners` |
 | Schedule | `refresh and finish`: each day at 03:17 UTC, on `main` |
-| Settings of `root/a2p` | Fast-forward merges without squashing; no instance or group runner; nobody sets variables for a pipeline; no pipeline is canceled for a newer one; no pipelines of forks; nobody makes a tag; the subject of an identity token begins with the number of the project whose job runs, not with its path |
+| Settings of `root/a2p` | Merges make a merge commit, without squashing; no instance or group runner; nobody sets variables for a pipeline; no pipeline is canceled for a newer one; no pipelines of forks; nobody makes a tag; the subject of an identity token begins with the number of the project whose job runs, not with its path |
 
-`scripts/gitlab.sh push` makes the projects, the runners, the schedule and these settings.
+`scripts/gitlab.sh push` makes the project, the branches, the runners, the schedule and these settings.
 
 ## Git hooks
 

@@ -23,7 +23,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 3. Pipeline out of reach (a2p-3u7.3)
 
-- [ ] 3.1 The project `a2p-pipelines`, the settings and the protected tags of `root/a2p`, a2p's account as its Reporter, runners of the project; made and pushed by `scripts/gitlab.sh`
+- [ ] 3.1 The protected branch `pipelines`, the settings and the protected tags of `root/a2p`, runners of the project; made and pushed by `scripts/gitlab.sh`
 - [ ] 3.2 The jobs with the image by digest, the two identities, artifacts, the schedule, no automatic cancellation, the claims of the token; the image, and RBAC for what `find` reads
 - Files: `templates/`, `.gitlab-ci.yml`, `platform/gitlab-runner/`, `platform/terraform-image/`, `scripts/{gitlab,gitlab_test,platform,platform_test,terraform_test,a2p}.sh`
 - Requirements: terraform-execution: A request brings data and no code; The pipeline is out of a2p's reach; Tokens of a job are for one placement and one command; The plan is on the merge request; What exists is looked at on a schedule; agent-access: GitLab limits the server

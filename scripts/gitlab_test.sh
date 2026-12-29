@@ -28,7 +28,10 @@ case "$*" in
   *protected_tags*) cat "$T/tags" ;;
   *--data*pipeline_schedules*) echo '[{"id": 5, "description": "refresh and finish"}]' >"$T/schedules" ;;
   *pipeline_schedules*) cat "$T/schedules" ;;
-  *projects/root%2Fa2p-pipelines/ci/lint) cat "$T/lint" ;;
+  *projects/root%2Fa2p/ci/lint*) cat "$T/lint" ;;
+  *--data*protected_branches) echo '{"push_access_levels": [{"access_level": 40}], "merge_access_levels": [{"access_level": 0}]}' >"$T/branch" ;;
+  *DELETE*protected_branches/*) ;;
+  *protected_branches/pipelines) [ -e "$T/branch" ] || exit 22; cat "$T/branch" ;;
   *projects/root%2Fa2p) echo '{"id": 7, "path_with_namespace": "root/a2p"}' ;;
   *deploy_tokens/*DELETE* | *DELETE*deploy_tokens/*) rm "$T/tokens/$(grep -oE 'deploy_tokens/[0-9]+' <<<"$*" | cut -d/ -f2)" ;;
   *name=argocd*)
@@ -81,11 +84,9 @@ git config --global user.email test@example.com
 git config --global init.defaultBranch main
 git config --global protocol.file.allow always
 git config --global "url.$tmp/gitlab.git.insteadOf" http://192.0.2.1:30080/root/a2p.git
-git config --global "url.$tmp/pipelines.git.insteadOf" http://192.0.2.1:30080/root/a2p-pipelines.git
 
 git init -q --bare "$tmp/github.git"
 git init -q --bare "$tmp/gitlab.git"
-git init -q --bare "$tmp/pipelines.git"
 git init -q "$tmp/work"
 mkdir -p "$tmp/work/scripts" "$tmp/work/platform" "$tmp/work/terraform" "$tmp/work/templates" "$tmp/work/cmd/a2p-terraform"
 cp scripts/gitlab.sh "$tmp/work/scripts/"
@@ -168,12 +169,12 @@ run push --accept-removal || fail "push --accept-removal: $(cat "$tmp/out")"
 grep -q 'squash_option=never' "$tmp/calls" || fail "push does not forbid squashing"
 [ "$(cat "$tmp/loads")" = "load root.yaml main=" ] || fail "the images were not loaded before main moved: $(cat "$tmp/loads")"
 
-# The pipeline is in another project, with the image that was loaded, and nobody overrides its variables.
-pipelines() { git --git-dir="$tmp/pipelines.git" "$@"; }
-sent="$(pipelines show main:.gitlab-ci.yml)"
+# The pipeline is on a branch that only a Maintainer writes, with the image that was loaded, and nobody overrides its variables.
+pipelines() { git --git-dir="$tmp/gitlab.git" "$@"; }
+sent="$(pipelines show pipelines:.gitlab-ci.yml)"
 [[ "$sent" =~ ^image:\ a2p/a2p-terraform:[0-9a-f]{16}$ ]] && [ "$sent" = "$(cat "$tmp/loaded")" ] || fail "the pipeline does not name the image that was loaded: $sent, $(cat "$tmp/loaded")"
-[ "$(pipelines ls-tree -r --name-only main | paste -sd ' ')" = ".gitlab-ci.yml templates/job.yml" ] || fail "root/a2p-pipelines has other files than the pipeline's"
-for setting in ci_config_path=.gitlab-ci.yml@root/a2p-pipelines ci_pipeline_variables_minimum_override_role=no_one_allowed auto_cancel_pending_pipelines=disabled \
+[ "$(pipelines ls-tree -r --name-only pipelines | paste -sd ' ')" = ".gitlab-ci.yml templates/job.yml" ] || fail "the branch pipelines has other files than the pipeline's"
+for setting in ci_config_path=.gitlab-ci.yml@root/a2p:pipelines merge_method=merge 'name=pipelines --data push_access_level=40 --data merge_access_level=0' ci_pipeline_variables_minimum_override_role=no_one_allowed auto_cancel_pending_pipelines=disabled \
   shared_runners_enabled=false group_runners_enabled=false forking_access_level=disabled 'ci_id_token_sub_claim_components\[\]=job_project_id --data .*=ref_type --data .*=ref --data .*=ref_protected' 'name=\* --data create_access_level=0'; do
   grep -qE -- "--data $setting" "$tmp/calls" || fail "push does not set $setting"
 done
@@ -191,15 +192,15 @@ echo '{"valid": true, "errors": []}' >"$tmp/lint"
 run push || fail "fast-forward: $(cat "$tmp/out")"
 [ "$(ours)" = "$(git rev-parse origin/main)" ] || fail "GitLab's main is not GitHub's"
 [ "$(wc -l <"$tmp/loads")" = 1 ] || fail "images were loaded for a commit that changes none"
-[ "$(pipelines rev-list --count main)" = 1 ] || fail "a pipeline that did not change was sent again"
+[ "$(pipelines rev-list --count pipelines)" = 1 ] || fail "a pipeline that did not change was sent again"
 [ "$(cat "$tmp/last-runner")" = 2 ] || fail "runners that work were made again"
 grep -q 'request PUT .*active=true .*pipeline_schedules/5$' "$tmp/calls" || fail "the schedule was not found again"
 
 # A change of what the image has: another name of the image, loaded first.
 merged_in github cmd/a2p-terraform/main.go new
 run push || fail "a new program: $(cat "$tmp/out")"
-[ "$(wc -l <"$tmp/loads")/$(pipelines rev-list --count main)" = 2/2 ] && [ "$(pipelines show main:.gitlab-ci.yml)" != "$sent" ] &&
-  [ "$(pipelines show main:.gitlab-ci.yml)" = "$(cat "$tmp/loaded")" ] || fail "a new program did not give the image another name, or it was not loaded"
+[ "$(wc -l <"$tmp/loads")/$(pipelines rev-list --count pipelines)" = 2/2 ] && [ "$(pipelines show pipelines:.gitlab-ci.yml)" != "$sent" ] &&
+  [ "$(pipelines show pipelines:.gitlab-ci.yml)" = "$(cat "$tmp/loaded")" ] || fail "a new program did not give the image another name, or it was not loaded"
 
 # Another project has the name, or another GitLab: the token of the one is nothing there. Those with no token go.
 rm "$tmp/runners/2"
@@ -225,6 +226,11 @@ run push || fail "merge: $(cat "$tmp/out")"
 [ "$(git -C "$tmp/github.git" rev-parse main)" = "$github" ] || fail "GitHub's main moved"
 [ "$(git status --porcelain; git rev-parse HEAD)" = "$status" ] || fail "push touched the work tree"
 grep -q "new.yaml.* main=$before\$" "$tmp/loads" || fail "the images of the merge were not loaded before main moved: $(cat "$tmp/loads")"
+
+# A program that was merged in GitLab: the next push names its image, and loads it.
+merged_in gitlab cmd/a2p-terraform/main.go newer
+run push || fail "a program that was merged in GitLab: $(cat "$tmp/out")"
+[ "$(pipelines show pipelines:.gitlab-ci.yml)" = "$(cat "$tmp/loaded")" ] && [ "$(pipelines rev-list --count pipelines)" = 3 ] || fail "the pipeline names an image that was not loaded"
 
 # A merge in GitLab during a push: it stays, and the push says that it did not happen.
 merged_in github platform/newer.yaml
@@ -353,6 +359,17 @@ echo '{}' >"$tmp/secret"
 touch "$tmp/child-fails"
 rm "$tmp/stays"
 secret_in "$later" && [ "$(tail -n 1 <<<"$(patches)")" = "apply --server-side" ] || fail "a group deleted meanwhile made secret fail: $(cat "$tmp/out")"
+
+# What was merged in GitLab comes back through a merge commit of GitHub: GitLab's main stays a first parent, where
+# a2p-terraform finds what was removed. The files are GitHub's.
+before="$(ours)"
+git clone -q "$tmp/github.git" "$tmp/other"
+git -C "$tmp/other" pull -q --no-rebase --no-ff --no-edit -X ours "$tmp/gitlab.git" main
+git -C "$tmp/other" push -q origin main
+rm -rf "$tmp/other"
+git fetch -q origin
+run push || fail "what came back: $(cat "$tmp/out")"
+[ "$(git -C "$tmp/gitlab.git" rev-parse main^1 main^2 'main^{tree}')" = "$before"$'\n'"$(git rev-parse origin/main 'origin/main^{tree}')" ] || fail "GitLab's main is no first parent any more"
 
 if grep -qE 'gldt-|glpat-|glrt-' "$tmp/calls" "$tmp/out"; then fail "a token is on a command line or in the output"; fi
 echo "gitlab_test: ok"

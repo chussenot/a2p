@@ -60,7 +60,7 @@ This applies `main`. Until an apply has succeeded, every plan fails at `terrafor
    three resources and destroys none.
 
 5. Merge the request in GitLab, without squashing. The pipeline of `main` applies it.
-   If GitLab asks for a rebase, do it on your machine and push again: its own button makes
+   On a conflict, merge or rebase on your machine and push again: GitLab's own button makes
    other commits than those you will merge on GitHub.
 
 6. Check the result:
@@ -125,17 +125,17 @@ In this repository:
    ```
 
 4. Merge it on GitHub, then `git fetch origin` and `scripts/gitlab.sh push`. This sends the pipeline to
-   `root/a2p-pipelines`, from where GitLab takes it: a `.gitlab-ci.yml` or a template that you change on a
-   branch in GitLab has no effect. The apply that follows creates the state, without which every plan of the
+   the branch `pipelines`, from where GitLab takes it: a `.gitlab-ci.yml` or a template that you change on
+   another branch in GitLab has no effect. The apply that follows creates the state, without which every plan of the
    directory fails.
 
-In another GitLab project, replace `local:` (not tested). Its account needs to read `root/a2p-pipelines`, and
+In another GitLab project, replace `local:` (not tested). Whoever starts a pipeline there needs to read `root/a2p`, and
 the project needs runners of its own: those of `root/a2p` take no other jobs.
 
 ```yaml
 include:
-  - project: root/a2p-pipelines
-    ref: main
+  - project: root/a2p
+    ref: pipelines
     file: /templates/terraform.yml
     inputs:
       directory: terraform

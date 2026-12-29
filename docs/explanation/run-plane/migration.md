@@ -83,7 +83,7 @@ role without the boundary is created; a workload of another namespace, or anothe
 
 | Uncertain | Why it matters | Fallback |
 |---|---|---|
-| That GitLab's token carries the audience that the job of the pipelines' project states, and that a trust policy can test it beside `sub` | Placements that share a GitLab are apart | One project of requests per placement |
+| That GitLab's token carries the audience that the definition of the job states, and that a trust policy can test it beside `sub` | Placements that share a GitLab are apart | One project of requests per placement |
 | How a live AWS session behaves when its role is deleted | The order of a revocation | Deny first, then delete: documented |
 | A provider's ProviderConfig with a ServiceAccount of its namespace, published for AWS on 2026-12-24 | One identity per placement in one cluster | One role that assumes the others |
 | Memory of the AWS and GCP providers on a 16 GB machine | The proof here | Only the packages for storage and IAM; replace the default activation |

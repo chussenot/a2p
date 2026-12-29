@@ -187,19 +187,15 @@ class Owner:
         self.api, self.path = api, f"projects/{project}"
 
     def merge(self, number, squash=False):
-        """As the owner merges: once the plan has passed, after a rebase when main has moved."""
+        """As the owner merges: once GitLab says that it can be."""
         path = f"{self.path}/merge_requests/{number}"
 
         def state():
             return self.api("GET", path)["detailed_merge_status"]
 
-        # Just after another merge GitLab can still say "mergeable" of a branch that is behind, and then refuse: look again.
+        # Just after another merge GitLab can refuse although it said "mergeable": look again.
         for _ in range(5):
-            until(f"merge request {number} can be merged", lambda s: s in ("mergeable", "need_rebase"), state)
-            if state() == "need_rebase":
-                self.api("PUT", f"{path}/rebase")
-                until(f"merge request {number} is rebased", lambda m: not m["rebase_in_progress"] and m["detailed_merge_status"] == "mergeable",
-                      lambda: self.api("GET", f"{path}?include_rebase_in_progress=true"))
+            until(f"merge request {number} can be merged", lambda s: s == "mergeable", state)
             status, text, _ = self.api.status("PUT", f"{path}/merge", {"squash": squash})
             if status not in (405, 409):
                 break
@@ -630,6 +626,8 @@ class Stage:
         for account in self.api("GET", f"projects/{project}/service_accounts"):
             for token in self.api("GET", f"personal_access_tokens?state=active&user_id={account['id']}"):
                 self.api("DELETE", f"personal_access_tokens/{token['id']}")
+            # A GitLab without a licence has 100 of them at most.
+            self.api("DELETE", f"projects/{project}/service_accounts/{account['id']}")
         for token in self.api("GET", f"projects/{project}/deploy_tokens"):
             self.api("DELETE", f"projects/{project}/deploy_tokens/{token['id']}")
         # Last: the next run cleans up only what still has this name.
@@ -724,19 +722,14 @@ def limits_of_the_server(stage, number):
         ("close", "PUT", f"merge_requests/{number}", {"state_event": "close"}),
         ("rebase", "PUT", f"merge_requests/{number}/rebase", {}),
         ("delete a branch", "DELETE", f"repository/branches/{urllib.parse.quote(branch, safe='')}", None),
-        ("commit to main", "POST", "repository/commits", {"branch": "main", "commit_message": "x", "actions": [
-            {"action": "create", "file_path": "x", "content": "x"}]}),
+        *((f"commit to {name}", "POST", "repository/commits", {"branch": name, "commit_message": "x", "actions": [
+            {"action": "create", "file_path": "x", "content": "x"}]}) for name in ("main", "pipelines")),
+        ("delete the branch of the pipeline", "DELETE", "repository/branches/pipelines", None),
         ("run a pipeline", "POST", "pipeline", {"ref": "main"}),
     ]:
         status = gitlab.status(method, f"{path}/{end}", body)[0]
         check(f"GitLab refuses the server: {what}, {status}", status == 403, status)
     check("the server cannot read another project", gitlab.status("GET", f"projects/root%2F{ASIDE}")[0] == 404)
-    # Its account is a Reporter there, its token is not.
-    for method, end, body in (("GET", "repository/files/.gitlab-ci.yml/raw?ref=main", None),
-                              ("POST", "repository/commits", {"branch": "x", "start_branch": "main", "commit_message": "x", "actions": [
-                                  {"action": "create", "file_path": "x", "content": "x"}]})):
-        status = gitlab.status(method, f"projects/root%2Fa2p-pipelines/{end}", body)[0]
-        check(f"GitLab refuses the server the project of the pipelines: {method}, {status}", status in (403, 404), status)
 
     trust = ssl.create_default_context(cafile=str(stage.dir / "kubernetes-ca.crt"))
     token = (stage.dir / "kubernetes-token").read_text().strip()
@@ -866,7 +859,7 @@ def life(stage, format, file, job):
     check(f"the quota on the cluster is {quota}", quota == {"requests.cpu": "1", "requests.memory": "1Gi", "limits.memory": "1Gi", "pods": "6"})
 
     say("--- failure half way, and its recovery")
-    until("the open request is behind main", lambda m: m == "needs_rebase", lambda: stage.capacity(b)["change"]["mergeability"], 120)
+    until("the open request can be merged without a rebase, though main moved", lambda m: m == "mergeable", lambda: stage.capacity(b)["change"]["mergeability"], 120)
     # The namespace is made, its quota is not.
     with refusing("/resourcequotas", "CREATE", "object.metadata.namespace == 'a2p-ns-e2e-b'"):
         stage.owner.merge(failing)
@@ -1049,7 +1042,7 @@ def states(stage):
     number = server("POST", f"{project}/merge_requests", {"source_branch": "a2p/e2e-code", "target_branch": "main", "title": "chore: code"})["iid"]
     [pipeline] = until("its merge request has a pipeline", bool, lambda: stage.api("GET", f"{project}/merge_requests/{number}/pipelines"), 120)[-1]
     jobs = {j["name"]: owner.ended(j) for j in stage.api("GET", f"{project}/pipelines/{pipeline['id']}/jobs")}
-    check("its jobs are those of the other project", set(jobs) == {"plan local", "plan terraform/platform"}, set(jobs))
+    check("its jobs are those of the branch pipelines", set(jobs) == {"plan local", "plan terraform/platform"}, set(jobs))
     logs = {name: owner.said(job) for name, job in jobs.items()}
     check("nothing of the branch ran", not any("e2e-ran-42" in log for log in logs.values()), logs)
     check(f"the plan of the platform is that of main, and the file without an id is refused: {jobs['plan local']['status']}",

@@ -147,8 +147,8 @@ why it is one container is in
 scripts/gitlab.sh push        # or: mise run gitlab -- push
 ```
 
-It makes an administrator token of `root` and the private projects `root/a2p` and `root/a2p-pipelines` if they are missing. To the first it
-sends the current branch and GitHub's `main` (as `origin` has it: `git fetch origin` first), to the second the pipeline of that `main`. GitHub
+It makes an administrator token of `root` and the private project `root/a2p` if they are missing. It sends the current branch, GitHub's `main`
+(as `origin` has it: `git fetch origin` first) and, to the branch `pipelines`, the pipeline of what `main` becomes. GitHub
 stays `origin`, and is where this repository's pull requests are merged.
 
 - GitLab's `main` keeps what it has of its own: when both sides moved, `push` makes a merge commit in GitLab.
@@ -159,12 +159,12 @@ stays `origin`, and is where this repository's pull requests are merged.
   that branch with `GITLAB_MAIN=BRANCH scripts/gitlab.sh push`.
 - Images and packages that the commit needs are loaded before `main` moves.
 - Tags are not sent, and nobody can make one in `root/a2p`: it could have the name of a branch.
-- The pipeline of `root/a2p` is the file of the other project, so a change of `.gitlab-ci.yml` or of `templates/` counts only once this command
-  has sent it, on `main`.
+- The pipeline is what the branch `pipelines` has, so a change of `.gitlab-ci.yml` or of `templates/` counts only once it is on `main` and this
+  command has sent it. When GitLab cannot read it, `main` does not move.
 - The runners of `root/a2p`, the daily schedule and the [settings of the project](../reference/harness.md#gitlab-pipeline) are set again. After somebody
   changed them in GitLab, `scripts/gitlab.sh project` does this alone.
-- The project gets fast-forward merges without squashing, so that GitLab adds no commit of its own to a request and
-  its author is kept.
+- The project merges with a merge commit and without squashing: the author of a request is kept, and what a branch removed and put back on its way
+  [releases nothing](../explanation/decisions/0020-terraform-per-capacity.md).
 
 A push of `main` that changes `terraform/platform/`, the pipeline or
 its template [applies that directory](provide-resources-with-terraform.md). One that changes a file in `capacity/terraform/local/`

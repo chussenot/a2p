@@ -149,16 +149,18 @@ The message of a document is shown to the agent, unless it has the name or the a
 
 ## The pipeline out of reach
 
-The project `root/a2p` gets the setting `ci_config_path: .gitlab-ci.yml@root/a2p-pipelines`. Its file includes the template for `terraform/platform`, and the jobs above. Pipeline variables: nobody may override them. Tags of `root/a2p`: nobody may make them. GitLab cancels a waiting pipeline when a newer commit arrives, by default (read in the database of our 19.7). An apply does only what its push changed, so a canceled one would be a merge that nobody carries out: the setting is off, and the file says `workflow:auto_cancel:on_new_commit: none`.
+The project `root/a2p` gets the setting `ci_config_path: .gitlab-ci.yml@root/a2p:pipelines`: a branch that only a Maintainer writes and that has nothing but the pipeline. Its file includes the template for `terraform/platform`, and the jobs above. Pipeline variables: nobody may override them. Tags of `root/a2p`: nobody may make them. GitLab cancels a waiting pipeline when a newer commit arrives, by default (read in the database of our 19.7). An apply does only what its push changed, so a canceled one would be a merge that nobody carries out: the setting is off, and the file says `workflow:auto_cancel:on_new_commit: none`.
 
-GitLab starts a pipeline only for a user who can read the project of its file, and a2p's account is a service account, which GitLab treats as external. So it becomes a Reporter of `a2p-pipelines`. Its token is limited to `root/a2p`, so with the token nobody reads or writes there.
+Not a project of its own, as planned at first: GitLab starts a pipeline only for a user who can read its file, and the service account of a project can be a member of no other one (the first run on the cluster answered 403; read in the source of our 19.7). An account of the instance could, but it would be another author than that of the merge requests that exist. A public project would show the pipeline to everybody. The branch gives the same protection: whoever is a Maintainer of `root/a2p` can change the setting too.
 
-A plan of `terraform/platform` runs the code of a branch, by ADR-0005. It is written by people, and a2p's account has no reason to propose any. Its requests of format 1 are data there, and keep their plan: for this account (a rule on `GITLAB_USER_LOGIN`, which cannot be overridden) the job takes the code of `main`, and of the branch only the regular files `capacity/*.json`. The variable says who started the pipeline, not who wrote the commit. So with a stolen token of a2p, a commit on another person's open branch runs with the plan identity of this
-cluster once that person starts a pipeline there, as today. That identity can only read, and states hold no secret; no job of that kind has a token for a cloud. The documentation says so.
+**Merges make a merge commit.** With GitLab's fast-forward, each commit of a branch would have been on `main`. A branch that removes a file and puts it back shows nothing in its diff, and would count as a release. The program follows the first parents only, so with a merge commit a request is one step. `scripts/gitlab.sh push` keeps GitLab's `main` a first parent when its commits come back through GitHub. A request that is behind `main` needs no rebase any more either; its files are its own.
+
+A plan of `terraform/platform` runs the code of a branch, by ADR-0005. It is written by people, and a2p's account has no reason to propose any. Its requests of format 1 are data there, and keep their plan: for this account (a rule on `GITLAB_USER_LOGIN`, which cannot be overridden) the job takes the code of `main`, and of the branch only the regular files `capacity/*.json`. The variable says who started the pipeline, not who wrote the commit. So with a stolen token of a2p, a commit on another person's open branch, or a merge request of a2p's account, runs with the plan identity of this
+cluster once a person starts a pipeline there, for instance by a rebase, as today. That identity can only read, and states hold no secret; no job of that kind has a token for a cloud. The documentation says so.
 
 **Runners** serve `root/a2p` only and are locked to it. Those of today serve every project of the instance, so that whoever can make a project can use the identity that applies. `scripts/gitlab.sh push` makes them, not Crossplane: a runner of a project needs the number of the project, which the script made too, and a file in Git cannot know. The project takes no runner of the instance.
 
-**What the pipelines project has** comes from this repository: `.gitlab-ci.yml` and `templates/`. `scripts/gitlab.sh push` sends them before `main`, and writes the name of the image into the file: its tag is a hash of what the image is built from. Where there is a registry, that is a digest. The same files in `root/a2p` have no effect.
+**What the branch `pipelines` has** comes from the commit that is sent: `.gitlab-ci.yml` and `templates/`. `scripts/gitlab.sh push` sends them before `main`, asks GitLab whether it can read them, and writes the name of the image into the file: its tag is a hash of what the image is built from. Where there is a registry, that is a digest. The same files on another branch have no effect. Once they are merged, the next `push` takes them over: a review must look at them as at any code.
 
 **The schedule** belongs to the administrator, and is made by the same script: once a day, `refresh` and `finish`.
 
@@ -171,13 +173,17 @@ The project in the token must be the one whose job runs. GitLab's `project_id` i
 Every job on `main` has the same `sub` in its identity token, so `sub` alone would let a job of one placement take the role of another, and the refresh take the role that applies. GitLab lets the *definition of the job* name the audience, and a cloud can test it: each job gets `aud: a2p:<placement>:<plan|apply>`. Because definitions are out of
 reach of a2p and of branches, and a runner gets only the jobs with its tags, a runner of one placement never sees a token for another. The change for each cloud tests both claims.
 
-What this does not separate: whoever controls GitLab itself, or can write to `a2p-pipelines`, controls all placements whose roles trust them. The documentation says so. Two parts of a company that must not trust one GitLab need two installations.
+What this does not separate: whoever controls GitLab itself, or is a Maintainer of `root/a2p`, controls all placements whose roles trust them. The documentation says so. Two parts of a company that must not trust one GitLab need two installations.
 
 ## Security
 
 | Attempt | Stopped by |
 |---|---|
-| A branch changes the jobs | The file is in another project |
+| A branch changes the jobs | The file is on a branch that only a Maintainer writes |
+| A branch removes a file and puts it back, so that its diff is empty | Only the first parents of `main` count, and a merge makes a commit |
+| A name of two lines, a symbolic link or another repository in the place of a file | Files are read by the id of their content, and only regular ones |
+| A file that has the `uid` of another Capacity for a while | The path of a `uid` is the one where `main` first had it |
+| Documents that are committed | The job empties their directory first |
 | A branch adds a provider or an `external` data source | Nothing of the branch but JSON is read; providers come from the image; `init` has no network |
 | A branch of a2p's account changes `terraform/platform` | The plan job for that account has the code of `main` |
 | A JSON file with a Terraform expression, `${…}` | It is in `terraform.tfvars.json`, which Terraform does not evaluate; and the text pattern of parameters has no `$` |
@@ -222,7 +228,7 @@ The program with real Terraform, the real provider for Kubernetes and the real r
 1. Two namespaces of two agents merged together: one has a file that the cluster refuses. The other is `ready`; the first is `failed` with the message.
 2. Pipelines of two merges for one namespace, in the wrong order and at the same time: the newest values stay.
 3. A creation and its release are merged before the first job runs; a state is deleted before a release; a job is killed after it made the namespace. Each Capacity ends as `released`, or becomes `ready`, without a person doing more than starting a job.
-4. A branch of a2p's account with another `.gitlab-ci.yml`, and an `external` data source both beside a request and in `terraform/platform`: nothing of it runs. Its merge request has the pipeline of the pipelines project.
+4. A branch of a2p's account with another `.gitlab-ci.yml`, and an `external` data source both beside a request and in `terraform/platform`: nothing of it runs. Its merge request has the pipeline of the branch `pipelines`.
 5. A quota edited by hand is `different` in the next refresh's document, and for a2p at once.
 6. Evidence that got too old is `unknown` with `evidence_stale`. Not on the cluster: a2p reads every namespace itself, so its evidence never gets old, and a switch for a test alone would be
    a way to make a2p blind. The tests of the server prove it with a module whose evidence has a time, and `add-object-storage-on-aws` proves it with the first Capacity that a2p cannot read.
