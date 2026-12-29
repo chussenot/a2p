@@ -19,6 +19,14 @@ groups:
         annotations:
           summary: "Nobody looked at a Capacity of the module {{ $labels.module }} for {{ $value | humanizeDuration }}."
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pobservationstandsstill
+      # A cluster that is silent is evidence, not an observation that failed: its Capacities are looked at, and are unknown.
+      - alert: A2pCannotSee
+        expr: max by (placement) (a2p_capacities{phase="unknown"}) > 0
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "a2p cannot say what became of Capacities in {{ $labels.placement }}."
+          page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcannotsee
       # The refresh runs once a day, so evidence is a day old every day, and 26 hours are allowed.
       - alert: A2pEvidenceGetsOld
         expr: max by (module, placement) (a2p_evidence_age_seconds) > on (placement) group_left 0.95 * max by (placement) (a2p_evidence_max_age_seconds)
@@ -40,7 +48,7 @@ groups:
           a2p_credential_expires_seconds{credential!~"kubernetes.*"} < 7 * 86400
           or a2p_credential_expires_seconds{credential=~"kubernetes.*"} < 600
           or a2p_credential_expires_seconds{credential=~"kubernetes/.+"} < 7 * 86400
-          and delta(a2p_credential_expires_seconds{credential=~"kubernetes/.+"}[1d]) < -0.9 * 86400)
+          and on (credential) delta(max by (credential) (a2p_credential_expires_seconds{credential=~"kubernetes/.+"})[1d:10m]) < -0.9 * 86400)
         labels: {severity: ticket}
         annotations:
           summary: "The credential of a2p for {{ $labels.credential }} ends in {{ $value | humanizeDuration }}, and nothing renewed it."

@@ -15,17 +15,18 @@ import (
 )
 
 const (
-	// shortcut: 4 at once, each of 5 to 7 calls, keep up with several hundred Capacities that are
+	// shortcut: 4 at once for each cluster, each of 5 to 7 calls, keep up with several hundred Capacities that are
 	// observed once a minute; skip GitLab while the head of main is the same when there are more.
 	observing    = 4
 	observeEvery = time.Second // when none is due
 )
 
-// observeDue observes the Capacities that are due, whether an agent asks or not, until ctx is done.
-func (s *Server) observeDue(ctx context.Context) {
+// observeDue observes the Capacities of one cluster that are due, whether an agent asks or not, until ctx is done.
+// Waiting for a cluster that is slow or silent, it keeps nobody from what is in the others.
+func (s *Server) observeDue(ctx context.Context, cluster string) {
 	said := ""
 	for ctx.Err() == nil {
-		found, err := s.observeNext(ctx)
+		found, err := s.observeNext(ctx, cluster)
 		message, pause := "", observeEvery
 		if err != nil {
 			message, pause = err.Error(), deliverEvery
@@ -44,9 +45,9 @@ func (s *Server) observeDue(ctx context.Context) {
 	}
 }
 
-// observeNext observes the Capacity that is due first, and says whether there was one. The error is
+// observeNext observes the Capacity of a cluster that is due first, and says whether there was one. The error is
 // the database's. A stop of the server does not cut it off.
-func (s *Server) observeNext(ctx context.Context) (found bool, err error) {
+func (s *Server) observeNext(ctx context.Context, cluster string) (found bool, err error) {
 	defer func() {
 		if p := recover(); p != nil { // the others still have to be observed
 			err = fmt.Errorf("panic: %v", p)
@@ -55,7 +56,7 @@ func (s *Server) observeNext(ctx context.Context) (found bool, err error) {
 	// From before the lease, so that the work ends before the lease does.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.requestLimit)
 	defer cancel()
-	o, err := store.LeaseObservation(ctx, s.database, s.modules.Ways())
+	o, err := store.LeaseObservation(ctx, s.database, s.modules.Ways().In(cluster))
 	if o == nil || err != nil {
 		return o != nil, databaseError(err)
 	}

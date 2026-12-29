@@ -313,6 +313,10 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 	if r, err := w.replay(ctx, s); r != nil || err != nil {
 		return r, false, err
 	}
+	// A server that runs with a former configuration would look for the Capacity, and write its file, for another place.
+	if err := store.CheckPlacements(ctx, s.database, s.modules.Placements); err != nil {
+		return nil, false, databaseError(err)
+	}
 	latest, err := store.LatestRequest(ctx, s.database, w.kind.Name, w.name)
 	if err != nil {
 		return nil, false, databaseError(err)

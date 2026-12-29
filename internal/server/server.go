@@ -157,8 +157,10 @@ func (s *Server) Run(ctx context.Context) error {
 		background.Go(func() { s.deliverDue(ctx) })
 	}
 	background.Go(func() { s.follow(ctx) })
-	for range observing {
-		background.Go(func() { s.observeDue(ctx) })
+	for cluster := range s.kube {
+		for range observing {
+			background.Go(func() { s.observeDue(ctx, cluster) })
+		}
 	}
 	ended := make(chan error, 1)
 	go func() {

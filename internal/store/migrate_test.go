@@ -412,7 +412,7 @@ func TestMigrationOfWays(t *testing.T) {
 		}
 	}
 	unreadable(ways)
-	without := capacity.Ways{Formats: map[string]int{"argocd": 1, "terraform": 1}, Placements: []string{"local"}}
+	without := capacity.Ways{Formats: map[string]int{"argocd": 1, "terraform": 1}, Placements: ways.Placements}
 	unreadable(without, store.Unread{Way: capacity.Way{Module: "crossplane", Format: 1, Placement: "local"}, Capacities: 1})
 	if _, err := admin.Exec(t.Context(), "UPDATE capacity SET ended_at = now() WHERE kind = 'gitlab-group' AND ended_at IS NULL"); err != nil {
 		t.Fatal(err)
@@ -428,7 +428,7 @@ func TestMigrationOfWays(t *testing.T) {
 	unreadable(ways, store.Unread{Way: capacity.Way{Module: "argocd", Format: 1, Placement: "redis"}, Capacities: 1},
 		store.Unread{Way: capacity.Way{Module: "argocd", Format: 3, Placement: "local"}, Capacities: 1})
 	ways := ways
-	ways.Placements = []string{"local", "redis"}
+	ways.Placements = map[string]capacity.Place{"local": {Provider: "kubernetes"}, "redis": {Provider: "kubernetes"}}
 	unreadable(ways, store.Unread{Way: capacity.Way{Module: "argocd", Format: 3, Placement: "local"}, Capacities: 1})
 }
 

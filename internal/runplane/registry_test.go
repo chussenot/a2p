@@ -126,7 +126,7 @@ func TestWays(t *testing.T) {
 			t.Errorf("a new one, declared %v, is made by %v", declared, got)
 		}
 	}
-	if got := r.Ways(); !maps.Equal(got.Formats, map[string]int{"a": 3, "b": 1}) || !slices.Equal(got.Placements, []string{"cloud", "local", "other"}) {
+	if got := r.Ways(); !maps.Equal(got.Formats, map[string]int{"a": 3, "b": 1}) || !maps.Equal(got.Placements, map[string]capacity.Place{"cloud": cloud.Place(), "local": local.Place(), "other": other.Place()}) {
 		t.Errorf("it can read %v", got)
 	}
 	for way, want := range map[capacity.Way]bool{

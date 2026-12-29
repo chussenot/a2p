@@ -45,6 +45,7 @@ Every server gives the same ones: take the maximum, not the sum. When the databa
 |---|---|---|
 | `A2pDeliveryStandsStill` | An accepted request has waited 10 minutes for its merge request | page |
 | `A2pObservationStandsStill` | A Capacity was not looked at for more than 5 minutes | page |
+| `A2pCannotSee` | A Capacity of a placement is `unknown` for 10 minutes | ticket |
 | `A2pEvidenceGetsOld` | Evidence has 95% of the age that its placement allows | ticket |
 | `A2pCapacityIsStuck` | A Capacity is `provisioning` or `reconciling` for an hour, or `releasing` for a day | ticket |
 | `A2pCredentialEnds` | A credential has 7 days left; the Kubernetes token, which the cluster renews every hour, 10 minutes. That of another cluster: 10 minutes, or 7 days when nobody renewed it for a day | ticket |

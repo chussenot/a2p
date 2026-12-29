@@ -30,6 +30,14 @@ Phases are old, and after 3 minutes agents see `unknown` with the reason `observ
 1. One module only: its engine is what the servers cannot read. The log line `observation` [says why](run-the-server.md#when-an-agent-sees-an-old-state).
 2. All of them: GitLab, which every observation reads, or the database, or no server has the time. Start another one if `observed_at` of all Capacities lags while calls are quick.
 
+## A2pCannotSee
+
+a2p looks, and cannot say what is there. The label names the placement, and `dist/a2p capacity list` the Capacities.
+
+1. `/readyz` names a cluster: it does not answer, or refuses the token. What is in it probably goes on. Nothing new can be asked for there until it is back.
+2. The reason is `evidence_stale`: [the daily pipeline](#a2pevidencegetsold) did not run.
+3. Another reason: [the history](read-the-history.md) has the message of the last observation.
+
 ## A2pEvidenceGetsOld
 
 For what a2p cannot read itself, it believes the document of a job, for as long as the placement says. The daily pipeline that renews it did not run, or failed.

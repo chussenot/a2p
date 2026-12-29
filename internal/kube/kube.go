@@ -10,26 +10,13 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/chussenot/a2p/internal/upstream"
 )
 
-const (
-	answerLimit = 10 * time.Second
-	// A call that failed sooner has cost nobody anything.
-	silence = time.Second
-	// silentFor is less than the time after which a Capacity is unknown, and less than between two looks at it.
-	silentFor = 30 * time.Second
-)
-
-// Client reads from one cluster. Once a call was not answered in time, the others fail at once for silentFor: a
-// server that waits for one cluster looks at nothing in the others.
-type Client struct {
-	client upstream.Client
-	again  atomic.Int64 // when to ask again, in nanoseconds
-}
+// Client reads from one cluster.
+type Client struct{ client upstream.Client }
 
 // New reads the authority's certificate once. The name of the cluster is for the metrics, empty for that of a2p.
 func New(name, address, caFile, tokenFile string) (*Client, error) {
@@ -43,9 +30,9 @@ func New(name, address, caFile, tokenFile string) (*Client, error) {
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-	return &Client{client: upstream.Client{
+	return &Client{upstream.Client{
 		System: System(name), URL: address, TokenFile: tokenFile, Header: "Authorization", Prefix: "Bearer ",
-		HTTP: upstream.HTTPClient(answerLimit, transport),
+		HTTP: upstream.HTTPClient(10*time.Second, transport),
 	}}, nil
 }
 
@@ -54,14 +41,7 @@ func System(name string) string { return strings.TrimSuffix("kubernetes/"+name, 
 
 // Get reads the object at an API path, and returns false when it does not exist.
 func (c *Client) Get(ctx context.Context, path string, into any) (bool, error) {
-	began := time.Now()
-	if began.UnixNano() < c.again.Load() {
-		return false, &upstream.Error{Method: http.MethodGet, Path: path, Err: upstream.ErrUnavailable}
-	}
 	answer, _, err := c.client.Get(ctx, path, nil)
-	if errors.Is(err, upstream.ErrUnavailable) && time.Since(began) > silence && ctx.Err() == nil { // else the caller had no more time
-		c.again.Store(time.Now().Add(silentFor).UnixNano())
-	}
 	if errors.Is(err, upstream.ErrNotFound) {
 		return false, nil
 	}

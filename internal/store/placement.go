@@ -12,11 +12,14 @@ import (
 )
 
 // place is what the name of a placement stands for since its first Capacity.
-type place struct{ Name, Provider, Cluster, Account, Region string }
+type place struct {
+	Name string
+	capacity.Place
+}
 
 // is fails when a configuration gives the name to another place.
 func (p place) is(declared capacity.Placement) error {
-	if p == (place{declared.Name, declared.Provider, declared.Cluster, declared.Account, declared.Region}) {
+	if p.Place == declared.Place() {
 		return nil
 	}
 	return fmt.Errorf("the name of the placement %s stands for %s, for ever: another place needs another name", p.Name, p)

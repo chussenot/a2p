@@ -40,6 +40,17 @@ type Placement struct {
 	Modules map[string]jsontext.Value `json:",embed"`
 }
 
+// Place is what the name of a placement stands for, for ever.
+type Place struct {
+	Provider string `json:"provider"`
+	Cluster  string `json:"cluster"`
+	Account  string `json:"account"`
+	Region   string `json:"region"`
+}
+
+// Place is where it is.
+func (p Placement) Place() Place { return Place{p.Provider, p.Cluster, p.Account, p.Region} }
+
 // The bounds of a maximum age, and the one of a placement that does not say it: enough for a look a day.
 const leastMaxAge, mostMaxAge, defaultMaxAge = 10 * time.Minute, 7 * 24 * time.Hour, 26 * time.Hour
 

@@ -2911,7 +2911,8 @@ def operation(stage):
             say("\n".join(f"    {line}" for line in run("scripts/rollout.sh", "local-b").splitlines()))
 
         say("--- GitLab is away for longer than ten minutes")
-        with alerts.only("A2pDeliveryStandsStill", "A2pObservationStandsStill", "A2pEvidenceGetsOld"):
+        # What was requested meanwhile was never seen.
+        with alerts.only("A2pDeliveryStandsStill", "A2pObservationStandsStill", "A2pCannotSee", "A2pEvidenceGetsOld"):
             configured(placements=[places[0], places[1] | {"evidence_max_age": "10m"}])
             check("the nightly pipeline looked at each", {j["status"] for j in stage.owner.scheduled().values()} == {"success"})
             ready("namespace.e2e-n")
@@ -5092,7 +5093,7 @@ def crossplane_aws_offline(stage):
 
         def refusal(*command, typed=None):
             done = subprocess.run(["kubectl", "--context", CONTEXT, *command], input=typed, text=True, capture_output=True)
-            return done.stderr.strip() if done.returncode else ""
+            return (done.stderr or done.stdout).strip() if done.returncode else ""  # can-i says no on its output
         may = {who: not refusal("auth", "can-i", "create", "serviceaccounts/a2p-crossplane", "--subresource=token", "-n", PLACE, "--as", f"system:serviceaccount:{who}")
                for who in ("crossplane-system:provider-aws-s3", "crossplane-system:provider-aws-iam", "a2p:server", f"{JOBS}:record", "gitlab-runner:default")}
         check("the two providers get a token of the placement, and nobody else", [who for who, can in may.items() if can] == ["crossplane-system:provider-aws-s3", "crossplane-system:provider-aws-iam"], may)
@@ -5360,7 +5361,7 @@ def clusters(stage):
 
         say("--- the name of a placement stays in its cluster")
         moved = stage.dir / "moved.json"
-        moved.write_text(json.dumps(stage.config | {"listen": "127.0.0.1:0", "metrics_listen": "127.0.0.1:0", "placements": [{k: v for k, v in place.items() if k != "cluster"}]}))
+        moved.write_text(json.dumps(stage.config | {"placements": [{k: v for k, v in place.items() if k != "cluster"}]}))
         done = subprocess.run([stage.binary, "serve", "--config", str(moved)], text=True, capture_output=True, timeout=60, env=os.environ | {"SSL_CERT_FILE": str(stage.dir / "tls.crt")})
         check("a server that has it in another one does not start", done.returncode != 0 and "far stands for" in done.stderr, done.stderr[-500:])
 

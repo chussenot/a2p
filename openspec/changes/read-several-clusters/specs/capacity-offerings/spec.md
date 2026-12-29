@@ -31,7 +31,7 @@ The configuration SHALL be able to declare placements, each with a name, a provi
 - **THEN** the server offers what the version before offered, in `local`
 
 ### Requirement: The name of a placement stands for one place
-The server SHALL record provider, cluster, account and region of a placement with the first Capacity in it, and SHALL NOT start when the configuration gives the name to another place.
+The server SHALL record provider, cluster, account and region of a placement with the first Capacity in it, and SHALL NOT start when the configuration gives the name to another place. A server that runs with such a configuration already SHALL observe nothing in that placement, and SHALL write nothing.
 
 #### Scenario: Name used for another account
 - **WHEN** the account of a placement that was used is changed in the configuration, though all its Capacities ended
@@ -40,3 +40,7 @@ The server SHALL record provider, cluster, account and region of a placement wit
 #### Scenario: Name used for another cluster
 - **WHEN** a placement that was used names another cluster, or none any more
 - **THEN** the server exits with 1 and names the placement
+
+#### Scenario: Server with the former configuration
+- **WHEN** a placement gets another cluster before its first Capacity, and a server that still has the former one runs beside a newer one
+- **THEN** it calls nothing that the newer one made there `released`, and answers a write with 503

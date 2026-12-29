@@ -7,7 +7,8 @@ audience: contributors
 # Add a cluster
 
 A [placement](offer-a-plan.md) is in the cluster of a2p unless it names another one. Then what is requested there is made by the Argo CD of that cluster, and a2p reads it with a
-token that can only `get` ([why](../explanation/decisions/0025-several-clusters.md)). Agents do not see it: they have one list, whatever the cluster.
+token that can only `get` ([why](../explanation/decisions/0025-several-clusters.md)). No answer to an agent names it: they have one list, whatever the cluster. But `/readyz`, which needs no
+credential, has the names of all clusters, so choose names that may be read.
 
 `scripts/e2e.sh clusters` does what is on this page with a second kind cluster, called `far` here. No cluster of a cloud was added yet.
 
@@ -61,17 +62,27 @@ From then on every merge request waits for a plan of this cluster too: while its
    ```
 
 3. Give every server the same file, and restart one after the other. `/readyz` then has a line `kubernetes/far`.
-4. [Offer something there](offer-a-plan.md#declare-the-offering), an `attachment` too. A service of this cluster can be used from a namespace of this cluster only, so offer a `namespace` with it.
+4. [Offer something there](offer-a-plan.md#declare-the-offering), an `attachment` too.
+
+**A service of this cluster can be used from a namespace of this cluster only**, so offer a `namespace` with it:
+
+- Name both placements in that offering, `"placements": ["local", "far"]`. It takes the place of the one that a2p has by itself, so without `local` nobody gets a namespace there any more.
+- An agent gets the first of these placements that its policy opens, and cannot choose. So one whose policy opens both has every namespace in `local`, and can never use a service of `far`. Let an agent
+  work in one cluster: open `far` alone in [its policy](offer-a-plan.md#open-it-to-an-agent), or register another agent for it.
 
 **Renew the token before it ends.** Nothing does it by itself. A server reads the new one from the file at its next call, and an [alert](answer-an-alert.md#a2pcredentialends) says when nobody did.
 
 ## When it is silent
 
-Its Capacities become `unknown`, with the reason that Kubernetes did not answer. Those of the other clusters are as before. `/readyz` answers 503 and names it, while `/servez` stays at 200, so
+Its Capacities become `unknown`, with the reason that Kubernetes did not answer, and after 10 minutes there is [an alert](answer-an-alert.md#a2pcannotsee). Those of the other clusters are
+as before: the server has a few observers for each. `/readyz` answers 503 and names it, while `/servez` stays at 200, so
 agents are still served. In that cluster they can change and release what they have, which is executed once it is back. Nothing new can be asked for there: a2p would not know whether the name
-is free, and answers 503 with a time to try again.
+is free, and answers 503 with a time to try again. While the cluster refuses the token, that answer is 502.
 
 ## Take it away
 
 Release what is in its placements first. **A cluster that has a Capacity cannot be taken out of the configuration**: the server does not start. Nor can the name of a placement get another cluster
 later: it stands for the first one for ever.
+
+**A placement that goes to another cluster gets a new name**, also when nothing was ever made in it. A server that still runs with the former configuration would refuse to work on what the others make there. One of
+a version before `clusters` does not notice, and would take it for released. So go back to such a version only when nothing lives in another cluster.

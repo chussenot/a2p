@@ -115,7 +115,7 @@ func TestWorkByPlacement(t0 *testing.T) {
 	if o, err := store.LeaseObservation(t.Context(), t.server, ways); err != nil || o != nil {
 		t.Errorf("it observes %+v, %v", o, err)
 	}
-	with := capacity.Ways{Formats: ways.Formats, Placements: []string{"eu-aws", "local"}}
+	with := capacity.Ways{Formats: ways.Formats, Placements: map[string]capacity.Place{"eu-aws": aws.Place(), "local": {Provider: "kubernetes"}}}
 	if taken, err := store.Lease(t.Context(), t.other, project, "", with); err != nil || taken == nil || taken.ID != r.ID {
 		t.Errorf("the other one took %+v, %v", taken, err)
 	}

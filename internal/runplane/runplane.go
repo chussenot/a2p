@@ -217,7 +217,7 @@ func (s *Sight) Resource(ctx context.Context, kind, name, path string, into any,
 	ok, err := s.Get(ctx, path, into)
 	switch {
 	case err != nil:
-		s.Log.Warn("kubernetes", "error", err.Error())
+		s.Log.Warn("kubernetes", "placement", s.Placement.Name, "error", err.Error())
 		resource.State, resource.Err, resource.Message = capacity.Unread, err, "Kubernetes refused the server's request."
 		if errors.Is(err, upstream.ErrUnavailable) {
 			resource.Message = "Kubernetes did not answer."

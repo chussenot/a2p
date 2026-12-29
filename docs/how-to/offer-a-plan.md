@@ -168,7 +168,7 @@ parent.a2p-placement-local-b: |-
   a2p-local-b http://gitlab.example.com/platform/charts.git 0123456789abcdef0123456789abcdef01234567 redis postgresql mysql rabbitmq kafka attachment
 ```
 
-The name of a placement stands for one provider, account and region for ever. Another place needs another name.
+The name of a placement stands for one provider, cluster, account and region for ever. Another place needs another name.
 
 ## Take it away
 

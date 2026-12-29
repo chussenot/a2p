@@ -145,6 +145,7 @@ func (c *Config) check() error {
 	if err := c.Kubernetes.check(); err != nil {
 		return fmt.Errorf("kubernetes.%w", err)
 	}
+	addresses := map[string]string{c.Kubernetes.URL: "kubernetes"}
 	for _, name := range slices.Sorted(maps.Keys(c.Clusters)) {
 		if !capacity.ValidWord(name) {
 			return fmt.Errorf("clusters: %q must have 1 to 32 lower-case letters, digits and hyphens, start with a letter and not end with a hyphen", name)
@@ -152,6 +153,10 @@ func (c *Config) check() error {
 		if err := c.Clusters[name].check(); err != nil {
 			return fmt.Errorf("clusters.%s.%w", name, err)
 		}
+		if other, taken := addresses[c.Clusters[name].URL]; taken {
+			return fmt.Errorf("clusters.%s.url is that of %s: one cluster has one name", name, other)
+		}
+		addresses[c.Clusters[name].URL] = "clusters." + name
 	}
 	for _, p := range c.Placements {
 		if _, ok := c.Clusters[p.Cluster]; !ok && p.Cluster != "" {

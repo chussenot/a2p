@@ -779,13 +779,12 @@ func (w *world) deliver(n int) {
 func (w *world) observe() {
 	w.t.Helper()
 	w.exec("UPDATE capacity SET next_observation_at = now(), observation_lease_until = NULL WHERE next_observation_at IS NOT NULL")
-	for {
-		found, err := w.server.observeNext(w.t.Context())
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		if !found {
-			return
+	for cluster := range w.server.kube {
+		for found := true; found; {
+			var err error
+			if found, err = w.server.observeNext(w.t.Context(), cluster); err != nil {
+				w.t.Fatal(err)
+			}
 		}
 	}
 }

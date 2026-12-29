@@ -5,7 +5,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 1. Clusters in the configuration and in the run plane (a2p-83r.1)
 
 - [ ] 1.1 `clusters`, the member `cluster` of a placement, their checks; a client for each; the module is given what it reads with
-- [ ] 1.2 A cluster that did not answer in time is not asked for 30 seconds; the others are observed as before
+- [ ] 1.2 Each cluster has its own observers, so that a silent or slow one holds up nothing in the others
 - [ ] 1.3 The namespace of an attachment and of an access; the record of the cluster, with its migration
 - [ ] 1.4 `/readyz`, the metric of the calls, the alert
 - Files: `internal/kube/`, `internal/capacity/placement.go`, `internal/runplane/`, `internal/server/`, `internal/store/`, `cmd/a2p/`, `platform/alerts/`

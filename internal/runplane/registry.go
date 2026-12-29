@@ -154,7 +154,10 @@ func (r *Registry) Way(o capacity.Offering, placement string) capacity.Way {
 
 // Ways are those in which this program can make and read a Capacity.
 func (r *Registry) Ways() capacity.Ways {
-	w := capacity.Ways{Formats: map[string]int{}, Placements: slices.Sorted(maps.Keys(r.Placements))}
+	w := capacity.Ways{Formats: map[string]int{}, Placements: map[string]capacity.Place{}}
+	for name, p := range r.Placements {
+		w.Placements[name] = p.Place()
+	}
 	for name, m := range r.names {
 		w.Formats[name] = m.Describe().Format
 	}

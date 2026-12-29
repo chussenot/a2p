@@ -124,9 +124,11 @@ const wayColumns = madeBy + ` AS module, coalesce(c.format, 1) AS format, c.plac
 
 // readable is the condition that a program can read a Capacity whose Ways are this parameter of the
 // statement. Work on another one is left to a server that can: this one would look where the file is not,
-// and take the Capacity for released.
+// and take the Capacity for released. One without a record of its placement is in that of the code.
 func readable(parameter int) string {
-	return fmt.Sprintf(`coalesce(c.format, 1) <= ($%[1]d::jsonb -> 'formats' ->> %[2]s)::integer AND ($%[1]d::jsonb -> 'placements') ? c.placement`, parameter, madeBy)
+	return fmt.Sprintf(`coalesce(c.format, 1) <= ($%[1]d::jsonb -> 'formats' ->> %[2]s)::integer AND ($%[1]d::jsonb -> 'placements') ? c.placement
+		AND NOT EXISTS (SELECT FROM placement p WHERE p.name = c.placement AND ($%[1]d::jsonb -> 'placements' -> p.name) IS DISTINCT FROM
+			jsonb_build_object('provider', p.provider, 'cluster', p.cluster, 'account', p.account, 'region', p.region))`, parameter, madeBy)
 }
 
 const (

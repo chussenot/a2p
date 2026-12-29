@@ -193,7 +193,7 @@ func checkCapacities(ctx context.Context, pool *pgxpool.Pool, modules *runplane.
 		if u.Format > ways.Formats[u.Module] {
 			lacking[fmt.Sprintf("need the module %s and its format %d, which this program does not have", u.Module, u.Format)] += u.Capacities
 		}
-		if !slices.Contains(ways.Placements, u.Placement) {
+		if _, ok := ways.Placements[u.Placement]; !ok {
 			lacking[fmt.Sprintf("are in the placement %s, which the configuration does not have", u.Placement)] += u.Capacities
 		}
 	}

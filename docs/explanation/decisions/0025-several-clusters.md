@@ -16,7 +16,7 @@ a2p reads what became of a Capacity in the cluster where it runs. An environment
 
 - **The configuration lists clusters by name**, each with an address, an authority and the file of a token that can only `get`. A placement names one, or is in the cluster of a2p.
 - **A module is given the reader of one cluster** with each question, that of the Capacity's placement. It has no other.
-- **A silent cluster is asked again after 30 seconds**, so that waiting for it does not hold up what is in the others.
+- **Each cluster has its own observers**, so that waiting for a silent or slow one does not hold up what is in the others.
 - **The cluster is part of what a placement's name stands for**, for ever, and is recorded with the first Capacity in it: the table `placement` has it since migration `0011`.
 - **What is used together is in one cluster.** An attachment or an access whose namespace is in another cluster than its service's placement is refused.
 
