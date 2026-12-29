@@ -381,6 +381,9 @@ def delivered(commit):
     until("Argo CD delivered a2p", lambda s: s == (commit, "Synced", "Healthy"),
           lambda: (lambda s: (s["sync"].get("revision"), s["sync"]["status"], s["health"]["status"]))(get("application", "a2p-server", "argocd")["status"]), 420, 3)
     kubectl("rollout", "status", "deployment/a2p-server", "-n", "a2p", "--timeout=5m")
+    # A former one that still ends keeps its connections, and the role has 50 for all: 10 for each server, with those of the run.
+    until("no former server is left", lambda ends: not ends,
+          lambda: kubectl("get", "pods", "-n", "a2p", "-l", "app=a2p-server", "-o", "jsonpath={.items[*].metadata.deletionTimestamp}"), 120)
 
 
 def argo(name):
@@ -436,6 +439,7 @@ class Stage:
         run("scripts/gitlab.sh", "argocd")
         check("main of the new project is applied", self.owner.wait_for_main(pushed=True) == "success")
         self.followed()
+        delivered(self.api("GET", f"projects/{self.project['id']}/repository/branches/pipelines")["commit"]["id"])
         self.configure()
         self.start()
 
