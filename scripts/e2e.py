@@ -2998,7 +2998,7 @@ def operation(stage):
             ready(*redis, *attachments, "cache.e2e-l")
 
         say("--- an agent has room for one, and asks for two at once")
-        stage.declares("bob", V1, placements=["local-b"], kinds={"redis": {}, "cache": {"max_capacities": 1}})
+        stage.declares("bob", V1, placements=["local", "local-b"], kinds={"redis": {}, "cache": {"max_capacities": 1}})
         with ThreadPoolExecutor(2) as pool:
             got = list(pool.map(lambda name: stage.call("bob", "POST", path, cache(name)), ("e2e-y", "e2e-z")))
         found = sorted((status, "" if status == 202 else answer["messages"][0]["code"]) for status, answer, _ in got)
