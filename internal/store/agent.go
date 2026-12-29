@@ -498,7 +498,8 @@ func isText(s string) bool {
 func samePolicy(a, b *capacity.Policy) bool {
 	return b != nil && a.MaxOpenChanges == b.MaxOpenChanges && slices.Equal(a.Placements, b.Placements) &&
 		maps.EqualFunc(a.Kinds, b.Kinds, func(x, y capacity.Limits) bool {
-			return maps.Equal(x.Max, y.Max) && maps.EqualFunc(x.Values, y.Values, slices.Equal[[]string])
+			return (x.MaxCapacities == nil) == (y.MaxCapacities == nil) && (x.MaxCapacities == nil || *x.MaxCapacities == *y.MaxCapacities) &&
+				maps.Equal(x.Max, y.Max) && maps.EqualFunc(x.Values, y.Values, slices.Equal[[]string])
 		})
 }
 

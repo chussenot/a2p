@@ -13,7 +13,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. Limit on Capacities (a2p-94g.2)
 
-- [ ] 2.1 The policy, the count in the transaction, two servers at once
+- [x] 2.1 The policy, the count in the transaction, two servers at once
 - Files: `internal/capacity/policy.go`, `internal/store/request.go`
 - Requirements: agent-access: Limit on the number of Capacities
 - Depends on: add-offerings-and-placements 3

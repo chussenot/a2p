@@ -49,7 +49,7 @@ A policy is a JSON object. An unknown field, kind or parameter is refused, and s
 |---|---|
 | `max_open_changes` | Most open merge requests at a time, 5 by default |
 | `placements` | The names of the [placements](#placements) where the agent can get something new. Without it, `local` only |
-| `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies. `{"redis": {"values": {"plan": ["small"]}}}` allows only these values of a parameter that lists its values; without `values`, all that a2p has itself |
+| `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies. `{"redis": {"values": {"plan": ["small"]}}}` allows only these values of a parameter that lists its values; without `values`, all that a2p has itself. `{"postgresql": {"max_capacities": 3}}` limits how many the agent can have at a time |
 
 - **A plan of an [offering](#offerings) must be named** in `values`. No policy without that list has it.
 - Everything that a2p offers itself is in `local`. A policy with `placements` and without `local` closes all of it.
@@ -57,6 +57,8 @@ A policy is a JSON object. An unknown field, kind or parameter is refused, and s
 - `placements` and the values of `plan` are names of the configuration of a server, which these commands do not read. They check the form only. A name that no server has
   opens nothing.
 - The policy decides on what is new. A change and a release of what the agent has need neither the plan nor the placement in it.
+- For `max_capacities`, from 1 on, each counts that is not `released` or `rejected`, a request that waits for its merge too. One that is below what the agent has ends nothing. Without it there is no
+  limit. Replace every server before you use it: an older one does not know it, and accepts more.
 
 ## `a2p reader`
 
