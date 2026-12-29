@@ -2752,7 +2752,7 @@ def in_the_cluster(stage):
         """As an operator does it: a commit, which Argo CD delivers."""
         now = json.loads(stage.api.status("GET", f"{config}/raw?ref=pipelines")[1])
         for name, change in changes.items():
-            now[name] = now[name] | change if isinstance(change, dict) else change
+            now[name] = now.get(name, {}) | change if isinstance(change, dict) else change
         stage.api("PUT", config, {"branch": "pipelines", "content": json.dumps(now, indent=2), "commit_message": "chore: the configuration of the run [skip ci]"})
         commit = stage.api("GET", f"projects/{stage.project['id']}/repository/branches/pipelines")["commit"]["id"]
         delivered(commit)
@@ -2921,12 +2921,12 @@ def operation(stage):
             check(f"meanwhile they were {', '.join(phases)}", "ready" in phases and not {"failed", "degraded", "drifted"} & set(phases), phases)
             say("\n".join(f"    {line}" for line in run("scripts/rollout.sh", "local-b").splitlines()))
 
-        say("--- GitLab is away for longer than ten minutes")
-        # What was requested meanwhile was never seen.
-        with alerts.only("A2pDeliveryStandsStill", "A2pObservationStandsStill", "A2pCannotSee", "A2pEvidenceGetsOld"):
-            configured(placements=[places[0], places[1] | {"evidence_max_age": "10m"}])
-            check("the nightly pipeline looked at each", {j["status"] for j in stage.owner.scheduled().values()} == {"success"})
-            ready("namespace.e2e-n")
+        say("--- a cluster is silent, and then GitLab is away, for longer than ten minutes")
+        with alerts.only("A2pDeliveryStandsStill", "A2pObservationStandsStill", "A2pCannotSee"):
+            account = {name: f"/run/a2p/kubernetes/{file}" for name, file in (("ca_file", "ca.crt"), ("token_file", "token"))}
+            configured(clusters={"silent": {"url": "https://127.0.0.1:1"} | account}, placements=[places[0] | {"cluster": "silent"}, places[1]])
+            for identity, agent in redis.items():
+                stage.reaches(identity, "unknown (kubernetes_unavailable)", agent=agent)
             key, waits = secrets.token_hex(16), secrets.token_hex(16)
             receipt = stage.call("alice", "POST", path, cache("e2e-v"), key)
             relay.breaks("before", "/repository/commits", "e2e-w", lambda: setattr(relay, "down", True))
@@ -2938,14 +2938,14 @@ def operation(stage):
                 refused = stage.call("bob", "POST", path, cache("e2e-x"))
                 seen.add((refused[0], refused[1].get("code"), stage.call("alice", "GET", path)[0], stage.call("bob", "GET", f"{path}/redis.e2e-r3")[0], stage.call("alice", "POST", path, cache("e2e-v"), key)[2] == receipt[2],
                           *(request("GET", f"{stage.url}/{end}", {}, context=stage.trust)[0] for end in ("servez", "readyz")), len(servers())))
-            alerts.fires("A2pDeliveryStandsStill", "A2pObservationStandsStill", "A2pEvidenceGetsOld", limit=900, meanwhile=meanwhile)
+            alerts.fires("A2pDeliveryStandsStill", "A2pObservationStandsStill", "A2pCannotSee", limit=900, meanwhile=meanwhile)
             check(f"for {(time.monotonic() - gone) / 60:.0f} minutes agents list, inspect and get their receipts, new requests get 503, and both servers serve", time.monotonic() - gone > 600 and
                   seen == {(503, "upstream_unavailable", 200, 200, True, 200, 503, 2)}, seen)
             relay.down = False
             until("what waited is delivered", lambda s: s == 202, lambda: stage.call("alice", "POST", path, cache("e2e-w"), waits)[0], 120, 3)
             check("the nightly pipeline looked at each", {j["status"] for j in stage.owner.scheduled().values()} == {"success"})
-            ready("namespace.e2e-n")
-        configured(placements=places)
+            configured(clusters=None, placements=places)
+            ready("namespace.e2e-n", *redis, *attachments)
         for name in "e2e-v", "e2e-w":
             stage.owner.close(next(m["iid"] for m in stage.api("GET", f"projects/{stage.project['id']}/merge_requests?state=opened&per_page=100") if f"/{name}/" in m["source_branch"]))
 
