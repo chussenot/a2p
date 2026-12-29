@@ -67,7 +67,7 @@ func TestRegistryFaults(t *testing.T) {
 				fake{name: "a", contract: current, kinds: []string{"one", "two", "three"}},
 				fake{name: "b", contract: current + 1, kinds: []string{"two"}},
 			},
-			want: []string{"the module b was written for version 4 of the contract of modules, and this is 3", "two has two modules: a and b"},
+			want: []string{"the module b was written for version 5 of the contract of modules, and this is 4", "two has two modules: a and b"},
 		},
 		"the same name": {
 			modules: []runplane.Module{fake{name: "a", contract: current, kinds: []string{"one", "two"}}, fake{name: "a", contract: current, kinds: []string{"three"}}},
@@ -184,7 +184,7 @@ func TestDeclared(t *testing.T) {
 		"whole":                   {offerings: offered("a", size, "local"), older: 1},
 		"a setting that is wrong": {placements: []capacity.Placement{b}, offerings: offered("a", nil, "local"), older: 1, want: []string{"offering redis.tiny: size is missing, for 1 placements"}},
 		"two faults": {offerings: offered("c", size, "local"), older: 1, contract: 1, want: []string{
-			"the module a was written for version 4 of the contract of modules, and this is 3", `offering redis.tiny: there is no module "c"`}},
+			"the module a was written for version 5 of the contract of modules, and this is 4", `offering redis.tiny: there is no module "c"`}},
 		"the domain's faults with the others": {offerings: offered("c", size, "nowhere"), older: 1, want: []string{
 			`offering redis.tiny: there is no placement "nowhere"`, `offering redis.tiny: there is no module "c"`}},
 		"module and provider do not fit": {placements: []capacity.Placement{cloud}, offerings: offered("b", size, "cloud"), older: 1, other: map[string][]string{"redis": {"gcp"}}, want: []string{

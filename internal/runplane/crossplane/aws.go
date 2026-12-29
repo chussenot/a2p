@@ -26,15 +26,14 @@ const (
 // resources of Crossplane (ADR-0021). What AWS has is what their provider last read there: a2p has no identity in it.
 type aws struct {
 	commits runplane.Commits
-	objects runplane.Objects
 }
 
 // NewAWS is the module for what is made in an account of AWS.
-func NewAWS(c runplane.Commits, o runplane.Objects) runplane.Module { return aws{c, o} }
+func NewAWS(c runplane.Commits) runplane.Module { return aws{c} }
 
 func (aws) Describe() runplane.Description {
 	return runplane.Description{
-		Name: nameOfAWS, Contract: 3, Format: 2, Engine: "crossplane", Applied: "argocd", Available: "crossplane",
+		Name: nameOfAWS, Contract: 4, Format: 2, Engine: "crossplane", Applied: "argocd", Available: "crossplane",
 		Providers: map[string][]string{storages: {"aws"}, "access": {"aws"}},
 	}
 }
@@ -140,7 +139,7 @@ func (m aws) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, e
 	if l.Accepted == "" || l.UID == "" { // nothing was made, or nobody knows whose file was here, which has names of its own
 		return runplane.Evidence{Resources: []capacity.Resource{}}, nil
 	}
-	s := runplane.NewSight(l, m.objects)
+	s := runplane.NewSight(l)
 	content, _ := m.Render(l.Order) // without one, nothing is as desired
 	e, err := argocd.ObserveChart(ctx, s, m.commits, content)
 	if err != nil {

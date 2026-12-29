@@ -34,9 +34,9 @@ func TestPlacementStandsForOnePlace(t0 *testing.T) {
 	if err := declared(aws); err != nil {
 		t.Error(err)
 	}
-	region, provider := aws, aws
-	region.Region, provider.Provider = "eu-west-3", "gcp"
-	for _, p := range []capacity.Placement{moved, region, provider} {
+	region, provider, cluster := aws, aws, aws
+	region.Region, provider.Provider, cluster.Cluster = "eu-west-3", "gcp", "other"
+	for _, p := range []capacity.Placement{moved, region, provider, cluster} {
 		if err := declared(p); err == nil || !strings.Contains(err.Error(), "eu-aws stands for the provider aws, account 123456789012, region eu-west-1") {
 			t.Errorf("declared as %+v: %v", p, err)
 		}
@@ -49,6 +49,15 @@ func TestPlacementStandsForOnePlace(t0 *testing.T) {
 		if everything(t.T, t.admin) != before {
 			t.Error("something was recorded")
 		}
+	}
+	b := t.ask(t.alice, capacity.Create, "team-c")
+	b.Placement = capacity.Placement{Name: "far", Provider: "kubernetes", Cluster: "other", Environment: "test"}
+	t.accept(b)
+	if err := declared(b.Placement); err != nil {
+		t.Error(err)
+	}
+	if err := declared(capacity.Placement{Name: "far", Provider: "kubernetes"}); err == nil || !strings.Contains(err.Error(), "far stands for the provider kubernetes, cluster other") {
+		t.Errorf("without its cluster: %v", err)
 	}
 	// What a residency or an environment is called is not the place.
 	aws := aws

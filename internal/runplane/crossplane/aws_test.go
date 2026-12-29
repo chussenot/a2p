@@ -28,7 +28,7 @@ var (
 )
 
 func TestConformanceOnAWS(t *testing.T) {
-	runplanetest.Run(t, func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module { return NewAWS(g, o) }, settingsOnAWS)
+	runplanetest.Run(t, func(g *runplanetest.GitLab) runplane.Module { return NewAWS(g) }, settingsOnAWS)
 }
 
 // onAWS is a question about one of the Capacities of testdata/.
@@ -146,7 +146,7 @@ func argo(t *testing.T, l runplane.Look, application bool) cluster {
 // judged is what a2p says of a Capacity in a cluster.
 func judged(t *testing.T, l runplane.Look, c cluster) (runplane.Evidence, capacity.Status) {
 	t.Helper()
-	e, err := NewAWS(&runplanetest.GitLab{}, c).Observe(t.Context(), l)
+	e, err := NewAWS(&runplanetest.GitLab{}).Observe(t.Context(), runplanetest.In(c, l))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func TestReleaseOnAWS(t *testing.T) {
 	for _, change := range []func(*runplane.Look){func(l *runplane.Look) { l.Accepted = "" }, func(l *runplane.Look) { l.UID = "" }} {
 		l := storage
 		change(&l)
-		if e, err := NewAWS(nil, nil).Observe(t.Context(), l); err != nil || len(e.Resources) != 0 || e.Resources == nil || e.Execution != "" {
+		if e, err := NewAWS(nil).Observe(t.Context(), l); err != nil || len(e.Resources) != 0 || e.Resources == nil || e.Execution != "" {
 			t.Errorf("%+v, %v", e, err)
 		}
 	}
@@ -368,7 +368,7 @@ func TestOfferingOnAWS(t *testing.T) {
 		"a branch":           {"access", nil, branch, "revision must be a commit"},
 	} {
 		faults := ""
-		for _, err := range NewAWS(nil, nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{tt.at}) {
+		for _, err := range NewAWS(nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{tt.at}) {
 			faults += err.Error() + "\n"
 		}
 		if (tt.want == "") != (faults == "") || !strings.Contains(faults, tt.want) {

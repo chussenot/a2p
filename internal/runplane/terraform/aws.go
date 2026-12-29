@@ -12,13 +12,13 @@ import (
 type aws struct{ module }
 
 // NewAWS is the module for what is made in an account of AWS.
-func NewAWS(p Pipelines, o runplane.Objects) runplane.Module {
-	return aws{module{Module("aws"), p, o}}
+func NewAWS(p Pipelines) runplane.Module {
+	return aws{module{Module("aws"), p}}
 }
 
 func (m aws) Describe() runplane.Description {
 	return runplane.Description{
-		Name: m.name, Contract: 3, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "gitlab",
+		Name: m.name, Contract: 4, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "gitlab",
 		Providers: map[string][]string{"object-storage": {"aws"}, "access": {"aws"}},
 	}
 }
@@ -52,7 +52,7 @@ func (m aws) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, e
 	case !l.OnMain && !ended && len(e.Resources) == 0: // nobody has said that it is gone
 		e.Resources = append(e.Resources, capacity.Resource{Kind: map[string]string{"object-storage": "aws_s3_bucket", "access": "aws_iam_role"}[l.Kind.Name], Name: "this", State: capacity.Different})
 	case l.OnMain && l.Kind.Name == "access":
-		e.Resources = append(e.Resources, runplane.NewSight(l, m.objects).Granted(ctx))
+		e.Resources = append(e.Resources, runplane.NewSight(l).Granted(ctx))
 	}
 	return e, nil
 }

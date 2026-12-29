@@ -20,7 +20,7 @@ import (
 )
 
 func withModule(t *testing.T, kind string) runplanetest.Kind {
-	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil, nil), crossplane.New(nil, nil), terraform.New(nil, nil))
+	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil), crossplane.New(nil), terraform.New(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

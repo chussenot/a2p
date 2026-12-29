@@ -45,6 +45,11 @@ func TestConfig(t *testing.T) {
 		"every network":          {`"listen"`, `"agent_profile_networks":["::/0"],"listen"`},
 		"address in a network":   {`"listen"`, `"agent_profile_networks":["10.0.0.1/8"],"listen"`},
 		"no day of the token":    {`"username"`, `"token_expires_file":"` + w.path("gitlab") + `","username"`},
+		"kubernetes without TLS": {`"kubernetes":{"url":"https`, `"kubernetes":{"url":"http`},
+		"cluster without TLS":    {`"listen"`, `"clusters":{"other":{"url":"http://x","ca_file":"` + w.path("ca") + `","token_file":"` + w.path("kube") + `"}},"listen"`},
+		"cluster without a file": {`"listen"`, `"clusters":{"other":{"url":"https://x","ca_file":"` + w.path("ca") + `"}},"listen"`},
+		"cluster not listed":     {`"listen"`, `"placements":[{"name":"far","provider":"kubernetes","cluster":"other","environment":"development"}],"listen"`},
+		"cluster without a name": {`"listen"`, `"clusters":{"":{"url":"https://x","ca_file":"` + w.path("ca") + `","token_file":"` + w.path("kube") + `"}},"listen"`},
 	} {
 		if !strings.Contains(w.config, edit[0]) {
 			t.Fatalf("%s: the configuration has no %s", name, edit[0])
@@ -60,6 +65,8 @@ func TestConfig(t *testing.T) {
 		}
 		wanted := map[string]string{"agents": "a2p agent import", "no database": "database.url_file is missing", "token file": w.path("absent"),
 			"metrics for agents": "metrics_listen", "metrics without a port": "metrics_listen", "no day of the token": "gitlab.token_expires_file",
+			"kubernetes without TLS": "kubernetes.url: ", "cluster without TLS": "clusters.other.url", "cluster without a file": "clusters.other.token_file",
+			"cluster not listed": `placement "far": clusters has no "other"`, "cluster without a name": "clusters: ",
 			"metadata of a cloud": "agent_profile_networks: 169.0.0.0/8", "every network": "agent_profile_networks", "address in a network": "agent_profile_networks"}
 		if !strings.Contains(err.Error(), wanted[name]) {
 			t.Errorf("%s: %v", name, err)

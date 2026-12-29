@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Local is the placement that always exists: the cluster that a2p reads.
+// Local is the placement that always exists: the cluster of a2p.
 const Local = "local"
 
 // providers of a placement, with the form of an account: a cloud has one, and a region.
@@ -20,11 +20,16 @@ var providers = map[string]*regexp.Regexp{
 // wordPattern is the form of what an operator names: a placement, a plan, an environment.
 var wordPattern = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$`)
 
+// ValidWord says whether an operator can name something so.
+func ValidWord(name string) bool { return wordPattern.MatchString(name) }
+
 // Placement is a place where Capacities can be made, under a name that means one place for ever
 // (ADR-0019). It holds no credential and names no role: those are the run plane's.
 type Placement struct {
-	Name        string `json:"name"`
-	Provider    string `json:"provider"`
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+	// Cluster is the name of the one where its engine and its workloads are, empty for that of a2p.
+	Cluster     string `json:"cluster,omitempty"`
 	Account     string `json:"account,omitempty"`
 	Region      string `json:"region,omitempty"`
 	Residency   string `json:"residency,omitempty"`
@@ -69,6 +74,8 @@ func (p Placement) check() (faults []error) {
 		fail("provider must be kubernetes, aws or gcp")
 	case p.Name == Local && account != nil:
 		fail("its provider is kubernetes")
+	case p.Name == Local && p.Cluster != "":
+		fail("it is the cluster of a2p, and names no other")
 	case account != nil:
 		word("region", p.Region)
 		word("residency", p.Residency)

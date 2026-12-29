@@ -33,14 +33,14 @@ groups:
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcapacityisstuck
       # The cluster renews a projected token when a fifth of its hour is left.
       - alert: A2pCredentialEnds
-        expr: min by (credential) (a2p_credential_expires_seconds{credential!="kubernetes"} < 7 * 86400 or a2p_credential_expires_seconds{credential="kubernetes"} < 600)
+        expr: min by (credential) (a2p_credential_expires_seconds{credential!~"kubernetes.*"} < 7 * 86400 or a2p_credential_expires_seconds{credential=~"kubernetes.*"} < 600)
         labels: {severity: ticket}
         annotations:
           summary: "The credential of a2p for {{ $labels.credential }} ends in {{ $value | humanizeDuration }}, and nothing renewed it."
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcredentialends
       # A renewal of the GitLab token can take two minutes, in which the former one is refused. The query sees them for two more.
       - alert: A2pCredentialIsRefused
-        expr: sum by (system) (increase(a2p_upstream_call_duration_seconds_count{result="refused", system=~"gitlab|kubernetes"}[2m])) > 0
+        expr: sum by (system) (increase(a2p_upstream_call_duration_seconds_count{result="refused", system=~"gitlab|kubernetes.*"}[2m])) > 0
         for: 5m
         labels: {severity: page}
         annotations:

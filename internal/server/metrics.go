@@ -14,6 +14,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/chussenot/a2p/internal/kube"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/upstream"
 )
@@ -78,13 +79,18 @@ func (f figures) Collect(ch chan<- prometheus.Metric) {
 	for name, p := range f.modules.Placements {
 		set(evidenceMaxAge, p.MaxAge().Seconds(), name)
 	}
-	for credential, read := range map[string]func() (time.Time, error){
-		"gitlab":     func() (time.Time, error) { return dayIn(f.config.GitLab.TokenExpiresFile) },
-		"kubernetes": func() (time.Time, error) { return endOf(f.config.Kubernetes.TokenFile) },
-	} {
-		if end, err := read(); err == nil {
+	ends := func(credential string, end time.Time, err error) {
+		if err == nil {
 			set(credentialNow, time.Until(end).Seconds(), credential)
 		}
+	}
+	end, err := dayIn(f.config.GitLab.TokenExpiresFile)
+	ends("gitlab", end, err)
+	end, err = endOf(f.config.Kubernetes.TokenFile)
+	ends(kube.System(""), end, err)
+	for name, k := range f.config.Clusters {
+		end, err = endOf(k.TokenFile)
+		ends(kube.System(name), end, err)
 	}
 	now, err := store.ReadFigures(ctx, f.database)
 	if err != nil {

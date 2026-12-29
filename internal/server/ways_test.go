@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/chussenot/a2p/internal/gitlab"
-	"github.com/chussenot/a2p/internal/kube"
 	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/runplane/terraform"
 )
@@ -32,8 +31,8 @@ func (m laterFormat) File(o runplane.Order) string {
 // newer is a server of a later a2p on the systems of this one.
 func (w *world) newer() *Server {
 	w.t.Helper()
-	added = append(added, func(project *gitlab.Project, cluster *kube.Client) runplane.Module {
-		return laterFormat{terraform.New(project, cluster)}
+	added = append(added, func(project *gitlab.Project) runplane.Module {
+		return laterFormat{terraform.New(project)}
 	})
 	defer func() { added = nil }()
 	return w.start()

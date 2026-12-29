@@ -10,7 +10,6 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
-	"github.com/chussenot/a2p/internal/kube"
 	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/runplane/terraform"
 	"github.com/chussenot/a2p/internal/store/storetest"
@@ -1188,8 +1187,8 @@ func (m madeModule) Observe(ctx context.Context, l runplane.Look) (runplane.Evid
 // What somebody removed and the engine made again is ready, and empty: the agent is told until its next change.
 func TestMadeAgain(t *testing.T) {
 	made := "2026-12-29T04:57:06Z"
-	added = append(added, func(project *gitlab.Project, cluster *kube.Client) runplane.Module {
-		return madeModule{terraform.New(project, cluster), &made}
+	added = append(added, func(project *gitlab.Project) runplane.Module {
+		return madeModule{terraform.New(project), &made}
 	})
 	t.Cleanup(func() { added = nil })
 	w := newWorld(t)

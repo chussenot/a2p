@@ -153,7 +153,7 @@ func serveFrom(ctx context.Context, path string, logs io.Writer) error {
 	if err != nil {
 		return err
 	}
-	registry, err := modules(config, nil, nil) // for what they say of themselves
+	registry, err := modules(config, nil) // for what they say of themselves
 	if err != nil {
 		return err
 	}
@@ -169,14 +169,14 @@ func serveFrom(ctx context.Context, path string, logs io.Writer) error {
 		return err
 	}
 	project := config.Project()
-	cluster, err := config.Cluster()
+	clusters, err := config.Kube()
 	if err != nil {
 		return err
 	}
-	if registry, err = modules(config, project, cluster); err != nil {
+	if registry, err = modules(config, project); err != nil {
 		return err
 	}
-	return server.New(config, project, cluster, registry, pool, logs).Run(ctx)
+	return server.New(config, project, clusters, registry, pool, logs).Run(ctx)
 }
 
 // checkCapacities refuses a program that lacks the module or the format of a Capacity that lives, or whose
@@ -257,7 +257,7 @@ func registry(args []string, stdout, stderr io.Writer) int {
 			return err
 		}
 		project := config.Project()
-		modules, err := modules(config, project, nil) // nothing is observed
+		modules, err := modules(config, project)
 		if err != nil {
 			return err
 		}
@@ -309,7 +309,7 @@ func administer(file string, stderr io.Writer, f func(context.Context, *pgxpool.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err := func() error {
-		registry, err := modules(&server.Config{}, nil, nil) // for what they say of themselves
+		registry, err := modules(&server.Config{}, nil) // for what they say of themselves
 		if err != nil {
 			return err
 		}

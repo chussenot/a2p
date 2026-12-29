@@ -27,7 +27,6 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
-	"github.com/chussenot/a2p/internal/kube"
 	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/runplane/argocd"
 	"github.com/chussenot/a2p/internal/runplane/crossplane"
@@ -830,11 +829,11 @@ func (w *world) start() *Server {
 		w.t.Fatal(err)
 	}
 	project := c.Project()
-	cluster, err := c.Cluster()
+	clusters, err := c.Kube()
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	registry, err := modules(c, project, cluster)
+	registry, err := modules(c, project)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -843,17 +842,17 @@ func (w *world) start() *Server {
 		w.t.Fatal(err)
 	}
 	w.t.Cleanup(pool.Close)
-	return New(c, project, cluster, registry, pool, w.logs)
+	return New(c, project, clusters, registry, pool, w.logs)
 }
 
 // added are the modules that a test has beside those of the program, or in the place of one of the same name.
-var added []func(*gitlab.Project, *kube.Client) runplane.Module
+var added []func(*gitlab.Project) runplane.Module
 
 // modules are those of the program, which cmd/a2p names, and those that a test added.
-func modules(c *Config, project *gitlab.Project, cluster *kube.Client) (*runplane.Registry, error) {
-	all := []runplane.Module{argocd.New(project, cluster), crossplane.New(project, cluster), crossplane.NewAWS(project, cluster), terraform.New(project, cluster), terraform.NewAWS(project, cluster)}
+func modules(c *Config, project *gitlab.Project) (*runplane.Registry, error) {
+	all := []runplane.Module{argocd.New(project), crossplane.New(project), crossplane.NewAWS(project), terraform.New(project), terraform.NewAWS(project)}
 	for _, module := range added {
-		m := module(project, cluster)
+		m := module(project)
 		all = append(slices.DeleteFunc(all, func(other runplane.Module) bool { return other.Describe().Name == m.Describe().Name }), m)
 	}
 	return runplane.NewRegistry(capacity.Kinds(), c.Placements, c.Offerings, all...)
@@ -861,7 +860,7 @@ func modules(c *Config, project *gitlab.Project, cluster *kube.Client) (*runplan
 
 // ofTheCode has the modules with what the code offers.
 func ofTheCode() *runplane.Registry {
-	r, err := modules(&Config{}, nil, nil)
+	r, err := modules(&Config{}, nil)
 	if err != nil {
 		panic(err)
 	}
