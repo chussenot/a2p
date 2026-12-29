@@ -5233,6 +5233,7 @@ def cluster_far(stage):
     def as_far(text):
         return text.replace("local-b", "far")
     added = {lists: before[lists].replace(line, line + as_far(line)), projects: before[projects].rstrip("\n") + "\n---\n" + as_far(project).rstrip("\n") + "\n",
+             "capacity/argocd/far/README.md": "The placement far.\n",  # without a file, Argo CD finds no directory
              **{f"platform/far/{name}.yaml": as_far(at(f"platform/apps/{name.replace('far', 'local-b')}.yaml")) for name in applications}}
     kind = os.environ | {"KIND_CLUSTER": FAR}
     run("scripts/kind.sh", "down", env=kind)
@@ -5302,7 +5303,7 @@ def clusters(stage):
     with cluster_far(stage) as (cluster, place):
         say("--- a placement in another cluster")
         stage.config |= {"clusters": {"far": cluster}, "placements": [place], "offerings": [
-            {"kind": "namespace", "module": "terraform", "placements": ["local", "far"], "description": "A namespace", "settings": {}},
+            {"kind": "namespace", "module": "terraform", "placements": ["local", "far"], "description": "A namespace", "settings": {"root_module": 1}},
             {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["far"], "description": "64 MiB, 256 MiB of storage", "settings": {"memory_mib": 64, "storage_mib": 256}},
             {"kind": "attachment", "module": "argocd", "placements": ["far"], "description": "For services of far", "settings": {}}]}
         stage.restart()
