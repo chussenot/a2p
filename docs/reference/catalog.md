@@ -61,8 +61,8 @@ rejected, is not.
 | `parameters`, `phase`, `reason` | What its owner reads in `2026-12-25` of the capability, whatever version that agent negotiates: the reason is `kubernetes_unavailable`, never `provider_unavailable` ([phases](capacity-api.md#phases)) |
 | `observed_at` | When it was last observed. Absent until the first observation: the phase is then `unknown` and the reason `not_observed` |
 | `on_main` | Whether its file was on GitLab's `main` at the last observation |
-| `connection` | In the [form of `2026-12-25`](capacity-api.md#what-differs). For a [service](capacity-api.md#services), its address, `host` and `port`. For an [attachment](capacity-api.md#attachment), `secret`, with the namespace, the name and the keys. Absent for the other kinds |
-| `depends_on` | The ids that its parameters name: for an attachment its service, then its namespace. Else `[]` |
+| `connection` | In the [form of `2026-12-25`](capacity-api.md#what-differs). For a [service](capacity-api.md#services), its address, `host` and `port`. For an [attachment](capacity-api.md#attachment), `secret`, with the namespace, the name and the keys. Absent for the other kinds, also for an `object-storage` and an `access`, whose connection has no such form |
+| `depends_on` | The ids that its parameters name: for an attachment or an access its service, then its namespace. Else `[]` |
 | `merge_request` | The address of the merge request of its latest request, whatever its state. Absent while there is none |
 
 Two calls use the database at once; the others wait, 10 seconds at most, then get a 503.

@@ -113,7 +113,7 @@ Then [open both kinds to an agent](offer-a-plan.md#open-it-to-an-agent).
 
 ## Take it away
 
-First [release everything](offer-a-plan.md#take-it-away) in the placement, and take it out of the pipeline. Then empty the state bucket, with all versions, and:
+First [release everything](offer-a-plan.md#take-it-away) in the placement, and take it out of the pipeline. Then [empty the state bucket](empty-a-bucket.md#empty-it), with all versions, and:
 
 ```bash
 terraform -chdir=terraform/bootstrap/aws destroy -var-file="$PWD/aws-dev-eu.tfvars"
