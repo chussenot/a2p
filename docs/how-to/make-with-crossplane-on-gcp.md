@@ -6,7 +6,7 @@ audience: maintainers
 
 # Make Capacities in Google Cloud with Crossplane
 
-**Unproven.** No project of Google Cloud has seen what is on this page, and no cluster has run it yet: on the local one, `scripts/e2e.sh crossplane-gcp-offline` tries what the cluster does while Google does not answer. The charts were compared with the root modules of Terraform, and Terraform's provider for Google, on which Crossplane's is built, ran against a stand-in.
+**Unproven.** No project of Google Cloud has seen what is on this page. What the cluster does by itself while Google does not answer was tried on the local one, with `scripts/e2e.sh crossplane-gcp-offline`. The charts were compared with the root modules of Terraform, and Terraform's provider for Google, on which Crossplane's is built, ran against a stand-in.
 
 The module `crossplane-gcp` makes the same buckets and grants as [`terraform-gcp`](prepare-a-gcp-project.md), and an agent cannot tell them apart. When to choose it is as [on AWS](make-with-crossplane-on-aws.md).
 
