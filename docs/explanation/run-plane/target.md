@@ -134,8 +134,8 @@ cloud resource: an attachment delivers a *credential*, an access grant lets an *
 Where a Capacity is made: a cloud account or project with a region, or a cluster. It is a first-class concept, because four decisions hang on it: which execution identity is used,
 where Terraform's state is, where data lives, and which failure or theft can reach what.
 
-- The **operator** declares placements. A placement has a name, a provider, an account, a region, a residency and an environment. It has no credential and no role: those belong to the run plane.
-- The **policy** of an agent lists the placements it may use. One that is not listed is refused, also when a plan is allowed. The cluster of today is the placement `local`, which every existing policy
+- The **operator** declares placements. A placement has a name, a provider, a cluster, an account, a region, a residency and an environment. It has no credential and no role: those belong to the run plane.
+- The **policy** of an agent lists the placements it may use. One that is not listed is refused, also when a plan is allowed. The cluster of a2p is the placement `local`, which every existing policy
   has. This is what keeps a new line of configuration from granting something.
 - The **control plane** chooses: the first placement of the offering that the policy allows. No scoring, no fallback to another one when a cloud is down: that would be a decision about data
   residency taken by an outage.
@@ -218,6 +218,7 @@ a later one, such as a bucket with its name and its region, needs no new contrac
   One that fits neither is of a kind that those do not have.
 
 This came with version 3 of the contract. In version 2 a module could return anything, and it was the answer of the API.
+Since version 4, a module is given the reader of one cluster with each `Look`, that of the placement, and has no other ([ADR-0025](../decisions/0025-several-clusters.md)).
 
 ### Evidence
 
@@ -325,7 +326,7 @@ A module reads every format it ever wrote, and renders the format that is record
 - Without these two members a2p behaves as today: placement `local`, the plans of the code. An offering of the configuration is made in the second format of its module, with the path above.
 - Unknown members, unknown names, a setting the module does not know, two offerings with one kind and plan: refused at startup.
 - What a request will write, its settings included, is recorded when it is accepted. A configuration that changes before the delivery changes nothing.
-- The name of a placement stands for one account and region for ever, which a2p records at its first use.
+- The name of a placement stands for one provider, cluster, account and region for ever, which a2p records at its first use.
 - **Configuration grants nothing.** Not to a2p: rights in a cloud are roles that only the run plane can take. Not to an agent: a placement, and a plan that the code does not have, must be named in its policy, by a command that only an administrator can run and that is
   recorded. Whoever edits the file can offer something; nobody can use it until two other authorities agree.
 
@@ -346,7 +347,7 @@ A module reads every format it ever wrote, and renders the format that is record
 | Cloud resource | The cloud | Id and state as evidence, dated |
 | Connection details | The provider | Host, bucket, region: known from the order and the placement, not copied. A credential: nowhere in a2p |
 
-New in the database: `module`, `format`, `placement` of a Capacity; the settings of a request; which account a placement is; run, revision and times of an execution, beside the two columns for a pipeline, which stay for a server of the former version; the time of the evidence inside the observation. No table of
+New in the database: `module`, `format`, `placement` of a Capacity; the settings of a request; which cluster, account and region a placement is; run, revision and times of an execution, beside the two columns for a pipeline, which stay for a server of the former version; the time of the evidence inside the observation. No table of
 modules, no table of operations beside `request`.
 
 ### When something is lost

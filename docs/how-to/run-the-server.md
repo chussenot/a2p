@@ -73,7 +73,7 @@ Before the 30 days are over, and with the server running if you like:
 scripts/a2p.sh setup
 ```
 
-The server reads its tokens at each call: no restart. For an agent's token, see
+The server reads its tokens at each call: no restart. The token of [another cluster](add-a-cluster.md#say-it-in-the-configuration) is not among them: make that one by hand. For an agent's token, see
 [Replace a token](manage-agents.md#replace-a-token). For the certificate, delete `tls.crt` and `tls.key`, run
 `setup`, restart the server, and give the new `tls.crt` to its clients.
 
@@ -189,12 +189,13 @@ The server looks at every Capacity by itself, at least once a minute. When `obse
 | `observer` | The database did not answer |
 | `nothing can be concluded from the document of a job` | A job published something about this namespace that contradicts `main`, or that this version of a2p cannot read. The phase is `unknown` until [another job](repair-a-terraform-capacity.md#apply-again) says better |
 
-One server looks at 4 Capacities at a time and keeps up with several hundred. If `observed_at` lags for all of them, start another server.
+One server looks at 4 Capacities of each cluster at a time, and keeps up with several hundred there. If `observed_at` lags for all of them, start another server.
 
 ## Repair a Capacity that failed
 
 The agent sees `failed` or `degraded`, and in the conditions the tool's own message when it is
-about that Capacity. Another message is in the server's log.
+about that Capacity. Another message is in the server's log. The commands from here on are for the cluster of a2p: for a Capacity in
+[another one](add-a-cluster.md), put the context of that one in the place of `kind-a2p`.
 
 - **The request is wrong**: correct its file on GitLab's `main`, or have the agent ask for a
   change.
@@ -363,6 +364,8 @@ kubectl -n a2p delete serviceaccount server
 kubectl -n a2p get serviceaccount server      # until Argo CD has made it again
 scripts/a2p.sh setup
 ```
+
+The token of [another cluster](add-a-cluster.md) can do the same there. End it in the same way, with the context of that cluster, and make another one by hand.
 
 **The database's password**, in `server.url`, can read every record: who the agents are, their policies and what they did, and digests of
 tokens, not tokens. It cannot change an agent, a policy, an event, or who asked for what. It can say that a request was merged or refused when it was

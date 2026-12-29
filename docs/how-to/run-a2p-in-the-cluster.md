@@ -34,6 +34,9 @@ kubectl --context kind-a2p get --raw "/api/v1/namespaces/a2p/pods/POD:9090/proxy
 Edit [`platform/a2p-server/config.json`](../../platform/a2p-server/config.json), merge it, and [send it to GitLab](run-platform.md#send-this-repository-to-gitlab). The
 servers are replaced one after the other. To go back, revert the commit. The fields that say `0`, `""` or `a2p.invalid` are filled in by the push.
 
+The files of [another cluster](add-a-cluster.md) are not in the pods by themselves: put its token and its authority into a Secret of the namespace `a2p`, and mount that in
+[`platform/a2p-server/server.yaml`](../../platform/a2p-server/server.yaml), as the other Secrets are, in the same commit.
+
 A configuration with which a server cannot start stops the change: the former servers go on, and the Application `a2p-server` is `Progressing`.
 
 ## Serve agents of an internal network
@@ -51,6 +54,7 @@ kubectl --context kind-a2p -n a2p rollout restart deployment a2p-server
 | Credential | Is renewed |
 |---|---|
 | Kubernetes | Every hour, by the cluster |
+| [Another cluster](add-a-cluster.md) | Never by itself: write a new token into its Secret, and the servers have it about a minute later |
 | GitLab: a2p's, and the one that renews it | By the job `a2p-renew`, daily, when 10 of their 30 days are left |
 | Database | Never: it has no end. After a leak, [give it another password](run-the-server.md#if-a-token-of-the-server-is-stolen) |
 | Certificate | By `scripts/a2p.sh cluster`, which every `up` runs, in its last 30 days |

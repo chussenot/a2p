@@ -198,7 +198,7 @@ flowchart LR
 |---|---|---|---|---|
 | 1 Agent | A token of a2p | Ask for its kinds, plans and placements; see its own | Name an account, reach GitLab or a cloud | Requests in its name, which a person still has to merge |
 | 2 Owner | Not a login: the agent's id in the registry | Own | | |
-| 3 a2p | GitLab account with two writes; a Kubernetes token with `get`; a database role | Propose; read objects and evidence | Merge; read a Secret or a state; **hold any role of AWS or GCP** | False merge requests, for a person to refuse; the names of everything |
+| 3 a2p | GitLab account with two writes; for each cluster, a Kubernetes token with `get`; a database role | Propose; read objects and evidence | Merge; read a Secret or a state; **hold any role of AWS or GCP** | False merge requests, for a person to refuse; the names of everything |
 | 4 Execution | A runner's id token for `main`; a ServiceAccount of a placement | Take the role of its placement | Accept a change; as a job, get another placement's role by a change in the repository of requests | The machine that runs the jobs: every placement whose jobs it runs, for as long as it is held |
 | 5 Role of a placement | Federation | Make the listed kinds of resource, under a boundary | Create a role without the boundary, or a user, or a key, or a policy on a bucket | The data of this placement: it writes the trust of the roles it makes, which least privilege cannot limit. An organisation's policy can |
 | 6 Workload | Its ServiceAccount's token | Use the one resource that was granted | Administer it | That resource, until revoked |
@@ -207,7 +207,7 @@ flowchart LR
 that belongs to GitLab.
 
 **Trust domains.** The unit of isolation is the placement: an account or project with its own role, state bucket, namespace and ProviderConfig. Runners and clusters are shared inside one environment and **not** between
-production and the rest, because one provider process can take the role of each of its placements. A cluster per tenant is possible with the same model and is not built: nothing asks for it.
+production and the rest, because one provider process can take the role of each of its placements. One a2p can read several clusters ([ADR-0025](../decisions/0025-several-clusters.md)). A cluster per tenant is possible with the same model and is not built: nothing asks for it.
 
 **Never in a2p**: keys of a cloud, of any lifetime. Never anywhere: an access key or a service account key. Federation gives sessions of an hour or less.
 

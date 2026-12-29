@@ -375,7 +375,9 @@ The name of an attachment to a `mysql` has at most 28 characters: a longer one i
 merged, have the agent's id as the owner of their file on `main`, and have no release that is
 requested or merged: otherwise the outcome is `invalid_parameters` at that parameter, with one
 message whatever the cause, `service` first. A file from before the registry names its agent
-and not its id: any merged change of that Capacity writes the id. One alias in one namespace is
+and not its id: any merged change of that Capacity writes the id. A `namespace` that is in another
+cluster than the service is `invalid_parameters` too, at `$.parameters.namespace`, and the content
+says so: take another namespace, or ask the owner, as no request chooses a cluster. One alias in one namespace is
 one Secret, so a second attachment of the agent with both is `invalid_parameters` at
 `$.parameters.alias`. A rotation checks none of this again. While an attachment lives, from the
 acceptance of its creation until its end was observed, a release of its service or of its

@@ -4,6 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "platform_test: $*" >&2; exit 1; }
+# A placement has the charts of a former commit, and the checkout of a GitHub runner has the last one only.
+[ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow origin
 
 built="$(kubectl kustomize platform/argocd)" || fail "platform/argocd does not build"
 
@@ -192,8 +194,8 @@ jq -e '
     paramRef: {name: "a2p-applications", namespace: "argocd", parameterNotFoundAction: "Deny"}, validationActions: ["Deny"]}
 ' <<<"$rights" >/dev/null || fail "platform/a2p/applications.yaml lets an Application through that is not compared"
 lists="$(jq -c 'map(select(.kind == "ConfigMap" and .metadata.name == "a2p-applications"))[0].data' <<<"$rights")"
-[ "$(jq -r 'keys[] | select(startswith("parent.")) | ltrimstr("parent.")' <<<"$lists")" = "$(grep -lx '  project: a2p-requests' platform/apps/*.yaml | xargs -n1 basename -s .yaml | sort)" ] ||
-  fail "platform/a2p/applications.yaml does not list the Applications of platform/apps/ that are in the project a2p-requests"
+[ "$(jq -r 'keys[] | select(startswith("parent.")) | ltrimstr("parent.")' <<<"$lists")" = "$(grep -lx '  project: a2p-requests' platform/*/*.yaml | xargs -n1 basename -s .yaml | sort)" ] ||
+  fail "platform/a2p/applications.yaml does not list the Applications of platform/apps/, and of the directories of other clusters, that are in the project a2p-requests"
 jq -r 'to_entries[] | select(.key | startswith("chart.")) | "\(.key | ltrimstr("chart.")) \(.value)"' <<<"$lists" | while read -r chart _ values; do
   # The image is not one of them, nor is anything else that decides what runs.
   [ "$(tr ' ' '\n' <<<"$values" | sort)" = "$(sed -nE 's/^([a-zA-Z]+):.*/\1/p' "platform/$chart/values.yaml" | grep -vx image | sort)" ] ||
