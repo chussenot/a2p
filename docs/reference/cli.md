@@ -95,7 +95,7 @@ succeeded or was superseded, another execution can take its place.
 
 | Column | With `--json` | Value |
 |---|---|---|
-| `EXECUTION` | `run_id` | Of the modules `terraform` and `terraform-aws`: the number of the pipeline. Of `argocd`, `crossplane` and `crossplane-aws`: the commit and the start of Argo CD's operation, or the commit alone when Argo CD had nothing to change |
+| `EXECUTION` | `run_id` | Of the modules `terraform`, `terraform-aws` and `terraform-gcp`: the number of the pipeline. Of `argocd`, `crossplane`, `crossplane-aws` and `crossplane-gcp`: the commit and the start of Argo CD's operation, or the commit alone when Argo CD had nothing to change |
 | `COMMIT` | `run_revision` | The commit of `main` that it worked on. For what has a [state of its own](a2p-terraform.md), the one that the job read, which can be newer than the one that started it |
 | `BEGAN`, `ENDED` | `run_began_at`, `run_ended_at` | Of the job, `apply <placement>` or `apply terraform/platform`, or of the operation. `-`, or no member, while the engine does not say. An end can stay unknown: when the request succeeded or was superseded while its execution still ran, and another one is the newest by the next observation |
 | `PAGE` | `run_url` | The address of the pipeline. An operation of Argo CD has none |
