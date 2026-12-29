@@ -21,7 +21,7 @@ fail() { echo "placement: $*" >&2; exit 1; }
 case "${1:-} $#" in
   "crossplane-aws 4" | "crossplane-gcp 5") module="$1" cloud="${1#crossplane-}" name="$2" account="$3" ;;
   *)
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
