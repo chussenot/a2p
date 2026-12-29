@@ -15,6 +15,7 @@ audience: contributors
 - [Provide resources with Terraform](provide-resources-with-terraform.md)
 - [Write a root module](write-a-root-module.md)
 - [Prepare an AWS account](prepare-an-aws-account.md)
+- [Prepare a project of Google Cloud](prepare-a-gcp-project.md)
 - [Make Capacities in AWS with Crossplane](make-with-crossplane-on-aws.md)
 - [Repair a Capacity that Terraform makes](repair-a-terraform-capacity.md)
 - [Run the database](run-the-database.md)

@@ -9,7 +9,7 @@ Decisions as for AWS. What is different, and only that.
 | Storage | `storage_bucket` | `Bucket` |
 | Access | `storage_bucket_iam_member`, one or two | `BucketIAMMember` |
 
-A bucket has all its settings in one resource: uniform access, public access prevention *enforced*, versioning, expiry of former versions, a location that is one region, and soft delete with the days of the plan. The API accepts plain HTTP by default. The bootstrap sets the organisation policy `storage.secureHttpTransport` on the project, and the scenario tries it.
+A bucket has all its settings in one resource: uniform access, public access prevention *enforced*, versioning, expiry of former versions, a location that is one region, and soft delete with the days of the plan. The API accepts plain HTTP by default. The bootstrap sets the policy `storage.secureHttpTransport` on the project, and the scenario tries it.
 
 Settings of an offering: `expire_noncurrent_days` from 1 to 365; `soft_delete_days` from 7 to 90. Google allows 0; an offering does not, because a writer can delete versions here (see [Access](#access)).
 
@@ -36,18 +36,23 @@ Connection: `{"interface": "gcp-principal", "attributes": {"audience": "//iam.go
 
 ## What a project gives
 
-`terraform/bootstrap/gcp`: two pools with one provider each, GitLab and the clusters, with the audiences of the jobs (`run-terraform-per-capacity`); for a GitLab that Google cannot reach, its public keys are uploaded; a state bucket; the service accounts `a2p-plan`, `a2p-apply`, `a2p-crossplane`; two custom roles.
+`terraform/bootstrap/gcp`: two pools with one provider each, GitLab and the clusters, with the audiences of the jobs (`run-terraform-per-capacity`); for a GitLab or a cluster that Google cannot reach, its public keys are uploaded; a state bucket; the service accounts `a2p-plan`, `a2p-apply` and, for Crossplane, `a2p-crossplane`; two custom roles for each, one for the project and one for the buckets of a2p; the policies of the project. For clusters of GKE the pool of the workloads is Google's own.
+
+The project must be in an organisation, and its administrator needs the right to write policies there: Google keeps custom constraints nowhere else. Without an organisation the last three lines of this table have no means, so the bootstrap refuses it.
 
 | Limit | How |
 |---|---|
 | Only `main` applies, and only this placement | The provider accepts tokens whose `job_project_id` is that of the project of requests, and maps `attribute.grant` to audience, `ref_protected` and `ref` together. `a2p-apply` can be used by the exact value for its audience on protected `main`; `a2p-plan` by the audience for planning, on any branch |
-| No plain HTTP | Organisation policy `storage.secureHttpTransport` |
-| Only a2p's buckets | The custom role is bound with a condition on the name of the resource, except for creating, which has no name to test: a new bucket of another name is possible, and is found by an alert on the audit log |
-| Only listed grants | Setting the policy of a bucket is in the custom role; `iam.googleapis.com/modifiedGrantsByRole` allows two roles |
-| No account keys, no HMAC keys | Organisation policy `iam.disableServiceAccountKeyCreation`, set by the administrator, checked by the scenario |
+| Whose job it is, in Google's audit log | `google.subject` is `job:` and the number of the job. Not GitLab's claim `sub`: it has the name of the branch, and Google refuses more than 127 characters |
+| Only a2p's buckets | The custom role for buckets is bound with a condition on the name of the resource. The right to create knows no name: a custom constraint of the organisation refuses every bucket of the project whose name begins with neither `a2p-os-` nor `a2p-state-`, or that is in another region |
+| Only listed grants | Setting the policy of a bucket is in the custom role; the condition on `iam.googleapis.com/modifiedGrantsByRole` allows two roles. Google documents that attribute for Cloud Storage in the policy of a project; the scenario tries it |
+| No plain HTTP | Policy `storage.secureHttpTransport` |
+| No account keys, no HMAC keys | Policies `iam.disableServiceAccountKeyCreation`, and `storage.restrictAuthTypes` for signatures with an HMAC key |
 | Two trust domains | Two projects, because one pool gives the same identity to the same names in all its clusters |
 
-`a2p-apply` gets these rights through a group of its own, so that it cannot take a condition off itself.
+The conditions are in the policy of the project, on which `a2p-apply` has no right: it cannot take one off itself. It chooses *whom* it gives one of the two roles, and no condition limits that. So a stolen `a2p-apply` can open the buckets of its placement to anyone; `iam.managed.allowedPolicyMembers` closes that, for an administrator who can list all members of the project. The documentation says so.
+
+Deleted pools and custom roles keep their ids for about a month. A second bootstrap of one project in that time has to bring them back first.
 
 Crossplane: the provider's identity impersonates `a2p-crossplane` of each placement. Google's provider has no source for a token per namespace, as AWS's has. So placements of one cluster are separated by who may write a `ProviderConfig`, not by the cloud. `spec.forProvider.project` can name another project: the rights of the identity are the boundary, and the chart states the project.
 

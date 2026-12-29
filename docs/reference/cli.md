@@ -200,7 +200,7 @@ hyphens, starts with a letter and does not end with a hyphen.
 | `account` | For `aws`, 12 digits. For `gcp`, the id of a project: 6 to 30 lower-case letters, digits and hyphens. Refused for `kubernetes` |
 | `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes`. Of a placement, [agents read](capacity-api.md#a-kind) these two only, with each plan that they would get there. The residency is what you call the region, and nothing checks it: another word is another promise to those who have something there |
 | `evidence_max_age` | How old the word of a job may be about what a2p cannot read itself: from `10m` to `168h`, `26h` by default. An older one makes the phase `unknown`, with the reason [`evidence_stale`](capacity-api.md#phases) |
-| The name of a module | What that module needs to know of the place. Only `argocd` and `crossplane-aws` read their own |
+| The name of a module | What that module needs to know of the place. Only `argocd`, `crossplane-aws` and `terraform-gcp` read their own |
 
 The member `argocd` is needed for a placement that an offering of the module `argocd` names, `local` too, and the member `crossplane-aws` for one that an offering of that module names. It says what a2p
 writes into each Application, and has all three:
@@ -211,9 +211,12 @@ writes into each Application, and has all three:
 | `repository` | The `http` or `https` address of the repository with the charts, without a user or a password |
 | `revision` | The commit of the charts, with its 40 digits. New Capacities get it, and those that exist [keep theirs](../how-to/roll-out-a-version.md) |
 
+The member `terraform-gcp` is needed for a placement that an offering of that module names. It has `audience`, which the pods of an `access` ask a token for:
+`//iam.googleapis.com/projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`, or `PROJECT.svc.id.goog` for clusters of GKE. [How to prepare a project](../how-to/prepare-a-gcp-project.md)
+gives it as an output.
+
 - **There is one cluster.** Every placement of the provider `kubernetes` is in the cluster of `kubernetes.url`, and no member names another one.
-- **What is made in `aws` is unproven.** The modules `terraform-aws` and `crossplane-aws` can be configured, and no account of AWS has seen what they make. Nothing can be made in `gcp` yet: an offering that names such a
-  placement is refused.
+- **What is made in `aws` and `gcp` is unproven.** The modules `terraform-aws`, `crossplane-aws` and `terraform-gcp` can be configured, and no account of AWS and no project of Google Cloud has seen what they make.
 - `local` is always there. Declare it, with the provider `kubernetes`, only to give it an `argocd`. What a2p offers itself does not use that: it has the project `default`, this
   repository in the cluster's GitLab, and `main`.
 - A name stands for one place for ever. a2p records provider, account and region with the first Capacity in it, and does not start when the name gets others later, also when
@@ -225,9 +228,9 @@ An offering is one plan of a kind, or a kind without plans, with the module that
 
 | Member | Value |
 |---|---|
-| `kind` | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` or `namespace`; in `aws`, `object-storage` or `access`. No other kind can be offered yet |
+| `kind` | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` or `namespace`; in `aws` and `gcp`, `object-storage` or `access`. No other kind can be offered yet |
 | `plan` | A word, and none of the plans that a2p has itself. Not for an `attachment`, an `access` or a `namespace` |
-| `module` | `terraform` for a `namespace`, `terraform-aws` or `crossplane-aws` for what is made in `aws`, `argocd` for the others |
+| `module` | `terraform` for a `namespace`, `terraform-aws` or `crossplane-aws` for what is made in `aws`, `terraform-gcp` for what is made in `gcp`, `argocd` for the others |
 | `placements` | Names of placements, at least one, in the order of preference |
 | `description` | What an agent reads of the plan. Not needed for an `attachment`, an `access` or a `namespace` |
 | `settings` | Every setting of the kind, as below |
@@ -237,8 +240,9 @@ An offering is one plan of a kind, or a kind without plans, with the module that
 | `memory_mib` | 32 to 131072 | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka` |
 | `storage_mib` | 64 to 1048576 | The same |
 | `max_connections` | 10 to 1000 | `postgresql`, `mysql` |
-| `root_module` | The version of the [root module](a2p-terraform.md#root-module), from 1 on | `namespace`, and with `terraform-aws` `object-storage` and `access` |
+| `root_module` | The version of the [root module](a2p-terraform.md#root-module), from 1 on | `namespace`, and with `terraform-aws` or `terraform-gcp` `object-storage` and `access` |
 | `expire_noncurrent_days` | 1 to 365: how long a former version of an object is kept | `object-storage` |
+| `soft_delete_days` | 7 to 90: how long Google keeps what was deleted, former versions and a released bucket included | `object-storage` with `terraform-gcp` |
 
 They are whole numbers. These limits only stop a typing error: whether a service starts with little memory, or whether the pipeline has the root module, a2p does not check. An `attachment` has no setting.
 
@@ -247,6 +251,7 @@ They are whole numbers. These limits only stop a typing error: whether a service
 - A plan is offered once for each kind, and a `namespace` once. An `attachment` or an `access` can be offered once for each placement.
 - The offering of a `namespace` takes the place of what a2p offers itself, in every placement: a namespace is then made in its placements only, each with a Terraform
   state of its own. Without one, it is made in `local`, in the state of `terraform/platform/`.
+- The placements of one offering of `object-storage` are in one cloud: the interfaces differ, and a program that speaks one cannot use the other.
 - A placement with a service must have an offering of `attachment` too, or nobody could use the service. For `local`, a2p has it. One with an `object-storage` must have
   an offering of `access`, by the same module.
 - What an offering and its placement say is recorded with the request and written into the file. A later configuration changes nothing that was accepted.

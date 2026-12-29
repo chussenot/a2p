@@ -52,7 +52,7 @@ dist/a2p capacity list             # which one: the phase, and since when it was
 
 | `module` | Look at |
 |---|---|
-| `terraform`, `terraform-aws` | [Its pipeline](repair-a-terraform-capacity.md): a job that waits for a runner or a lock |
+| `terraform`, `terraform-aws`, `terraform-gcp` | [Its pipeline](repair-a-terraform-capacity.md): a job that waits for a runner or a lock |
 | `argocd` | [Its Application](run-the-server.md#repair-a-capacity-that-failed): a pod that is not scheduled, a volume that is not made |
 | `crossplane` | The conditions of its managed resource, and [Crossplane's token](run-platform.md#renew-the-tokens) |
 | `crossplane-aws` | [What AWS answered](make-with-crossplane-on-aws.md#when-something-is-wrong) |

@@ -41,7 +41,7 @@ main="$(scripts/gitlab.sh main)"
 [ -n "$main" ] || fail "GitLab has no main: scripts/gitlab.sh push"
 
 # A commit is the version of a chart, and a number that of a root module.
-case "${#to}" in 0) modules=(argocd crossplane-aws terraform terraform-aws) ;; 40) modules=(argocd crossplane-aws) ;; *) modules=(terraform terraform-aws) ;; esac
+case "${#to}" in 0) modules=(argocd crossplane-aws terraform terraform-aws terraform-gcp) ;; 40) modules=(argocd crossplane-aws) ;; *) modules=(terraform terraform-aws terraform-gcp) ;; esac
 # files [KIND]: those of the placement, on GitLab's main.
 files() {
   local module
@@ -52,12 +52,14 @@ version() {
   jq -r 'if .kind == "Application" then .spec | "\(.source.path | ltrimstr("platform/")) \(.source.targetRevision) \(.project) \(.source.repoURL)"
     else "\(.kind) \(.settings.root_module)" end'
 }
+# A placement is in one cloud, and version 2 of a root module there is no version of the same kind elsewhere.
+provider="$(files | sed -nE 's,^capacity/terraform-([a-z]+)/.*,\1,p' | sort -u)"
 # What the platform lists for the placement, in the same form.
 listed="$(
   git show "$main:platform/a2p/applications.yaml" | KUBECONFIG=/dev/null kubectl annotate --local -f - test=1 -o json |
     jq -r --arg parent "parent.a2p-placement-$placement" 'select(.kind == "ConfigMap" and .metadata.name == "a2p-applications").data[$parent] // empty |
       split("\n")[] | split(" ") | . as [$project, $repository, $revision] | .[3:][] | "\(.) \($revision) \($project) \($repository)"'
-  git ls-tree -r --name-only "$main" -- terraform/modules | sed -nE 's,^terraform/modules/[a-z]+/([a-z-]+)/([0-9]+)/root\.json$,\1 \2,p'
+  git ls-tree -r --name-only "$main" -- "terraform/modules/${provider:-kubernetes}" | sed -nE 's,^terraform/modules/[a-z]+/([a-z-]+)/([0-9]+)/root\.json$,\1 \2,p'
 )"
 
 if [ -z "$kind" ]; then
