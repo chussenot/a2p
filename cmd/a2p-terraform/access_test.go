@@ -1,10 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/chussenot/a2p/internal/runplane/terraform"
@@ -106,4 +111,103 @@ func TestGrants(t *testing.T) {
 	p.says(uid(7), ended)
 	p.must(0, "finish")
 	p.says(uid(3), ended)
+}
+
+// The change of a role in Google Cloud was stopped between its two grants, then the state was lost, and then the access was
+// released: no job knows any more which of the two to end. The file, put back, ends the former one, and the release the
+// other. The provider and the root module are the real ones, but for the list of the buckets, for which the provider asks
+// Google whatever its configuration says; the policy of the bucket is all that Google has here.
+func TestReleaseOfTwoGrants(t *testing.T) {
+	const bucket = "a2p-os-stems-000000000000"
+	const pool = "projects/210987654321/locations/global/workloadIdentityPools/a2p-workloads"
+	type binding struct {
+		Role      string            `json:"role"`
+		Members   []string          `json:"members"`
+		Condition map[string]string `json:"condition"`
+	}
+	policy := struct {
+		Bindings []binding `json:"bindings"`
+		Etag     string    `json:"etag"`
+		Version  int       `json:"version"`
+	}{Etag: "CAE=", Version: 3}
+	for _, role := range []string{"objectViewer", "objectUser"} {
+		policy.Bindings = append(policy.Bindings, binding{"roles/storage." + role, []string{"principal://iam.googleapis.com/" + pool + "/subject/system:serviceaccount:a2p-ns-team-a:encoder"},
+			map[string]string{"title": uid(2), "description": owner, "expression": `resource.name.startsWith("projects/_/buckets/` + bucket + `")`}})
+	}
+	var mu sync.Mutex
+	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /storage/v1/b/" + bucket + "/iam":
+		case "PUT /storage/v1/b/" + bucket + "/iam":
+			policy.Bindings = nil
+			if err := json.NewDecoder(r.Body).Decode(&policy); err != nil {
+				t.Error(err)
+			}
+		default:
+			t.Errorf("asked for %s %s", r.Method, r.URL)
+		}
+		_ = json.NewEncoder(w).Encode(policy)
+	}))
+	defer google.Close()
+	granted := func(want ...string) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		roles := []string{}
+		for _, b := range policy.Bindings {
+			roles = append(roles, strings.TrimPrefix(b.Role, "roles/storage."))
+		}
+		if slices.Sort(roles); !slices.Equal(roles, want) {
+			t.Errorf("Google has the grants %v, want %v", roles, want)
+		}
+	}
+
+	p := unparallel(t)
+	_, others := providers()
+	if _, err := unpacked("gcp/access/1"); err != nil || others != nil {
+		t.Fatal(err, others)
+	}
+	const listed = "data \"google_storage_buckets\" \"service\" {\n  project = var.capacity.account\n  prefix  = local.bucket\n}\n"
+	for _, name := range []string{"main.tf", "find/main.tf"} {
+		at := filepath.Join(p.dir, "modules/gcp/access/1", name)
+		text, err := os.ReadFile(at)
+		if err != nil || !strings.Contains(string(text), listed) {
+			t.Fatalf("%s lists the buckets in another way: %v", name, err)
+		}
+		changed := strings.NewReplacer(listed, `locals {
+  service = { project = var.capacity.account, buckets = [{ name = local.bucket, labels = { a2p-uid = var.capacity.service_uid } }] }
+}
+`, "data.google_storage_buckets.service", "local.service").Replace(string(text))
+		if err := os.WriteFile(at, []byte(changed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("A2P_ID_TOKEN", "of.the.job")
+	t.Setenv("CI_PIPELINE_ID", "1")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1") // all is unpacked, and what asks the true Google fails
+	place, _ := json.Marshal(object{
+		"provider": "gcp", "account": "a2p-dev", "region": "europe-west1", "workloads": object{"pool": pool}, "federation": "//iam.googleapis.com/projects/210987654321/locations/global/workloadIdentityPools/a2p-gitlab/providers/gitlab",
+		"roles": object{"plan": "a2p-plan@a2p-dev.iam.gserviceaccount.com", "apply": "a2p-apply@a2p-dev.iam.gserviceaccount.com"},
+		"terraform": object{
+			"backend":  object{"http": object{"address": p.URL + "/state/{uid}", "retry_max": 0}},
+			"provider": object{"google": object{"storage_custom_endpoint": google.URL + "/storage/v1/", "access_token": "of-the-job", "project": "a2p-dev", "batching": object{"enable_batching": false}}},
+		},
+	})
+	p.place = string(place)
+	const grant = "capacity/terraform-gcp/local/access/x.json"
+	const target = `, "target": {"account": "a2p-dev", "region": "europe-west1", "audience": "//iam.googleapis.com/` + pool + `/providers/cluster"}, "settings"`
+	writes := strings.NewReplacer(`, "settings"`, target, "read-only", "read-write").Replace(access(uid(2), uid(1)))
+	p.commit("capacity/terraform-gcp/local/object-storage/stems.json", strings.Replace(storage(uid(1), owner), `,
+ "settings"`, target, 1), file("team-a"), namespace("team-a", uid(3), 5, 1), grant, writes)
+	p.push(1, grant, "")
+	p.says(uid(2), "failed, google_storage_bucket_iam_member.this would be made or removed before the release")
+	granted("objectUser", "objectViewer")
+	p.push(0, grant, writes)
+	granted("objectUser") // and not twice: the module says the same as the grants above
+	p.push(0, grant, "")
+	p.says(uid(2), ended)
+	granted()
 }

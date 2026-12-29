@@ -78,6 +78,7 @@ The job succeeds even when a release has not ended. Its log then lists it after 
 |---|---|
 | `… is in use by <path>: nothing is removed` | Have the agent release what that file is for, or remove the file from `main` |
 | `the image has no version N of the root module for a namespace` | Put the version back in `terraform/modules/`, and [send it](write-a-root-module.md#send-it) |
+| `google_storage_bucket_iam_member.this would be made or removed before the release` | The state of an access in Google Cloud was lost while its role was being changed, so both grants are there. Put its file back on `main` as it was, with a commit that reverts the merge of its release: the job `apply` takes the former grant away. Then remove the file again. Tried with Terraform's provider and a stand-in for Google |
 | `… still exists` | Something holds it: `kubectl describe` says what |
 | Another one | It is of Terraform or of Kubernetes: read the details above it in the log |
 
