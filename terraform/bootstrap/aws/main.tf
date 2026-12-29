@@ -60,6 +60,12 @@ variable "cluster_issuer" {
   }
 }
 
+variable "crossplane" {
+  description = "Whether Crossplane makes Capacities of this placement too, in the cluster with that issuer."
+  type        = bool
+  default     = false
+}
+
 provider "aws" {
   region              = var.region
   allowed_account_ids = [var.account]
@@ -67,6 +73,7 @@ provider "aws" {
 
 locals {
   gitlab    = trimprefix(var.gitlab_issuer, "https://")
+  cluster   = trimprefix(var.cluster_issuer, "https://")
   audience  = { for command in ["plan", "apply"] : command => "a2p:${var.placement}:${command}" }
   boundary  = "arn:aws:iam::${var.account}:policy/a2p-boundary"
   buckets   = "arn:aws:s3:::a2p-os-*"
@@ -217,6 +224,36 @@ resource "aws_iam_role_policy" "job" {
   name     = "a2p"
   role     = aws_iam_role.job[each.key].name
   policy   = jsonencode({ Version = "2012-10-17", Statement = each.value })
+}
+
+# Only the providers of Crossplane get a token of this ServiceAccount (platform/placement-aws). They have no use for a
+# state, nor for the names of the whole account, by which a2p-terraform proves an end.
+resource "aws_iam_role" "crossplane" {
+  count                = var.crossplane ? 1 : 0
+  name                 = "a2p-crossplane"
+  max_session_duration = 3600
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Principal = { Federated = aws_iam_openid_connect_provider.cluster.arn }
+      Condition = { StringEquals = {
+        "${local.cluster}:aud" = "sts.amazonaws.com"
+        "${local.cluster}:sub" = "system:serviceaccount:a2p-place-${var.placement}:a2p-crossplane"
+      } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "crossplane" {
+  count = var.crossplane ? 1 : 0
+  name  = "a2p"
+  role  = aws_iam_role.crossplane[0].name
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [for statement in concat(local.look, local.change) : statement if contains([local.buckets, local.roles], statement.Resource)]
+  })
 }
 
 output "place" {

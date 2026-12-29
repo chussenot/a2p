@@ -5,6 +5,11 @@ mock_provider "aws" {
   }
 }
 
+override_resource {
+  target = aws_iam_openid_connect_provider.cluster
+  values = { arn = "arn:aws:iam::111122223333:oidc-provider/oidc.example.com/id/a2p" }
+}
+
 variables {
   account        = "111122223333"
   region         = "eu-west-1"
@@ -44,6 +49,24 @@ run "declares" {
       }
     }
     error_message = "wrong place"
+  }
+  assert {
+    condition     = length(aws_iam_role.crossplane) == 0
+    error_message = "a placement without Crossplane trusts the cluster to change the account"
+  }
+}
+
+run "declares_crossplane" {
+  variables {
+    crossplane = true
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.crossplane[0].assume_role_policy) == jsondecode(file("trust-crossplane.json"))
+    error_message = "the role of Crossplane trusts something else than trust-crossplane.json says"
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.crossplane[0].policy) == jsondecode(file("crossplane.json"))
+    error_message = "the role of Crossplane may do something else than crossplane.json says"
   }
 }
 
