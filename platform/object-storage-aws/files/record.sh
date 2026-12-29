@@ -1,3 +1,4 @@
+#!/bin/sh
 # What this cluster has had of a Capacity: the ConfigMap a2p-<uid>, which begin, made and end look at and write. That
 # nothing is there proves no end: a cluster that was built again has nothing either. The environment has what the file
 # on main says; the other arguments are the managed resources.
