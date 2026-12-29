@@ -5084,8 +5084,10 @@ def crossplane_aws_offline(stage):
         say("--- a place in an account")
         active = [name for name in installed_by("aws.m.upbound.io") if re.search(r"\.(s3|iam)\.", name)]
         check("only what the charts make is active", active == sorted(sum(MANAGED.values(), [])), active)
-        gitlab = installed_by("gitlab.m.crossplane.io")
-        check(f"nor is all of GitLab: {len(gitlab)} kinds", GROUPS in gitlab and "projects.projects.gitlab.m.crossplane.io" not in gitlab, gitlab)
+        # Not the definitions of GitLab: a kind that was active once stays so, as in a cluster from before these policies.
+        policies = json.loads(kubectl("get", "managedresourceactivationpolicies", "-o", "json"))["items"]
+        named = sorted(name for policy in policies for name in policy["spec"]["activate"])
+        check("and no policy activates anything else, of any provider", named == sorted([GROUPS, *active]), named)
 
         def refusal(*command, typed=None):
             done = subprocess.run(["kubectl", "--context", CONTEXT, *command], input=typed, text=True, capture_output=True)
