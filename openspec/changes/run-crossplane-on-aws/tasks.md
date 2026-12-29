@@ -4,17 +4,17 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. Providers (a2p-5rc.1)
 
-- [ ] 1.1 Try, and write down in the design: the memory of the two packages and the definitions on the local machine; that Argo CD's deletion waits for a managed resource, and its `PostDelete` hook too; that a finalizer which the chart states is kept, holds an object that the provider has not read yet, and goes when it has; the moments of the jobs around the ConfigMap, with a resource that never gets healthy and with a missing definition
-- [ ] 1.2 The packages with fixed versions, manual activation, the activation policy
+- [x] 1.1 Try, and write down in the design: the memory of the two packages and the definitions on the local machine; that Argo CD's deletion waits for a managed resource, and its `PostDelete` hook too; that a finalizer which the chart states is kept, holds an object that the provider has not read yet, and goes when it has; the moments of the jobs around the ConfigMap, with a resource that never gets healthy and with a missing definition
+- [ ] 1.2 The packages with fixed versions, the names of their ServiceAccounts, the activation policy; nothing of it on a platform without such a placement
 - Files: `platform/aws-provider/`, `scripts/platform.sh`
 - Requirements: crossplane-execution: Only what is used is installed
 - Depends on: record-executions 4
-- Proof: `scripts/platform.sh up && mise run check`
+- Proof: `mise run check`; section 4 runs them
 
 ## 2. The charts (a2p-5rc.2)
 
-- [ ] 2.1 `object-storage-aws` and `access-aws`: golden manifests, the settings that stay, the names equal to those of Terraform
-- [ ] 2.2 The namespace, the configuration, the ServiceAccount, the RBAC and the `AppProject` of a placement; the jobs that check the owners of a grant, and those that write that a Capacity was made and ended, in a namespace of their own
+- [ ] 2.1 `object-storage-aws` and `access-aws`: golden manifests, the settings that stay, the names, settings and policies equal to those of Terraform
+- [ ] 2.2 The namespace, the configuration, the ServiceAccount, the RBAC and the `AppProject` of a placement; the jobs that check the owners of a grant and write that a Capacity was made and ended, in a namespace of their own
 - Files: `platform/object-storage-aws/`, `platform/access-aws/`, `platform/placements/`, `scripts/platform_test.sh`
 - Requirements: crossplane-execution: A Capacity is one Application of managed resources; One namespace, one configuration, one role per placement
 - Depends on: 1, add-offerings-and-placements 4, add-object-storage-on-aws 3
