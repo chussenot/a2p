@@ -143,6 +143,7 @@ nothing. `scripts/a2p.sh setup` writes a first one ([how](../how-to/run-the-serv
 | `database.url_file` | The [connection string](#connection-to-the-database) of the server's role, read at each new connection |
 | `kubernetes.url`, `kubernetes.ca_file` | The API server and its authority |
 | `kubernetes.token_file` | The token of the read-only service account, read at each call |
+| `clusters` | [Other clusters](../how-to/add-a-cluster.md) in which placements can be: an object with a word as the name of each, and the three members of `kubernetes` as its value. Optional |
 | `placements`, `offerings` | Lists, both optional: [where](#placements) something can be made, and [what](#offerings) is offered beside the plans that a2p has itself |
 | `log_level` | `debug`, `info` (default), `warn` or `error` |
 
@@ -197,6 +198,7 @@ hyphens, starts with a letter and does not end with a hyphen.
 | `name` | A word, once in the list |
 | `provider` | `kubernetes`, `aws` or `gcp` |
 | `environment` | A word for people, such as `development`. a2p does not use it |
+| `cluster` | One of `clusters`. Without it, the placement is in the cluster of `kubernetes`, as `local` always is. For a cloud, it is where Crossplane runs, and the pods that use what it makes |
 | `account` | For `aws`, 12 digits. For `gcp`, the id of a project: 6 to 30 lower-case letters, digits and hyphens. Refused for `kubernetes` |
 | `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes`. Of a placement, [agents read](capacity-api.md#a-kind) these two only, with each plan that they would get there. The residency is what you call the region, and nothing checks it: another word is another promise to those who have something there |
 | `evidence_max_age` | How old the word of a job may be about what a2p cannot read itself: from `10m` to `168h`, `26h` by default. An older one makes the phase `unknown`, with the reason [`evidence_stale`](capacity-api.md#phases) |
@@ -211,12 +213,12 @@ writes into each Application, and has all three:
 | `repository` | The `http` or `https` address of the repository with the charts, without a user or a password |
 | `revision` | The commit of the charts, with its 40 digits. New Capacities get it, and those that exist [keep theirs](../how-to/roll-out-a-version.md) |
 
-- **There is one cluster.** Every placement of the provider `kubernetes` is in the cluster of `kubernetes.url`, and no member names another one.
+- **What is used together is in one cluster.** An `attachment` or an `access` is refused when its namespace is in another cluster than the placement of its service.
 - **What is made in `aws` is unproven.** The modules `terraform-aws` and `crossplane-aws` can be configured, and no account of AWS has seen what they make. Nothing can be made in `gcp` yet: an offering that names such a
   placement is refused.
 - `local` is always there. Declare it, with the provider `kubernetes`, only to give it an `argocd`. What a2p offers itself does not use that: it has the project `default`, this
   repository in the cluster's GitLab, and `main`.
-- A name stands for one place for ever. a2p records provider, account and region with the first Capacity in it, and does not start when the name gets others later, also when
+- A name stands for one place for ever. a2p records provider, account, region and cluster with the first Capacity in it, and does not start when the name gets others later, also when
   no Capacity is left there. The rest can change.
 
 ### Offerings
@@ -258,7 +260,7 @@ They are whole numbers. These limits only stop a typing error: whether a service
 |---|---|
 | `GET /healthz` | 200 while the process serves |
 | `GET /servez` | 200 while agents can be served: the server can write to its database, and does not stop. Else 503. For a balancer, since agents can read and get receipts while GitLab is away. A result is reused for a second |
-| `GET /readyz` | For people and monitoring. 200 when the database, GitLab and Kubernetes accept the server's credentials, else 503 with the one that does not. A result is reused for 5 seconds |
+| `GET /readyz` | For people and monitoring. 200 when the database, GitLab, Kubernetes and each further cluster, as `kubernetes/<name>`, accept the server's credentials, else 503 with the one that does not. A result is reused for 5 seconds |
 
 ## Logs
 

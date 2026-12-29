@@ -128,8 +128,8 @@ control plane makes the phase from the evidence by the same rules for every engi
 
 An *offering* binds a plan of a kind to a module and to *placements*, the places where it can be made. a2p has its own for the placement `local`; the operator declares others in the
 [configuration](../reference/cli.md#offerings), and the policy of an agent opens them. The control plane takes the first placement that the policy lists. It weighs nothing, and takes no other one
-when that is down, for this would be a decision about data. The agent chooses the plan and never sees the placement. Every placement that was proven is in one cluster
-([ADR-0019](decisions/0019-offerings-and-placements.md)).
+when that is down, for this would be a decision about data. The agent chooses the plan and never sees the placement. A placement can be in
+another cluster than a2p ([ADR-0019](decisions/0019-offerings-and-placements.md), [ADR-0025](decisions/0025-several-clusters.md)).
 
 The contract is the interface `Module` in `internal/runplane` ([what it says of a connection](run-plane/target.md#a-connection)). A kind is added in
 `internal/capacity` and in the module that executes it. A new engine

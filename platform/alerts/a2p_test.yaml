@@ -98,6 +98,17 @@ tests:
         eval_time: 8m
         exp_samples: [{labels: '{credential="gitlab"}', value: 1}, {labels: '{credential="kubernetes"}', value: 1}, {labels: '{credential="kubernetes/other"}', value: 1}]
 
+  # Made by hand for 8.5 days, and renewed every 12 hours.
+  - interval: 30m
+    input_series:
+      - {series: 'a2p_credential_expires_seconds{credential="kubernetes/by-hand"}', values: '734400-1800x100'}
+      - {series: 'a2p_credential_expires_seconds{credential="kubernetes/renewed"}', values: '43200-1800x22 43200-1800x22 43200-1800x22 43200-1800x22'}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertname="A2pCredentialEnds"}', eval_time: 35h, exp_samples: []}
+      - expr: count(ALERTS{alertname="A2pCredentialEnds"}) by (credential)
+        eval_time: 37h
+        exp_samples: [{labels: '{credential="kubernetes/by-hand"}', value: 1}]
+
   # Refused from 5:00 to 7:00, the most that a renewal takes, and then from 15:00 on.
   - interval: 15s
     input_series:

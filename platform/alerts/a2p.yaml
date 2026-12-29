@@ -32,9 +32,15 @@ groups:
         annotations:
           summary: "A {{ $labels.kind }} in {{ $labels.placement }} has been {{ $labels.phase }} for {{ $value | humanizeDuration }}."
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcapacityisstuck
-      # The cluster renews a projected token when a fifth of its hour is left.
+      # The cluster renews a projected token when a fifth of its hour is left. One of another cluster can be like that, or be made by hand
+      # for a month: that nobody renewed it for a day tells them apart.
       - alert: A2pCredentialEnds
-        expr: min by (credential) (a2p_credential_expires_seconds{credential!~"kubernetes.*"} < 7 * 86400 or a2p_credential_expires_seconds{credential=~"kubernetes.*"} < 600)
+        expr: >-
+          min by (credential) (
+          a2p_credential_expires_seconds{credential!~"kubernetes.*"} < 7 * 86400
+          or a2p_credential_expires_seconds{credential=~"kubernetes.*"} < 600
+          or a2p_credential_expires_seconds{credential=~"kubernetes/.+"} < 7 * 86400
+          and delta(a2p_credential_expires_seconds{credential=~"kubernetes/.+"}[1d]) < -0.9 * 86400)
         labels: {severity: ticket}
         annotations:
           summary: "The credential of a2p for {{ $labels.credential }} ends in {{ $value | humanizeDuration }}, and nothing renewed it."
