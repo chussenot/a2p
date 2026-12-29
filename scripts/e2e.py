@@ -2406,7 +2406,8 @@ def kept(stage, pods):
 
 def shell(namespace, pod, line, *arguments, typed="", limit=("timeout", "10")):
     """What a line of shell says in a pod. No password is in a command line: the line has it from the pod, or reads it on its standard input."""
-    done = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-i", "-n", namespace, pod, "--", *limit, "sh", "-c", f"exec 2>&1; {line}", "sh", *arguments],
+    # Not `exec 2>&1`: of the commands that close their standard error before they read, one in thirty reads nothing.
+    done = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-i", "-n", namespace, pod, "--", *limit, "sh", "-c", f"{{ {line}\n}} 2>&1", "sh", *arguments],
                           input=typed + "\n", text=True, capture_output=True)
     return done.stdout.strip()
 
