@@ -63,8 +63,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 7. Documentation (a2p-4sb.7)
 
-- [ ] 7.1 `docs/explanation/control-plane.md`: the planes, and a diagram that shows all engines; how to add a kind or a module, in place of what is said of `kind.go`
-- [ ] 7.2 `docs-curator`
+- [x] 7.1 `docs/explanation/control-plane.md`: the planes, and a diagram that shows all engines; how to add a kind or a module, in place of what is said of `kind.go`
+- [x] 7.2 `docs-curator`
 - Files: `docs/`, `CLAUDE.md` (the overview of the packages)
 - Requirements: run-plane: Every module passes one conformance test
 - Depends on: 5
