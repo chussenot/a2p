@@ -112,6 +112,8 @@ The table of AWS, and before "`Ready` is not `True`":
 
 The first two are about a bucket that somebody else made. The provider takes it over, and with rights on it writes the labels too, so the number is what counts. The labels are only seen until then: in the project of the placement, a file with the name and the id of a bucket that Terraform made, or that another file had, gets the bucket within moments. Only the review of a file that a2p did not write prevents that, as on AWS. The job `begin` of an access waits until the bucket of its service was read, and refuses one with another number or another id. So nobody gets a grant on a bucket of a stranger.
 
+A bucket can also go, and somebody else makes one of its name. The access reads the bucket too for that reason, and is Broken with it. Terraform reads by the name alone as well: what `find` does not list in the project any more is `different`, no change of it is applied, and a release forgets it instead of deleting it. Crossplane goes on writing to such a bucket if its owner lets it.
+
 The messages with the name of the placement, the project or its number are for the log, those of an access too: its connection does not say the project, as the name of a role on AWS does.
 
 ### Release

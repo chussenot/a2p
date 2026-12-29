@@ -232,6 +232,10 @@ func wantedOnGCP(o runplane.Order) []wanted {
 			role, former = former, role
 		}
 		one := wanted{kind: "BucketIAMMember", api: api + "v1beta1", name: o.ResourceName() + "-" + role, is: isGrant(o, p)}
+		service, _ := o.Parameters["service"].(string)
+		if kind, storage := capacity.ParseID(service); kind != nil && o.Settings != nil {
+			one.on = &wanted{kind: "Bucket", api: api + "v1beta2", name: kind.ResourceName(storage), other: elsewhere(p, labels{o.Settings.Service, o.Owner})}
+		}
 		return []wanted{one, {kind: one.kind, api: one.api, name: o.ResourceName() + "-" + former}}
 	}
 	want := bucketOnGCP{Project: o.Placement.Account, Location: strings.ToUpper(o.Placement.Region), Uniform: true, PublicAccess: "enforced", Labels: labels{o.UID, o.Owner}}
@@ -255,24 +259,29 @@ func wantedOnGCP(o runplane.Order) []wanted {
 			got.Rules = slices.DeleteFunc(got.Rules, func(r endOnGCP) bool { return r.Action.Type == "AbortIncompleteMultipartUpload" })
 			return reflect.DeepEqual(got, want)
 		},
-		// Names are those of the whole world, and the provider takes over a bucket of this name in any project that lets it.
-		other: func(read json.RawMessage) string {
-			var got struct {
-				Number json.Number `json:"projectNumber"`
-				Labels labels      `json:"labels"`
-			}
-			_ = json.Unmarshal(read, &got)
-			switch {
-			case got.Number == "" && got.Labels == labels{}: // nothing was read yet
-				return ""
-			case got.Number.String() != p.Number:
-				return "in the project " + strconv.Quote(got.Number.String()) + ", and it should be in " + p.Number
-			case got.Labels != want.Labels:
-				return "with the labels of something else"
-			}
-			return ""
-		},
+		other: elsewhere(p, want.Labels),
 	}}
+}
+
+// elsewhere says where a bucket is that is not in the project of the placement, or whose it is. Names are those of the whole
+// world, and the provider takes over a bucket of this name in any project that lets it.
+func elsewhere(p project, whose labels) func(json.RawMessage) string {
+	return func(read json.RawMessage) string {
+		var got struct {
+			Number json.Number `json:"projectNumber"`
+			Labels labels      `json:"labels"`
+		}
+		_ = json.Unmarshal(read, &got)
+		switch {
+		case got.Number == "" && got.Labels == labels{}: // nothing was read yet
+			return ""
+		case got.Number.String() != p.Number:
+			return "in the project " + strconv.Quote(got.Number.String()) + ", and it should be in " + p.Number
+		case got.Labels != whose:
+			return "with the labels of something else"
+		}
+		return ""
+	}
 }
 
 // isGrant says whether a grant is that of terraform/modules/gcp/access: one role on one bucket for one ServiceAccount.

@@ -448,6 +448,7 @@ type execution struct {
 	tainted []string // what of it Terraform would replace
 	lost    []string // what is of this Capacity and not in the state
 	foreign []string // what has a name of this Capacity and is not of it
+	gone    []string // what holds data, is in the state, and is not in the account
 	imports []object
 	ending  bool // a release has begun, and what the state lacks can be what it removed
 }
@@ -547,7 +548,14 @@ func (x *execution) look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	x.lost, x.foreign, x.imports = nil, nil, nil
+	x.lost, x.foreign, x.gone, x.imports = nil, nil, nil, nil
+	// Terraform reads by the name alone, and that can be somebody else's by now.
+	for _, address := range x.module.Data {
+		if _, ok := found[address]; !ok && slices.Contains(x.known, address) {
+			fmt.Fprintf(x.log, "%s is in the state, and no longer exists here.\n", address)
+			x.gone = append(x.gone, address)
+		}
+	}
 	for _, address := range slices.Sorted(maps.Keys(found)) {
 		switch ours, inState := found[address].of(x.wish.request), slices.Contains(x.known, address); {
 		case ours && !inState:
@@ -637,6 +645,9 @@ func (x *execution) keeps(p planned) error {
 		if slices.Contains(c.Change.Actions, "create") && (x.ending || slices.Contains(x.known, strings.TrimPrefix(c.Address, inModule))) {
 			return fmt.Errorf("%s held data and was deleted: it is not made again, that needs a release and a new request", c.Type+"."+c.Name)
 		}
+		if slices.Contains(x.gone, strings.TrimPrefix(c.Address, inModule)) {
+			return fmt.Errorf("%s was deleted, and somebody else has one of its name: it needs a release and a new request", c.Type+"."+c.Name)
+		}
 	}
 	return nil
 }
@@ -659,6 +670,9 @@ func (x *execution) compare(p planned) []terraform.DocumentResource {
 		case slices.Equal(actions, []string{"create"}):
 			r.State, r.Health = capacity.Absent, ""
 		}
+		if r.State != capacity.Absent && slices.Contains(x.gone, address) {
+			r.State = capacity.Different
+		}
 		if said := health[address]; said != "" && r.State != capacity.Absent {
 			r.Health = said
 		}
@@ -671,11 +685,21 @@ func (x *execution) compare(p planned) []terraform.DocumentResource {
 func (x *execution) remove(ctx context.Context) (r result, err error) {
 	if x.command == "plan" {
 		fmt.Fprintf(x.log, "%s will be released. %s\n", x.wish.id(), x.module.Loss)
-	} else if err := x.settle(ctx); err != nil {
-		return r, err
+	} else {
+		for tries := 1; len(x.gone) > 0 && tries < 5; tries++ { // what is let go must not be what a list lacks for a moment
+			if err := x.pause(ctx); err != nil {
+				return r, err
+			}
+			if err := x.look(ctx); err != nil {
+				return r, err
+			}
+		}
+		if err := x.settle(ctx); err != nil {
+			return r, err
+		}
 	}
 	var forget []object
-	for _, address := range x.module.Forget {
+	for _, address := range slices.Concat(x.module.Forget, x.gone) { // what has the name of the latter is not ours to remove
 		forget = append(forget, object{"from": inModule + address, "lifecycle": object{"destroy": false}})
 	}
 	rest := object{"ending": object{"value": true}}
@@ -706,11 +730,8 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 		if tries == 5 {
 			return r, fmt.Errorf("%s still exists", strings.Join(x.lost, ", "))
 		}
-		// A cloud can list for some seconds what it has removed: ten, of the ten minutes that a lock is waited for.
-		select {
-		case <-ctx.Done():
-			return r, ctx.Err()
-		case <-time.After(x.lockWait / 60):
+		if err := x.pause(ctx); err != nil {
+			return r, err
 		}
 	}
 	if err := x.configure(false, object{"ended": object{"value": true}}); err != nil {
@@ -723,6 +744,16 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 		return r, err
 	}
 	return result{ended: true}, nil
+}
+
+// pause waits because the list of a cloud can be some seconds late: ten, of the ten minutes that a lock is waited for.
+func (x *execution) pause(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(x.lockWait / 60):
+		return nil
+	}
 }
 
 // settle takes over what the state lacks and takes off the locks, so that the next step can remove everything.
@@ -738,6 +769,7 @@ func (x *execution) settle(ctx context.Context) error {
 	if x.module.Prepare {
 		settled = slices.Concat(x.known, x.lost)
 	}
+	settled = slices.DeleteFunc(settled, func(address string) bool { return slices.Contains(x.gone, address) })
 	var targets []string
 	for _, address := range settled {
 		targets = append(targets, "-target="+inModule+address)

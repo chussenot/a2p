@@ -133,10 +133,11 @@ func (c cloud) observe(ctx context.Context, l runplane.Look, content []byte, all
 		return runplane.Evidence{Resources: []capacity.Resource{}}, nil
 	}
 	s := runplane.NewSight(l)
-	e, err := argocd.ObserveChart(ctx, s, c.commits, content)
+	e, done, err := argocd.ObserveChart(ctx, s, c.commits, content)
 	if err != nil {
 		return e, err
 	}
+	e.Message, e.Resources[0].Message = c.withoutPlace(s, e.Message), c.withoutPlace(s, e.Resources[0].Message)
 	refusal, unmade := "", false
 	for i, w := range all {
 		var live managed
@@ -144,7 +145,6 @@ func (c cloud) observe(ctx context.Context, l runplane.Look, content []byte, all
 		if w.is == nil && r.State == capacity.Absent {
 			continue
 		}
-		unmade = unmade || w.is == nil || r.State == capacity.Absent
 		switch {
 		case r.State == capacity.Matching:
 			r.Health, r.Message = live.health(w, c.name)
@@ -154,16 +154,21 @@ func (c cloud) observe(ctx context.Context, l runplane.Look, content []byte, all
 				// Not before: a creation that the cloud refuses has a time too. None when it took over what was there.
 				e.Made = live.Metadata.Annotations["crossplane.io/external-create-succeeded"]
 			}
+			if w.on != nil && r.Health == capacity.Working {
+				c.stillOn(ctx, s, *w.on, &r)
+			}
 		case r.State == capacity.Different && live.Metadata.DeletionTimestamp != "":
 			if message, refused := live.refused(); refused && refusal == "" {
 				refusal = message
 			}
 		}
+		// What must go is on its way, unless the cloud refuses: then it stays.
+		unmade = unmade || r.State == capacity.Absent || w.is == nil && refusal == ""
 		r.Message = c.withoutPlace(s, r.Message)
 		e.Resources = append(e.Resources, r)
 	}
 	// The delivery is half of an execution: the Application makes the rest, after a job that can wait for the cloud.
-	if application := e.Resources[0]; l.OnMain && e.Execution == capacity.Executed && application.State == capacity.Matching && unmade {
+	if application := e.Resources[0]; l.OnMain && e.Execution == capacity.Executed && application.State == capacity.Matching && unmade && !done {
 		switch application.Health {
 		case capacity.Pending:
 			e.Execution, e.Message = capacity.Executing, application.Message
@@ -184,6 +189,21 @@ func (c cloud) observe(ctx context.Context, l runplane.Look, content []byte, all
 		}
 	}
 	return e, nil
+}
+
+// stillOn looks at what a resource that works is about: that can have gone since, and somebody else have made one of its name.
+func (c cloud) stillOn(ctx context.Context, s *runplane.Sight, on wanted, r *capacity.Resource) {
+	var live managed
+	switch found := s.Resource(ctx, on.kind, on.name, on.path(s.Order), &live, func() bool { return true }); found.State {
+	case capacity.Unread:
+		r.State, r.Err, r.Message = found.State, found.Err, found.Message
+	case capacity.Absent:
+		r.Health, r.Message = capacity.Pending, "The "+on.kind+" of its service is not there."
+	default:
+		if instead := on.other(live.Status.AtProvider); instead != "" {
+			r.Health, r.Message = capacity.Broken, c.name+" has the "+on.kind+" of its service "+instead+"."
+		}
+	}
 }
 
 // proven is about a Capacity of which nothing is there. A cluster that was built again has nothing either, so that
@@ -228,6 +248,7 @@ type wanted struct {
 	external  string                            // the name in the cloud, empty when another field says it
 	is        func(have json.RawMessage) bool   // nil for one that must not be there
 	other     func(read json.RawMessage) string // says what the cloud has instead under this name, nil when nothing tells
+	on        *wanted                           // what another Capacity made and this one is about, when its name does not say whose it is
 }
 
 // plurals are those of the kinds that do not just get an s.

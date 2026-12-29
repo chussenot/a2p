@@ -20,7 +20,7 @@ var objectStorage = &Kind{
 		Interface:  "gcs",
 		Attributes: []string{"bucket"},
 		Remains:    "Google keeps the bucket and what was deleted in it for {soft_delete_days} days, and it is paid for until then.",
-		Plans: "It is Cloud Storage, which a client for S3 cannot use. " +
+		Plans: "It is Cloud Storage, which a client for S3 cannot use. Google refuses a name with google in it. " +
 			"Who can write can also delete former versions: Google keeps what was deleted for {soft_delete_days} days, in which the platform can bring it back.",
 	}},
 	Parameters: []Parameter{{

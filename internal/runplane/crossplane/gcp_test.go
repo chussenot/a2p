@@ -129,49 +129,74 @@ func TestEvidenceOfAnAccessOnGCP(t *testing.T) {
 		change    func(cluster, map[string]any)
 		want      string
 		resources int
+		says      string
 	}{
-		"works":               {projectOnGCP, func(cluster, map[string]any) {}, "ready observed", 3},
-		"works on GKE":        {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "210987654321", "shop") }, "ready observed", 3},
-		"GKE of others":       {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "999999999999", "shop") }, "drifted differs_from_main", 3},
-		"another pod of GKE":  {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "210987654321", "other") }, "drifted differs_from_main", 3},
-		"to a pool of nobody": {projectOfGKE, func(cluster, map[string]any) {}, "drifted differs_from_main", 3},
+		"works":               {projectOnGCP, func(cluster, map[string]any) {}, "ready observed", 3, ""},
+		"works on GKE":        {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "210987654321", "shop") }, "ready observed", 3, ""},
+		"GKE of others":       {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "999999999999", "shop") }, "drifted differs_from_main", 3, ""},
+		"another pod of GKE":  {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "210987654321", "other") }, "drifted differs_from_main", 3, ""},
+		"to a pool of nobody": {projectOfGKE, func(cluster, map[string]any) {}, "drifted differs_from_main", 3, ""},
 		"to another ServiceAccount": {projectOnGCP, func(_ cluster, g map[string]any) {
 			in := at(g, "spec", "forProvider")
 			in["member"] = strings.Replace(in["member"].(string), ":shop", ":other", 1)
-		}, "drifted differs_from_main", 3},
+		}, "drifted differs_from_main", 3, ""},
 		"to the pods of another project": {projectOnGCP, func(_ cluster, g map[string]any) {
 			in := at(g, "spec", "forProvider")
 			in["member"] = strings.Replace(in["member"].(string), "210987654321", "999999999999", 1)
-		}, "drifted differs_from_main", 3},
+		}, "drifted differs_from_main", 3, ""},
 		"more rights, as Google says": {projectOnGCP, func(_ cluster, g map[string]any) {
 			at(g, "status", "atProvider")["role"] = "roles/storage.admin"
-		}, "reconciling awaiting_provider", 3},
+		}, "reconciling awaiting_provider", 3, ""},
 		"to another bucket, as Google says": {projectOnGCP, func(_ cluster, g map[string]any) {
 			at(g, "status", "atProvider")["bucket"] = "b/a2p-os-shop-222222222222"
-		}, "reconciling awaiting_provider", 3},
+		}, "reconciling awaiting_provider", 3, ""},
 		"the grant to write is still there": {projectOnGCP, func(c cluster, g map[string]any) {
 			former := maps.Clone(g)
 			c[objects+"read-write"] = former
-		}, "drifted differs_from_main", 4},
+		}, "drifted differs_from_main", 4, ""},
 		"the grant to write is about to go": {projectOnGCP, func(c cluster, g map[string]any) {
 			c[objects+"read-write"] = maps.Clone(g)
 			installing("Running")(c)
-		}, "provisioning executing", 4},
+		}, "provisioning executing", 4, "Argo CD is installing the access"},
+		"the grant to write stays, as Google refuses": {projectOnGCP, func(c cluster, g map[string]any) {
+			content, _ := json.Marshal(g)
+			var former map[string]any
+			_ = json.Unmarshal(content, &former)
+			at(former, "metadata")["deletionTimestamp"] = "2026-12-29T05:00:00Z"
+			condition(former, "Synced", "False", map[string]any{"message": "delete failed: Error 403"})
+			c[objects+"read-write"] = former
+			installing("Running")(c)
+		}, "drifted differs_from_main", 4, ""},
 		"no grant while the bucket was not read": {projectOnGCP, func(c cluster, _ map[string]any) {
 			delete(c, objects+"read-only")
 			installing("Running")(c)
-		}, "provisioning executing", 3},
+		}, "provisioning executing", 3, "Argo CD is installing the access"},
+		"no grant any more": {projectOnGCP, func(c cluster, _ map[string]any) {
+			delete(c, objects+"read-only")
+			installing("Succeeded")(c)
+		}, "drifted differs_from_main", 3, ""},
+		// The bucket of the storage went, and somebody else made one of its name.
+		"on the bucket of a stranger": {projectOnGCP, func(c cluster, _ map[string]any) {
+			at(c.of("Bucket"), "status", "atProvider")["projectNumber"] = 999999999999
+		}, "degraded provider_error", 3, "the owner has its message"},
+		"on the bucket of another storage": {projectOnGCP, func(c cluster, _ map[string]any) {
+			at(c.of("Bucket"), "status", "atProvider", "labels")["a2p-uid"] = uidOfWeb
+		}, "degraded provider_error", 3, "has the Bucket of its service with the labels of something else"},
+		"without the object of the bucket": {projectOnGCP, func(c cluster, _ map[string]any) {
+			maps.DeleteFunc(c, func(_ string, object map[string]any) bool { return object["kind"] == "Bucket" })
+		}, "reconciling awaiting_provider", 3, "The Bucket of its service is not there"},
 	} {
 		l := onGCP("access", "web", uidOfWeb, true)
 		l.Settings.Placement = json.RawMessage(tt.placement)
 		c := recorded(t, "working-grant", l)
+		maps.Copy(c, recorded(t, "working-bucket", onGCP(storages, "shop", uidOfShop, true)))
 		grant := c[objects+"read-only"]
 		if grant == nil {
 			t.Fatalf("no grant in %v", c)
 		}
 		tt.change(c, grant)
 		e, s := judged(t, l, c)
-		if got := s.Phase + " " + s.Reason; got != tt.want || len(e.Resources) != tt.resources || e.Made != "" {
+		if got := s.Phase + " " + s.Reason; got != tt.want || len(e.Resources) != tt.resources || e.Made != "" || !strings.Contains(says(e, s), tt.says) {
 			t.Errorf("%s: %s, want %s, made at %q:\n%s", name, got, tt.want, e.Made, says(e, s))
 		}
 	}

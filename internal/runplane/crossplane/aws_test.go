@@ -68,7 +68,7 @@ func TestEvidenceOnAWS(t *testing.T) {
 		"AWS refuses all":          {"refused-storage", func(cluster) {}, "degraded provider_error", "Bucket: Crossplane: create failed"},
 		"no resource yet":          {"", installing("Running"), "provisioning executing", "Argo CD is installing"},
 		"no resource, for good":    {"", installing("Failed"), "failed partially_applied", "Argo CD: the job begin failed"},
-		"no resource any more":     {"", func(cluster) {}, "drifted differs_from_main", ""},
+		"no resource any more":     {"", installing("Succeeded"), "drifted differs_from_main", ""},
 		"paused":                   {"working-storage", bucket(func(b map[string]any) { at(b, "metadata", "annotations")["crossplane.io/paused"] = "true" }), "degraded provider_error", "paused by the platform"},
 		"an error of a former one": {"working-storage", bucket(func(b map[string]any) { condition(b, "Synced", "False", map[string]any{"observedGeneration": 1}) }), "reconciling awaiting_provider", "has not reported the Bucket"},
 		"not ready":                {"working-storage", bucket(func(b map[string]any) { condition(b, "Ready", "False", nil) }), "reconciling awaiting_provider", "has not reported the Bucket"},

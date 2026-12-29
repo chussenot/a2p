@@ -27,6 +27,10 @@ Where names of storage are those of all accounts or projects of a provider, a st
 - **WHEN** somebody reads a merge request, and makes a bucket of that name in a project of their own, open to everyone, before the merge
 - **THEN** the storage is `degraded` or `failed`, never `ready`, and no engine gives a grant on that bucket
 
+#### Scenario: Bucket that went and was made again
+- **WHEN** the bucket of a storage was deleted, and somebody else made one of its name in a project of their own, open to everyone
+- **THEN** neither the storage nor an access to it is `ready`, and Terraform changes nothing of that bucket, also when the storage is released
+
 ### Requirement: What an engine takes over is stated
 An engine that takes over what has a name can write the id and the owner of its file on a storage in the project of the placement, which then counts as that of the file. The documentation SHALL say so, and what to look at before a file that a2p did not write is merged.
 

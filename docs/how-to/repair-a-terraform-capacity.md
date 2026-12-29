@@ -92,6 +92,7 @@ Do not delete the state to get rid of a release: `released` needs a job that fou
 | The namespace, deleted | Have the agent release the Capacity and request it again. The program does not make an empty one in its place: `… held data and was deleted` |
 | The state | Nothing. The next job finds the resources by their annotations and takes them over |
 | Somebody made a namespace with that name first: `… exists and is not of this Capacity: nothing is changed` | Remove theirs if nobody needs it, and [apply again](#apply-again). Otherwise have the agent release the Capacity and take another name |
+| Somebody deleted the bucket, and somebody else then made one of its name, in a project of their own: `… was deleted, and somebody else has one of its name` | Have the agent stop the pods that use it, release the storage, and request another one. Terraform changes nothing of that bucket, and the release leaves it as it is |
 
 ## A bucket or an access in AWS
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/runplane"
@@ -34,13 +35,15 @@ func ReadChart(content []byte, values any) (owner string, placement []byte, err 
 }
 
 // ObserveChart is what became of such a file: whether the Application of its placement delivered it, and the
-// Application that it is. What that one installed is for the module to look at.
-func ObserveChart(ctx context.Context, s *runplane.Sight, commits runplane.Commits, content []byte) (e runplane.Evidence, err error) {
+// Application that it is. What that one installed is for the module to look at: done says that Argo CD installed all of
+// it once, so that what is missing went away since.
+func ObserveChart(ctx context.Context, s *runplane.Sight, commits runplane.Commits, content []byte) (e runplane.Evidence, done bool, err error) {
 	if e, err = Delivered(ctx, s, commits, "a2p-placement-"+s.Placement.Name, "Application", "argocd"); err != nil {
-		return e, err
+		return e, false, err
 	}
-	application, _, _ := observeApplication(ctx, s, content)
+	application, app, desired := observeApplication(ctx, s, content)
 	application.Message = withoutPlace(s, application.Message)
 	e.Resources = []capacity.Resource{application}
-	return e, nil
+	last := app.Status.OperationState
+	return e, last.Phase == "Succeeded" && reflect.DeepEqual(last.SyncResult.Source, desired), nil
 }

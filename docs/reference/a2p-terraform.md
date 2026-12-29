@@ -71,6 +71,7 @@ Capacity again: 5 tries at most.
 | `<address> exists and is not of this Capacity: nothing is changed` | A resource with that name has another owner or `uid`, or none |
 | `<address> holds data, and this would remove it: that needs a release and a new request` | A change would replace or delete one of the `data` of the root module |
 | `<address> held data and was deleted: it is not made again, that needs a release and a new request` | By hand, or by a release that was reverted after it began. An empty one would hide the loss |
+| `<address> was deleted, and somebody else has one of its name: it needs a release and a new request` | Terraform finds one by the name, and it is not in the account of the placement. A release takes it out of the state and leaves it as it is |
 | `the image has no version <N> of the root module for a <kind>` | Also for a release |
 | `the file means the account … and the region …, and the placement … is … and … here` | The configuration of a2p and that of the pipelines disagree |
 | `the identity of the job is in the account …, and the placement … in …` | The runner has the identity of another account |
