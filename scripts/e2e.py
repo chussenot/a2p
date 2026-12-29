@@ -2311,7 +2311,9 @@ def placements(stage):
     """What an operator offers, and in which places. A policy opens it, the file has what it meant when it was asked for, and no later configuration
     changes what exists. Argo CD installs nothing from a file that a2p would not have written."""
     of, config, path = Redis(), stage.dir / "config.json", "/capacities"
-    place = {"name": "local-b", "provider": "kubernetes", "environment": "development", "argocd": {"project": "a2p-local-b", "repository": SOURCE, "revision": "main"}}
+    charts, = {line.split()[2] for name, lines in get("configmap", "a2p-applications", "argocd")["data"].items() if name.startswith("parent.a2p-placement-local") for line in lines.splitlines()}
+    places = [{"name": name, "provider": "kubernetes", "environment": "development", "argocd": {"project": project, "repository": SOURCE, "revision": charts}}
+              for name, project in (("local-b", "a2p-local-b"), ("local", "default"))]
     tiny = {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local-b", "local"], "description": "64 MiB, 256 MiB of storage",
             "settings": {"memory_mib": 64, "storage_mib": 256}}
     attaching = {"kind": "attachment", "module": "argocd", "placements": ["local-b"], "description": "For services of local-b", "settings": {}}
@@ -2331,6 +2333,7 @@ def placements(stage):
         stage.reaches(identity, "ready", agent=agent)
         shown = [json.loads(line) for line in stage.a2p("show", identity, "--json", command="capacity").splitlines()][-1]
         application = get("application", f"a2p-redis-{name}", "argocd")
+        check("its chart is that of a commit", application["spec"]["source"]["targetRevision"] == charts, application["spec"]["source"])
         found = (shown["placement"], shown["module"], shown["format"], application["metadata"]["annotations"][TRACKING], application["spec"]["project"],
                  application["spec"]["source"]["helm"]["valuesObject"])
         check(f"{identity} is in {placement}, with {memory} MiB, and its file has its id", found == (
@@ -2348,7 +2351,7 @@ def placements(stage):
         return data["rotation"]
 
     say("--- an offering is for those whose policy names it")
-    offers([place], [tiny, attaching])
+    offers(places, [tiny, attaching])
     stage.declares("alice", VERSIONS[1], placements=["local", "local-b"], kinds={"namespace": {}, "redis": {"values": {"plan": ["small", "tiny"]}}, "attachment": {}})
     stage.declares("bob", VERSIONS[1], kinds={"redis": {}})
     writes, kinds = stage.writes(), {agent: stage.call(agent, "GET", "/kinds")[2] for agent in ("alice", "bob")}
@@ -2414,6 +2417,7 @@ def placements(stage):
     for what, (message, change) in {
         "another project": (listed, lambda a, spec, source, values: spec.update(project="default")),
         "a branch": (listed, lambda a, spec, source, values: source.update(targetRevision="a2p/redis/e2e-far")),
+        "the newest chart": (listed, lambda a, spec, source, values: source.update(targetRevision="main")),
         "another repository": (listed, lambda a, spec, source, values: source.update(repoURL="https://example.com/a2p.git")),
         "a chart of the platform": (listed, lambda a, spec, source, values: source.update(path="platform/gitlab")),
         "a second source": (member, lambda a, spec, source, values: spec.update(sources=[source])),
@@ -2459,7 +2463,7 @@ def placements(stage):
     found = stage.outcome("alice", "POST", path, wanted(late))
     check("GitLab goes away once it is accepted", found == "outcome_unknown", found)
     larger = tiny | {"settings": tiny["settings"] | {"memory_mib": 96}}
-    offers([place], [larger, attaching], status=503)
+    offers(places, [larger, attaching], status=503)
     relay.down = False
     stage.owner.merge(stage.submit("alice", "POST", path, wanted(new)))
     made("alice", new, "local-b", 96)
@@ -2467,7 +2471,7 @@ def placements(stage):
     made("bob", near, "local", 64)
 
     say("--- it is offered no more")
-    offers([place], [])
+    offers(places, [])
     for agent, body in ("alice", wanted("redis.e2e-more")), ("bob", wanted("redis.e2e-more")):
         found = stage.outcome(agent, "POST", path, body)
         check(f"{agent} gets nothing new: {found}", found == "invalid_parameters", found)

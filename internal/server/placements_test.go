@@ -14,7 +14,12 @@ import (
 
 // What an operator offers in these tests, beside what the code does.
 const (
-	localB        = `{"name":"local-b","provider":"kubernetes","environment":"development","argocd":{"project":"a2p-local-b","repository":"http://gitlab.gitlab.svc/root/a2p.git","revision":"v1"}}`
+	// Two commits with the charts.
+	v1 = "1111111111111111111111111111111111111111"
+	v2 = "2222222222222222222222222222222222222222"
+
+	localB = `{"name":"local-b","provider":"kubernetes","environment":"development","argocd":{"project":"a2p-local-b","repository":"http://gitlab.gitlab.svc/root/a2p.git","revision":"` + v1 + `"}},` +
+		`{"name":"local","provider":"kubernetes","environment":"development","argocd":{"project":"default","repository":"http://gitlab.gitlab.svc/root/a2p.git","revision":"` + v1 + `"}}`
 	tinyInB       = `{"kind":"redis","plan":"tiny","module":"argocd","placements":["local-b","local"],"description":"64 MiB","settings":{"memory_mib":64,"storage_mib":256}}`
 	attachmentInB = `{"kind":"attachment","module":"argocd","placements":["local-b"]}`
 
@@ -146,11 +151,11 @@ func TestOfferingIsChanged(t *testing.T) {
 	w.want(w.send("alice", http.MethodPost, capacities, createTiny, 1), 503, "outcome_unknown")
 	w.gitlab.set(nil, nil)
 
-	w.offers(strings.Replace(localB, `"v1"`, `"v2"`, 1), attachmentInB)
+	w.offers(strings.ReplaceAll(localB, v1, v2), attachmentInB)
 	w.deliver(1)
 	w.gitlab.merge(1)
 	file := w.gitlab.files[redisInB]
-	for _, want := range []string{`"memoryMiB": 64`, `"storageMiB": 256`, `"targetRevision": "v1"`, `"project": "a2p-local-b"`, `"uid": "` + uid() + `"`} {
+	for _, want := range []string{`"memoryMiB": 64`, `"storageMiB": 256`, `"targetRevision": "` + v1 + `"`, `"project": "a2p-local-b"`, `"uid": "` + uid() + `"`} {
 		if !strings.Contains(file, want) {
 			t.Errorf("no %s in %s", want, file)
 		}
@@ -201,15 +206,15 @@ func TestAttachmentIsWhereItsServiceIs(t *testing.T) {
 	w.want(w.send("alice", http.MethodPost, capacities, createAttachment, 2), 202, "")
 	w.gitlab.merge(2)
 	w.follow()
-	if file := w.gitlab.files[attachedInB]; !strings.Contains(file, `"serviceUid": "`+service+`"`) || !strings.Contains(file, `"targetRevision": "v1"`) {
+	if file := w.gitlab.files[attachedInB]; !strings.Contains(file, `"serviceUid": "`+service+`"`) || !strings.Contains(file, `"targetRevision": "`+v1+`"`) {
 		t.Fatalf("the attachment is %q", file)
 	}
 
-	w.offers(strings.Replace(localB, `"v1"`, `"v2"`, 1), tinyInB+","+attachmentInB)
+	w.offers(strings.ReplaceAll(localB, v1, v2), tinyInB+","+attachmentInB)
 	w.want(w.send("alice", http.MethodPut, attachmentX, rotation(2), 3), 202, "")
 	w.gitlab.merge(3)
 	w.follow()
-	if file := w.gitlab.files[attachedInB]; !strings.Contains(file, `"rotation": 2`) || !strings.Contains(file, `"serviceUid": "`+service+`"`) || !strings.Contains(file, `"targetRevision": "v1"`) {
+	if file := w.gitlab.files[attachedInB]; !strings.Contains(file, `"rotation": 2`) || !strings.Contains(file, `"serviceUid": "`+service+`"`) || !strings.Contains(file, `"targetRevision": "`+v1+`"`) {
 		t.Errorf("after the rotation: %s", file)
 	}
 	w.want(w.send("alice", http.MethodPost, capacities+"/redis.orders/release", "", 4), 200, "in_use")

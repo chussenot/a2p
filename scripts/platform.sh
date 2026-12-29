@@ -61,12 +61,31 @@ waited() {
 # chart, and those of the plain manifests of any other directory. A chart's templates
 # are skipped: their image is an expression, not a name.
 images() {
-  find "$platform" -name '*.yaml' -not -path "$platform/argocd/*" -not -path "$platform/crossplane/*" \
-    -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ && $2 !~ /:unbuilt$/ {print $2}
-      $1 == "helper_image" {gsub(/"/, "", $3); print $3}' {} +
+  local charts
+  named "$platform" -not -path "$platform/argocd/*" -not -path "$platform/crossplane/*"
   kubectl kustomize "$platform/argocd" | awk '$1 == "image:" {print $2}'
   awk '$1 == "repository:" && !r {r = $2} END {printf "%s:", r}' "$platform/crossplane/values.yaml"
   awk '$1 == "appVersion:" {print "v" $2}' "$platform/crossplane/Chart.yaml"
+  charts="$(mktemp -d)"
+  listed_charts "$charts"
+  named "$charts"
+  rm -rf "$charts"
+}
+# named DIRECTORY [find options]
+named() {
+  find "$@" -name '*.yaml' -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ && $2 !~ /:unbuilt$/ {print $2}
+      $1 == "helper_image" {gsub(/"/, "", $3); print $3}' {} +
+}
+# listed_charts DIRECTORY: the charts of each commit that a placement can have them from (platform/a2p/applications.yaml),
+# in a directory with its name. What runs with a former chart must start again on a new node too.
+listed_charts() {
+  local commit
+  for commit in $(grep -hoE '\b[0-9a-f]{40}\b' "$platform/a2p/applications.yaml" 2>/dev/null | sort -u); do
+    mkdir "$1/$commit"
+    # shellcheck disable=SC2046 # one name on each line, without spaces
+    git -C "$here/.." archive "$commit" platform/attach-image $(git -C "$here/.." ls-tree -r --name-only "$commit" -- platform |
+      sed -nE 's,^(platform/[a-z-]+)/Chart.yaml$,\1,p' | grep -vx platform/crossplane) | tar -x -C "$1/$commit"
+  done
 }
 
 # The image of the Terraform jobs, which .gitlab-ci.yml names: terraform and the providers
@@ -201,8 +220,12 @@ YAML
 # Load everything the manifests of $root need: a node cannot download it.
 load() {
   # Only the images the node lacks: these tags never change, and a load takes seconds.
-  local image needed missing=()
+  local image needed missing=() charts tree
   build_attach_image
+  charts="$(mktemp -d)"
+  listed_charts "$charts"
+  for tree in "$charts"/*; do platform="$tree/platform" build_attach_image; done
+  rm -rf "$charts"
   build_a2p_image
   needed="$(images | sort -u)" # not in the loop: it would hide a failure
   for image in $needed; do

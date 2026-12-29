@@ -152,6 +152,7 @@ run = [
   "scripts/gitlab_test.sh",
   "scripts/alerts_test.sh",
   "scripts/a2p_test.sh",
+  "scripts/rollout_test.sh",
 ]
 
 [tasks."openspec-check"]

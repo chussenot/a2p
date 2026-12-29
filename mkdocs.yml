@@ -83,6 +83,7 @@ nav:
       - Run a2p in the cluster: how-to/run-a2p-in-the-cluster.md
       - Manage agents: how-to/manage-agents.md
       - Offer a plan: how-to/offer-a-plan.md
+      - Roll out a version: how-to/roll-out-a-version.md
       - Manage readers: how-to/manage-readers.md
       - Request a Capacity: how-to/request-capacity.md
       - Use a service from a pod: how-to/use-a-service.md

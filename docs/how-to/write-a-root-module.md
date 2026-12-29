@@ -109,4 +109,4 @@ file names its version.
 
 A version that the image lacks shows here: `the image has no version 2 of the root module for a namespace`.
 
-A namespace that exists keeps its version, also when its agent changes it later. There is no command yet that gives it the new one.
+A namespace that exists keeps its version, also when its agent changes it later. [Roll the new one out](roll-out-a-version.md#a-root-module) to give it to those that exist.

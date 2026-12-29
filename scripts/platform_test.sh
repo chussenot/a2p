@@ -199,6 +199,11 @@ jq -r 'to_entries[] | select(.key | startswith("chart.")) | "\(.key | ltrimstr("
   [ "$(tr ' ' '\n' <<<"$values" | sort)" = "$(sed -nE 's/^([a-zA-Z]+):.*/\1/p' "platform/$chart/values.yaml" | grep -vx image | sort)" ] ||
     fail "platform/a2p/applications.yaml has other values for the chart $chart than platform/$chart/values.yaml"
 done
+# A placement has the charts of a commit, not of a branch: a new one is given to a Capacity by its file (scripts/rollout.sh).
+jq -r 'to_entries[] | select(.key | startswith("parent.a2p-placement-")).value' <<<"$lists" | while read -r _ _ revision charts; do
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$revision" HEAD || fail "platform/a2p/applications.yaml lists $revision, which is no commit of this history"
+  for chart in $charts; do git cat-file -e "$revision:platform/$chart/Chart.yaml" || fail "the commit $revision has no chart $chart"; done
+done
 # What agents asked for is an Application, and what one installs in a placement has no right for the whole cluster.
 jq -e 'map(select(.kind == "AppProject")) | (map(select(.metadata.name == "a2p-requests"))[0].spec | has("clusterResourceWhitelist") | not) and
   map(select(.metadata.name == "a2p-requests"))[0].spec.namespaceResourceWhitelist == [{group: "argoproj.io", kind: "Application"}] and
@@ -322,6 +327,18 @@ done
 for values in name=demo,owner=alice,memoryMiB=64 name=demo,owner=alice,storageMiB=512 name=demo,memoryMiB=64,storageMiB=512; do
   if helm template a2p-redis-demo platform/redis --set "$values" >/dev/null 2>&1; then fail "a redis renders with $values only"; fi
 done
+# A chart that is listed needs its image, as long as it is, though the one of today has another.
+former="$(mktemp -d "$tmp/former.XXXX")"
+mkdir "$former/scripts" "$former/platform"
+cp scripts/platform.sh "$former/scripts/"
+cp -R platform/{root.yaml,argocd,crossplane,a2p,redis,attach-image} "$former/platform/"
+sed -i 's,^image: .*,image: example.com/redis:former,' "$former/platform/redis/values.yaml"
+git -C "$former" init --quiet
+git -C "$former" add platform
+git -C "$former" -c user.name=test -c user.email=test@example.com commit --quiet --no-verify -m former
+cp platform/redis/values.yaml "$former/platform/redis/"
+sed -i -E "s/\b[0-9a-f]{40}\b/$(git -C "$former" rev-parse HEAD)/" "$former/platform/a2p/applications.yaml"
+[ "$("$former/scripts/platform.sh" images | grep 'redis:' | paste -sd ' ')" = "example.com/redis:former $argocd_redis" ] || fail "the image of a chart that is still listed is not loaded"
 [ "$(grep -c '/redis:' <<<"$images")" = 1 ] || fail "scripts/platform.sh images does not list Redis once"
 
 # The start of a redis, on a users' file as ACL SAVE leaves it: every user, in the order of the names.
@@ -1824,6 +1841,7 @@ fi
 mkdir "$tmp/bin" "$tmp/scripts"
 cp scripts/platform.sh "$tmp/scripts/"
 ln -s "$PWD/platform" "$PWD/.gitlab-ci.yml" "$tmp/"
+echo "gitdir: $(git rev-parse --absolute-git-dir)" >"$tmp/.git" # it has the charts that are listed
 cat >"$tmp/bin/kubectl" <<'SH'
 #!/bin/bash
 if [ "$1" = kustomize ]; then exec "$KUBECTL" "$@"; fi

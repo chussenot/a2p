@@ -32,7 +32,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. Rollout (a2p-94g.4)
 
-- [ ] 4.1 A fixed revision in placements of the local platform; `scripts/rollout.sh` for versions and settings, with its test, for Argo CD and Terraform; the list of revisions, before and after
+- [x] 4.1 A fixed revision in placements of the local platform; `scripts/rollout.sh` for versions and settings, with its test, for Argo CD and Terraform; the list of revisions, before and after
 - Files: `scripts/rollout.sh`, `platform/a2p/`, `internal/runplane/argocd/`
 - Requirements: run-plane: A new version reaches Capacities step by step
 - Depends on: add-offerings-and-placements 4, run-terraform-per-capacity 4

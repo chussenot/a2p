@@ -158,7 +158,11 @@ An example of both lists. `local-b` is an example too: its part of the platform 
 {
   "placements": [
     {"name": "local-b", "provider": "kubernetes", "environment": "development",
-     "argocd": {"project": "a2p-local-b", "repository": "http://gitlab.gitlab.svc/root/a2p.git", "revision": "main"}}
+     "argocd": {"project": "a2p-local-b", "repository": "http://gitlab.gitlab.svc/root/a2p.git",
+                "revision": "3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b"}},
+    {"name": "local", "provider": "kubernetes", "environment": "development",
+     "argocd": {"project": "default", "repository": "http://gitlab.gitlab.svc/root/a2p.git",
+                "revision": "3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b"}}
   ],
   "offerings": [
     {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local-b", "local"],
@@ -198,18 +202,18 @@ hyphens, starts with a letter and does not end with a hyphen.
 | `evidence_max_age` | How old the word of a job may be about what a2p cannot read itself: from `10m` to `168h`, `26h` by default. An older one makes the phase `unknown`, with the reason [`evidence_stale`](capacity-api.md#phases) |
 | The name of a module | What that module needs to know of the place. Only `argocd` reads its own |
 
-The member `argocd` is needed for a placement that an offering of the module `argocd` names, except `local`. It says what a2p writes into each Application, and has all three:
+The member `argocd` is needed for a placement that an offering of the module `argocd` names, `local` too. It says what a2p writes into each Application, and has all three:
 
 | Member of `argocd` | Value |
 |---|---|
 | `project` | The `AppProject` of the Applications |
 | `repository` | The `http` or `https` address of the repository with the charts, without a user or a password |
-| `revision` | The branch, the tag or the commit of the charts: 1 to 200 letters, digits, `.`, `_`, `/` and `-` |
+| `revision` | The commit of the charts, with its 40 digits. New Capacities get it, and those that exist [keep theirs](../how-to/roll-out-a-version.md) |
 
 - **There is one cluster.** Every placement of the provider `kubernetes` is in the cluster of `kubernetes.url`, and no member names another one.
 - **Nothing can be made in `aws` or `gcp` yet.** Such a placement can be declared, but no module serves it, so an offering that names it is refused.
-- `local` is always there. Declare it, with the provider `kubernetes`, only to give it another `argocd`; without that it has the project `default`, this repository in the
-  cluster's GitLab, and `main`.
+- `local` is always there. Declare it, with the provider `kubernetes`, only to give it an `argocd`. What a2p offers itself does not use that: it has the project `default`, this
+  repository in the cluster's GitLab, and `main`.
 - A name stands for one place for ever. a2p records provider, account and region with the first Capacity in it, and does not start when the name gets others later, also when
   no Capacity is left there. The rest can change.
 
