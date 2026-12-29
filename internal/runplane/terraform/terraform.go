@@ -41,7 +41,7 @@ func New(p Pipelines, o runplane.Objects) runplane.Module { return module{p, o} 
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "terraform", Contract: 2, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
+		Name: "terraform", Contract: 3, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
 		Providers: map[string][]string{"namespace": {"kubernetes"}},
 	}
 }
@@ -110,7 +110,7 @@ func (m module) Parse(at runplane.Order, content []byte) (runplane.Order, error)
 	return runplane.ReadBack(m, at, content, f.Owner, f.Parameters)
 }
 
-func (module) Connection(runplane.Order) any { return nil }
+func (module) Connection(runplane.Order) *runplane.Connection { return nil }
 
 func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Evidence, err error) {
 	switch {

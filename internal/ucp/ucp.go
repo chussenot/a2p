@@ -21,6 +21,9 @@ const (
 	// Version20261225 adds the listed values and the immutability of a parameter, the kinds
 	// that can be attached, the connection of a Capacity and the outcome in_use (ADR-0016).
 	Version20261225 = "2026-12-25"
+	// Version20270101 names no engine, describes plans, and has one form for every connection. A kind that is
+	// added later belongs to it: its schemas say that kinds, interfaces and attributes can be added (ADR-0023).
+	Version20270101 = "2027-01-01"
 	// ServiceName is the key of the service in the profile.
 	ServiceName = "io.github.chussenot.platform"
 	// CapabilityName is the key of the capability in the profile and in each envelope.
@@ -32,7 +35,7 @@ const (
 
 // Versions are those of the capability that the server has, the oldest first. They are dates,
 // so the later of two is the greater text. The files of each are in docs/ucp/<version>/.
-var Versions = []string{Version20261224, Version20261225}
+var Versions = []string{Version20261224, Version20261225, Version20270101}
 
 // introduced has the version of each outcome that the first version does not have.
 var introduced = map[string]string{"in_use": Version20261225}

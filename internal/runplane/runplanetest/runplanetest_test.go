@@ -56,7 +56,7 @@ type altered struct {
 	file       func(runplane.Order) string
 	render     func(runplane.Order, []byte) []byte
 	parse      func(runplane.Order, []byte) (runplane.Order, error)
-	connection any
+	connection *runplane.Connection
 	observe    func(context.Context, runplane.Look, runplane.Evidence, error) (runplane.Evidence, error)
 }
 
@@ -90,7 +90,7 @@ func (m altered) Parse(at runplane.Order, content []byte) (runplane.Order, error
 	return m.Module.Parse(at, content)
 }
 
-func (m altered) Connection(runplane.Order) any { return m.connection }
+func (m altered) Connection(runplane.Order) *runplane.Connection { return m.connection }
 
 func (m altered) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
 	e, err := m.Module.Observe(ctx, l)
@@ -277,7 +277,10 @@ func TestARuleBroken(t *testing.T) {
 			}
 		},
 		"has a field for a credential": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
-			m.connection = map[string]string{"password": "x"}
+			m.connection = &runplane.Connection{Attributes: map[string]any{"password": "x"}}
+		},
+		"its connection is not what the table of kinds says of it": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.connection = &runplane.Connection{Interface: "redis", Attributes: map[string]any{"host": "x"}}
 		},
 		"with a file that cannot be read: panic": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.observe = func(_ context.Context, l runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {

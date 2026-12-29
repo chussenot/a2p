@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"math"
 	"net/http"
 	"strconv"
@@ -24,7 +23,7 @@ type pastRequest struct {
 	PolicyVersion      int                 `json:"policy_version,omitempty"`
 	CorrelationID      string              `json:"correlation_id,omitempty"`
 	Change             *pastChange         `json:"change,omitempty"`
-	Execution          *pastExecution      `json:"execution,omitempty"`
+	Execution          any                 `json:"execution,omitempty"`
 }
 
 type pastChange struct {
@@ -34,27 +33,17 @@ type pastChange struct {
 	DecidedAt   string `json:"decided_at,omitempty"`
 }
 
-type pastExecution struct {
-	Pipeline int    `json:"pipeline"`
-	URL      string `json:"url"`
-}
-
 type pastEvent struct {
-	ID      int64   `json:"id"`
-	At      string  `json:"at"`
-	Type    string  `json:"type"`
-	Source  string  `json:"source"`
-	Request *string `json:"request,omitempty"`
-	From    *string `json:"from,omitempty"`
-	To      *string `json:"to,omitempty"`
-	pastEvidence
-}
-
-// pastEvidence is what the agent may read of the data of an event.
-type pastEvidence struct {
-	Reason     string               `json:"reason,omitempty"`
-	Conditions []capacity.Condition `json:"conditions,omitempty"`
-	Resources  []capacity.Resource  `json:"resources,omitempty"`
+	ID         int64               `json:"id"`
+	At         string              `json:"at"`
+	Type       string              `json:"type"`
+	Source     *string             `json:"source,omitempty"`
+	Request    *string             `json:"request,omitempty"`
+	From       *string             `json:"from,omitempty"`
+	To         *string             `json:"to,omitempty"`
+	Reason     string              `json:"reason,omitempty"`
+	Conditions any                 `json:"conditions,omitempty"`
+	Resources  []capacity.Resource `json:"resources,omitempty"`
 }
 
 // history gives an agent what became of its own requests. It leaves out who decided in GitLab.
@@ -92,21 +81,20 @@ func (s *Server) history(ctx context.Context, r request) (answer, error) {
 	}
 	requests, events := []pastRequest{}, []pastEvent{}
 	for i := range asked {
-		requests = append(requests, describeRequest(&asked[i]))
+		requests = append(requests, describeRequest(r.call.version, &asked[i]))
 	}
-	for _, e := range happened {
-		past := pastEvent{ID: e.ID, At: timestamp(e.At), Type: e.Type, Source: e.Source, Request: e.RequestID, From: e.PreviousState, To: e.NewState}
-		_ = json.Unmarshal(e.Data, &past.pastEvidence) // an event without data has no more to say
-		events = append(events, past)
+	for i := range happened {
+		events = append(events, eventIn(r.call.version, &happened[i]))
 	}
 	body["requests"], body["events"] = requests, events
 	return answer{status: http.StatusOK, body: map[string]any{"history": body}}, nil
 }
 
-func describeRequest(r *store.Request) pastRequest {
+func describeRequest(version string, r *store.Request) pastRequest {
 	past := pastRequest{
-		ID: r.ID, Action: r.Action, Status: r.Status, Reason: r.Reason, RequestedAt: timestamp(r.CreatedAt), RequestedBy: "agent",
+		ID: r.ID, Action: r.Action, Status: r.Status, Reason: reasonIn(version, r.Reason), RequestedAt: timestamp(r.CreatedAt), RequestedBy: "agent",
 		Parameters: r.Parameters, PreviousParameters: r.PreviousParameters, PolicyVersion: r.PolicyVersion, CorrelationID: r.CorrelationID,
+		Execution: executionIn(version, r),
 	}
 	if r.ActorType == "administrator" {
 		past.RequestedBy = "administrator"
@@ -116,9 +104,6 @@ func describeRequest(r *store.Request) pastRequest {
 		if r.DecidedAt != nil {
 			past.Change.DecidedAt = timestamp(*r.DecidedAt)
 		}
-	}
-	if r.PipelineID != 0 {
-		past.Execution = &pastExecution{r.PipelineID, r.PipelineURL}
 	}
 	return past
 }

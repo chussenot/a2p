@@ -52,7 +52,7 @@ func TestIdentity(t *testing.T) {
 
 func TestCheckNamespace(t *testing.T) {
 	const good = `{"cpu_millicores": 500, "memory_mib": 512, "pods": 5}`
-	p, problems := namespace.Check(raw(t, good))
+	p, problems := namespace.Check("", raw(t, good))
 	if len(problems) > 0 || !reflect.DeepEqual(p, Parameters{"cpu_millicores": 500, "memory_mib": 512, "pods": 5}) {
 		t.Fatalf("%v, %v", p, problems)
 	}
@@ -69,7 +69,7 @@ func TestCheckNamespace(t *testing.T) {
 		`{"cpu_millicores": 500, "memory_mib": 512, "pods": 5, "a b'": 1}`:         `$.parameters["a b'"]`,
 		`{"cpu_millicores": 500, "memory_mib": 512, "pods": 99999999999999999999}`: "$.parameters.pods",
 	} {
-		p, problems := namespace.Check(raw(t, body))
+		p, problems := namespace.Check("", raw(t, body))
 		if p != nil || len(problems) != 1 || problems[0].Path != path {
 			t.Errorf("%s: %v, %v", body, p, problems)
 		}
@@ -88,11 +88,11 @@ func TestCheckText(t *testing.T) {
 		"@root": false, "a @root": false, "a\r": false, "a\u2028b": false, "<b>": false, "a:b": false, "#1": false, "!1": false, "a\x00": false,
 	} {
 		quoted, _ := json.Marshal(value)
-		if _, problems := k.Check(map[string]json.RawMessage{"description": quoted}); (len(problems) == 0) != ok {
+		if _, problems := k.Check("", map[string]json.RawMessage{"description": quoted}); (len(problems) == 0) != ok {
 			t.Errorf("%q: %v", value, problems)
 		}
 	}
-	if _, problems := k.Check(raw(t, `{"description": 5}`)); len(problems) != 1 {
+	if _, problems := k.Check("", raw(t, `{"description": 5}`)); len(problems) != 1 {
 		t.Error("a number was accepted as text")
 	}
 }
@@ -504,7 +504,7 @@ func TestParameterJSON(t *testing.T) {
 
 func TestListedValues(t *testing.T) {
 	k := addLater(t)
-	if p, problems := k.Check(raw(t, `{"plan": "tiny", "size": 1}`)); len(problems) > 0 || p["plan"] != "tiny" {
+	if p, problems := k.Check("", raw(t, `{"plan": "tiny", "size": 1}`)); len(problems) > 0 || p["plan"] != "tiny" {
 		t.Fatalf("%v, %v", p, problems)
 	}
 	for body, want := range map[string]string{
@@ -514,16 +514,16 @@ func TestListedValues(t *testing.T) {
 		`{"plan": 5, "size": 1}`:       "must be a string",
 		`{"size": 1}`:                  "required",
 	} {
-		p, problems := k.Check(raw(t, body))
+		p, problems := k.Check("", raw(t, body))
 		if p != nil || len(problems) != 1 || problems[0].Path != "$.parameters.plan" || !strings.Contains(problems[0].Content, want) {
 			t.Errorf("%s: %v, %v", body, p, problems)
 		}
 	}
 	// A plan that a configuration adds is accepted when it is given, and the message names none of them.
-	if p, problems := k.Check(raw(t, `{"plan": "huge", "size": 1}`), "huge"); len(problems) > 0 || p["plan"] != "huge" {
+	if p, problems := k.Check("", raw(t, `{"plan": "huge", "size": 1}`), "huge"); len(problems) > 0 || p["plan"] != "huge" {
 		t.Errorf("a plan of the configuration: %v, %v", p, problems)
 	}
-	if _, problems := k.Check(raw(t, `{"plan": "hug", "size": 1}`), "huge"); len(problems) != 1 || !strings.HasSuffix(problems[0].Content, "tiny, large, or another one that is listed for you") {
+	if _, problems := k.Check("", raw(t, `{"plan": "hug", "size": 1}`), "huge"); len(problems) != 1 || !strings.HasSuffix(problems[0].Content, "tiny, large, or another one that is listed for you") {
 		t.Errorf("no plan, beside one of the configuration: %v", problems)
 	}
 	// The owner of main may go beyond a range. Which plans there are, only the reader of a file knows.

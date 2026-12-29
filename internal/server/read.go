@@ -13,7 +13,6 @@ import (
 	"github.com/chussenot/a2p/internal/gitlab"
 	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/store"
-	"github.com/chussenot/a2p/internal/ucp"
 	"github.com/chussenot/a2p/internal/upstream"
 )
 
@@ -212,27 +211,14 @@ func (s *Server) listKinds(_ context.Context, r request) (answer, error) {
 		if !offered || !k.In(r.call.version) {
 			continue
 		}
-		// What 2026-12-25 added is absent from an answer of a former version.
-		added := r.call.version >= ucp.Version20261225
-		for i := range parameters {
-			if !added {
-				parameters[i].Values, parameters[i].Immutable = nil, false
-			}
-		}
-		described := map[string]any{
-			"kind": k.Name, "description": k.Description, "provisioner": s.modules.Describe(k.Name).Engine, "parameters": parameters,
-		}
-		if added && k.Attachable {
-			described["attachable"] = true
-		}
-		kinds = append(kinds, described)
+		kinds = append(kinds, kindIn(r.call.version, k, s.modules.Describe(k.Name).Engine, parameters, s.modules.OfferedPlans(k, r.agent.Policy)))
 	}
 	return answer{status: http.StatusOK, body: map[string]any{"kinds": kinds}}, nil
 }
 
-// connectionOf is where a Capacity is used from, or nil.
-func connectionOf(modules spoken, k *capacity.Kind, o *store.Observed, p capacity.Parameters) any {
-	return modules.Connection(o.Way, runplane.Order{Kind: k, Name: o.Name, UID: o.UID, Owner: o.AgentID, Parameters: p, Settings: o.Latest().Settings})
+// connectionOf is what a Capacity is used with, or nil, as a version of the capability says it.
+func connectionOf(version string, modules spoken, k *capacity.Kind, o *store.Observed, p capacity.Parameters) any {
+	return connectionIn(version, modules.Connection(o.Way, runplane.Order{Kind: k, Name: o.Name, UID: o.UID, Owner: o.AgentID, Parameters: p, Settings: o.Latest().Settings}))
 }
 
 // lastSeen is what was observed of the file on main, or what the latest request says of it when
@@ -316,15 +302,17 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 		}
 	}
 	body := map[string]any{
-		"id": capacity.ID(k.Name, name), "kind": k.Name, "name": name, "owner": r.agent.Name, "provisioner": s.modules.Engine(o.Module),
-		"phase": phase, "reason": reason, "conditions": conditions,
-		"parameters": parameters, "resources": resources, "observed_at": timestamp(o.TrueAt()),
+		"id": capacity.ID(k.Name, name), "kind": k.Name, "name": name, "owner": r.agent.Name,
+		"phase": phase, "reason": reasonIn(r.call.version, reason), "conditions": conditionsIn(r.call.version, conditions),
+		"parameters": parameters, "observed_at": timestamp(o.TrueAt()),
+	}
+	if !neutral(r.call.version) {
+		body["provisioner"], body["resources"] = s.modules.Engine(o.Module), resources
 	}
 	if change := describeChange(o); change != nil {
 		body["change"] = change
 	}
-	// A reference, whatever the phase. It came with 2026-12-25.
-	if connection := connectionOf(s.modules, k, o, parameters); connection != nil && r.call.version >= ucp.Version20261225 {
+	if connection := connectionOf(r.call.version, s.modules, k, o, parameters); connection != nil { // whatever the phase
 		body["connection"] = connection
 	}
 	return answer{status: http.StatusOK, body: map[string]any{"capacity": body}}, nil

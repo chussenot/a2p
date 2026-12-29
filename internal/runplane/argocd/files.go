@@ -16,7 +16,7 @@ type format struct {
 	render    func(runplane.Order) application
 	parse     func(at runplane.Order, content []byte) (runplane.Order, error)
 	// connection is that of a kind which has one.
-	connection func(runplane.Order) any
+	connection func(runplane.Order) *runplane.Connection
 }
 
 // formats has every kind of the module. The ports are those of the charts.
@@ -130,12 +130,6 @@ var cache = format{
 	},
 }
 
-// address is the connection of a service: where it listens inside the cluster.
-type address struct {
-	Host string `json:"host"`
-	Port int    `json:"port"`
-}
-
 // service is the format of a kind of service (ADR-0014): an Application of the chart platform/<kind>,
 // written in platform/a2p-<kind>, which listens at <kind>.a2p-<prefix>-<name>.svc on this port. Its
 // file states the settings of the plan, and reading it compares them with the table of the kind.
@@ -171,8 +165,8 @@ func service(kind string, port int) format {
 			}
 			return at, err
 		},
-		connection: func(o runplane.Order) any {
-			return address{Host: kind + "." + o.ResourceName() + ".svc", Port: port}
+		connection: func(o runplane.Order) *runplane.Connection {
+			return &runplane.Connection{Interface: o.Kind.Interface, Attributes: map[string]any{"host": kind + "." + o.ResourceName() + ".svc", "port": port}}
 		},
 	}
 }
@@ -190,18 +184,6 @@ type attachmentValues struct {
 	Namespace        string `json:"namespace"`
 	Alias            string `json:"alias"`
 	Rotation         int    `json:"rotation"`
-}
-
-// secretReference names a Secret and the keys of its data: never a value.
-type secretReference struct {
-	Namespace string   `json:"namespace"`
-	Name      string   `json:"name"`
-	Keys      []string `json:"keys"`
-}
-
-// credential is the connection of an attachment: the Secret that holds its credential.
-type credential struct {
-	Secret secretReference `json:"secret"`
 }
 
 var attachment = format{
@@ -238,7 +220,7 @@ var attachment = format{
 		}
 		return at, err
 	},
-	connection: func(o runplane.Order) any {
+	connection: func(o runplane.Order) *runplane.Connection {
 		ns, _ := o.Parameters["namespace"].(string)
 		alias, _ := o.Parameters["alias"].(string)
 		id, _ := o.Parameters["service"].(string)
@@ -247,6 +229,8 @@ var attachment = format{
 			return nil
 		}
 		// The keys are those the chart of an attachment writes for the kind of the service.
-		return credential{secretReference{Namespace: capacity.Lookup("namespace").ResourceName(ns), Name: "a2p-att-" + alias, Keys: slices.Clone(service.SecretKeys)}}
+		return &runplane.Connection{Interface: service.Interface, Secret: &runplane.Secret{
+			Namespace: capacity.Lookup("namespace").ResourceName(ns), Name: "a2p-att-" + alias, Keys: slices.Clone(service.SecretKeys),
+		}}
 	},
 }

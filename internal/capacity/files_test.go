@@ -28,7 +28,7 @@ func withModule(t *testing.T, kind string) runplanetest.Kind {
 }
 
 // The tree testdata/files is that of main: a file is where a2p writes it. connections.json has
-// where each Capacity is used from. Both were written before the engines had packages of their
+// what each connection says: its attributes or its Secret, as 2026-12-25 does. Both were written before the engines had packages of their
 // own, and no change may make them different: such a file is on somebody's main. A new kind adds
 // its files.
 func TestFilesOnMain(t *testing.T) {
@@ -38,7 +38,12 @@ func TestFilesOnMain(t *testing.T) {
 		for i, p := range parameters {
 			name := fmt.Sprintf("x%d", i)
 			path := filepath.Join("testdata", "files", filepath.FromSlash(k.Path(name)))
-			seen[path], connections[capacity.ID(kind, name)] = true, k.Connection(name, p)
+			seen[path], connections[capacity.ID(kind, name)] = true, nil
+			if c := k.Connection(name, p); c != nil && c.Secret != nil {
+				connections[capacity.ID(kind, name)] = map[string]any{"secret": c.Secret}
+			} else if c != nil {
+				connections[capacity.ID(kind, name)] = c.Attributes
+			}
 			got, err := k.Render(name, runplanetest.Owner, p)
 			if err != nil {
 				t.Fatal(err)

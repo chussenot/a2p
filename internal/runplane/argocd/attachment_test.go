@@ -138,7 +138,7 @@ func TestAttachmentFile(t *testing.T) {
 func TestAttachmentConnection(t *testing.T) {
 	k := kind("attachment")
 	got, _ := json.Marshal(k.Connection("orders-team-a", attached))
-	if string(got) != `{"secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-cache","keys":["host","port","username","password","url","rotation"]}}` {
+	if string(got) != `{"interface":"redis","secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-cache","keys":["host","port","username","password","url","rotation"]}}` {
 		t.Errorf("the connection of an attachment: %s", got)
 	}
 	rotated := capacity.Parameters{"service": "redis.orders", "namespace": "team-a", "alias": "cache", "rotation": 7}

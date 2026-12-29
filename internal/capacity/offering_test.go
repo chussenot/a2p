@@ -119,6 +119,34 @@ func TestChoose(t *testing.T) {
 	}
 }
 
+// An agent reads of a plan what it is and where its data would be: of the place that a request would get, and not
+// of the others. Nothing says the name or the account of any.
+func TestOfferedPlans(t *testing.T) {
+	o, err := offers(t, `{"placements": [
+			{"name": "paris", "provider": "aws", "account": "111122223333", "region": "eu-west-3", "residency": "eu", "environment": "production"},
+			{"name": "belgium", "provider": "gcp", "account": "music-data", "region": "europe-west1", "residency": "be", "environment": "production"}],
+		"offerings": [
+			{"kind": "redis", "plan": "far", "module": "terraform", "placements": ["paris", "belgium"], "description": "Two copies"},
+			{"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local"], "description": "64 MiB"},
+			{"kind": "attachment", "module": "terraform", "placements": ["paris", "belgium"]}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ofTheCode = `{"plan":"small","description":"64 MiB of memory and 512 MiB of storage"},{"plan":"medium","description":"256 MiB of memory and 2048 MiB of storage"}`
+	for who, c := range map[string]struct{ policy, want string }{
+		"no lists":           {`{"kinds": {"redis": {}}}`, `[` + ofTheCode + `]`},
+		"no placement":       {`{"kinds": {"redis": {"values": {"plan": ["small", "medium", "tiny", "far"]}}}}`, `[` + ofTheCode + `,{"plan":"tiny","description":"64 MiB"}]`},
+		"the first of two":   {`{"placements": ["paris", "belgium"], "kinds": {"redis": {"values": {"plan": ["far"]}}}}`, `[{"plan":"far","description":"Two copies","region":"eu-west-3","residency":"eu"}]`},
+		"the second of two":  {`{"placements": ["belgium"], "kinds": {"redis": {"values": {"plan": ["far"]}}}}`, `[{"plan":"far","description":"Two copies","region":"europe-west1","residency":"be"}]`},
+		"a plan that is not": {`{"placements": ["paris"], "kinds": {"redis": {"values": {"plan": ["huge"]}}}}`, `[]`},
+	} {
+		got, err := json.Marshal(o.OfferedPlans(Lookup("redis"), policy(t, c.policy)))
+		if err != nil || string(got) != c.want {
+			t.Errorf("%s: got  %s, %v\nwant %s", who, got, err, c.want)
+		}
+	}
+}
+
 // An attachment goes where its service is, whatever placements a policy lists.
 func TestOfferingOfAnAttachment(t *testing.T) {
 	o, err := offers(t, declared)

@@ -54,8 +54,8 @@ func (k Kind) Parse(name string, content []byte) (owner string, p capacity.Param
 	return o.Owner, o.Parameters, err
 }
 
-// Connection is where a Capacity is used from.
-func (k Kind) Connection(name string, p capacity.Parameters) any {
+// Connection is what a Capacity is used with.
+func (k Kind) Connection(name string, p capacity.Parameters) *runplane.Connection {
 	return k.Module.Connection(k.Whole(name, "", p))
 }
 

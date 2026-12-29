@@ -184,7 +184,7 @@ func TestCatalogOfTwoAgents(t *testing.T) {
 	}
 
 	// The kinds are those of the table, whatever an agent may request: alice has one.
-	later := addLater(t)
+	later := addLater(t, ucp.Version20261225)
 	w.server = w.start()
 	kinds := w.catalog(token, catalogOfKinds)
 	w.want(kinds, 200, "")

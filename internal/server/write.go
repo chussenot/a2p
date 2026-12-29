@@ -492,8 +492,10 @@ func (s *Server) checkPolicy(w *write, latest *store.Request) error {
 	if !ok {
 		return errForbidden
 	}
+	version := "" // a change can keep a service of a later kind
 	plans, values := s.modules.Plans(w.kind), policy.Values
 	if w.action == capacity.Create {
+		version = w.call.version
 		values = map[string][]string{}
 		maps.Copy(values, policy.Values)
 		offered, _ := s.modules.Parameters(w.kind, w.agent.Policy)
@@ -506,7 +508,7 @@ func (s *Server) checkPolicy(w *write, latest *store.Request) error {
 		plan, _ := targetOf(w.kind, w.name, latest).parameters["plan"].(string)
 		plans = append(plans, plan)
 	}
-	parameters, problems := w.kind.Check(w.raw, plans...)
+	parameters, problems := w.kind.Check(version, w.raw, plans...)
 	if len(problems) == 0 && w.action == capacity.Create {
 		problems = w.kind.CheckName(w.name, parameters)
 	}

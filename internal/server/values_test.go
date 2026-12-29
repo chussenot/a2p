@@ -27,7 +27,7 @@ func (w *world) described(agent string) (kind, plan, size map[string]any) {
 // In 2026-12-25 a kind says which values this agent may use, what a change cannot change and
 // whether it can be attached. An answer of 2026-12-24 has none of these members.
 func TestWhatAKindSays(t *testing.T) {
-	later := addLater(t)
+	later := addLater(t, ucp.Version20261225)
 	declare(t, "2026-12-24", "2026-12-25")
 	w := newWorld(t)
 	w.policy("alice", `{"kinds":{"later":{"values":{"plan":["tiny"]}}}}`)
@@ -69,7 +69,7 @@ func TestWhatAKindSays(t *testing.T) {
 // ones; one that the kind does not list is invalid_parameters; without a list in the policy,
 // every value of the kind is allowed.
 func TestAllowedValues(t *testing.T) {
-	addLater(t)
+	addLater(t, ucp.Version20261225)
 	declare(t, "2026-12-24", "2026-12-25")
 	w := newWorld(t)
 	w.policy("alice", `{"kinds":{"later":{"values":{"plan":["tiny"]}}}}`)
@@ -96,7 +96,7 @@ func TestAllowedValues(t *testing.T) {
 // A change of an immutable parameter is invalid_parameters at that parameter, once the policy
 // allowed the new value: the policy is checked first, as for every change.
 func TestImmutableParameter(t *testing.T) {
-	addLater(t)
+	addLater(t, ucp.Version20261225)
 	declare(t, "2026-12-24", "2026-12-25")
 	w := newWorld(t)
 	w.policy("alice", `{"kinds":{"later":{"values":{"plan":["tiny"]}}}}`)

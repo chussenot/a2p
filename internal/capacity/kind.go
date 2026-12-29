@@ -49,7 +49,8 @@ type Parameter struct {
 
 	// valid says what a string must do beyond its length, as "be the name of ...", or "" when it
 	// does. It holds for a file of main too: a2p makes the names of resources from such a string.
-	valid func(value string) string
+	// A service must be of a kind that this version of the capability has; without a version, of any.
+	valid func(value, version string) string
 	// rising says that a change cannot lower the number.
 	rising bool
 }
@@ -104,6 +105,10 @@ type Kind struct {
 	Description string
 	// Attachable says that an attachment can name a Capacity of this kind as its service.
 	Attachable bool
+	// Interface is what a Capacity of this kind speaks, and Attributes are the names of what a client must be
+	// told: those of its connection, when it has one.
+	Interface  string
+	Attributes []string
 	Parameters []Parameter
 	// Loss says what a release destroys, for whoever merges it.
 	Loss string
@@ -179,16 +184,17 @@ func (k *Kind) Fits(p Parameters) error {
 	for key, value := range p {
 		raw[key], _ = json.Marshal(value)
 	}
-	if _, problems := k.check(raw, false, plans); len(problems) > 0 {
+	if _, problems := k.check(raw, false, "", plans); len(problems) > 0 {
 		return fmt.Errorf("%s: %s", problems[0].Path, problems[0].Content)
 	}
 	return nil
 }
 
-// Check validates the parameters of a request: all of them, and nothing else. plans are those that the
-// kind has beside those of the code.
-func (k *Kind) Check(raw map[string]json.RawMessage, plans ...string) (Parameters, []Problem) {
-	return k.check(raw, true, plans)
+// Check validates the parameters of a request: all of them, and nothing else. A kind that this version of the
+// capability does not have can be named as little as one that does not exist; without a version, every kind can.
+// plans are those that the kind has beside those of the code.
+func (k *Kind) Check(version string, raw map[string]json.RawMessage, plans ...string) (Parameters, []Problem) {
+	return k.check(raw, true, version, plans)
 }
 
 // CheckName returns what is wrong with the name of a Capacity with these parameters, which
@@ -202,7 +208,7 @@ func (k *Kind) CheckName(name string, p Parameters) []Problem {
 	return nil
 }
 
-func (k *Kind) check(raw map[string]json.RawMessage, ranges bool, plans []string) (Parameters, []Problem) {
+func (k *Kind) check(raw map[string]json.RawMessage, ranges bool, version string, plans []string) (Parameters, []Problem) {
 	p := Parameters{}
 	var problems []Problem
 	fail := func(name, format string, args ...any) {
@@ -225,7 +231,7 @@ func (k *Kind) check(raw map[string]json.RawMessage, ranges bool, plans []string
 		case string:
 			wrong := ""
 			if d.valid != nil {
-				wrong = d.valid(v)
+				wrong = d.valid(v, version)
 			}
 			switch n := utf8.RuneCountInString(v); {
 			case err != nil || d.Type != "string":
@@ -374,7 +380,7 @@ var cache = &Kind{
 // service makes the kind of a service (ADR-0014): a kind of 2026-12-25 with plans. The literal has
 // what a service has of its own: its name, its prefix, its texts, and what an attachment to it gets.
 func service(k Kind, plans []Plan) *Kind {
-	k.Since, k.Plans = "2026-12-25", plans
+	k.Since, k.Plans, k.Attributes = "2026-12-25", plans, []string{"host", "port"}
 	k.Parameters = []Parameter{planParameter(plans)}
 	return &k
 }
@@ -388,6 +394,7 @@ var redis = service(Kind{
 		"It is one pod with one volume and no backup, and refuses writes when the memory of its plan is full. " +
 		"A pod that does not start shows as reconciling until it starts or the redis is released.",
 	Attachable: true,
+	Interface:  "redis",
 	SecretKeys: []string{"host", "port", "username", "password", "url", "rotation"},
 	Loss:       "the redis, its keys, its volume and its users: nothing of them can be restored",
 }, redisPlans)

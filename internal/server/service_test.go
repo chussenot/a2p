@@ -11,7 +11,6 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/runplane/runplanetest"
-	"github.com/chussenot/a2p/internal/ucp"
 )
 
 // services are the kinds that follow redis (ADR-0014), each with what its own specification
@@ -196,7 +195,7 @@ func (s service) ready() reply {
 // of alice lists the plan small only; that of bob lists none, which allows both.
 func newServiceWorld(t *testing.T, kind string) service {
 	t.Helper()
-	declare(t, ucp.Versions...)
+	declare(t, former...)
 	s := newWorld(t).service(kind)
 	s.policy("alice", s.allowed("small"))
 	s.policy("bob", s.allowed())
@@ -207,7 +206,7 @@ func newServiceWorld(t *testing.T, kind string) service {
 // attachment x to a service of this kind names: orders, of that kind, and the namespace team-a.
 func newAttachedWorld(t *testing.T, kind string) *world {
 	t.Helper()
-	declare(t, ucp.Versions...)
+	declare(t, former...)
 	w := newWorld(t)
 	w.policy("alice", fmt.Sprintf(`{"kinds":{"attachment":{},%q:{},"namespace":{}}}`, kind))
 	w.owns("alice", kind, "orders", capacity.Parameters{"plan": "small"})

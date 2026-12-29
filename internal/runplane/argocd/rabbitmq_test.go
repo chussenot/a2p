@@ -78,13 +78,13 @@ func TestRabbitmq(t *testing.T) {
 		}
 	}
 	for body, want := range map[string]string{`{"plan": "large"}`: "small, medium", `{}`: "required", `{"plan": 384}`: "must be a string"} {
-		p, problems := k.Check(raw(t, body))
+		p, problems := k.Check("", raw(t, body))
 		if p != nil || len(problems) != 1 || problems[0].Path != "$.parameters.plan" || !strings.Contains(problems[0].Content, want) {
 			t.Errorf("%s: %v, %v", body, p, problems)
 		}
 	}
 	for _, setting := range []string{"memory_mib", "storage_mib", "max_connections", "maxConnections"} {
-		if _, problems := k.Check(raw(t, `{"plan": "small", "`+setting+`": 64}`)); len(problems) != 1 || problems[0].Path != "$.parameters."+setting {
+		if _, problems := k.Check("", raw(t, `{"plan": "small", "`+setting+`": 64}`)); len(problems) != 1 || problems[0].Path != "$.parameters."+setting {
 			t.Errorf("a setting of the plan as a parameter: %v", problems)
 		}
 	}
@@ -148,7 +148,7 @@ func TestRabbitmq(t *testing.T) {
 func TestRabbitmqConnection(t *testing.T) {
 	k := kind("rabbitmq")
 	got, _ := json.Marshal(k.Connection("orders", capacity.Parameters{"plan": "small"}))
-	if string(got) != `{"host":"rabbitmq.a2p-rmq-orders.svc","port":5672}` {
+	if string(got) != `{"interface":"amqp","attributes":{"host":"rabbitmq.a2p-rmq-orders.svc","port":5672}}` {
 		t.Errorf("the connection of rabbitmq.orders: %s", got)
 	}
 	if without, _ := json.Marshal(k.Connection("orders", nil)); string(without) != string(got) {
@@ -165,7 +165,7 @@ func TestAttachmentToARabbitmq(t *testing.T) {
 		t.Errorf("rabbitmq is not attachable, or does not say how it is used: %s", k.Description)
 	}
 	asked := raw(t, `{"service": "rabbitmq.orders", "namespace": "team-a", "alias": "db", "rotation": 1}`)
-	p, problems := kind("attachment").Check(asked)
+	p, problems := kind("attachment").Check("", asked)
 	if len(problems) != 0 {
 		t.Fatalf("an attachment to a rabbitmq: %v", problems)
 	}
@@ -193,7 +193,7 @@ func TestAttachmentToARabbitmq(t *testing.T) {
 		}
 	}
 	got, _ := json.Marshal(kind("attachment").Connection("guest", p))
-	if string(got) != `{"secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-db","keys":["host","port","username","password","vhost","url","rotation"]}}` {
+	if string(got) != `{"interface":"amqp","secret":{"namespace":"a2p-ns-team-a","name":"a2p-att-db","keys":["host","port","username","password","vhost","url","rotation"]}}` {
 		t.Errorf("the connection of an attachment to a rabbitmq: %s", got)
 	}
 	if !strings.Contains(kind("attachment").Description, "or vhost for a rabbitmq") {

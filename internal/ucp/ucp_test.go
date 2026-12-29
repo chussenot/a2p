@@ -39,14 +39,19 @@ func TestProfile(t *testing.T) {
 		`"schema":"https://chussenot.github.io/a2p/ucp/2026-12-24/capacity.json",` +
 		`"spec":"https://chussenot.github.io/a2p/reference/capacity-api/","version":"2026-12-24"},{` +
 		`"schema":"https://chussenot.github.io/a2p/ucp/2026-12-25/capacity.json",` +
-		`"spec":"https://chussenot.github.io/a2p/reference/capacity-api/","version":"2026-12-25"}]},` +
+		`"spec":"https://chussenot.github.io/a2p/reference/capacity-api/","version":"2026-12-25"},{` +
+		`"schema":"https://chussenot.github.io/a2p/ucp/2027-01-01/capacity.json",` +
+		`"spec":"https://chussenot.github.io/a2p/reference/capacity-api/","version":"2027-01-01"}]},` +
 		`"payment_handlers":{},` +
 		`"services":{"io.github.chussenot.platform":[{"endpoint":"https://127.0.0.1:8443/v1",` +
 		`"schema":"https://chussenot.github.io/a2p/ucp/2026-12-24/rest.openapi.json",` +
 		`"spec":"https://chussenot.github.io/a2p/reference/capacity-api/","transport":"rest","version":"2026-12-24"},` +
 		`{"endpoint":"https://127.0.0.1:8443/v1",` +
 		`"schema":"https://chussenot.github.io/a2p/ucp/2026-12-25/rest.openapi.json",` +
-		`"spec":"https://chussenot.github.io/a2p/reference/capacity-api/","transport":"rest","version":"2026-12-25"}]},` +
+		`"spec":"https://chussenot.github.io/a2p/reference/capacity-api/","transport":"rest","version":"2026-12-25"},` +
+		`{"endpoint":"https://127.0.0.1:8443/v1",` +
+		`"schema":"https://chussenot.github.io/a2p/ucp/2027-01-01/rest.openapi.json",` +
+		`"spec":"https://chussenot.github.io/a2p/reference/capacity-api/","transport":"rest","version":"2027-01-01"}]},` +
 		`"version":"2026-08-25"}}`
 	if w.Body.String() != want {
 		t.Errorf("profile:\n%s\nwant:\n%s", w.Body, want)
@@ -129,6 +134,7 @@ func TestHasOutcome(t *testing.T) {
 		{"2026-12-25", "not_found", true},
 		{"2026-12-24", "in_use", false},
 		{"2026-12-25", "in_use", true},
+		{"2027-01-01", "in_use", true},
 	} {
 		if got := HasOutcome(tt.version, tt.code); got != tt.want {
 			t.Errorf("%s in %s: %v", tt.code, tt.version, got)
@@ -137,13 +143,17 @@ func TestHasOutcome(t *testing.T) {
 }
 
 // The files of a version never change once it was released: a client may have them. These are
-// the digests of the commit that released 2026-12-24. A digest is never updated: what is new
-// goes into a new version.
+// the digests of the commits that released them. A digest is never updated: what is new goes into a new
+// version.
 func TestFormerVersionUntouched(t *testing.T) {
 	released := map[string]map[string]string{
 		"2026-12-24": {
 			"capacity.json":     "57ba8b0791df4e81c690da73bfef9fbd7b2bdbf3d4cf26dedf8030b34efdbf6c",
 			"rest.openapi.json": "01117d01af79d13b472d9d01076c9027beb2b4ba9cb0853227a22d0513933649",
+		},
+		"2026-12-25": {
+			"capacity.json":     "4fe05d834e02d411acf0892ee733e7c36ff15e724605692bcdcd0143656154f7",
+			"rest.openapi.json": "a34b2f7ab8f36a868085cd3035f0a1c0fce5b0c4d49582952844685c234bf4d1",
 		},
 	}
 	for version, files := range released {
