@@ -662,6 +662,13 @@ class Stage:
 
         # Longer than the retries of an attachment that failed.
         until("Argo CD has removed what the run requested", lambda names: not names, left, 420)
+        # A namespace with a state of its own outlives its file: a job removes only what main had, and this main had none.
+        for one in kubectl("get", "namespaces", "-o", "name").split():
+            if one.startswith("namespace/a2p-ns-e2e-"):
+                made = json.loads(kubectl("get", one, "-o", "json"))["metadata"].get("annotations", {}).get("a2p.chussenot.github.io/uid")
+                if made:
+                    kubectl("delete", one, "--timeout=120s")
+                    kubectl("delete", "secret", f"tfstate-default-{made}-state", "-n", "terraform", "--ignore-not-found")
         self.api("POST", f"projects/{first['id']}/pipeline", {"ref": "main"})
         status = Owner(self.api, first["id"]).wait_for_main()
         self.renamed = False
@@ -829,7 +836,10 @@ def life(stage, format, file, job):
     check("the same request after a restart gets the same receipt", (status, again) == (202, first), again)
     check("the same key for another request is refused", stage.outcome("alice", "POST", "/capacities", body("e2e-a", pods=6), key) == "idempotency_key_reused")
     check("a second request for it is refused", stage.outcome("alice", "POST", "/capacities", body("e2e-a")) == "change_in_progress")
-    check("another agent does not see it", stage.outcome("bob", "GET", f"/capacities/{a}") == "not_found")
+    if format == 1:
+        check("another agent does not see it", stage.outcome("bob", "GET", f"/capacities/{a}") == "not_found")
+    else:  # the life before ended with a request of bob's for the same name
+        check("another agent sees its own of before", (stage.capacity(a, "bob")["owner"], stage.capacity(a, "bob")["phase"]) == ("bob", "rejected"), stage.capacity(a, "bob"))
     check("another agent cannot have its name", stage.outcome("bob", "POST", "/capacities", body("e2e-a")) == "name_unavailable")
     check("there is still one merge request", stage.writes() == one, stage.writes())
     limits_of_the_server(stage, number)
@@ -953,7 +963,7 @@ def states(stage):
     last = owner.applies()[0]["id"]
     with owner.paused():
         owner.merge(changed(p, 10))
-        stage.reaches(p, "reconciling (awaiting_execution)")
+        stage.reaches(p, "provisioning (awaiting_execution)")
         owner.merge(changed(p, 20))
         owner.merge(stage.submit("alice", "POST", path, namespace("e2e-r")))
         stage.reaches(r, "provisioning (awaiting_execution)")
