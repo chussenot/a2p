@@ -27,6 +27,7 @@ what exists is read from GitLab and Kubernetes, never from there. Behaviour: `op
   the phase function.
 - `internal/runplane`: the contract of the modules that turn a Capacity into a file and read what
   became of it, one package for each engine; `cmd/a2p/modules.go` names them (ADR-0018).
+- `cmd/a2p-terraform`: the program of GitLab's jobs, one Terraform state for each Capacity (ADR-0020).
 - `internal/gitlab`, `internal/kube` over `internal/upstream`: all the calls. `TestOnlyWrites`
   fails on a third write.
 - `internal/store`: PostgreSQL. Migrations are in `migrations/`; one that was merged never changes.
