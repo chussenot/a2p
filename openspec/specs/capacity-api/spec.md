@@ -146,7 +146,7 @@ Any other failure SHALL use its HTTP status with a JSON object that has a `code`
 
 #### Scenario: GitLab refuses the server
 - **WHEN** GitLab answers the server's own credential with 401 or 403 while a request is checked
-- **THEN** the answer is 502 `upstream_refused`, and the log names the operation that was refused; for a request that was recorded already it is 503 `outcome_unknown`
+- **THEN** the answer is 502 `upstream_refused` with a `Retry-After` header, and the log names the operation that was refused; for a request that was recorded already it is 503 `outcome_unknown`
 
 ### Requirement: A kind belongs to a version
 Each kind SHALL belong to the version of the capability that introduced it: `namespace`, `gitlab-group` and `cache` to `2026-12-24`, `redis`, `attachment` and each kind whose specification says so to `2026-12-25`. To an agent that negotiated a former version, a later kind SHALL NOT exist: it is not in the kinds, its Capacities are not in the list, and an operation that names it SHALL be answered as one that names a kind the server does not have, where such a kind is refused today.

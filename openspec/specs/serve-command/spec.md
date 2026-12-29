@@ -18,7 +18,7 @@ The process behind `a2p serve`: how it is configured, how it reports its health 
 - **THEN** it prints the version and exits with 0, as before
 
 ### Requirement: Health and readiness
-`GET /healthz` SHALL answer 200 while the process serves. `GET /readyz` SHALL answer 200 when the database, GitLab and Kubernetes accept the server's credentials, and 503 otherwise, naming the one that does not. Neither needs authentication, and the result of a check SHALL be reused for 5 seconds.
+`GET /healthz` SHALL answer 200 while the process serves. `GET /readyz` SHALL answer 200 when the database, GitLab and every cluster of the configuration accept the server's credentials, and 503 otherwise, naming the one that does not: the cluster of the server as `kubernetes`, another one as `kubernetes/` and its name. Neither needs authentication, and the result of a check SHALL be reused for 5 seconds.
 
 #### Scenario: Database is down
 - **WHEN** the database does not answer
@@ -27,6 +27,10 @@ The process behind `a2p serve`: how it is configured, how it reports its health 
 #### Scenario: GitLab is down
 - **WHEN** GitLab does not answer
 - **THEN** `/healthz` answers 200 and `/readyz` 503 with `gitlab` as `unavailable`
+
+#### Scenario: Another cluster is down
+- **WHEN** a cluster that the configuration lists does not answer
+- **THEN** `/readyz` answers 503 with that cluster as `unavailable` and `kubernetes` as `ok`, and `/servez` answers 200
 
 ### Requirement: Structured logs
 The server SHALL write JSON lines to standard error. Each request SHALL produce one with the time, level, request id, method, route, status, duration and agent; a call of the catalog SHALL have the key `reader` with the reader's name, and no key `agent`. The request id SHALL be the `Request-Id` header when it is 1 to 128 letters, digits, `-`, `_` or `.`, and a new one otherwise, and SHALL be returned in the answer.
@@ -82,3 +86,14 @@ The configuration SHALL be one JSON file with the fields of the design's example
 #### Scenario: Unreadable token file
 - **WHEN** a token file does not exist or is empty at the start
 - **THEN** the server exits with 1 and names the file
+
+### Requirement: Whether agents can be served
+The server SHALL answer `GET /servez`, without authentication, with 200 while it can read and write its database, and with 503 otherwise or while it stops, whatever GitLab and Kubernetes do. The answer SHALL have no detail.
+
+#### Scenario: GitLab away
+- **WHEN** GitLab does not answer and the database does
+- **THEN** `/servez` answers 200 and `/readyz` 503
+
+#### Scenario: Database away
+- **WHEN** the database does not answer
+- **THEN** `/servez` answers 503

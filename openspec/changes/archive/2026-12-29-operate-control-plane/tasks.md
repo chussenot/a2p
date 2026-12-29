@@ -40,7 +40,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Proof on the cluster (a2p-94g.5)
 
-- [ ] 5.1 The scenario `operation`: the five points of the design's acceptance
+- [x] 5.1 The scenario `operation`: the five points of the design's acceptance
 - Files: `scripts/e2e.py`
 - Requirements: control-plane-operation: all; agent-access: Limit on the number of Capacities; run-plane: A new version reaches Capacities step by step; serve-command: all
 - Depends on: 2, 3, 4
@@ -49,7 +49,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 6. Documentation, review and archive (a2p-94g.6)
 
 - [x] 6.1 `docs-curator`: how to run a2p in a cluster, the pages of the alerts, the rollout
-- [ ] 6.2 A fresh reviewer; every finding is corrected; the change is archived
+- [x] 6.2 A fresh reviewer; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: control-plane-operation: all; agent-access: all; run-plane: all; serve-command: all
 - Depends on: 5
