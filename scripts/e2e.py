@@ -829,7 +829,10 @@ def life(stage, format, file, job):
     check("the same request after a restart gets the same receipt", (status, again) == (202, first), again)
     check("the same key for another request is refused", stage.outcome("alice", "POST", "/capacities", body("e2e-a", pods=6), key) == "idempotency_key_reused")
     check("a second request for it is refused", stage.outcome("alice", "POST", "/capacities", body("e2e-a")) == "change_in_progress")
-    check("another agent does not see it", stage.outcome("bob", "GET", f"/capacities/{a}") == "not_found")
+    if format == 1:
+        check("another agent does not see it", stage.outcome("bob", "GET", f"/capacities/{a}") == "not_found")
+    else:  # the life before ended with a request of bob's for the same name
+        check("another agent sees its own of before", (stage.capacity(a, "bob")["owner"], stage.capacity(a, "bob")["phase"]) == ("bob", "rejected"), stage.capacity(a, "bob"))
     check("another agent cannot have its name", stage.outcome("bob", "POST", "/capacities", body("e2e-a")) == "name_unavailable")
     check("there is still one merge request", stage.writes() == one, stage.writes())
     limits_of_the_server(stage, number)
