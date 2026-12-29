@@ -30,10 +30,10 @@ makes it writes the day into a file. The library is that of Prometheus ([ADR-002
 | Evidence is getting old | 80% of what the placement allows | The schedule of the refresh |
 | Stuck | `provisioning` for 60 minutes, `releasing` for 24 hours | The engine of the label |
 | A credential ends | 7 days are left; 10 minutes of the Kubernetes token, which the cluster renews when 12 are left | The renewal |
-| A credential is refused | GitLab or Kubernetes refuses calls for 3 minutes, which is longer than a renewal takes | Who revoked it, the renewal |
+| A credential is refused | GitLab or Kubernetes refuses calls for more than 3 minutes. A renewal takes 2 | Who revoked it, the renewal |
 | No numbers | No server gave those of the database for 5 minutes | Whether servers start, the migration, the database |
 
-Rules are a file, `platform/alerts/a2p.yaml`, tested with `promtool`. One of two servers that does not start is not seen here, since the other gives the same numbers: what watches the Deployment sees it. The local cluster has no Prometheus: 16 GB are taken. A scenario reads `/metrics` and evaluates the rules with `promtool` on what it read.
+Rules are a file, `platform/alerts/a2p.yaml`, tested with `promtool`. One of two servers that does not start is not seen here, since the other gives the same numbers: what watches the Deployment sees it. The local cluster has no Prometheus: 16 GB are taken. The scenario `operation` starts one on the machine, from the archive that `promtool` comes in, and lets it read the servers in the cluster with these rules.
 
 ## Two servers
 
@@ -108,7 +108,7 @@ Unit: labels that must not exist, the limit with two servers at once. Scenario `
 
 ## Acceptance
 
-1. With one of two servers killed under load, no request is lost and none is answered with an error for longer than 5 seconds.
+1. With one of two servers killed under load, no request is lost, and for no longer than 5 seconds is an agent without an answer. A request that the dead server had in its hands is recorded: its key gets `outcome_unknown` until the other server has taken it over, which can take a minute.
 2. Each alert fires in the scenario when its cause is made, and not otherwise.
 3. The GitLab token is rotated during requests: no accepted one is lost, and new ones are refused for at most 2 minutes.
 4. A restore of last night's backup and an import give the same Capacities, owners and policies as before.

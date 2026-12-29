@@ -58,15 +58,16 @@ spec:
                   umask 077
                   cd /backups
                   rm -f ./*.new
-                  file="a2p-$(date -u +%Y%m%dT%H%M%SZ).dump"
                   # The password is not for a command line.
-                  [[ "$(cat /run/a2p/database/url)" =~ ^(postgres://[^:]+):([^@]+)(@.*)$ ]]
+                  [[ "$(cat /run/a2p/database/url)" =~ ^(postgres://[^:]+):([^@]+)(@.*/([a-z0-9_-]+)\?.*)$ ]]
+                  name="${BASH_REMATCH[4]}"
+                  file="$name-$(date -u +%Y%m%dT%H%M%SZ).dump"
                   PGPASSWORD="${BASH_REMATCH[2]}" pg_dump --format=custom --file "$file.new" "${BASH_REMATCH[1]}${BASH_REMATCH[3]}"
                   pg_restore --file=/dev/null "$file.new"
                   sync "$file.new"
                   mv "$file.new" "$file"
                   echo "$file: $(stat -c %s "$file") bytes"
-                  find . -name 'a2p-*.dump' | sort -r | tail -n +15 | xargs -r rm -f
+                  find . -name "$name-2*.dump" | sort -r | tail -n +15 | xargs -r rm -f
               resources:
                 requests:
                   cpu: 50m

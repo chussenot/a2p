@@ -7,7 +7,7 @@
 #                               passwords of these files and every record stay. With the logins of
 #                               the pods, in Secrets: a2p/a2p-database, a2p-database/a2p-migration
 #                               and a2p-database/a2p-backup
-#   scripts/database.sh logins   the same, without the migration
+#   scripts/database.sh logins   the same, without the migration. With $A2P_DATABASE the pods get that database
 #   scripts/database.sh admin NAME   make the administrator NAME, or give it a new password, and
 #                               write admin-NAME.url (admin.url for `operator`)
 #   scripts/database.sh create NAME   make one more database, migrated, with the same roles, and
@@ -21,7 +21,7 @@
 #                               NAME_before_TIME until it is dropped. Refused while anyone is
 #                               connected: stop the servers first
 #
-# backup and restore are for the database $A2P_DATABASE, or `a2p`. No password goes to the output
+# backup, fetch and restore are for the database $A2P_DATABASE, or `a2p`. No password goes to the output
 # or a command line: SQL and connection strings go through pipes and private files.
 set -euo pipefail
 shopt -s inherit_errexit # a failure inside $(...) counts too
@@ -86,7 +86,7 @@ url() {
 # secret NAMESPACE NAME ROLE PASSWORD: the connection string for the pods, as the key `url` of a Secret. Server-side: a
 # client-side apply would repeat it in an annotation.
 secret() {
-  printf %s "postgres://$3:$4@a2p-database.a2p-database.svc:5432/a2p?sslmode=disable" |
+  printf %s "postgres://$3:$4@a2p-database.a2p-database.svc:5432/${A2P_DATABASE:-a2p}?sslmode=disable" |
     jq -Rs --arg namespace "$1" --arg name "$2" '{apiVersion: "v1", kind: "Secret", metadata: {$namespace, $name}, data: {url: @base64}}' |
     kubectl --context "kind-${KIND_CLUSTER:-a2p}" apply --server-side --force-conflicts --field-manager=a2p -f - >/dev/null
 }
@@ -120,6 +120,7 @@ SQL
 # The database `a2p` with the logins of the people and of the pods.
 logins() {
   local password
+  check_database "${A2P_DATABASE:-a2p}"
   k rollout status statefulset/a2p-database --timeout=10m >/dev/null || fail "the database does not run: scripts/platform.sh up"
   make_database a2p
   # A session in template1 stops every CREATE DATABASE, and nobody of a2p has work in these two.
@@ -220,6 +221,8 @@ case "${1:-}" in
     ;;
   fetch)
     file="${2:?usage: scripts/database.sh fetch FILE}"
+    name="${A2P_DATABASE:-a2p}"
+    check_database "$name"
     k delete pod a2p-fetch --ignore-not-found >/dev/null # of one that was interrupted
     trap 'rm -f "$tmp"; k delete pod a2p-fetch --ignore-not-found --wait=false >/dev/null' EXIT
     # A pod of its own, as the volume belongs to no other one. It ends by itself.
@@ -244,8 +247,8 @@ spec:
   volumes: [{name: backups, persistentVolumeClaim: {claimName: a2p-backups}}]
 YAML
     k wait --for=condition=Ready pod/a2p-fetch --timeout=2m >/dev/null
-    latest="$(k exec a2p-fetch -- find /backups -name 'a2p-*.dump' | sort | tail -n 1)"
-    [ -n "$latest" ] || fail "the cluster made no copy yet"
+    latest="$(k exec a2p-fetch -- find /backups -name "$name-2*.dump" | sort | tail -n 1)"
+    [ -n "$latest" ] || fail "the cluster made no copy of $name yet"
     k exec a2p-fetch -- cat "$latest" >"$file.new"
     # Read to its end, as above. Not in the database's pod, which may be what is lost.
     k exec -i a2p-fetch -- pg_restore --file=/dev/null <"$file.new" || fail "what came of $latest is not whole: $file was not written"

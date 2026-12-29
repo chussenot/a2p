@@ -228,7 +228,7 @@ docker exec "$CONTAINER" sh -c 'mkdir -p /backups /run/a2p/database && chown pos
 pod_url "$tmp/secrets/a2p-database.a2p-backup" | tr -d '\n' | docker exec -i "$CONTAINER" sh -c 'cat >/run/a2p/database/url'
 night() { docker exec --user postgres "$CONTAINER" bash -euo pipefail -c "$nightly" >"$tmp/out" 2>&1; }
 copies() { docker exec "$CONTAINER" ls /backups; }
-refused "fetch before the first night" "made no copy yet" fetch "$tmp/fetched.dump"
+refused "fetch before the first night" "made no copy of a2p yet" fetch "$tmp/fetched.dump"
 night || fail "the nightly backup"
 run fetch "$tmp/fetched.dump" || fail "fetch"
 [ "$(stat -c %a "$tmp/fetched.dump")" = 600 ] || fail "others can read a copy that was fetched"
@@ -314,6 +314,16 @@ run backup "$tmp/e2e.dump" || fail "backup of another database"
 run restore "$tmp/e2e.dump" || fail "restore of an older backup"
 unset A2P_DATABASE
 [ "$(rights e2e)" = "$(rights a2p)" ] || fail "an older backup was not migrated"
+# The pods can have another database, whose copies are not taken for those of a2p.
+before="$(copies | grep -v '\.new$')"
+A2P_DATABASE=e2e run logins || fail "logins, for another database"
+pod_url "$tmp/secrets/a2p-database.a2p-backup" | tr -d '\n' | docker exec -i "$CONTAINER" sh -c 'cat >/run/a2p/database/url'
+night || fail "the nightly backup of another database"
+[ "$(copies | grep -v '^e2e-')" = "$before" ] || fail "the copy of another database changed those of a2p"
+A2P_DATABASE=e2e run fetch "$tmp/fetched.dump" && grep -q '^e2e-2' "$tmp/out" || fail "fetch, of another database"
+run fetch "$tmp/fetched.dump" && grep -q '^a2p-2' "$tmp/out" || fail "fetch, beside the copies of another database"
+run logins || fail "logins, again"
+[[ "$(pod_url "$tmp/secrets/a2p.a2p-database")" == */a2p\?* ]] || fail "the pods do not have a2p again"
 [ "$(records)" = "$saved" ] || fail "the restore of another database changed a2p"
 # An administrator owns the database, and must not get the rights of those who set it up or restore it.
 docker exec -i "$CONTAINER" psql -q -v ON_ERROR_STOP=1 -U alice -d e2e <<'SQL'

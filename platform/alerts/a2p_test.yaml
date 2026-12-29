@@ -14,20 +14,21 @@ tests:
       - {expr: 'count(ALERTS{alertstate="firing"}) by (alertname)', eval_time: 11m, exp_samples: [{labels: '{alertname="A2pDeliveryStandsStill"}', value: 1}]}
       - {expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 12m, exp_samples: [{labels: '{}', value: 0}]}
 
-  # The modules are apart: argocd is looked at every minute.
+  # The modules are apart: argocd is looked at every minute, and terraform once after the servers were stopped.
   - interval: 1m
     input_series:
-      - {series: 'a2p_observation_age_seconds{module="terraform"}', values: '0+60x10'}
+      - {series: 'a2p_observation_age_seconds{module="terraform"}', values: '900 0+60x10'}
       - {series: 'a2p_observation_age_seconds{module="argocd"}', values: '60x10'}
       - {series: 'a2p_deliveries_waiting', values: '0x10'}
     alert_rule_test:
-      - {alertname: A2pObservationStandsStill, eval_time: 5m, exp_alerts: []}
+      - {alertname: A2pObservationStandsStill, eval_time: 0m, exp_alerts: []}
+      - {alertname: A2pObservationStandsStill, eval_time: 7m, exp_alerts: []}
       - alertname: A2pObservationStandsStill
-        eval_time: 6m
+        eval_time: 8m
         exp_alerts:
           - exp_labels: {severity: page, module: terraform}
             exp_annotations:
-              summary: Nobody looked at a Capacity of the module terraform for 6m 0s.
+              summary: Nobody looked at a Capacity of the module terraform for 7m 0s.
               page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pobservationstandsstill
 
   # Each placement has its own age: that of cloud allows a week, that of local 26 hours.
@@ -84,16 +85,16 @@ tests:
         eval_time: 7m
         exp_samples: [{labels: '{credential="gitlab"}', value: 1}, {labels: '{credential="kubernetes"}', value: 1}]
 
-  # Refused for two minutes, as in a renewal, and then for longer.
-  - interval: 30s
+  # Refused from 5:00 to 7:00, the most that a renewal takes, and then from 15:00 on.
+  - interval: 15s
     input_series:
-      - {series: 'a2p_upstream_call_duration_seconds_count{system="gitlab", result="refused"}', values: '0x9 1+1x3 4x20 5+1x30'}
-      - {series: 'a2p_upstream_call_duration_seconds_count{system="gitlab", result="ok"}', values: '0+5x80'}
-      - {series: 'a2p_upstream_call_duration_seconds_count{system="database", result="refused"}', values: '0+1x80'}
+      - {series: 'a2p_upstream_call_duration_seconds_count{system="gitlab", result="refused"}', values: '0x19 0+1x8 8x30 9+1x40'}
+      - {series: 'a2p_upstream_call_duration_seconds_count{system="gitlab", result="ok"}', values: '0+5x100'}
+      - {series: 'a2p_upstream_call_duration_seconds_count{system="database", result="refused"}', values: '0+1x100'}
     promql_expr_test:
-      - {expr: 'count_over_time(ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing"}[16m])', eval_time: 16m, exp_samples: []}
+      - {expr: 'count_over_time(ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing"}[19m])', eval_time: 19m, exp_samples: []}
       - expr: ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing"}
-        eval_time: 24m
+        eval_time: 21m
         exp_samples: [{labels: 'ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing", severity="page", system="gitlab"}', value: 1}]
 
   # Every server is gone from the fourth minute on.

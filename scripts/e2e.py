@@ -144,7 +144,7 @@ class Relay:
     """In front of GitLab, for the server alone. Changes nothing of what GitLab does, but the connection can break
     at a chosen call, before GitLab gets it or before its answer is passed on."""
 
-    def __init__(self, target):
+    def __init__(self, target, host="127.0.0.1"):
         self.down, self.accidents, self.calls = False, [], 0
         relay = self
 
@@ -175,8 +175,8 @@ class Relay:
             def log_message(self, *_):
                 pass
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pass)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        self.server = http.server.ThreadingHTTPServer((host, 0), Pass)
+        self.url = f"http://{host}:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def accident(self, method, path, body):
@@ -367,6 +367,14 @@ def existing(api):
     return found
 
 
+def delivered(commit):
+    """Until the servers in the cluster are those of a commit of `pipelines`."""
+    kubectl("annotate", "application", "a2p-server", "-n", "argocd", "--overwrite", "argocd.argoproj.io/refresh=normal")
+    until("Argo CD delivered a2p", lambda s: s == (commit, "Synced", "Healthy"),
+          lambda: (lambda s: (s["sync"].get("revision"), s["sync"]["status"], s["health"]["status"]))(get("application", "a2p-server", "argocd")["status"]), 420, 3)
+    kubectl("rollout", "status", "deployment/a2p-server", "-n", "a2p", "--timeout=5m")
+
+
 def argo(name):
     """What Argo CD says of an Application: revision, health, errors."""
     status = get("application", name, "argocd")["status"]
@@ -451,6 +459,7 @@ class Stage:
         self.profiles = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Profile)
         self.profiles.socket = context.wrap_socket(self.profiles.socket, server_side=True)
         threading.Thread(target=self.profiles.serve_forever, daemon=True).start()
+        self.profiles_at = f"127.0.0.1:{self.profiles.server_port}"
         port, metrics = free_ports(2)
         self.url = f"https://127.0.0.1:{port}"
         self.trust = ssl.create_default_context(cafile=str(self.dir / "tls.crt"))
@@ -476,7 +485,7 @@ class Stage:
         return (done.stderr if code else done.stdout).strip()
 
     def profile(self, agent):
-        return f"https://127.0.0.1:{self.profiles.server_port}/{agent}{'-' + self.declared[agent] if agent in self.declared else ''}.json"
+        return f"https://{self.profiles_at}/{agent}{'-' + self.declared[agent] if agent in self.declared else ''}.json"
 
     def declares(self, agent, version, **policy):
         """The agent has a profile of this version from now on, at an address of its own: the server keeps what it read at one. And this policy."""
@@ -656,6 +665,14 @@ class Stage:
         run("scripts/gitlab.sh", "project")
         run("scripts/gitlab.sh", "argocd")
         self.followed()
+        if "a2p-server.yaml" in {f["name"] for f in self.api("GET", f"projects/{first['id']}/repository/tree?ref=main&per_page=100&path=platform/apps")}:
+            # Its servers have their database and their tokens again. A database is named in a Secret, which they read once.
+            kubectl("delete", "configmap", "-n", "a2p", "-l", "a2p-e2e=true")
+            run("scripts/a2p.sh", "cluster")
+            delivered(self.api("GET", f"projects/{first['id']}/repository/branches/pipelines")["commit"]["id"])
+            kubectl("scale", "deployment", "a2p-server", "-n", "a2p", "--replicas=2")
+            kubectl("rollout", "restart", "deployment/a2p-server", "-n", "a2p")
+            kubectl("rollout", "status", "deployment/a2p-server", "-n", "a2p", "--timeout=5m")
         # What the run left there goes with its files.
         def left():
             names = [n for n in kubectl("get", f"applications.argoproj.io,{GROUPS}", "-A", "-o", "name").splitlines()
@@ -2518,6 +2535,443 @@ def placements(stage):
     say("ok  the place is taken away once nothing is in it")
     stage.restart(gitlab={"url": direct})
     relay.server.shutdown()
+
+
+# What a Prometheus does with platform/alerts/ (docs/how-to/answer-an-alert.md).
+class Alerts:
+    """A Prometheus on this machine with the rules of platform/alerts/. It reads the servers in the cluster every 5 seconds, through the API of Kubernetes."""
+
+    def __init__(self, directory):
+        directory.mkdir()
+        config = json.loads(kubectl("config", "view", "--raw", "--minify", "-o", "json"))
+        cluster, user = config["clusters"][0]["cluster"], config["users"][0]["user"]
+        tls = {}
+        for name, value in ("ca", cluster["certificate-authority-data"]), ("cert", user["client-certificate-data"]), ("key", user["client-key-data"]):
+            (directory / name).write_bytes(base64.b64decode(value))
+            (directory / name).chmod(0o600)
+            tls[f"{name}_file"] = str(directory / name)
+        named = "__meta_kubernetes_pod_container_port_name", "__meta_kubernetes_pod_label_app", "__meta_kubernetes_pod_name"
+        (directory / "prometheus.yml").write_text(json.dumps({
+            "global": {"scrape_interval": "5s", "scrape_timeout": "5s", "evaluation_interval": "5s"}, "rule_files": [str(Path("platform/alerts/a2p.yaml").resolve())],
+            "scrape_configs": [{"job_name": "a2p", "scheme": "https", "tls_config": tls,
+                                "kubernetes_sd_configs": [{"role": "pod", "api_server": cluster["server"], "tls_config": tls, "namespaces": {"names": ["a2p"]}}],
+                                "relabel_configs": [
+                                    {"action": "keep", "source_labels": named[:2], "regex": "metrics;a2p-server"},
+                                    {"source_labels": named[2:], "target_label": "instance"},
+                                    {"source_labels": named[2:], "target_label": "__metrics_path__", "replacement": "/api/v1/namespaces/a2p/pods/$1:9090/proxy/metrics"},
+                                    {"target_label": "__address__", "replacement": cluster["server"].removeprefix("https://")}]}]}))
+        port, = free_ports(1)
+        self.url, self.since = f"http://127.0.0.1:{port}", time.monotonic()
+        with (directory / "log").open("w") as log:
+            self.server = subprocess.Popen([Path(run("mise", "which", "promtool")).with_name("prometheus"), f"--config.file={directory}/prometheus.yml", f"--storage.tsdb.path={directory}/data",
+                                            f"--web.listen-address=127.0.0.1:{port}"], stderr=log, stdout=log)
+
+    def query(self, expression):
+        """The labels and the value of each result."""
+        try:
+            status, text, _ = request("GET", f"{self.url}/api/v1/query?query={urllib.parse.quote(expression)}", {})
+        except OSError:
+            return []  # it starts
+        if status != 200:
+            raise AssertionError(f"{expression}: {status} {text}")
+        return [(r["metric"], float(r["value"][1])) for r in json.loads(text)["data"]["result"]]
+
+    def firing(self, expression='ALERTS{alertstate="firing"}'):
+        return sorted({labels["alertname"] for labels, _ in self.query(expression)})
+
+    def fires(self, *names, limit=300, meanwhile=lambda: None):
+        until(f"{', '.join(names)}", lambda now: now == sorted(names), lambda: (meanwhile(), self.firing())[1], limit, 5)
+        say(f"ok  {' and '.join(names)} fires")
+
+    @contextlib.contextmanager
+    def only(self, *names):
+        """What happens until its end has these alerts, and no other. Then they are over."""
+        began = time.monotonic()
+        yield
+        until("no alert is left", lambda now: not now, self.firing, 420, 5)
+        fired = self.firing(f'count_over_time(ALERTS{{alertstate="firing"}}[{int(time.monotonic() - began)}s])')
+        check(f"it fired {', '.join(names) or 'nothing'}, and nothing else", fired == sorted(names), fired)
+
+
+class Load:
+    """Agents at work: two read all the time, two ask for caches. What was not answered is repeated with its key."""
+
+    def __init__(self, stage, prefix):
+        self.stage, self.prefix, self.over, self.tries, self.accepted = stage, prefix, threading.Event(), {}, {}
+        self.workers = ThreadPoolExecutor(4)
+
+    def __enter__(self):
+        self.done = [self.workers.submit(work, agent) for work in (self.read, self.write) for agent in ("alice", "bob")]
+        return self
+
+    def __exit__(self, kind, *_):
+        self.over.set()
+        self.workers.shutdown()
+        for done in self.done if not kind else ():
+            done.result()
+
+    def tried(self, who, call):
+        """One attempt, with its time. One without an answer is a failure, and so is a 5xx but for `outcome_unknown`: that request is recorded."""
+        began = time.monotonic()
+        try:
+            status, answer, _ = call()
+        except OSError as error:
+            status, answer = 0, {"code": str(error)}
+        self.tries.setdefault(who, []).append((began, 0 < status < 500 or answer.get("code") == "outcome_unknown", f"{status} {answer.get('code', '')}"))
+        return self.tries[who][-1]
+
+    def read(self, agent):
+        while not self.over.wait(0.1):
+            self.tried(f"{agent} reads", lambda: self.stage.call(agent, "GET", "/capacities"))
+
+    def write(self, agent):
+        waiting, name, n = {}, None, 0
+        while not self.over.wait(1):
+            if not name:
+                name, key, n = f"{self.prefix}-{agent}-{n}", secrets.token_hex(16), n + 1
+            _, answered, what = self.tried(f"{agent} writes", lambda: self.stage.call(agent, "POST", "/capacities", cache(name), key))
+            if what.startswith("202"):
+                self.accepted[name], name = (agent, key), None
+            elif answered or what.startswith("0 "):
+                # One that a dead server had in its hands takes a while, and holds up no other.
+                waiting[name], name = key, None
+        waiting |= {name: key} if name else {}
+        end = time.monotonic() + 180
+        while waiting:
+            for name in list(waiting):
+                if self.stage.call(agent, "POST", "/capacities", cache(name), waiting[name])[0] == 202:
+                    self.accepted[name] = agent, waiting.pop(name)
+            if time.monotonic() > end:
+                raise AssertionError(f"no receipt for {sorted(waiting)}")
+            time.sleep(1)
+
+    def interrupted(self, whose=""):
+        """The longest time from a failure to the beginning of the next attempt that was answered, in seconds, and how many failed."""
+        longest, failed = 0, []
+        for who, tries in self.tries.items():
+            since = None
+            for began, answered, what in tries if who.endswith(whose) else ():
+                if not answered:
+                    since = since or began
+                    failed.append(f"{who}: {what}")
+                elif since:
+                    longest, since = max(longest, began - since), None
+            longest = max(longest, time.monotonic() - since if since else 0)
+        return longest, failed
+
+    def kept(self):
+        """Each key has one request and one merge request, and its receipt again. Then the owner closes them all."""
+        there = {}
+        for page in range(1, 20):
+            found = self.stage.api("GET", f"projects/{self.stage.project['id']}/merge_requests?state=opened&per_page=100&page={page}")
+            for one in found:
+                there.setdefault(one["source_branch"].split("/")[2], []).append(one["iid"])
+            if len(found) < 100:
+                break
+        known = sql(f"SELECT json_object_agg(name, numbers) FROM (SELECT c.name, json_agg(r.merge_request) AS numbers FROM request r JOIN capacity c ON c.uid = r.capacity_uid "
+                    f"WHERE c.name LIKE '{self.prefix}-%' GROUP BY c.name) n")
+        there = {name: numbers for name, numbers in there.items() if name.startswith(f"{self.prefix}-")}
+        check(f"{len(self.accepted)} keys: each has one request, and one merge request", sorted(there) == sorted(self.accepted) and there == known and all(len(n) == 1 for n in there.values()),
+              (sorted(self.accepted), there, known))
+        for name, (agent, key) in list(self.accepted.items())[::10]:
+            status, answer, text = self.stage.call(agent, "POST", "/capacities", cache(name), key)
+            check(f"the key of {name} gets its receipt again", status == 202 and answer["receipt"]["change"]["number"] == there[name][0], text)
+        for (number,) in there.values():
+            self.stage.api("PUT", f"projects/{self.stage.project['id']}/merge_requests/{number}", {"state_event": "close"})
+        until("the servers have seen that they are closed", lambda n: n == 0,
+              lambda: sql(f"SELECT count(*) FROM capacity WHERE ended_at IS NULL AND name LIKE '{self.prefix}-%'"), 180, 3)
+
+
+def servers():
+    """The pods of a2p that serve, by their names."""
+    return {p["metadata"]["name"]: p for p in json.loads(kubectl("get", "pods", "-n", "a2p", "-l", "app=a2p-server", "-o", "json"))["items"]
+            if "deletionTimestamp" not in p["metadata"] and any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"].get("conditions", []))}
+
+
+def by_hand(cronjob, namespace):
+    """What a job says that a schedule makes, now."""
+    name = f"{cronjob}-e2e"
+    kubectl("delete", "job", name, "-n", namespace, "--ignore-not-found")
+    kubectl("create", "job", name, f"--from=cronjob/{cronjob}", "-n", namespace)
+    ended = until(f"the job {name} ends", bool, lambda: [c["type"] for c in get("job", name, namespace)["status"].get("conditions", []) if c["type"] in ("Complete", "Failed")], 300)[-1]
+    said = kubectl("logs", f"job/{name}", "-n", namespace)
+    check(f"the job of {cronjob} succeeded", ended == ["Complete"], said)
+    kubectl("delete", "job", name, "-n", namespace)
+    return said
+
+
+@contextlib.contextmanager
+def in_the_cluster(stage):
+    """The two servers of platform/a2p-server/ are those of the run: on its database, and through a relay to GitLab, for agents whose profiles are on
+    this machine. Gives the relay, and a function that gives them another configuration. Stage.put_back gives them what they had."""
+    check("the server stops with 0", stage.stop() == 0)
+    gateway = next(a for a in run("docker", "network", "inspect", "kind", "--format", "{{range .IPAM.Config}}{{.Gateway}} {{end}}").split() if "." in a)
+    config = f"projects/{stage.project['id']}/repository/files/{urllib.parse.quote('platform/a2p-server/config.json', safe='')}"
+
+    def configured(**changes):
+        """As an operator does it: a commit, which Argo CD delivers."""
+        now = json.loads(stage.api.status("GET", f"{config}/raw?ref=pipelines")[1])
+        for name, change in changes.items():
+            now[name] = now[name] | change if isinstance(change, dict) else change
+        stage.api("PUT", config, {"branch": "pipelines", "content": json.dumps(now, indent=2), "commit_message": "chore: the configuration of the run [skip ci]"})
+        commit = stage.api("GET", f"projects/{stage.project['id']}/repository/branches/pipelines")["commit"]["id"]
+        delivered(commit)
+
+    # The authority of the profiles' certificate, which the platform gives the servers.
+    run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=e2e", "-addext", f"subjectAltName=IP:{gateway}",
+        "-addext", "keyUsage=critical,digitalSignature,keyCertSign", "-keyout", str(stage.dir / "profiles.key"), "-out", str(stage.dir / "profiles.crt"))
+    kubectl("create", "configmap", "a2p-authorities", "-n", "a2p", f"--from-file={stage.dir}/profiles.crt")
+    kubectl("label", "configmap", "a2p-authorities", "-n", "a2p", "a2p-e2e=true")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(stage.dir / "profiles.crt", stage.dir / "profiles.key")
+    profiles = http.server.ThreadingHTTPServer((gateway, 0), stage.profiles.RequestHandlerClass)
+    profiles.socket = context.wrap_socket(profiles.socket, server_side=True)
+    threading.Thread(target=profiles.serve_forever, daemon=True).start()
+    relay = Relay(stage.api.url, gateway)
+    for_cluster = os.environ | {"A2P_DATABASE": "e2e"}
+    say(f"    {run('scripts/a2p.sh', 'cluster', env=for_cluster)}")
+    before = stage.url, stage.trust, stage.profiles_at
+    stage.url = f"https://{urllib.parse.urlsplit(stage.api.url).hostname}:30443"
+    stage.trust = ssl.create_default_context(cadata=secret("a2p", "a2p-certificate")["tls.crt"])
+    stage.profiles_at = f"{gateway}:{profiles.server_port}"
+    try:
+        yield relay, configured
+    except BaseException:
+        print(kubectl("logs", "-n", "a2p", "-l", "app=a2p-server", "--tail=15"), file=sys.stderr)
+        raise
+    finally:
+        kubectl("scale", "deployment", "a2p-server", "-n", "a2p", "--replicas=0")  # the database of the run goes
+        stage.url, stage.trust, stage.profiles_at = before
+        relay.server.shutdown()
+        profiles.shutdown()
+    stage.start()
+
+
+def operation(stage):
+    """a2p in the cluster, as an operator has it: two servers, of which one is killed while agents work, alerts that fire on their cause and on nothing else, a
+    credential that is renewed under load, a chart that reaches Capacities step by step and goes back, GitLab away for longer than ten minutes, and a
+    database that is lost after the nightly copy."""
+    path, for_cluster, V1 = "/capacities", os.environ | {"A2P_DATABASE": "e2e"}, VERSIONS[1]
+    lines = get("configmap", "a2p-applications", "argocd")["data"]["parent.a2p-placement-local-b"].splitlines()
+    charts, = {line.split()[2] for line in lines}
+    places = [{"name": name, "provider": "kubernetes", "environment": "development", "argocd": {"project": project, "repository": SOURCE, "revision": charts}}
+              for name, project in (("local-b", "a2p-local-b"), ("local", "default"))]
+    tiny = {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local-b"], "description": "64 MiB", "settings": {"memory_mib": 64, "storage_mib": 256}}
+    offerings = [tiny, {"kind": "attachment", "module": "argocd", "placements": ["local-b"], "settings": {}},
+                 {"kind": "namespace", "module": "terraform", "placements": ["local"], "settings": {"root_module": 1}}]
+    redis = {f"redis.e2e-r{n}": agent for n, agent in ((1, "alice"), (2, "alice"), (3, "bob"))}
+    attachments = {f"attachment.e2e-a{n}": {"service": f"redis.e2e-r{n}", "namespace": "e2e-n", "alias": f"cache{n}", "rotation": 1} for n in (1, 2)}
+    watched, earlier = [], len(stage.keys)
+
+    def ready(*identities):
+        for identity in identities:
+            stage.reaches(identity, "ready", agent=redis.get(identity, "alice"), limit=420)
+
+    with in_the_cluster(stage) as (relay, configured), contextlib.ExitStack() as ends:
+        pods = Pods(stage.dir / "pods", "a2p")
+        ends.callback(pods.close)
+        configured(gitlab={"url": relay.url}, placements=places, offerings=offerings)
+        alerts = Alerts(stage.dir / "prometheus")
+        ends.callback(alerts.server.terminate)
+        both = until("two servers serve", lambda s: len(s) == 2, lambda: sorted(servers()), 180)[-1]
+        opened = {"redis": {"values": {"plan": ["tiny"]}}, "cache": {}, "namespace": {}, "attachment": {}}
+        for agent in "alice", "bob":
+            stage.declares(agent, V1, placements=["local", "local-b"], max_open_changes=1000, kinds=opened)
+
+        say("--- what the servers in the cluster make")
+        for number in [stage.submit(agent, "POST", path, {"kind": "redis", "name": identity.split(".")[1], "parameters": {"plan": "tiny"}}) for identity, agent in redis.items()] + \
+                [stage.submit("alice", "POST", path, namespace("e2e-n"))]:
+            stage.owner.merge(number)
+        ready(*redis, "namespace.e2e-n")
+        for identity, parameters in attachments.items():
+            stage.owner.merge(stage.submit("alice", "POST", path, {"kind": "attachment", "name": identity.split(".")[1], "parameters": parameters}))
+        ready(*attachments)
+        numbers = "\n".join(kubectl("get", "--raw", f"/api/v1/namespaces/a2p/pods/{pod}:9090/proxy/metrics") for pod in both)
+        names = {"alice", "bob", "e2e-", *sql("SELECT json_agg(id) FROM agent"), *sql("SELECT json_agg(uid) FROM capacity"), *sql("SELECT json_agg(id) FROM request")}
+        check(f"none of {len(names)} names and ids is in the metrics", "a2p_capacities{" in numbers and not [n for n in names if n in numbers])
+        check("agents get no metrics", request("GET", f"{stage.url}/metrics", {}, context=stage.trust)[0] == 404)
+
+        say("--- one of two servers is killed while agents work")
+        with alerts.only():
+            with Load(stage, "e2e-k") as load:
+                time.sleep(20)
+                check("nothing fails before", load.interrupted() == (0, []), load.interrupted())
+                victim = servers()[both[0]]
+                container = victim["status"]["containerStatuses"][0]["containerID"].removeprefix("containerd://")
+                node = kubectl("get", "nodes", "-o", "name").strip().removeprefix("node/")
+                # Not by Kubernetes, which would tell it first and send it nothing new.
+                run("docker", "exec", node, "kill", "-9", run("docker", "exec", node, "crictl", "inspect", "--output", "go-template", "--template", "{{.info.pid}}", container))
+                until("it is there again", lambda n: n == 1, lambda: servers().get(both[0], {"status": {"containerStatuses": [{"restartCount": 0}]}})["status"]["containerStatuses"][0]["restartCount"], 120, 1)
+                time.sleep(10)
+            longest, failed = load.interrupted()
+            check(f"{sum(map(len, load.tries.values()))} calls, {len(failed)} without an answer, for {longest:.1f} s at most", longest <= 5, (longest, failed))
+            load.kept()
+            oldest = max(value for _, value in alerts.query("max_over_time(max(a2p_observation_age_seconds)[5m:5s])"))
+            check(f"no Capacity was observed later than a minute after the lease of the dead server: {oldest:.0f} s", oldest <= 180, oldest)
+
+            say("--- another configuration, which replaces both servers while agents work")
+            with Load(stage, "e2e-c") as load:
+                configured(offerings=[tiny | {"description": "64 MiB, 256 MiB of storage"}, *offerings[1:]])
+                until("the former ones are gone", lambda s: len(s) == 2 and not set(s) & set(both), lambda: sorted(servers()), 180)
+                time.sleep(10)
+            check(f"{sum(map(len, load.tries.values()))} calls, and each has its answer", load.interrupted() == (0, []), load.interrupted())
+            load.kept()
+
+        say("--- the token for GitLab is renewed while agents work")
+        with alerts.only("A2pCredentialEnds"):
+            former = secret("a2p", "a2p-gitlab")
+            # As if it had been made 27 days ago.
+            kubectl("patch", "secret", "a2p-gitlab", "-n", "a2p", "--type=merge", "-p", json.dumps({"stringData": {"expires": f"{datetime.now(timezone.utc) + timedelta(days=3):%F}"}}))
+            alerts.fires("A2pCredentialEnds")
+            with Load(stage, "e2e-t") as load:
+                time.sleep(5)
+                by_hand("a2p-renew", "a2p")
+                now = secret("a2p", "a2p-gitlab")
+                ends_in = datetime.fromisoformat(now["expires"] + "T00:00:00+00:00") - datetime.now(timezone.utc)
+                check("it has another one, for a month", now["token"] != former["token"] and ends_in > timedelta(days=28), (now["expires"], now["id"]))
+                check("GitLab refuses the former one", GitLab(stage.api.url, former["token"]).status("GET", "personal_access_tokens/self")[0] == 401)
+                renewed = time.monotonic()
+                until("a request is accepted again", bool, lambda: any(began > renewed and what.startswith("202") for began, _, what in list(load.tries["alice writes"])), 180, 1)
+                time.sleep(30)
+            watched += [former["token"], now["token"]]
+            check("agents read all the time", load.interrupted("reads") == (0, []), load.interrupted("reads"))
+            longest, failed = load.interrupted("writes")
+            check(f"{len(failed)} new requests were refused, for {longest:.0f} s at most", longest <= 120 and {f.split(": ")[1] for f in failed} <= {"503 upstream_unavailable"}, (longest, failed))
+            load.kept()
+
+        say("--- another chart")
+        with alerts.only():
+            began = sql("SELECT to_json(now())")
+
+            def running():
+                return {identity: get("pod", "redis-0", f"a2p-redis-{identity.split('.')[1]}")["metadata"]["uid"] for identity in redis}
+
+            def versions():
+                return [get("application", f"a2p-{prefix}-{identity.split('.')[1]}", "argocd")["spec"]["source"]["targetRevision"] for prefix, them in (("redis", redis), ("att", attachments)) for identity in them]
+
+            def rolls(kind, version, *options):
+                said = run("scripts/rollout.sh", "local-b", kind, "--to", version, *options)
+                stage.owner.merge(int(re.search(r"merge request !(\d+)", said)[1]))
+                rolled = [f"{kind}.{name}" for name in re.findall(r"^- ([a-z0-9-]+),", said, re.M)]
+                ready(*rolled)
+                return rolled
+            made = running()
+            stage.owner.correct("platform/redis/templates/redis.yaml", "    metadata:\n      labels:\n        app.kubernetes.io/name: redis\n",
+                                "    metadata:\n      annotations:\n        a2p.chussenot.github.io/e2e: \"2\"\n      labels:\n        app.kubernetes.io/name: redis\n")
+            newer = stage.main()
+            line, = lines
+            stage.owner.correct("platform/a2p/applications.yaml", line, f"{line}\n    {line.replace(charts, newer)}")
+            until("the platform lists it", bool, lambda: newer in get("configmap", "a2p-applications", "argocd")["data"]["parent.a2p-placement-local-b"], 300)
+            stage.followed()
+            check("a chart that changed on main changes no Capacity", running() == made and set(versions()) == {charts})
+            check("it reaches one", rolls("redis", newer, "--first", "1") + rolls("attachment", newer, "--first", "1") == ["redis.e2e-r1", "attachment.e2e-a1"])
+            first = running()
+            check("the pods of the others are those of before", [i for i in redis if first[i] != made[i]] == ["redis.e2e-r1"], (made, first))
+            for identity in attachments:
+                attachments[identity]["rotation"] = 2
+                stage.owner.merge(stage.submit("alice", "PUT", f"{path}/{identity}", {"parameters": attachments[identity]}))
+            ready(*attachments)
+            check("a change that an agent asks for keeps the version", versions() == [newer, charts, charts, newer, charts], versions())
+            check("it reaches the rest", rolls("redis", newer) + rolls("attachment", newer) == ["redis.e2e-r2", "redis.e2e-r3", "attachment.e2e-a2"] and set(versions()) == {newer}, versions())
+            rest = running()
+            check("the first one goes on", rest["redis.e2e-r1"] == first["redis.e2e-r1"] and rest["redis.e2e-r2"] != first["redis.e2e-r2"] and rest["redis.e2e-r3"] != first["redis.e2e-r3"], (first, rest))
+            check("all go back", len(rolls("redis", charts) + rolls("attachment", charts)) == 5 and set(versions()) == {charts}, versions())
+            phases = sql(f"SELECT json_agg(DISTINCT e.new_state) FROM event e JOIN capacity c ON c.uid = e.capacity_uid WHERE e.type = 'capacity.phase_changed' AND c.kind IN ('redis', 'attachment') AND e.at > '{began}'")
+            check(f"meanwhile they were {', '.join(phases)}", "ready" in phases and not {"failed", "degraded", "drifted"} & set(phases), phases)
+            say("\n".join(f"    {line}" for line in run("scripts/rollout.sh", "local-b").splitlines()))
+
+        say("--- GitLab is away for longer than ten minutes")
+        with alerts.only("A2pDeliveryStandsStill", "A2pObservationStandsStill", "A2pEvidenceGetsOld"):
+            configured(placements=[places[0], places[1] | {"evidence_max_age": "10m"}])
+            check("the nightly pipeline looked at each", {j["status"] for j in stage.owner.scheduled().values()} == {"success"})
+            ready("namespace.e2e-n")
+            key, waits = secrets.token_hex(16), secrets.token_hex(16)
+            receipt = stage.call("alice", "POST", path, cache("e2e-v"), key)
+            relay.breaks("before", "/repository/commits", "e2e-w", lambda: setattr(relay, "down", True))
+            check("it goes while a request is accepted", receipt[0] == 202 and stage.outcome("alice", "POST", path, cache("e2e-w"), waits) == "outcome_unknown")
+            gone, seen = time.monotonic(), set()
+            time.sleep(10)
+
+            def meanwhile():
+                refused = stage.call("bob", "POST", path, cache("e2e-x"))
+                seen.add((refused[0], refused[1].get("code"), stage.call("alice", "GET", path)[0], stage.call("bob", "GET", f"{path}/redis.e2e-r3")[0], stage.call("alice", "POST", path, cache("e2e-v"), key)[2] == receipt[2],
+                          *(request("GET", f"{stage.url}/{end}", {}, context=stage.trust)[0] for end in ("servez", "readyz")), len(servers())))
+            alerts.fires("A2pDeliveryStandsStill", "A2pObservationStandsStill", "A2pEvidenceGetsOld", limit=900, meanwhile=meanwhile)
+            check(f"for {(time.monotonic() - gone) / 60:.0f} minutes agents list, inspect and get their receipts, new requests get 503, and both servers serve", time.monotonic() - gone > 600 and
+                  seen == {(503, "upstream_unavailable", 200, 200, True, 200, 503, 2)}, seen)
+            relay.down = False
+            until("what waited is delivered", lambda s: s == 202, lambda: stage.call("alice", "POST", path, cache("e2e-w"), waits)[0], 120, 3)
+            check("the nightly pipeline looked at each", {j["status"] for j in stage.owner.scheduled().values()} == {"success"})
+            ready("namespace.e2e-n")
+        configured(placements=places)
+        for name in "e2e-v", "e2e-w":
+            stage.owner.close(next(m["iid"] for m in stage.api("GET", f"projects/{stage.project['id']}/merge_requests?state=opened&per_page=100") if f"/{name}/" in m["source_branch"]))
+
+        say("--- somebody revokes the token for GitLab")
+        with alerts.only("A2pCredentialIsRefused", "A2pObservationStandsStill"):
+            stage.api("DELETE", f"personal_access_tokens/{secret('a2p', 'a2p-gitlab')['id']}")
+            alerts.fires("A2pCredentialIsRefused", "A2pObservationStandsStill", limit=600)
+            said = run("scripts/a2p.sh", "cluster", env=for_cluster)
+            check("only this one is made again", [line.split(":")[0] for line in said.splitlines() if "a new" in line] == ["a2p-gitlab"], said)
+            watched.append(secret("a2p", "a2p-gitlab")["token"])
+
+        say("--- no runner takes the job of a Capacity")
+        with alerts.only("A2pCapacityIsStuck"):
+            with stage.owner.paused():
+                stage.owner.merge(stage.submit("alice", "POST", path, namespace("e2e-m")))
+                stage.reaches("namespace.e2e-m", "provisioning")
+                # As if it had begun an hour ago: the rest of the platform would have waited with it.
+                kubectl("exec", "a2p-database-0", "-n", "a2p-database", "--", "psql", "-U", "postgres", "-d", "e2e", "-q", "-v", "ON_ERROR_STOP=1", "-c",
+                        "BEGIN; SET LOCAL session_replication_role = replica; UPDATE event SET at = at - interval '61 minutes' WHERE type = 'capacity.phase_changed' "
+                        "AND capacity_uid = (SELECT uid FROM capacity WHERE name = 'e2e-m' AND ended_at IS NULL); COMMIT")
+                alerts.fires("A2pCapacityIsStuck")
+            ready("namespace.e2e-m")
+
+        say("--- the database is lost, after requests that are newer than its nightly copy")
+        with alerts.only("A2pGivesNoNumbers"):
+            say(f"    {by_hand('a2p-backup', 'a2p-database').strip()}")
+            stage.owner.merge(stage.submit("alice", "POST", path, cache("e2e-l")))
+            ready("cache.e2e-l")
+
+            def recorded():
+                return sql("SELECT json_build_object('agents', (SELECT json_agg(json_build_array(a.id, a.name, a.owner, a.status, a.profile, p.document) ORDER BY a.name) FROM agent a "
+                           "JOIN policy p ON p.agent_id = a.id AND p.version = a.policy_version), 'capacities', (SELECT json_agg(json_build_array(c.kind, c.name, a.name, c.module, c.format, c.placement, "
+                           "CASE WHEN c.format > 1 THEN c.uid END) ORDER BY c.kind, c.name) FROM capacity c JOIN agent a ON a.id = c.agent_id WHERE c.ended_at IS NULL))")
+            before = recorded()
+            kubectl("scale", "deployment", "a2p-server", "-n", "a2p", "--replicas=0")
+            until("no server is left", lambda n: not n, lambda: kubectl("get", "pods", "-n", "a2p", "-l", "app=a2p-server", "-o", "name"), 120)
+            run("scripts/database.sh", "drop", "e2e")
+            run("scripts/database.sh", "create", "e2e")
+            run("scripts/database.sh", "fetch", str(stage.dir / "nightly.dump"), env=for_cluster)
+            empty = re.search(r"the former one is (\S+),", run("scripts/database.sh", "restore", str(stage.dir / "nightly.dump"), env=for_cluster))[1]
+            run("scripts/database.sh", "drop", empty)
+            check("the copy does not have the newest one", recorded() != before)
+            stage.config |= {"placements": places, "offerings": offerings}
+            (stage.dir / "config.json").write_text(json.dumps(stage.config))
+            say(f"    {run(stage.tool, 'registry', 'import', '--config', str(stage.dir / 'config.json'), '--database', str(stage.database / 'admin.url'), '--apply').splitlines()[-1]}")
+            check(f"{len(before['agents'])} agents with their policies, and {len(before['capacities'])} Capacities with their owners, are those of before", recorded() == before, (before, recorded()))
+            alerts.fires("A2pGivesNoNumbers", limit=420)
+            kubectl("scale", "deployment", "a2p-server", "-n", "a2p", "--replicas=2")
+            until("two servers serve", lambda n: n == 2, lambda: len(servers()), 180)
+            ready(*redis, *attachments, "cache.e2e-l")
+
+        say("--- an agent has room for one, and asks for two at once")
+        stage.declares("bob", V1, placements=["local-b"], kinds={"redis": {}, "cache": {"max_capacities": 1}})
+        with ThreadPoolExecutor(2) as pool:
+            got = list(pool.map(lambda name: stage.call("bob", "POST", path, cache(name)), ("e2e-y", "e2e-z")))
+        found = sorted((status, "" if status == 202 else answer["messages"][0]["code"]) for status, answer, _ in got)
+        check("one is accepted", found == [(200, "limit_exceeded"), (202, "")], found)
+        stage.owner.close(next(answer["receipt"]["change"]["number"] for status, answer, _ in got if status == 202))
+
+        say("--- each owner releases its own")
+        released(stage, *(("alice", identity) for identity in attachments))
+        released(stage, *((agent, identity) for identity, agent in redis.items()), *(("alice", identity) for identity in ("namespace.e2e-n", "namespace.e2e-m", "cache.e2e-l")))
+        said = pods.everything()
+        looked = [*stage.tokens.values(), *stage.keys, *watched, secret("a2p", "a2p-renewer")["token"], *(secret(*where)["url"] for where in (("a2p", "a2p-database"), ("a2p-database", "a2p-migration"), ("a2p-database", "a2p-backup")))]
+        check(f"none of {len(looked)} tokens, keys and connection strings is in what the pods say", '"msg":"write"' in said and not [s for s in looked if s in said])
+    # They were in the calls of other servers than the one whose log is read at the end.
+    stage.former += [*stage.keys[earlier:], *watched]
+    del stage.keys[earlier:]
 
 
 def upgrade(stage):
@@ -4469,7 +4923,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage, "placements": placements, "upgrade": upgrade}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage, "placements": placements, "operation": operation, "upgrade": upgrade}
 
 
 def main():

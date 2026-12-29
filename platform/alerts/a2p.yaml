@@ -14,6 +14,7 @@ groups:
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pdeliverystandsstill
       - alert: A2pObservationStandsStill
         expr: max by (module) (a2p_observation_age_seconds) > 300
+        for: 1m # servers that were stopped begin with old ones
         labels: {severity: page}
         annotations:
           summary: "Nobody looked at a Capacity of the module {{ $labels.module }} for {{ $value | humanizeDuration }}."
@@ -37,10 +38,10 @@ groups:
         annotations:
           summary: "The credential of a2p for {{ $labels.credential }} ends in {{ $value | humanizeDuration }}, and nothing renewed it."
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcredentialends
-      # A renewal of the GitLab token can take two minutes, in which the former one is refused.
+      # A renewal of the GitLab token can take two minutes, in which the former one is refused. The query sees them for two more.
       - alert: A2pCredentialIsRefused
         expr: sum by (system) (increase(a2p_upstream_call_duration_seconds_count{result="refused", system=~"gitlab|kubernetes"}[2m])) > 0
-        for: 3m
+        for: 5m
         labels: {severity: page}
         annotations:
           summary: "{{ $labels.system }} refuses a2p."
