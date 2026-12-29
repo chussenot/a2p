@@ -63,7 +63,7 @@ This page gives containers a greater default limit of memory with version 2 of `
    ```
 
    ```text
-   main_test.go:886: kubernetes/namespace/2 has changed, or is new: its sum is 2f8fc0adfbe71d1a0b485a7a93e392c0b572ffca866e71ae742eb76fbbd49cfa
+   …: kubernetes/namespace/2 has changed, or is new: its sum is f34b27ddbd3957224f2ee5418c345f00039963a4a0e1b7c2e76bfdcbfd819a57
    ```
 
    Add it to `used` in [`main_test.go`](../../cmd/a2p-terraform/main_test.go). From then on the test refuses a change of this version. While it is on no

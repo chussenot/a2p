@@ -493,7 +493,7 @@ An object with `code` and `content`.
 |---|---|
 | 400 | `invalid_request`, `invalid_profile_url` |
 | 401 | `unauthorized` |
-| 403 | `forbidden`: the kind is not in the policy or not in the negotiated version, the profile is another agent's, or the refusal has no code in the negotiated version |
+| 403 | `forbidden`: the kind is not in the policy or not in the negotiated version, or has no plan and is in no [placement](cli.md#placements) of the policy, the profile is another agent's, or the refusal has no code in the negotiated version |
 | 404, 405 | `not_found`, `method_not_allowed` |
 | 409 | `idempotency_key_reused` |
 | 413, 415 | `body_too_large` (64 KiB), `unsupported_media_type` |

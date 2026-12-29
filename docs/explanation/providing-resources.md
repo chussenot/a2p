@@ -18,7 +18,7 @@ tool: an [offering](../reference/cli.md#offerings) names it. A Capacity is: its 
 | Written in | Manifests in `platform/`, and in `capacity/argocd/` what agents request from an offering | Crossplane objects in `platform/`, which Argo CD applies | `terraform/platform/`, and in `capacity/terraform/` what agents request from an offering |
 | Applied by | Argo CD, once the change is on GitLab's `main` | The same | A GitLab pipeline, once the change is on `main` |
 | Shows the effect first | No | No | Yes, the plan in the merge request |
-| Corrects a change made by hand | Continuously | Continuously | Only when a pipeline applies: after a merge, or when a person starts one. The daily one looks, and leaves it |
+| Corrects a change made by hand | Continuously | Continuously | Only when a pipeline applies: after a merge, or when a person starts one. The daily one looks at what has a state of its own, and leaves it |
 | How to | [Change what runs](../how-to/run-platform.md#change-what-runs) | [Add or remove a GitLab group](../how-to/manage-gitlab-groups.md) | [Provide resources with Terraform](../how-to/provide-resources-with-terraform.md) |
 
 ## One owner per resource

@@ -122,7 +122,7 @@ got: same parameters, same way to connect, same client library. That is why ther
 ([scenarios](scenarios.md#d-messaging)).
 
 **Offering** is one plan of a kind: `postgresql.small`, `object-storage.standard`. The agent already writes it, `{"kind": "postgresql", "parameters": {"plan": "small"}}`, so nothing new
-is needed in a request. What is new is where it comes from. Today a plan is a row in the code; it becomes a declaration of the operator that names the settings, the module and the placements.
+is needed in a request. What is new is where it comes from. A plan was a row in the code. Now an operator can declare others, each with its settings, its module and its placements.
 A kind without plans, as `namespace`, has one offering. The settings are written into the file, `capacity/<module>/<placement>/<kind>/<name>.json`, so that a reviewer reads real numbers, as
 [ADR-0014](../decisions/0014-services-and-attachments.md) decided.
 
@@ -174,6 +174,8 @@ Persisting the plan again would be a second truth about the desired state.
 // renders is delivered by the control plane, and applied by its engine once it is on main.
 type Module interface {
     Describe() Description
+    // CheckOffering says, before the server listens, what the module cannot do with an offering.
+    CheckOffering(Offering, []Placement) []error
     // File is where the desired state of a Capacity is, relative to the repository.
     File(Order) string
     // Render gives its content, from the order alone: the same order gives the same bytes.

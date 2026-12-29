@@ -47,12 +47,12 @@ sequenceDiagram
     A->>A: read the file of the newest main, lock this Capacity's state
     A->>C: apply role of the placement: apply
     A->>C: plan again: what does the cloud say now?
-    A-->>G: evidence.json, without secret
-    S->>G: read evidence.json
+    A-->>G: evidence/UID.json, without secret
+    S->>G: read evidence/UID.json
 ```
 
 - **One state per Capacity**, under its `uid`, which is never used again, in a bucket of the placement's own account or project. One agent's failure, lock or slow database is nobody else's.
-- **Data in, nothing else.** The repository of the desired state holds JSON files. The root modules, the providers and the script are in the runner's image, whose digest is pinned; the pipeline's file is in a project that a2p's token
+- **Data in, nothing else.** The repository of the desired state holds JSON files. The root modules, the providers and the script are in the runner's image, whose digest is pinned; the pipeline's file is on a protected branch that a2p's token
   cannot write. A branch can therefore change values, which are checked against a schema, and no code. What [ADR-0007](../decisions/0007-git-only-writes.md) left open is then closed for requests of agents. `terraform/platform` is still code of the repository, planned with a role that only reads the cluster of today.
 - **An apply converges on the newest `main`**, not on its own commit. So order does not matter, a retry is always right, and an old pipeline cannot undo a newer one. Two for one Capacity wait for its lock.
 - **A removed file is a destroy** of that one state, and only when a commit of `main` removed it. Loss is prevented in the provider, where a removal of the block does not remove it: no `force_destroy`, protection against deletion for databases, backups that stay. A scheduled job tries a refused release again.

@@ -18,7 +18,7 @@ in ([current state](../run-plane/current-state.md)). AWS and GCP are to come, ea
 
 - **Two planes.** The control plane decides, records, delivers and says what is true. The run plane executes: GitLab's runners, Argo CD, Crossplane. It is outside the
   binary and stays there. a2p gets no scheduler and no worker.
-- **One contract, `runplane.Module`**, with six functions: describe, name the file, render it, read it back, say how to connect, observe. A module writes to nothing and
+- **One contract, `runplane.Module`**, with seven functions: describe, check an offering, name the file, render it, read it back, say how to connect, observe. A module writes to nothing and
   holds no credential of a cloud.
 - **No function applies.** The control plane delivers the file by merge request, for every module. An engine converges on `main`. So ADR-0007 holds for clouds too:
   two writes, and `TestOnlyWrites` as it is.
