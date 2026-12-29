@@ -165,6 +165,7 @@ stays `origin`, and is where this repository's pull requests are merged.
   changed them in GitLab, `scripts/gitlab.sh project` does this alone.
 - The project merges with a merge commit and without squashing: the author of a request is kept, and what a branch removed and put back on its way
   [releases nothing](../explanation/decisions/0020-terraform-per-capacity.md).
+- It merges nothing whose pipeline did not succeed. To merge a request all the same, change the file on `main` instead.
 
 A push of `main` that changes `terraform/platform/`, the pipeline or
 its template [applies that directory](provide-resources-with-terraform.md). One that changes a file in `capacity/terraform/local/`

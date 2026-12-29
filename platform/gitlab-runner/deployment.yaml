@@ -11,11 +11,12 @@ metadata:
   namespace: gitlab-runner
 data:
   config.toml: |
-    concurrent = 2
+    concurrent = 3
     check_interval = 3
 
     [[runners]]
       name = "terraform-plan"
+      limit = 2 # an apply does not wait for the plans of others
       url = "http://gitlab.gitlab.svc"
       token = "PLAN_TOKEN"
       executor = "kubernetes"
@@ -24,8 +25,8 @@ data:
         service_account = "terraform-plan"
         # shortcut: x86_64 only, name the arm64 helper on such a machine
         helper_image = "gitlab/gitlab-runner-helper:x86_64-v19.7.0"
-        # The node has every image already and cannot pull (scripts/platform.sh).
-        pull_policy = "if-not-present"
+        # The node has every image already (scripts/platform.sh). One that it lacks would be somebody else's of that name.
+        pull_policy = "never"
         cpu_request = "100m"
         memory_request = "128Mi"
         memory_limit = "1Gi"
@@ -40,7 +41,7 @@ data:
         namespace = "gitlab-runner"
         service_account = "terraform-apply"
         helper_image = "gitlab/gitlab-runner-helper:x86_64-v19.7.0"
-        pull_policy = "if-not-present"
+        pull_policy = "never"
         cpu_request = "100m"
         memory_request = "128Mi"
         memory_limit = "1Gi"

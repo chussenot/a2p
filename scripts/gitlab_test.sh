@@ -182,9 +182,10 @@ sent="$(sent)"
 # What the installation adds to a2p's configuration, and nothing else.
 jq -e --slurpfile file platform/a2p-server/config.json '. == ($file[0] * {public_url: "https://192.0.2.1:30443", agent_profile_networks: ["192.0.2.0/24"],
   gitlab: {project_id: 7, username: "a2p-server-7"}})' <<<"$(pipelines show pipelines:platform/a2p-server/config.json)" >/dev/null || fail "a2p's configuration is not the one of this installation"
-for setting in ci_config_path=.gitlab-ci.yml@root/a2p:pipelines merge_method=merge 'name=pipelines --data push_access_level=40 --data merge_access_level=0' ci_pipeline_variables_minimum_override_role=no_one_allowed auto_cancel_pending_pipelines=disabled \
+for setting in ci_config_path=.gitlab-ci.yml@root/a2p:pipelines merge_method=merge \
+  only_allow_merge_if_pipeline_succeeds=true allow_merge_on_skipped_pipeline=false "urlencode merge_commit_template=Merge branch '%\{source_branch\}' into" 'name=pipelines --data push_access_level=40 --data merge_access_level=0' ci_pipeline_variables_minimum_override_role=no_one_allowed auto_cancel_pending_pipelines=disabled \
   shared_runners_enabled=false group_runners_enabled=false forking_access_level=disabled 'ci_id_token_sub_claim_components\[\]=job_project_id --data .*=ref_type --data .*=ref --data .*=ref_protected' 'name=\* --data create_access_level=0'; do
-  grep -qE -- "--data $setting" "$tmp/calls" || fail "push does not set $setting"
+  grep -qE -- "--data[ -]$setting" "$tmp/calls" || fail "push does not set $setting"
 done
 [ "$(jq -r '.data | map_values(@base64d) | "\(.plan) \(.apply)"' "$tmp/runners-secret")" = "glrt-secret-1 glrt-secret-2" ] || fail "the Secret does not have the tokens of the runners"
 [ "$(grep -c 'runner_type=project_type --data project_id=7 .*run_untagged=false --data locked=true .*/user/runners$' "$tmp/calls")" = 2 ] || fail "the runners are not of root/a2p alone"

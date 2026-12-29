@@ -24,11 +24,6 @@ import (
 // requests are the files of this program for git, of every provider and placement.
 const requests = ":(glob)" + runplane.Root + "/terraform*/**"
 
-func isRequest(file string) bool {
-	module, _, _ := strings.Cut(strings.TrimPrefix(file, runplane.Root+"/"), "/")
-	return strings.HasPrefix(file, runplane.Root+"/") && terraform.IsModule(module)
-}
-
 // repository is the clone of the project of requests that a job has, with its whole history.
 type repository struct{ dir string }
 

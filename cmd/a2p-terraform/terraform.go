@@ -116,7 +116,7 @@ func (w workspace) run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func (w workspace) init(ctx context.Context) error {
-	_, err := w.locked(ctx, "init", "-json", "-plugin-dir="+w.providers, "-lockfile=readonly")
+	_, err := w.locked(ctx, nil, "init", "-json", "-plugin-dir="+w.providers, "-lockfile=readonly")
 	return err
 }
 
@@ -172,8 +172,8 @@ func (w workspace) show(ctx context.Context, into any, args ...string) error {
 // errStale says that the state is not the one that was planned with.
 var errStale = errors.New("the state has changed since the plan")
 
-func (w workspace) apply(ctx context.Context, file string) error {
-	_, err := w.locked(ctx, "apply", "-json", file)
+func (w workspace) apply(ctx context.Context, file string, look func() error) error {
+	_, err := w.locked(ctx, look, "apply", "-json", file)
 	var t trouble
 	if errors.As(err, &t) && t.has("Saved plan is stale") {
 		return errStale
@@ -185,16 +185,13 @@ func (w workspace) apply(ctx context.Context, file string) error {
 var held = regexp.MustCompile(`(?s)Lock Info:.*?\bID:\s+(\S+).*?\bCreated:\s+([^\n]+)`)
 
 // locked runs a command that takes the lock of the state. A lock that is older than a job can live is that of a
-// job that was killed, and is given back; for another one it waits.
-func (w workspace) locked(ctx context.Context, args ...string) ([]byte, error) {
-	for wait := false; ; wait = true {
-		with := args
-		if wait {
-			with = append([]string{args[0], "-lock-timeout=" + w.lockWait.String()}, args[1:]...)
-		}
-		out, err := w.run(ctx, with...)
+// job that was killed, and is given back; for another one it waits, and looks again at what was planned before it tries.
+func (w workspace) locked(ctx context.Context, look func() error, args ...string) ([]byte, error) {
+	var end time.Time
+	for {
+		out, err := w.run(ctx, args...)
 		var t trouble
-		if wait || !errors.As(err, &t) {
+		if !errors.As(err, &t) {
 			return out, err
 		}
 		var lock []string
@@ -203,12 +200,25 @@ func (w workspace) locked(ctx context.Context, args ...string) ([]byte, error) {
 				lock = held.FindStringSubmatch(d.Detail)
 			}
 		}
-		if lock == nil {
+		if end.IsZero() {
+			end = time.Now().Add(w.lockWait)
+		}
+		if lock == nil || time.Now().After(end) {
 			return out, err
 		}
-		if made, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", strings.TrimSpace(lock[2])); err == nil && time.Since(made) > w.jobLimit {
+		if made, bad := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", strings.TrimSpace(lock[2])); bad == nil && time.Since(made) > w.jobLimit {
 			fmt.Fprintf(w.log, "The lock %s of %s is older than %s: its job was killed. It is released.\n", lock[1], lock[2], w.jobLimit)
-			if _, err := w.run(ctx, "force-unlock", "-force", lock[1]); err != nil {
+			_, err = w.run(ctx, "force-unlock", "-force", lock[1])
+		}
+		if err != nil { // also when another job has just given back that one
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(w.lockWait / 60):
+			}
+		}
+		if look != nil {
+			if err := look(); err != nil {
 				return nil, err
 			}
 		}

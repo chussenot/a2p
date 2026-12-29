@@ -60,8 +60,8 @@ This applies `main`. Until an apply has succeeded, every plan fails at `terrafor
    three resources and destroys none.
 
 5. Merge the request in GitLab, without squashing. The pipeline of `main` applies it.
-   On a conflict, merge or rebase on your machine and push again: GitLab's own button makes
-   other commits than those you will merge on GitHub.
+   On a conflict, rebase on your machine and push again: GitLab's own button makes
+   other commits than those you will merge on GitHub, and the plan refuses a branch that has merges.
 
 6. Check the result:
 

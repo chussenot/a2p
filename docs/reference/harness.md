@@ -129,7 +129,7 @@ The two runners belong to `root/a2p` and take the jobs of no other project:
 | Image of the jobs of `a2p-terraform` | `a2p/a2p-terraform:<hash of its sources>`, from [`a2p-terraform.Dockerfile`](../../platform/terraform-image/a2p-terraform.Dockerfile). `.gitlab-ci.yml` says `unbuilt`, and `push` writes the tag |
 | Rights of the runners | [`platform/gitlab-runner/`](../../platform/gitlab-runner/). Their tokens are in the Secret `gitlab-runner/runners` |
 | Schedule | `refresh and finish`: each day at 03:17 UTC, on `main` |
-| Settings of `root/a2p` | Merges make a merge commit, without squashing; no instance or group runner; nobody sets variables for a pipeline; no pipeline is canceled for a newer one; no pipelines of forks; nobody makes a tag; the subject of an identity token begins with the number of the project whose job runs, not with its path |
+| Settings of `root/a2p` | Merges make a merge commit, without squashing, with a message that has no title; nothing is merged without a pipeline that succeeded; no instance or group runner; nobody sets variables for a pipeline; no pipeline is canceled for a newer one; no pipelines of forks; nobody makes a tag; the subject of an identity token begins with the number of the project whose job runs, not with its path |
 
 `scripts/gitlab.sh push` makes the project, the branches, the runners, the schedule and these settings.
 

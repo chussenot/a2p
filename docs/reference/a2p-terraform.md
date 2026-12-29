@@ -14,9 +14,9 @@ audience: contributors, maintainers
 
 | Command | Does |
 |---|---|
-| `plan --commit C` | Prints what the merge request with the commit C would change on the newest `main`. Changes nothing, and writes no [document](#document) |
+| `plan --commit C` | Prints what merging the commit C would change on the newest `main`, which can be more than what its branch changed. Changes nothing, and writes no [document](#document) |
 | `apply --before B --commit C` | Brings the Capacities whose files changed between B and C to what the newest `main` says of them. A file that is gone is a release. Without B, or with a B of zeros: every file on `main`, and no release |
-| `finish` | Goes on with every release that has not ended |
+| `finish` | Goes on with every release that has not ended, in another order each time |
 | `refresh` | Compares what exists with every file on `main`, and changes nothing |
 
 | Flag | Value | Default |
@@ -26,7 +26,7 @@ audience: contributors, maintainers
 | `--repository` | The clone of the project of requests, with its whole history | `.` |
 | `--modules`, `--providers` | The directories of the [root modules](#root-module) and of Terraform's providers | `/modules`, `/providers` |
 | `--evidence` | The directory for the documents. It is emptied first | `evidence` |
-| `--job-limit` | How long a job can live. An older lock is of a job that was killed: it is given back | `1h` |
+| `--job-limit` | How long a job can live. An older lock is of a job that was killed: it is given back. The program ends after nine tenths of it, with its documents, because GitLab keeps nothing of a job that it stops | `1h` |
 | `--lock-timeout` | How long to wait for the lock of a job that may live. Then `Error acquiring the state lock` | `10m` |
 | `--shard` | `N/M`: which part of the Capacities `finish` and `refresh` handle | `1/1` |
 
@@ -40,10 +40,15 @@ The log has, for each Capacity, `== <command> <id>, <uid> at <commit>`, Terrafor
 their details, and `FAILED: <uid>: <message>`. Then it counts: `apply: 2 of 3`. Its first line has the audience
 and the subject of the job's GitLab id token, never the token.
 
-The program follows the first parents of `main`, so the project of requests must merge with a merge commit or squash: with fast-forward merges every commit
-of a branch would count. `scripts/gitlab.sh` sets this on the local platform.
+The project of requests needs these settings. `scripts/gitlab.sh` makes them on the local platform:
 
-Before it changes something, the program reads `main` again. When `main` or the state changed meanwhile, it starts that
+| Setting | Why |
+|---|---|
+| Merge method: merge commit or squash | The program follows the first parents of `main`. With fast-forward merges every commit of a branch would count |
+| Pipelines must succeed, and a skipped one does not count | The plan is what says that a merge removes more than GitLab shows. Include the template first: a request without a pipeline cannot be merged |
+| Template of the merge commit's message without the title of the request | `[skip ci]` there would keep the merge from being applied |
+
+Before it changes something, the program reads `main` again, also after it waited for a lock. When `main` or the state changed meanwhile, it starts that
 Capacity again: 5 tries at most.
 
 ### What it refuses
@@ -52,6 +57,9 @@ Capacity again: 5 tries at most.
 |---|---|
 | `main has no file of <uid>, and no commit that removed one: nothing is done` | Only a commit of `main` that removes the file releases. What happened inside a merged branch does not count |
 | `<path> has no uid` | It is missing, or is not one |
+| `<path> was removed, and never had a uid` | Nothing says which Capacity it was of. One that became unreadable before it was removed is released with what it said last |
+| `the branch has merges, and GitLab does not show all that merging it does: rebase it on main` | Such a branch can say that it knows a file of `main` and lack it: its merge removes the file, though no commit and no diff does |
+| `it cannot be merged` | It is in conflict with `main` |
 | `<path> was moved from <path>: a Capacity keeps its file` | The path of a `uid` is the first one that `main` had it at |
 | `<path> was the file of another Capacity: remove that one first` | A commit replaced the `uid`. The former Capacity would end without a release. A commit that puts the former `uid` back corrects it |
 | `<path> and <path> are both for <uid or id>` | Two files have one `uid`, or one kind and name, whatever the engine |
@@ -61,7 +69,7 @@ Capacity again: 5 tries at most.
 | `<id> has ended, and does not come back: it needs a new request` | The file of a released Capacity is there again |
 | `<address> exists and is not of this Capacity: nothing is changed` | A resource with that name has another owner or `uid`, or none |
 | `<address> holds data, and this would remove it: that needs a release and a new request` | A change would replace or delete one of the `data` of the root module |
-| `<address> held data and was deleted by somebody else: it is not made again, that needs a release and a new request` | An empty one would hide the loss |
+| `<address> held data and was deleted: it is not made again, that needs a release and a new request` | By hand, or by a release that was reverted after it began. An empty one would hide the loss |
 | `the image has no version <N> of the root module for a <kind>` | Also for a release |
 | `the file means the account … and the region …, and the placement … is … and … here` | The configuration of a2p and that of the pipelines disagree |
 | `the identity of the job is in the account …, and the placement … in …` | The runner has the identity of another account |
@@ -172,7 +180,7 @@ documents says, the scheduled one included, and nothing else. When it is older t
 
 | Job | Runs on | Command | Runner | Artifact |
 |---|---|---|---|---|
-| `plan <placement>` | A merge request that changes something in `capacity/` | `plan` | `plan_tags` | None |
+| `plan <placement>` | Every merge request | `plan` | `plan_tags` | None |
 | `apply <placement>` | A push to the default branch that changes `capacity/terraform*/<placement>/`. A pipeline that a person starts for that branch: every file | `apply` | `apply_tags` | `evidence/`, kept for ever |
 | `finish <placement>` | A schedule of the default branch | `finish` | `apply_tags` | `evidence/`, 30 days |
 | `refresh <placement>` | A schedule of the default branch | `refresh` | `plan_tags` | `evidence/`, 30 days |
