@@ -31,8 +31,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. The module terraform-aws (a2p-45r.4)
 
-- [ ] 4.1 Offerings, settings, connections, evidence of a cloud, which is dated only, and the owner of the namespace of a grant, live; conformance
-- [ ] 4.2 No library of a cloud in a2p, by the test of imports
+- [x] 4.1 Offerings, settings, connections, evidence of a cloud, which is dated only, and the owner of the namespace of a grant, live; conformance
+- [x] 4.2 No library of a cloud in a2p, by the test of imports
 - Files: `internal/runplane/terraform/`, `cmd/a2p/modules.go`
 - Requirements: capacity-object-storage: Connection of an object storage; Evidence for a ready object storage; capacity-access: A grant does not follow a namespace to another agent; agent-access: a2p has no identity in a cloud
 - Depends on: 2, run-terraform-per-capacity 4
@@ -40,7 +40,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Jobs with a role (a2p-45r.5)
 
-- [ ] 5.1 Identity tokens in the pipeline, with the `sub` that `scripts/gitlab.sh` sets, one role per placement and command, the names of sessions
+- [x] 5.1 Identity tokens in the pipeline, with the `sub` that `scripts/gitlab.sh` sets, one role per placement and command, the names of sessions
 - Files: `templates/a2p-terraform.yml`, `platform/gitlab-groups/`, `docs/how-to/`
 - Requirements: cloud-placement: Execution identities are short-lived and separate; Resources tell where they come from
 - Depends on: 3

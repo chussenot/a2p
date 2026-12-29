@@ -6,7 +6,7 @@ spec:
     placement:
       description: The name of the placement, as in the configuration of a2p.
     place:
-      description: Where it is, in JSON - its provider, account and region, the backend and the settings of the provider.
+      description: Where it is, in JSON - its provider, account and region, the roles there, the backend and the settings of the provider.
     image:
       description: The image with the program, the root modules and the providers. By digest where there is a registry.
     plan_tags:

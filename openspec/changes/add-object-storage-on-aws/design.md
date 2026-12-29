@@ -62,7 +62,8 @@ The merge request of the release says both.
 
 ## What an account gives
 
-`terraform/bootstrap/aws` is applied once per account and region by its administrator, with their own credentials, never by a pipeline of a2p:
+`terraform/bootstrap/aws` is applied once per account by its administrator, with their own credentials, never by a pipeline of a2p. One account has one placement: the names of buckets do not say whose they are, so nothing would keep the
+roles of two placements apart. Its output is the document that the pipeline needs of the placement.
 
 | Resource | |
 |---|---|
@@ -72,7 +73,8 @@ The merge request of the release says both.
 | Role `a2p-apply` | Trusts protected `main` of that project with the audience `a2p:<placement>:apply`. Creates and changes buckets named `a2p-os-*` and roles under the path `/a2p/<placement>/`, only with the boundary, and only in its own account (`aws:ResourceAccount`). No bucket policy, no user, no key, no other service |
 | Policy `a2p-boundary` | The most that any role made by a2p can do: the object actions above on `a2p-os-*`, from the account itself |
 
-`a2p-apply` cannot change the boundary, itself, the providers or the state bucket's policy.
+`a2p-apply` cannot change the boundary, itself, the providers or the state bucket's policy. To *make* a bucket needs only the name and the region (`aws:RequestedRegion`): it cannot be made in another account, and what `aws:ResourceAccount` is for a bucket
+that does not exist is not documented. All roles together were tried with the life of both kinds against moto, which checks actions and resources and no condition.
 
 **What it can do if it is taken over.** It writes the trust policies of the roles it makes, and AWS has no condition that limits those. So it can make a role that somebody outside trusts, and through it read and write every bucket of this placement: the boundary limits which data, not to whom. This is the limit of least privilege here, and the reason for one account per trust domain. Where the
 account is in an organisation, a resource control policy that refuses principals from outside closes it; `prepare-production` asks for it.

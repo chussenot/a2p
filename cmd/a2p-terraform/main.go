@@ -87,7 +87,13 @@ func (j *job) start(ctx context.Context, place, before, commit, shard string) (e
 	}
 	j.module = terraform.Module(j.place.Provider)
 	j.directory = terraform.Directory(j.module, j.placement)
-	j.identity(os.Getenv("A2P_ID_TOKEN"))
+	token := os.Getenv("A2P_ID_TOKEN")
+	j.identity(token)
+	end, err := j.session(token, os.Getenv("CI_PIPELINE_ID"))
+	if err != nil {
+		return err
+	}
+	defer end()
 	// It can be in the repository, and what is in it is published as the word of this job.
 	if err := os.RemoveAll(j.evidence); err != nil {
 		return err
@@ -254,6 +260,34 @@ func (j *job) identity(token string) {
 	if err == nil && json.Unmarshal(text, &claims) == nil {
 		fmt.Fprintf(j.log, "identity: audience %v, subject %s\n", claims.Audience, claims.Subject)
 	}
+}
+
+// session tells Terraform how to be the role of the placement in its account of AWS: the backend and the provider both
+// exchange the token of the job for a session of an hour, and nothing that lives longer exists. The name leads from the
+// audit log of the account to the pipeline.
+func (j *job) session(token, pipeline string) (end func(), err error) {
+	end = func() {}
+	if j.place.Provider != "aws" {
+		return end, nil
+	}
+	command := "apply"
+	if j.looks() {
+		command = "plan"
+	}
+	role := j.place.Roles[command]
+	if !strings.HasPrefix(role, "arn:aws:iam::"+j.place.Account+":role/") {
+		return end, fmt.Errorf("the placement %s names no role of its account for %s", j.placement, command)
+	}
+	if token == "" || pipeline == "" {
+		return end, errors.New("the job has no identity token, or no pipeline")
+	}
+	file, err := os.CreateTemp("", "identity-") // for this user only
+	if err != nil {
+		return end, err
+	}
+	_, err = file.WriteString(token)
+	j.env = []string{"AWS_ROLE_ARN=" + role, "AWS_WEB_IDENTITY_TOKEN_FILE=" + file.Name(), "AWS_ROLE_SESSION_NAME=a2p-" + pipeline + "-" + j.command}
+	return func() { _ = os.Remove(file.Name()) }, errors.Join(err, file.Close())
 }
 
 const inCluster = "/var/run/secrets/kubernetes.io/serviceaccount/"

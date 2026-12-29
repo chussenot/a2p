@@ -23,6 +23,8 @@ type place struct {
 	Provider string `json:"provider"`
 	Account  string `json:"account"`
 	Region   string `json:"region"`
+	// Roles are those of the account of AWS that a job takes with its identity token, for plan and for apply.
+	Roles map[string]string `json:"roles"`
 	// Workloads is what a root module has to know of the pods that may use a Capacity, such as who issues their tokens.
 	Workloads object `json:"workloads"`
 	Terraform struct {
@@ -60,6 +62,7 @@ type job struct {
 	jobLimit  time.Duration // how long a job can live
 	lockWait  time.Duration // how long it waits for the lock of another one
 	log       io.Writer
+	env       []string // of Terraform, beside that of the job
 	// stateExists asks the cluster for the Secret of a state.
 	stateExists func(ctx context.Context, namespace, name string) (bool, error)
 
@@ -377,7 +380,7 @@ func (j *job) find(ctx context.Context, m root, values object) (found map[string
 
 func (j *job) workspace() (workspace, func(), error) {
 	dir, err := os.MkdirTemp("", "a2p-terraform-")
-	return workspace{dir, j.providers, j.jobLimit, j.lockWait, j.log}, func() { _ = os.RemoveAll(dir) }, err
+	return workspace{dir, j.providers, j.jobLimit, j.lockWait, j.log, j.env}, func() { _ = os.RemoveAll(dir) }, err
 }
 
 // execution is the work on one Capacity, in one workspace.

@@ -14,6 +14,7 @@ audience: contributors
 - [Add or remove a GitLab group](manage-gitlab-groups.md)
 - [Provide resources with Terraform](provide-resources-with-terraform.md)
 - [Write a root module](write-a-root-module.md)
+- [Prepare an AWS account](prepare-an-aws-account.md)
 - [Repair a Capacity that Terraform makes](repair-a-terraform-capacity.md)
 - [Run the database](run-the-database.md)
 - [Run the server](run-the-server.md)

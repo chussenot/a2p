@@ -68,7 +68,7 @@ and what runs in the kind cluster: Argo CD (`platform/argocd/install.yaml`), Cro
 (`platform/crossplane/Chart.yaml`), its provider for GitLab
 (`platform/gitlab-provider/provider.yaml`), GitLab (the image of
 `platform/gitlab/gitlab.yaml`), its runner (`platform/gitlab-runner/deployment.yaml`), PostgreSQL
-(`platform/a2p-database/postgresql.yaml`, and `scripts/with-postgres.sh` for the tests), the services of agents (`platform/<kind>/values.yaml`), Terraform's Kubernetes provider (`terraform/platform/versions.tf`, and each root module in `terraform/modules/`), and next to the cluster
+(`platform/a2p-database/postgresql.yaml`, and `scripts/with-postgres.sh` for the tests), the services of agents (`platform/<kind>/values.yaml`), Terraform's providers (`terraform/platform/versions.tf`, each root module in `terraform/modules/`, and `terraform/bootstrap/`), and next to the cluster
 the package registry (`registry_image` in `scripts/platform.sh`).
 
 ## CI workflows
@@ -309,7 +309,7 @@ version; before 1.0.0, Cocogitto bumps the minor version instead.
 | `.codex/` | Codex hooks and configuration written by `bd init` |
 | `platform/` | What runs in the kind cluster: Argo CD (`argocd/`), what it installs (`apps/`, `root.yaml`), the Crossplane chart (`crossplane/`), GitLab (`gitlab/`), Crossplane's provider for GitLab (`gitlab-provider/`), the GitLab groups (`gitlab-groups/`), GitLab's runner (`gitlab-runner/`), the two images of the Terraform jobs (`terraform-image/`), the image of the attachments' jobs (`attach-image/`), the identity of `a2p serve`, the admission policies and the Argo CD projects (`a2p/`), the charts of a cache, of a redis, of a postgresql, of a mysql, of a rabbitmq, of a kafka and of an attachment (`cache/`, `redis/`, `postgresql/`, `mysql/`, `rabbitmq/`, `kafka/`, `attachment/`), and the groups, caches, redis, postgresql, mysql, rabbitmq, kafka and attachments agents requested (`a2p-groups/`, `a2p-caches/`, `a2p-redis/`, `a2p-postgresql/`, `a2p-mysql/`, `a2p-rabbitmq/`, `a2p-kafka/`, `a2p-attachments/`) |
 | `capacity/` | What agents requested from an [offering](cli.md#offerings), by module and placement: `argocd/local/`, `terraform/local/` (in GitLab only), and `argocd/local-b/` as an example |
-| `terraform/` | `platform/`, a directory that GitLab CI applies, and `modules/`, the [root modules](a2p-terraform.md#root-module) of requested Capacities |
+| `terraform/` | `platform/`, a directory that GitLab CI applies, and `modules/`, the [root modules](a2p-terraform.md#root-module) of requested Capacities. `bootstrap/` is for the [administrator of an account](../how-to/prepare-an-aws-account.md), and no pipeline applies it |
 | `backstage/` | The only TypeScript ([ADR-0015](../explanation/decisions/0015-go-server-typescript-plugin.md)): the entity provider and the card for Backstage (`plugins/`), and the application that tests them (`packages/`), which is not a Backstage to deploy |
 | `templates/`, `.gitlab-ci.yml` | The GitLab CI templates for a Terraform directory and for `a2p-terraform`, and the pipeline that includes them |
 | `scripts/` | The docs gate, the MkDocs hooks, the release-notes extractor, the resource tracker, the disk trim, the kind cluster and its platform, the push to its GitLab and the provider's token, what `a2p serve` needs to run, self-tests |

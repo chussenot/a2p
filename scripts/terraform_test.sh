@@ -10,20 +10,25 @@ terraform fmt -check -diff -recursive terraform || fail "run: terraform fmt -rec
 terraform -chdir=terraform/platform init -backend=false -input=false -lockfile=readonly >/dev/null
 terraform -chdir=terraform/platform validate -no-color >/dev/null
 
-# The root modules of a2p-terraform. What one declares is compared with terraform/tests/, by a provider that asks nobody.
+# The root modules of a2p-terraform, and what prepares an account for them. What one declares is compared with terraform/tests/, by a provider that asks nobody.
 modules="$(mktemp -d)"
 trap 'rm -rf "$modules"' EXIT
 export TF_PLUGIN_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/a2p/terraform-providers"
 mkdir -p "$TF_PLUGIN_CACHE_DIR"
-for module in terraform/modules/*/*/*; do
-  copy="$modules/${module#terraform/modules/}"
+for module in terraform/modules/*/*/* terraform/bootstrap/*; do
+  name="${module#terraform/}"
+  copy="$modules/$name"
   mkdir -p "$copy"
   cp -R "$module/." "$copy"
-  tests="${module/modules/tests}"
+  tests="terraform/tests/${name#modules/}"
   if [ -d "$tests" ]; then cp "$tests"/* "$copy"; fi
+  dirs=("$copy")
   # `find` runs with the lock file of its module.
-  cp "$module/.terraform.lock.hcl" "$copy/find"
-  for dir in "$copy" "$copy/find"; do
+  if [ -d "$copy/find" ]; then
+    cp "$module/.terraform.lock.hcl" "$copy/find"
+    dirs+=("$copy/find")
+  fi
+  for dir in "${dirs[@]}"; do
     terraform -chdir="$dir" init -backend=false -input=false -lockfile=readonly >/dev/null
     terraform -chdir="$dir" validate -no-color >/dev/null
   done

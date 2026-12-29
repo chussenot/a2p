@@ -908,6 +908,21 @@ func TestStateInACluster(t *testing.T) {
 	}
 }
 
+// What a project has among its variables does not come before what the job says.
+func TestEnvironmentOfTerraform(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "terraform"), []byte("#!/bin/sh\nenv\n"), 0o700); err != nil { //nolint:gosec // it is run
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("AWS_ACCESS_KEY_ID", "a-key-of-the-project")
+	t.Setenv("TF_VAR_capacity", "another")
+	said, err := workspace{dir: bin, log: t.Output(), env: []string{"AWS_ROLE_ARN=arn"}}.run(t.Context(), "plan")
+	if err != nil || strings.Contains(string(said), "a-key-of-the-project") || strings.Contains(string(said), "TF_VAR_capacity") || !strings.Contains(string(said), "AWS_ROLE_ARN=arn\n") {
+		t.Errorf("%s, %v", said, err)
+	}
+}
+
 // With the check of files switched off, a value is text all the same.
 func TestExpressionIsText(t *testing.T) {
 	const value = `${file("/etc/hostname")}`
@@ -932,6 +947,46 @@ func TestIdentity(t *testing.T) {
 	j.identity("head." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".signature")
 	if want := "identity: audience a2p:local:plan, subject job_project_id:7:ref_protected:true\n"; log.String() != want {
 		t.Errorf("the log says %q", &log)
+	}
+}
+
+// Which role a command takes, and that no other one can be meant.
+func TestSession(t *testing.T) {
+	roles := map[string]string{"plan": "arn:aws:iam::111122223333:role/a2p-plan", "apply": "arn:aws:iam::111122223333:role/a2p-apply"}
+	for command, role := range map[string]string{"plan": "plan", "refresh": "plan", "apply": "apply", "finish": "apply"} {
+		j := &job{command: command, placement: "aws-dev-eu", place: place{Provider: "aws", Account: "111122223333", Roles: roles}}
+		end, err := j.session("a.b.c", "42")
+		if err != nil || len(j.env) != 3 || j.env[0] != "AWS_ROLE_ARN="+roles[role] || j.env[2] != "AWS_ROLE_SESSION_NAME=a2p-42-"+command {
+			t.Fatalf("%s: %v, %v", command, j.env, err)
+		}
+		file := strings.TrimPrefix(j.env[1], "AWS_WEB_IDENTITY_TOKEN_FILE=")
+		info, err := os.Stat(file)
+		if content, _ := os.ReadFile(file); err != nil || string(content) != "a.b.c" || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: the file of the token has %q, %v, %v", command, content, info, err)
+		}
+		if end(); exec.Command("test", "-e", file).Run() == nil {
+			t.Errorf("%s: the token is left", command)
+		}
+	}
+	for name, tt := range map[string]struct {
+		place           place
+		token, pipeline string
+	}{
+		"no role":            {place{Provider: "aws", Account: "111122223333"}, "a.b.c", "42"},
+		"of another account": {place{Provider: "aws", Account: "999999999999", Roles: roles}, "a.b.c", "42"},
+		"of any account":     {place{Provider: "aws", Roles: roles}, "a.b.c", "42"},
+		"no token":           {place{Provider: "aws", Account: "111122223333", Roles: roles}, "", "42"},
+		"no pipeline":        {place{Provider: "aws", Account: "111122223333", Roles: roles}, "a.b.c", ""},
+	} {
+		j := &job{command: "apply", placement: "aws-dev-eu", place: tt.place}
+		if _, err := j.session(tt.token, tt.pipeline); err == nil || j.env != nil {
+			t.Errorf("%s: %v, %v", name, j.env, err)
+		}
+	}
+	if j := (&job{command: "apply", place: place{Provider: "kubernetes"}}); true {
+		if _, err := j.session("", ""); err != nil || j.env != nil {
+			t.Errorf("in the cluster: %v, %v", j.env, err)
+		}
 	}
 }
 

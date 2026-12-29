@@ -1,0 +1,20 @@
+{
+  "Statement": [
+    {
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "gitlab.example.com:aud": "a2p:aws-dev-eu:plan"
+        },
+        "StringLike": {
+          "gitlab.example.com:sub": "job_project_id:4:*"
+        }
+      },
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::111122223333:oidc-provider/gitlab.example.com"
+      }
+    }
+  ],
+  "Version": "2012-10-17"
+}

@@ -23,6 +23,7 @@ type workspace struct {
 	jobLimit  time.Duration
 	lockWait  time.Duration
 	log       io.Writer
+	env       []string
 }
 
 // object is a member of a configuration in JSON.
@@ -82,11 +83,12 @@ func (w workspace) run(ctx context.Context, args ...string) ([]byte, error) {
 	// Terraform ends what it began and gives back its lock when it is interrupted.
 	c.Cancel, c.WaitDelay = func() error { return c.Process.Signal(os.Interrupt) }, time.Minute
 	for _, variable := range os.Environ() {
-		if !strings.HasPrefix(variable, "TF_") {
+		// A key among the variables of a project would come before the role of the job.
+		if !strings.HasPrefix(variable, "TF_") && !strings.HasPrefix(variable, "AWS_") {
 			c.Env = append(c.Env, variable)
 		}
 	}
-	c.Env = append(c.Env, "TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DISABLE=1")
+	c.Env = append(append(c.Env, "TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DISABLE=1"), w.env...)
 	err := c.Run()
 	if err == nil {
 		return out.Bytes(), nil

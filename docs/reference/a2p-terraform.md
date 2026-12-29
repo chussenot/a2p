@@ -6,7 +6,7 @@ audience: contributors, maintainers
 
 # Terraform for each Capacity
 
-`a2p-terraform` runs Terraform in GitLab's jobs for the Capacities of the module `terraform` that an
+`a2p-terraform` runs Terraform in GitLab's jobs for the Capacities of the modules `terraform` and `terraform-aws` that an
 [offering](cli.md#offerings) made: each has a file, a state and a lock of its own
 ([why](../explanation/decisions/0020-terraform-per-capacity.md)). `a2p serve` never starts it.
 
@@ -147,7 +147,7 @@ reads it there. An unknown member is an error, and so are more than 64 KiB.
 
 | Member | Value |
 |---|---|
-| `schema`, `module` | `1`, `terraform` |
+| `schema`, `module` | `1`, and the module whose file this is |
 | `uid`, `capacity`, `placement` | Whose it is |
 | `revision` | The commit of `main` that was read, which can be newer than the one that started the job |
 | `action` | `apply`, `finish` or `refresh` |
@@ -163,7 +163,8 @@ It has no attribute of a resource and no secret.
 
 a2p reads the document of the pipeline that carried out the accepted commit, of the last pipeline that a person started
 since, and of the last schedule that ended. It counts only when its `revision` has the accepted commit. The resources of
-a `namespace` are read from Kubernetes instead ([phases](capacity-api.md#phases)).
+a `namespace` are read from Kubernetes instead ([phases](capacity-api.md#phases)). Of what is in a cloud, a2p knows what the newest of these
+documents says, the scheduled one included, and nothing else. When it is older than the placement allows, the phase is `unknown`.
 
 ## Jobs
 
@@ -196,17 +197,19 @@ The project that includes the template is not the project of requests: [how the 
 |---|---|
 | `provider` | The directory of the root modules: `kubernetes` or `aws` |
 | `account`, `region` | Of the cloud. Empty for a cluster |
+| `roles` | For `aws`, and needed there: `plan`, the role that `plan` and `refresh` take, and `apply`, the one for `apply` and `finish`. Both are in the account |
 | `workloads` | What a root module must know of the pods that use a Capacity. For `aws`: `issuer`, the address of who issues the tokens of the cluster. Absent when no root module needs it |
 | `terraform.backend` | A backend of Terraform. `{uid}` must be in it, and becomes the id of the Capacity |
 | `terraform.provider` | The settings of each provider of the root modules, by its name |
 
-An unknown member is an error. The variables `TF_*` of a job do not reach Terraform.
+An unknown member is an error. The variables `TF_*` and `AWS_*` of a job do not reach Terraform.
 
 For an account of AWS, the state is an object in a bucket that its administrator made:
 
 ```json
 {
   "provider": "aws", "account": "111122223333", "region": "eu-west-1",
+  "roles": {"plan": "arn:aws:iam::111122223333:role/a2p-plan", "apply": "arn:aws:iam::111122223333:role/a2p-apply"},
   "workloads": {"issuer": "https://oidc.example.com/id/a2p"},
   "terraform": {
     "backend": {"s3": {"bucket": "a2p-state", "key": "capacity/{uid}.tfstate", "region": "eu-west-1", "use_lockfile": true}},
@@ -214,6 +217,11 @@ For an account of AWS, the state is an object in a bucket that its administrator
   }
 }
 ```
+
+The job exchanges its token for a session of one hour of that role, called `a2p-<pipeline>-<command>`, for Terraform's backend and provider alike. It has no key, and
+does not start without a role, a token and the number of its pipeline.
+
+[How to prepare an account](../how-to/prepare-an-aws-account.md) gives this document as an output.
 
 For the placement `local`, the state is the Secret `tfstate-default-<uid>-state` and its lock the Lease
 `lock-tfstate-default-<uid>-state`, both in the namespace `terraform`.
