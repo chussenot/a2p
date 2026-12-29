@@ -80,6 +80,7 @@ nav:
       - Repair a Capacity that Terraform makes: how-to/repair-a-terraform-capacity.md
       - Run the database: how-to/run-the-database.md
       - Run the server: how-to/run-the-server.md
+      - Run a2p in the cluster: how-to/run-a2p-in-the-cluster.md
       - Manage agents: how-to/manage-agents.md
       - Offer a plan: how-to/offer-a-plan.md
       - Manage readers: how-to/manage-readers.md

@@ -1,0 +1,91 @@
+# A copy of the database every night, on a volume of its own, by a login that can only read. The last 14 stay.
+# scripts/database.sh fetch brings the latest one to this machine. On this cluster both volumes are on one disk: it
+# protects from a lost database, not from a lost machine.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: a2p-backups
+  namespace: a2p-database
+  annotations:
+    # No commit can remove a copy.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    # Its volume is made with the first copy. Until then the claim waits, and the Application would never be healthy.
+    argocd.argoproj.io/ignore-healthcheck: "true"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: a2p-backup
+  namespace: a2p-database
+spec:
+  schedule: "13 1 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70 # postgres in this image
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: postgres:18.7-alpine # not older than the server's: pg_dump refuses a newer one
+              imagePullPolicy: IfNotPresent
+              # A copy has its name only when it is whole. The names have the time first, so that they sort by age.
+              command:
+                - bash
+                - -euo
+                - pipefail
+                - -c
+                - |
+                  umask 077
+                  cd /backups
+                  rm -f ./*.new
+                  file="a2p-$(date -u +%Y%m%dT%H%M%SZ).dump"
+                  # The password is not for a command line.
+                  [[ "$(cat /run/a2p/database/url)" =~ ^(postgres://[^:]+):([^@]+)(@.*)$ ]]
+                  PGPASSWORD="${BASH_REMATCH[2]}" pg_dump --format=custom --file "$file.new" "${BASH_REMATCH[1]}${BASH_REMATCH[3]}"
+                  pg_restore --file=/dev/null "$file.new"
+                  sync "$file.new"
+                  mv "$file.new" "$file"
+                  echo "$file: $(stat -c %s "$file") bytes"
+                  find . -name 'a2p-*.dump' | sort -r | tail -n +15 | xargs -r rm -f
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - {name: backups, mountPath: /backups}
+                - {name: database, mountPath: /run/a2p/database, readOnly: true}
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: a2p-backups
+            - name: database
+              secret:
+                secretName: a2p-backup
+                defaultMode: 0440

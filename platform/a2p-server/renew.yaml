@@ -1,0 +1,90 @@
+# Once a day: another token of a2p for GitLab, and one for this job, when 10 days of 30 are left (cmd/a2p-renew).
+# GitLab revokes the former one at once, so for about a minute, until the servers have the new one, it refuses them.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: renewer
+  namespace: a2p
+---
+# It reads and replaces these two Secrets, and can make and list none.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: a2p-renewer
+  namespace: a2p
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [a2p-gitlab, a2p-renewer]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: a2p-renewer
+  namespace: a2p
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: a2p-renewer
+subjects:
+  - kind: ServiceAccount
+    name: renewer
+    namespace: a2p
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: a2p-renew
+  namespace: a2p
+spec:
+  schedule: "41 4 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # Not repeated before the next day: a rotation whose answer was lost must not be.
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      template:
+        spec:
+          serviceAccountName: renewer
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: renew
+              image: a2p/a2p:unbuilt
+              imagePullPolicy: IfNotPresent
+              command: [/usr/local/bin/a2p-renew, --config, /etc/a2p/config.json]
+              env:
+                - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/run/a2p/authorities"}
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - {name: config, mountPath: /etc/a2p, readOnly: true}
+                - {name: authorities, mountPath: /run/a2p/authorities, readOnly: true}
+          volumes:
+            - name: config
+              configMap:
+                name: a2p-server
+            - name: authorities
+              configMap:
+                name: a2p-authorities
+                optional: true

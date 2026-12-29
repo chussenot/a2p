@@ -17,6 +17,7 @@ audience: contributors
 - [Repair a Capacity that Terraform makes](repair-a-terraform-capacity.md)
 - [Run the database](run-the-database.md)
 - [Run the server](run-the-server.md)
+- [Run a2p in the cluster](run-a2p-in-the-cluster.md)
 - [Manage agents](manage-agents.md)
 - [Offer a plan](offer-a-plan.md)
 - [Manage readers](manage-readers.md)

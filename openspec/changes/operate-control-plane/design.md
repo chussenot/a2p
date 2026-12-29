@@ -44,7 +44,8 @@ waits 5 seconds first, so that no balancer still sends it a call.
 
 - **Migration**: a job before each delivery (`PreSync`), with the login of an administrator of its own, `platform`, in the namespace of the database. The server's login cannot do it. A migration that fails leaves the former servers.
 - **Image**: the program alone, without a shell. Its tag is a hash of what it is built from, which `scripts/gitlab.sh` writes into the manifest in the protected branch that has the pipeline already, since no registry gives a digest here. So a rollout, and the way back, are commits, and a request of an agent can name no image.
-- **Configuration and Secrets** are made by `scripts/a2p.sh cluster`, which `scripts/platform.sh up` calls: the number of the project in GitLab is not known before. Four objects, by who reads them: `a2p-server` (ConfigMap) and `a2p-server` (the database, the certificate) for the server, `a2p-gitlab` (its token) for the server and the renewal, `a2p-renewer` for the renewal.
+- **Configuration**: `platform/a2p-server/config.json`, in Git and reviewed. The name of the ConfigMap has a hash of it, so another one replaces the servers, and the way back is a commit. What only an installation knows, the number of the project in GitLab, the address of the node and the network of this machine, is written into it together with the names of the images.
+- **Secrets** are made by `scripts/a2p.sh cluster`, which `scripts/platform.sh up` calls: `a2p-database` and `a2p-certificate` for the servers, `a2p-gitlab` (a token) for them and the renewal, `a2p-renewer` for the renewal. The logins of the migration and of the backup are in the namespace of the database.
 - **Replicas can be set to 0** for a restore: Argo CD leaves the number as it finds it.
 
 The scripts that run a2p on the machine stay for development, with a token of their own.
@@ -61,7 +62,7 @@ A server that does not listen on loopback fetches profiles from public addresses
 | Kubernetes token | The cluster: a projected token | an hour, by itself |
 | GitLab token | The job `a2p-renew` of the platform, once a day | when 10 of 30 days are left |
 | The job's own GitLab token | The same job, after that of a2p | the same |
-| Database password | Nobody: it has no end. `scripts/a2p.sh cluster` gives another one after a leak | |
+| Database password | Nobody: it has no end. `scripts/database.sh setup` gives another one after a leak, once its file is removed | |
 | Tokens of agents | The administrator, as today | their choice; the metric says when |
 
 **Who may renew.** GitLab lets a fine-grained token rotate itself only when the token has that right, and then a2p would have it: whoever steals the token could keep it for ever and lock a2p out. So the job has an account of its own, a Maintainer of the project, whose token has one permission: to rotate the tokens of the project's service accounts. It can read no file and merge nothing. A thief of it

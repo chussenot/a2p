@@ -1,0 +1,136 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: a2p-server
+  namespace: a2p
+spec:
+  # Also on the node's own address, for the agents on the machine.
+  type: NodePort
+  selector:
+    app: a2p-server
+  ports:
+    - {name: https, port: 443, targetPort: https, nodePort: 30443}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: a2p-server
+  namespace: a2p
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: a2p-server
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: a2p-server
+  namespace: a2p
+spec:
+  # Argo CD leaves another number as it is: a restore of the database needs 0 (platform/apps/a2p-server.yaml).
+  replicas: 2
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: a2p-server
+  template:
+    metadata:
+      labels:
+        app: a2p-server
+    spec:
+      serviceAccountName: server
+      # The token below is replaced every hour; the one that Kubernetes mounts by itself says that it lasts a year.
+      automountServiceAccountToken: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: a2p-server
+      # 5 seconds in which no new call comes any more, and the 50 in which the server ends those it has.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: a2p
+          image: a2p/a2p:unbuilt
+          imagePullPolicy: IfNotPresent
+          args: [serve, --config, /etc/a2p/config.json]
+          env:
+            # The public authorities of the image, and those of the platform, if it has any.
+            - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/run/a2p/authorities"}
+          ports:
+            - {name: https, containerPort: 8443}
+            - {name: metrics, containerPort: 9090}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          # Not /readyz: agents are served while GitLab is away.
+          readinessProbe:
+            httpGet: {path: /servez, port: https, scheme: HTTPS}
+            periodSeconds: 2
+            timeoutSeconds: 11
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: https, scheme: HTTPS}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: config, mountPath: /etc/a2p, readOnly: true}
+            - {name: database, mountPath: /run/a2p/database, readOnly: true}
+            - {name: gitlab, mountPath: /run/a2p/gitlab, readOnly: true}
+            - {name: kubernetes, mountPath: /run/a2p/kubernetes, readOnly: true}
+            - {name: certificate, mountPath: /run/a2p/certificate, readOnly: true}
+            - {name: authorities, mountPath: /run/a2p/authorities, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: a2p-server
+        - name: database
+          secret:
+            secretName: a2p-database
+            defaultMode: 0440
+        # Without the number of the token and of its account, which only the renewal needs.
+        - name: gitlab
+          secret:
+            secretName: a2p-gitlab
+            defaultMode: 0440
+            items: [{key: token, path: token}, {key: expires, path: expires}]
+        - name: certificate
+          secret:
+            secretName: a2p-certificate
+            defaultMode: 0440
+        - name: authorities
+          configMap:
+            name: a2p-authorities
+            optional: true
+        - name: kubernetes
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]

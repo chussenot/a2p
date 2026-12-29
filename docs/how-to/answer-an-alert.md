@@ -64,7 +64,9 @@ Nothing renewed the credential, and a2p stops when it ends. The label says which
 
 | `credential` | Renew it |
 |---|---|
-| `gitlab`, `kubernetes` | [Rotate the tokens](run-the-server.md#rotate-the-tokens). A server reads the new ones at its next call |
+| `gitlab`, in the cluster | The job `a2p-renew` did not do it for days: [read its log and run it](run-a2p-in-the-cluster.md#renew-the-credentials). If its own token has ended, `scripts/a2p.sh cluster` makes both again |
+| `kubernetes`, in the cluster | The node renews it every hour. Look at the events of the pod |
+| `gitlab`, `kubernetes`, on a machine | [Rotate the tokens](run-the-server.md#rotate-the-tokens). A server reads the new ones at its next call |
 | `database` | Give the login of the server [another password](run-the-database.md#use-a-postgresql-that-runs-elsewhere) and write it into the file of `database.url_file` |
 
 Whoever makes the GitLab token by hand writes its last day into the file of `gitlab.token_expires_file` too. Otherwise the alert goes on, or the next one never comes.

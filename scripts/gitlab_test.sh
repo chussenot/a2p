@@ -8,7 +8,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 mkdir "$tmp/bin"
-printf '#!/bin/sh\necho 192.0.2.1\n' >"$tmp/bin/docker"
+printf '#!/bin/sh\ncase "$1" in network) echo "fc00::/64 192.0.2.0/24 " ;; *) echo 192.0.2.1 ;; esac\n' >"$tmp/bin/docker"
 # GitLab's API: records each call, keeps the deploy tokens, the runners and the schedules as files, accepts the rest.
 cat >"$tmp/bin/curl" <<'SH'
 #!/bin/bash
@@ -88,7 +88,9 @@ git config --global "url.$tmp/gitlab.git.insteadOf" http://192.0.2.1:30080/root/
 git init -q --bare "$tmp/github.git"
 git init -q --bare "$tmp/gitlab.git"
 git init -q "$tmp/work"
-mkdir -p "$tmp/work/scripts" "$tmp/work/platform" "$tmp/work/terraform" "$tmp/work/templates" "$tmp/work/cmd/a2p-terraform"
+mkdir -p "$tmp/work/scripts" "$tmp/work/platform/a2p-server" "$tmp/work/terraform" "$tmp/work/templates" "$tmp/work/cmd/a2p-terraform"
+cp platform/a2p-server/config.json "$tmp/work/platform/a2p-server/"
+echo '          image: a2p/a2p:unbuilt' >"$tmp/work/platform/a2p-server/server.yaml"
 cp scripts/gitlab.sh "$tmp/work/scripts/"
 cp platform/root.yaml "$tmp/work/platform/"
 touch "$tmp/work/terraform/main.tf" "$tmp/work/templates/job.yml" "$tmp/work/cmd/a2p-terraform/main.go"
@@ -97,7 +99,7 @@ echo 'image: a2p/a2p-terraform:unbuilt' >"$tmp/work/.gitlab-ci.yml"
 cat >"$tmp/work/scripts/platform.sh" <<'SH'
 #!/bin/bash
 echo "$1 $(ls "$2/platform" | tr '\n' ' ')main=$(git --git-dir="$T/gitlab.git" rev-parse -q --verify main)" >>"$T/loads"
-cat "$2/.gitlab-ci.yml" >"$T/loaded"
+cat "$2/.gitlab-ci.yml" "$2/platform/a2p-server/server.yaml" >"$T/loaded"
 # Somebody merges in GitLab while the images are loaded.
 if [ -e "$T/race" ]; then
   main="$(git --git-dir="$T/gitlab.git" rev-parse main)"
@@ -167,13 +169,18 @@ namespaces team
 run push --accept-removal || fail "push --accept-removal: $(cat "$tmp/out")"
 [ "$(ours)" = "$(git rev-parse origin/main)" ] || fail "GitLab was not filled"
 grep -q 'squash_option=never' "$tmp/calls" || fail "push does not forbid squashing"
-[ "$(cat "$tmp/loads")" = "load root.yaml main=" ] || fail "the images were not loaded before main moved: $(cat "$tmp/loads")"
+[ "$(cat "$tmp/loads")" = "load a2p-server root.yaml main=" ] || fail "the images were not loaded before main moved: $(cat "$tmp/loads")"
 
 # The pipeline is on a branch that only a Maintainer writes, with the image that was loaded, and nobody overrides its variables.
 pipelines() { git --git-dir="$tmp/gitlab.git" "$@"; }
-sent="$(pipelines show pipelines:.gitlab-ci.yml)"
-[[ "$sent" =~ ^image:\ a2p/a2p-terraform:[0-9a-f]{16}$ ]] && [ "$sent" = "$(cat "$tmp/loaded")" ] || fail "the pipeline does not name the image that was loaded: $sent, $(cat "$tmp/loaded")"
-[ "$(pipelines ls-tree -r --name-only pipelines | paste -sd ' ')" = ".gitlab-ci.yml templates/job.yml" ] || fail "the branch pipelines has other files than the pipeline's"
+sent() { pipelines show pipelines:.gitlab-ci.yml pipelines:platform/a2p-server/server.yaml; }
+sent="$(sent)"
+[[ "$sent" =~ ^image:\ a2p/a2p-terraform:[0-9a-f]{16}$'\n'\ +image:\ a2p/a2p:[0-9a-f]{16}$ ]] && [ "$sent" = "$(cat "$tmp/loaded")" ] || fail "the pipeline and a2p do not name the images that were loaded: $sent, $(cat "$tmp/loaded")"
+[ "$(pipelines ls-tree -r --name-only pipelines | paste -sd ' ')" = ".gitlab-ci.yml platform/a2p-server/config.json platform/a2p-server/server.yaml templates/job.yml" ] ||
+  fail "the branch pipelines has other files than those of the pipeline and of a2p"
+# What the installation adds to a2p's configuration, and nothing else.
+jq -e --slurpfile file platform/a2p-server/config.json '. == ($file[0] * {public_url: "https://192.0.2.1:30443", agent_profile_networks: ["192.0.2.0/24"],
+  gitlab: {project_id: 7, username: "a2p-server-7"}})' <<<"$(pipelines show pipelines:platform/a2p-server/config.json)" >/dev/null || fail "a2p's configuration is not the one of this installation"
 for setting in ci_config_path=.gitlab-ci.yml@root/a2p:pipelines merge_method=merge 'name=pipelines --data push_access_level=40 --data merge_access_level=0' ci_pipeline_variables_minimum_override_role=no_one_allowed auto_cancel_pending_pipelines=disabled \
   shared_runners_enabled=false group_runners_enabled=false forking_access_level=disabled 'ci_id_token_sub_claim_components\[\]=job_project_id --data .*=ref_type --data .*=ref --data .*=ref_protected' 'name=\* --data create_access_level=0'; do
   grep -qE -- "--data $setting" "$tmp/calls" || fail "push does not set $setting"
@@ -199,8 +206,13 @@ grep -q 'request PUT .*active=true .*pipeline_schedules/5$' "$tmp/calls" || fail
 # A change of what the image has: another name of the image, loaded first.
 merged_in github cmd/a2p-terraform/main.go new
 run push || fail "a new program: $(cat "$tmp/out")"
-[ "$(wc -l <"$tmp/loads")/$(pipelines rev-list --count pipelines)" = 2/2 ] && [ "$(pipelines show pipelines:.gitlab-ci.yml)" != "$sent" ] &&
-  [ "$(pipelines show pipelines:.gitlab-ci.yml)" = "$(cat "$tmp/loaded")" ] || fail "a new program did not give the image another name, or it was not loaded"
+[ "$(wc -l <"$tmp/loads")/$(pipelines rev-list --count pipelines)" = 2/2 ] && [ "$(sent | head -1)" != "$(head -1 <<<"$sent")" ] &&
+  [ "$(sent | tail -1)" = "$(tail -1 <<<"$sent")" ] && [ "$(sent)" = "$(cat "$tmp/loaded")" ] || fail "a new program did not give its image another name, or it was not loaded, or the other image has another name too"
+merged_in github cmd/a2p/main.go new
+former="$(sent)"
+run push || fail "a new server: $(cat "$tmp/out")"
+[ "$(pipelines rev-list --count pipelines)" = 3 ] && [ "$(sent | tail -1)" != "$(tail -1 <<<"$former")" ] && [ "$(sent | head -1)" = "$(head -1 <<<"$former")" ] &&
+  [ "$(sent)" = "$(cat "$tmp/loaded")" ] || fail "a new server did not give its image another name, or it was not loaded"
 
 # Another project has the name, or another GitLab: the token of the one is nothing there. Those with no token go.
 rm "$tmp/runners/2"
@@ -230,7 +242,7 @@ grep -q "new.yaml.* main=$before\$" "$tmp/loads" || fail "the images of the merg
 # A program that was merged in GitLab: the next push names its image, and loads it.
 merged_in gitlab cmd/a2p-terraform/main.go newer
 run push || fail "a program that was merged in GitLab: $(cat "$tmp/out")"
-[ "$(pipelines show pipelines:.gitlab-ci.yml)" = "$(cat "$tmp/loaded")" ] && [ "$(pipelines rev-list --count pipelines)" = 3 ] || fail "the pipeline names an image that was not loaded"
+[ "$(sent)" = "$(cat "$tmp/loaded")" ] && [ "$(pipelines rev-list --count pipelines)" = 4 ] || fail "the pipeline names an image that was not loaded"
 
 # A merge in GitLab during a push: it stays, and the push says that it did not happen.
 merged_in github platform/newer.yaml

@@ -8,7 +8,7 @@ audience: contributors
 
 `a2p serve` runs on this machine and talks to the GitLab and the Kubernetes API of the
 [kind cluster](run-platform.md). It writes merge requests only; you decide what is merged
-([why](../explanation/decisions/0007-git-only-writes.md)).
+([why](../explanation/decisions/0007-git-only-writes.md)). For the servers that the cluster keeps, see [Run a2p in the cluster](run-a2p-in-the-cluster.md).
 
 ## Set it up
 

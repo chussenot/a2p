@@ -62,7 +62,7 @@ waited() {
 # are skipped: their image is an expression, not a name.
 images() {
   find "$platform" -name '*.yaml' -not -path "$platform/argocd/*" -not -path "$platform/crossplane/*" \
-    -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ {print $2}
+    -not -path '*/templates/*' -exec awk '{sub(/^ *- /, "")} $1 == "image:" && $2 ~ /^[a-z0-9]/ && $2 !~ /:unbuilt$/ {print $2}
       $1 == "helper_image" {gsub(/"/, "", $3); print $3}' {} +
   kubectl kustomize "$platform/argocd" | awk '$1 == "image:" {print $2}'
   awk '$1 == "repository:" && !r {r = $2} END {printf "%s:", r}' "$platform/crossplane/values.yaml"
@@ -135,6 +135,21 @@ build_attach_image() {
   rm -rf "$context"
 }
 
+# The image of a2p in the cluster, which platform/a2p-server/ names in the same way as the one of a2p-terraform.
+build_a2p_image() {
+  local image context
+  image="$(cat "$platform"/a2p-server/server.yaml 2>/dev/null | awk '$1 == "image:" {print $2}')"
+  case "$image" in "" | *:unbuilt) return 0 ;; esac
+  if docker image inspect "$image" >/dev/null 2>&1 || docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1; then return; fi
+  context="$(mktemp -d)"
+  CGO_ENABLED=0 GOARCH="$(docker version --format '{{.Server.Arch}}')" go -C "$root" build -trimpath \
+    -ldflags "-s -w -X main.version=${image##*:}" -o "$context/" ./cmd/a2p ./cmd/a2p-renew
+  # The alpine of the attachments, which is on this machine already.
+  docker build --quiet --build-arg "ALPINE_VERSION=$(sed -nE 's,^image: a2p/attach:([0-9.]+)-.*,\1,p' "$platform/attachment/values.yaml")" \
+    --tag "$image" --file "$platform/a2p-image/Dockerfile" "$context" >/dev/null
+  rm -rf "$context"
+}
+
 # Serve every Crossplane package the manifests name from a registry on this machine, at
 # the address platform/gitlab-provider/imageconfig.yaml rewrites xpkg.crossplane.io to.
 serve_packages() {
@@ -188,6 +203,7 @@ load() {
   # Only the images the node lacks: these tags never change, and a load takes seconds.
   local image needed missing=()
   build_attach_image
+  build_a2p_image
   needed="$(images | sort -u)" # not in the loop: it would hide a failure
   for image in $needed; do
     docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1 || missing+=("$image")
@@ -271,14 +287,15 @@ end_attachments() {
 
 source="$(awk '$1 == "repoURL:" {print $2}' "$platform/root.yaml")"
 # wait_app NAME: until Argo CD reports the Application healthy and synced with the commit that
-# GitLab's main is at, not with the one before.
+# the branch it reads is at in GitLab, not with the one before.
 wait_app() {
-  local state main
+  local state main branch revision
   for _ in $(seq 900); do
-    state="$(k -n argocd get application "$1" -o jsonpath='{.status.sync.status}/{.status.health.status} {.status.sync.comparedTo.source.repoURL} {.status.sync.revision}' 2>/dev/null)" || state=""
+    state="$(k -n argocd get application "$1" -o jsonpath='{.status.sync.status}/{.status.health.status} {.status.sync.comparedTo.source.repoURL} {.status.sync.comparedTo.source.targetRevision} {.status.sync.revision}' 2>/dev/null)" || state=""
     if [[ "$state" == "Synced/Healthy $source "* ]]; then
-      main="$("$here/gitlab.sh" main 2>/dev/null)" || main=""
-      if [ -n "$main" ] && [ "${state##* }" = "$main" ]; then
+      read -r _ _ branch revision <<<"$state"
+      main="$("$here/gitlab.sh" main "$branch" 2>/dev/null)" || main=""
+      if [ -n "$main" ] && [ "$revision" = "$main" ]; then
         echo "application $1: synced and healthy"
         return
       fi
@@ -334,6 +351,10 @@ case "${1:-}" in
     wait_app crossplane
     # The provider's token is made here, not in git.
     "$here/gitlab.sh" secret
+    # What a2p's servers wait for: the number of the project and the database's logins are not known before.
+    wait_app a2p
+    wait_app a2p-database
+    "$here/a2p.sh" cluster
     for app in $(waited); do wait_app "$app"; done
     # A platform installed before 2026-12-26 read the checkout from a daemon on this machine.
     k -n argocd delete service,endpointslice checkout --ignore-not-found
@@ -368,6 +389,7 @@ case "${1:-}" in
     k get pods -n gitlab
     k get pods -n gitlab-runner
     k get pods -n a2p-database
+    k get pods -n a2p
     k get groups.groups.gitlab.m.crossplane.io --all-namespaces 2>/dev/null || true
     k -n argocd get secret a2p-repository --ignore-not-found -o json |
       jq -r '"Argo CD\u0027s token for GitLab ends on \(.metadata.annotations["a2p.chussenot.github.io/expires-at"][:10])"'
