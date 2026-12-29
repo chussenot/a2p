@@ -219,12 +219,13 @@ func TestExecutionByAPipeline(t *testing.T) {
 	if requests, _ := w.past("alice", ""); requests[0]["execution"].(map[string]any)["pipeline"] != 1.0 {
 		t.Errorf("an agent reads another execution than before: %v", requests[0])
 	}
-	w.gitlab.edit(func() { w.gitlab.pipelines[1].job = "success" })
 	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
 	const done = "succeeded 2 2 "
+	w.wantRan(done + page(2) + " 10:02:00") // all is there while the job still runs
+	w.gitlab.edit(func() { w.gitlab.pipelines[1].job = "success" })
 	w.wantRan(done + page(2) + " 10:02:00 to 10:02:30")
 	concluded := "SELECT string_agg(concat_ws(' ', type, data->>'pipeline', data->>'run_id', ltrim(data->>'run_revision', '0'), data->>'run_ended_at'), ', ' ORDER BY id) FROM event WHERE type IN ('request.failed', 'request.succeeded')"
-	if got := w.query(concluded); got != "request.failed 1 1 2 2026-12-24T10:01:30Z, request.succeeded 2 2 2 2026-12-24T10:02:30Z" {
+	if got := w.query(concluded); got != "request.failed 1 1 2 2026-12-24T10:01:30Z, request.succeeded 2 2 2" {
 		t.Errorf("the events are %s", got)
 	}
 

@@ -583,20 +583,23 @@ class Stage:
 
     def executed(self, identity, *wanted, agent="alice"):
         """The records name the executions of its last request: one in each event that concluded it, and the last one in the request."""
-        shown = [json.loads(line) for line in self.a2p("show", identity, "--json", command="capacity").splitlines()][-1]
-        last = shown["requests"][-1]
+        def show():
+            shown = [json.loads(line) for line in self.a2p("show", identity, "--json", command="capacity").splitlines()][-1]
+            return shown, shown["requests"][-1]
+        # Everything can be there before the job has ended. The event does not have its end then.
+        shown, last = until(f"{identity}: the end of its execution is known", lambda s: "run_began_at" not in s[1] or "run_ended_at" in s[1], show, 90)[-1]
 
         def run_of(record):
             return {k: v for k, v in record.items() if k.startswith("run_")}
         concluded = [(e["type"], run_of(e["data"])) for e in shown["events"] if e.get("request_id") == last["id"] and e["type"] in ("request.failed", "request.succeeded")]
         check(f"{identity}: its last request was concluded as {', '.join(wanted)}", [t.removeprefix("request.") for t, _ in concluded] == list(wanted), concluded)
-        check("the request has the execution of its last event", run_of(last) == concluded[-1][1], (last, concluded))
+        check("the request has the execution of its last event", concluded[-1][1].items() <= run_of(last).items(), (last, concluded))
         for _, ran in concluded:
             behind = self.api("GET", f"projects/{self.project['id']}/repository/merge_base?refs[]={ran['run_revision']}&refs[]={last['merged_sha']}")
             check(f"execution {ran['run_id']} worked on a commit that has the request's", behind["id"] == last["merged_sha"], (ran, last))
         answer = self.call(agent, "GET", f"/capacities/{identity}/history")[2]
         check("agents do not read it", "run_" not in answer, answer)
-        return shown, [ran for _, ran in concluded]
+        return shown, [ran for _, ran in concluded[:-1]] + [run_of(last)]
 
     def writes(self):
         """How many branches and merge requests GitLab has."""

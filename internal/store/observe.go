@@ -388,6 +388,10 @@ func (r *Request) setPhase(ctx context.Context, tx pgx.Tx, s capacity.Status, be
 func (r *Request) conclude(ctx context.Context, tx pgx.Tx, s *Sight) error {
 	done := map[string]string{capacity.Create: capacity.Ready, capacity.Change: capacity.Ready, capacity.Release: capacity.Released}[r.Action]
 	e, status, reason := RequestSucceeded, Succeeded, ""
+	if r.Status == Succeeded && r.RunEndedAt == nil && r.RunID == s.RunID && s.RunEndedAt != nil { // all was there before the job ended
+		_, err := tx.Exec(ctx, "UPDATE request SET run_ended_at = $2 WHERE id = $1", r.ID, s.RunEndedAt)
+		return err
+	}
 	if r.Status != Merged && r.Status != Failed { // what comes later is of other requests too
 		return nil
 	}

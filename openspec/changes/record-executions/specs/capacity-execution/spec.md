@@ -37,11 +37,15 @@ For every engine, a request SHALL have the execution that counts for it: the eng
 - **THEN** the request has none, and the phase is `provisioning` with the reason `awaiting_execution`
 
 ### Requirement: A repeated execution can be seen afterwards
-The event that records the failure or the success of a request SHALL name the execution from which it was concluded, for every engine. Until a request has succeeded or was superseded, a newer execution SHALL take the place of the one it has; afterwards its execution SHALL stay. Progress and replacement SHALL NOT be events of their own.
+The event that records the failure or the success of a request SHALL name the execution from which it was concluded, for every engine. Until a request has succeeded or was superseded, a newer execution SHALL take the place of the one it has; afterwards its execution SHALL stay, and only gets its end when that was not known yet. Progress and replacement SHALL NOT be events of their own.
 
 #### Scenario: Other merges
 - **WHEN** a Capacity is `ready` and ten requests of other agents are merged and executed
 - **THEN** the execution of its request is the one it had, and its history has no new event
+
+#### Scenario: Ready before the job has ended
+- **WHEN** every resource matches while the job still runs, so that the request is `succeeded`, and the job ends afterwards
+- **THEN** the request gets the end of that execution, without another event
 
 #### Scenario: Job run again
 - **WHEN** an apply failed and the owner runs a new pipeline that succeeds

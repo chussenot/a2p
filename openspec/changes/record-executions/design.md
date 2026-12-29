@@ -50,7 +50,7 @@ Module and format of a Capacity change only when a merged request rewrote its fi
 
 ## Rules
 
-- The execution of a request is written by the observation that sees it, in its transaction, *while the request is merged or failed*, as today for the pipeline. Once it has succeeded or was superseded, its execution stays: every later commit on `main` is executed too and contains the request's, and would otherwise replace the execution of every Capacity.
+- The execution of a request is written by the observation that sees it, in its transaction, *while the request is merged or failed*, as today for the pipeline. Once it has succeeded or was superseded, its execution stays, but for an end that was not known yet, as everything can match before the job ends: every later commit on `main` is executed too and contains the request's, and would otherwise replace the execution of every Capacity.
 - Among executions whose revision contains the request's commit, the module says which counts: the one that did it, else the newest. Argo CD synchronises a whole Application, so its last operation can be about others: when that one failed or has not ended and the object is synchronised, the last of the Application's history that contains the commit did it.
 - No new event. `request.failed` and `request.succeeded` have the pipeline in their data today; they get the run of every engine. So a failure and the retry that succeeded name both executions. Agents do not read this part of the data, as today.
 - At the start, every living Capacity must have its module, and that module must read its format. Checked once, by one query of distinct pairs; a server that lacks one exits. A rollout that removes a module must therefore end its Capacities first.
