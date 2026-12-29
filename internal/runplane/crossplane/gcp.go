@@ -288,21 +288,16 @@ func isGrant(o runplane.Order, p project) func(json.RawMessage) bool {
 	want.Condition.Title, want.Condition.Description = o.UID, o.Owner
 	want.Condition.Expression = `resource.name.startsWith("projects/_/buckets/` + want.Bucket + `")`
 	namespace, account := capacity.Lookup("namespace").ResourceName(text("namespace")), text("service_account")
-	number, pool, subject := "", p.Audience, "ns/"+namespace+"/sa/"+account
+	number, pool, subject := p.Number, p.Audience, "ns/"+namespace+"/sa/"+account
 	if parts := inFull.FindStringSubmatch(p.Audience); parts != nil {
 		number, pool, subject = parts[1], parts[2], "system:serviceaccount:"+namespace+":"+account
 	}
+	want.Member = "principal://iam.googleapis.com/projects/" + number + "/locations/global/workloadIdentityPools/" + pool + "/subject/" + subject
 	return func(have json.RawMessage) bool {
-		const projects = "principal://iam.googleapis.com/projects/"
 		var got grant
 		if json.Unmarshal(have, &got) != nil {
 			return false
 		}
-		want, number := want, number
-		if number == "" { // the audience of GKE does not say it: it is in the chart, where a2p does not see it
-			number, _, _ = strings.Cut(strings.TrimPrefix(got.Member, projects), "/")
-		}
-		want.Member = projects + number + "/locations/global/workloadIdentityPools/" + pool + "/subject/" + subject
 		got.Bucket = strings.TrimPrefix(got.Bucket, "b/") // the provider writes it so when it has read it
 		return got == want
 	}

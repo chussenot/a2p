@@ -118,10 +118,10 @@ func TestEvidenceOnGCP(t *testing.T) {
 
 func TestEvidenceOfAnAccessOnGCP(t *testing.T) {
 	const objects = "/apis/storage.gcp.m.upbound.io/v1beta1/namespaces/a2p-place-gcp-eu/bucketiammembers/a2p-acc-web-"
-	ofGKE := func(g map[string]any, account string) {
+	ofGKE := func(g map[string]any, number, account string) {
 		for _, member := range []string{"spec", "status"} {
 			in := at(g, member, map[string]string{"spec": "forProvider", "status": "atProvider"}[member])
-			in["member"] = "principal://iam.googleapis.com/projects/333333333333/locations/global/workloadIdentityPools/a2p-dev.svc.id.goog/subject/ns/a2p-ns-team-a/sa/" + account
+			in["member"] = "principal://iam.googleapis.com/projects/" + number + "/locations/global/workloadIdentityPools/a2p-dev.svc.id.goog/subject/ns/a2p-ns-team-a/sa/" + account
 		}
 	}
 	for name, tt := range map[string]struct {
@@ -131,8 +131,9 @@ func TestEvidenceOfAnAccessOnGCP(t *testing.T) {
 		resources int
 	}{
 		"works":               {projectOnGCP, func(cluster, map[string]any) {}, "ready observed", 3},
-		"works on GKE":        {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "shop") }, "ready observed", 3},
-		"another pod of GKE":  {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "other") }, "drifted differs_from_main", 3},
+		"works on GKE":        {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "210987654321", "shop") }, "ready observed", 3},
+		"GKE of others":       {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "999999999999", "shop") }, "drifted differs_from_main", 3},
+		"another pod of GKE":  {projectOfGKE, func(_ cluster, g map[string]any) { ofGKE(g, "210987654321", "other") }, "drifted differs_from_main", 3},
 		"to a pool of nobody": {projectOfGKE, func(cluster, map[string]any) {}, "drifted differs_from_main", 3},
 		"to another ServiceAccount": {projectOnGCP, func(_ cluster, g map[string]any) {
 			in := at(g, "spec", "forProvider")
