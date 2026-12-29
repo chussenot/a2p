@@ -1,0 +1,37 @@
+{{- /* As terraform/modules/gcp/access, value for value: scripts/placement_test.sh compares them. */}}
+{{- $v := .Values }}
+{{- $placement := required "placement is required" $v.placement }}
+{{- $bucket := printf "a2p-os-%s-%s" (required "service is required" $v.service) (required "serviceUid is required" $v.serviceUid | trimPrefix "cap-" | trunc 12) }}
+{{- $namespace := printf "a2p-ns-%s" (required "namespace is required" $v.namespace) }}
+{{- $account := required "serviceAccount is required" $v.serviceAccount }}
+{{- /* Whose pods are meant. It comes with the chart, because no request may choose it. */}}
+{{- $pool := .Files.Get (printf "files/pools/%s" $placement) | trim | required (printf "the chart has no pool for the placement %s" $placement) }}
+{{- /* The pool that GKE makes for its clusters has another form for the same thing. */}}
+{{- $subject := printf "system:serviceaccount:%s:%s" $namespace $account }}
+{{- if hasSuffix ".svc.id.goog" $pool }}
+{{- $subject = printf "ns/%s/sa/%s" $namespace $account }}
+{{- end }}
+{{- $member := printf "principal://iam.googleapis.com/%s/subject/%s" $pool $subject }}
+{{- $role := get (dict "read-only" "roles/storage.objectViewer" "read-write" "roles/storage.objectUser") (toString $v.role) | required "role is read-only or read-write" }}
+{{- $uid := required "uid is required" $v.uid }}
+{{- $owner := required "owner is required" $v.owner }}
+{{- /* A grant has no label: its title and its description say whose it is. The expression is always true. */}}
+{{- $expression := printf "resource.name.startsWith(\"projects/_/buckets/%s\")" $bucket }}
+apiVersion: storage.gcp.m.upbound.io/v1beta1
+kind: BucketIAMMember
+metadata:
+  # A grant cannot get another role: that is another object, and the former one goes when this one is there.
+  name: a2p-acc-{{ required "name is required" $v.name }}-{{ $v.role }}
+  {{- /* The name that the provider gives it. Without it, an object that was never read would count as one that Google does not have. */}}
+  {{- include "a2p.managed" (dict "placement" $placement "external" (list "b" $bucket $role $member $uid $owner $expression | join "/") "options" "PruneLast=true") }}
+spec:
+  managementPolicies: [Observe, Create, Update, Delete]
+  providerConfigRef: {kind: ProviderConfig, name: place}
+  forProvider:
+    bucket: {{ $bucket }}
+    role: {{ $role }}
+    member: {{ $member }}
+    condition:
+      title: {{ $uid | quote }}
+      description: {{ $owner | quote }}
+      expression: {{ $expression | quote }}

@@ -1,0 +1,44 @@
+{{- $name := printf "a2p-os-%s" (required "name is required" .Values.name) }}
+{{- /* As terraform/modules/gcp/object-storage, value for value: scripts/placement_test.sh compares them. A part of the id is in
+     the name, so that a later Capacity of the same name does not meet this bucket. */}}
+{{- $bucket := printf "%s-%s" $name (required "uid is required" .Values.uid | trimPrefix "cap-" | trunc 12) }}
+{{- $placement := required "placement is required" .Values.placement }}
+apiVersion: storage.gcp.m.upbound.io/v1beta2
+kind: Bucket
+metadata:
+  name: {{ $name }}
+  {{- include "a2p.managed" (dict "placement" $placement "external" $bucket) }}
+spec:
+  # Without LateInitialize: what Git does not state is not filled in.
+  managementPolicies: [Observe, Create, Update, Delete]
+  providerConfigRef: {kind: ProviderConfig, name: place}
+  forProvider:
+    project: {{ required "account is required" .Values.account | quote }}
+    location: {{ required "region is required" .Values.region | upper }} # without one, Google takes all of the United States
+    # So the provider refuses to delete a bucket that has an object or a former version.
+    forceDestroy: false
+    uniformBucketLevelAccess: true # no object has rights of its own
+    publicAccessPrevention: enforced
+    versioning:
+      enabled: true
+    # What a writer deletes, former versions included, can be brought back for these days, and so can the bucket.
+    softDeletePolicy:
+      retentionDurationSeconds: {{ mul 86400 (int (required "softDeleteDays is required" .Values.softDeleteDays)) }}
+    lifecycleRule:
+      - action:
+          type: Delete
+        condition:
+          daysSinceNoncurrentTime: {{ int (required "expireNoncurrentDays is required" .Values.expireNoncurrentDays) }}
+          withState: ARCHIVED
+      - action:
+          type: AbortIncompleteMultipartUpload
+        condition:
+          age: 7
+    # A label has no dot, so the kind and the name are two.
+    labels:
+      a2p-uid: {{ .Values.uid | quote }}
+      a2p-owner: {{ required "owner is required" .Values.owner | quote }}
+      a2p-kind: object-storage
+      a2p-name: {{ .Values.name | quote }}
+      a2p-placement: {{ $placement | quote }}
+      managed-by: crossplane

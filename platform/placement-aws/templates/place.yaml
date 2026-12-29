@@ -1,13 +1,11 @@
-{{- /* Three parts: the namespace of the managed resources, where nothing runs, because a pod in it could take the role of the
+{{- /* The same file for each cloud: a link to that of placement-aws. What a cloud has of its own is in cloud.yaml.
+     Three parts: the namespace of the managed resources, where nothing runs, because on AWS a pod in it could take the role of the
      placement; that of the jobs, from which no role can be taken; and the project, which limits what agents have installed. */}}
 {{- $placement := required "placement is required" .Values.placement }}
 {{- $place := printf "a2p-place-%s" $placement }}
 {{- $jobs := printf "a2p-jobs-%s" $placement }}
-{{- $kinds := dict
-  "s3" (dict "buckets" "Bucket" "bucketownershipcontrols" "BucketOwnershipControls" "bucketpublicaccessblocks" "BucketPublicAccessBlock"
-    "bucketserversideencryptionconfigurations" "BucketServerSideEncryptionConfiguration" "bucketversionings" "BucketVersioning"
-    "bucketlifecycleconfigurations" "BucketLifecycleConfiguration")
-  "iam" (dict "roles" "Role" "rolepolicies" "RolePolicy") }}
+{{- $cloud := .Chart.Name | trimPrefix "a2p-placement-" }}
+{{- $kinds := include "a2p.kinds" . | fromYaml }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -24,59 +22,6 @@ metadata:
 spec:
   hard: {pods: "0", count/jobs.batch: "0", count/secrets: "0"}
 ---
-# Whom the role of the placement trusts. Only the providers get a token of it.
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: a2p-crossplane
-  namespace: {{ $place }}
-automountServiceAccountToken: false
----
-apiVersion: aws.m.upbound.io/v1beta1
-kind: ProviderConfig
-metadata:
-  name: place
-  namespace: {{ $place }}
-  annotations:
-    # The kind comes with the provider, which can still be starting.
-    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
-spec:
-  credentials:
-    source: WebIdentity
-    webIdentity:
-      roleARN: {{ printf "arn:aws:iam::%s:role/a2p-crossplane" (required "account is required" .Values.account) }}
-      tokenConfig:
-        source: ServiceAccount
-        serviceAccountRef:
-          name: a2p-crossplane
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: provider
-  namespace: {{ $place }}
-rules:
-  - apiGroups: [""]
-    resources: [serviceaccounts/token]
-    resourceNames: [a2p-crossplane]
-    verbs: [create]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: provider
-  namespace: {{ $place }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: provider
-subjects:
-  {{- range list "s3" "iam" }}
-  - kind: ServiceAccount
-    name: provider-aws-{{ . }}
-    namespace: crossplane-system
-  {{- end }}
----
 # The server and the jobs read what the provider says of each resource.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -85,7 +30,7 @@ metadata:
   namespace: {{ $place }}
 rules:
   {{- range $group, $names := $kinds }}
-  - apiGroups: [{{ $group }}.aws.m.upbound.io]
+  - apiGroups: [{{ $group }}.{{ $cloud }}.m.upbound.io]
     resources: [{{ keys $names | sortAlpha | join ", " }}]
     verbs: [get]
   {{- end }}
@@ -114,7 +59,7 @@ metadata:
   name: account
   namespace: {{ $place }}
 rules:
-  - apiGroups: [aws.m.upbound.io]
+  - apiGroups: [{{ $cloud }}.m.upbound.io]
     resources: [providerconfigs]
     resourceNames: [place]
     verbs: [get]
@@ -237,6 +182,6 @@ spec:
     - {group: batch, kind: Job}
     {{- range $group, $names := $kinds }}
     {{- range $plural, $kind := $names }}
-    - {group: {{ $group }}.aws.m.upbound.io, kind: {{ $kind }}}
+    - {group: {{ $group }}.{{ $cloud }}.m.upbound.io, kind: {{ $kind }}}
     {{- end }}
     {{- end }}

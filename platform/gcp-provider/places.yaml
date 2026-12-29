@@ -1,0 +1,8 @@
+# How the provider's own token becomes the account a2p-crossplane in the project of each placement of the module
+# crossplane-gcp. None of it is secret. scripts/placement.sh adds one, and terraform/bootstrap/gcp has it as its output.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gcp-places
+  namespace: crossplane-system
+data:

@@ -149,12 +149,12 @@ applications() {
 applications a2p-caches cache hot a2p-redis redis orders a2p-redis redis a2p-att-x a2p-postgresql postgresql ledger a2p-mysql mysql shop \
   a2p-rabbitmq rabbitmq jobs a2p-kafka kafka events a2p-kafka kafka a2p-redis-l a2p-attachments attachment orders-team \
   a2p-placement-local redis tiny a2p-placement-local-b postgresql a2p-redis-m a2p-placement-local-b attachment tiny-team \
-  a2p-placement-aws-eu object-storage-aws stems a2p-placement-aws-eu access-aws encoder
+  a2p-placement-aws-eu object-storage-aws stems a2p-placement-aws-eu access-aws encoder a2p-placement-gcp-eu object-storage-gcp stems
 echo group.groups.gitlab.m.crossplane.io/a2p-group-crew >"$tmp/live/groups"
 if run push; then fail "an empty GitLab was filled without the files of what lives"; fi
 [ "$(grep '\.json$' "$tmp/out" | sort)" = "$(printf '%s.json\n' terraform/platform/capacity/team capacity/terraform/local/namespace/own-team platform/a2p-{caches/hot,redis/orders,redis/a2p-att-x} \
   platform/a2p-{postgresql/ledger,mysql/shop,rabbitmq/jobs,kafka/events,kafka/a2p-redis-l,attachments/orders-team,groups/crew} \
-  capacity/argocd/{local/redis/tiny,local-b/postgresql/a2p-redis-m,local-b/attachment/tiny-team} capacity/crossplane-aws/aws-eu/{object-storage/stems,access/encoder} | sort)" ] ||
+  capacity/argocd/{local/redis/tiny,local-b/postgresql/a2p-redis-m,local-b/attachment/tiny-team} capacity/crossplane-aws/aws-eu/{object-storage/stems,access/encoder} capacity/crossplane-gcp/gcp-eu/object-storage/stems | sort)" ] ||
   fail "the refusal names other files than those of what lives: $(cat "$tmp/out")"
 # The cache alone from here on: it is the one that GitLab's main gets below.
 applications a2p-caches cache hot

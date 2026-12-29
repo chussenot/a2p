@@ -1,0 +1,10 @@
+# The two kinds of the charts platform/object-storage-gcp and platform/access-gcp: the package has 30, and each costs the API
+# server memory.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: gcp
+spec:
+  activate:
+    - buckets.storage.gcp.m.upbound.io
+    - bucketiammembers.storage.gcp.m.upbound.io

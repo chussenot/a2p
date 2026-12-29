@@ -1,0 +1,22 @@
+{{- /* The kinds of the charts, by the group and the plural. */}}
+{{- define "a2p.kinds" }}
+storage:
+  buckets: Bucket
+  bucketiammembers: BucketIAMMember
+{{- end }}
+{{- $placement := required "placement is required" .Values.placement }}
+apiVersion: gcp.m.upbound.io/v1beta1
+kind: ProviderConfig
+metadata:
+  name: place
+  namespace: a2p-place-{{ $placement }}
+  annotations:
+    # The kind comes with the provider, which can still be starting.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  projectID: {{ required "account is required" .Values.account | quote }}
+  credentials:
+    # How the token of the provider becomes a2p-crossplane of this project (platform/gcp-provider/places.yaml).
+    source: Filesystem
+    fs:
+      path: /var/run/a2p/gcp/{{ $placement }}.json

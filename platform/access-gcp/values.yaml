@@ -1,0 +1,21 @@
+# Each Application of capacity/crossplane-gcp/ gives these twelve.
+uid: null
+name: null
+owner: null
+# Where: the namespaces a2p-place-<placement> and a2p-jobs-<placement>, and files/pools/<placement>. The account is the id
+# of the project of Google Cloud, and the number is its number.
+placement: null
+account: null
+number: null
+# What a2p tells the agent. No chart reads it: whose pods are meant is in files/pools.
+audience: null
+# The storage and its id: a later one of the same name has another.
+service: null
+serviceUid: null
+# The pods: the name of the agent's namespace Capacity, and of a ServiceAccount in a2p-ns-<namespace>.
+namespace: null
+serviceAccount: null
+# read-only or read-write.
+role: null
+# Built from platform/attach-image/ by scripts/platform.sh: alpine and the kubectl of mise.toml.
+image: a2p/attach:3.25.1-kubectl-1.37.4

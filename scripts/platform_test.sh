@@ -244,7 +244,7 @@ done
 for app in platform/apps/a2p-placement-*.yaml; do
   placement="$(basename "$app" .yaml)" && placement="${placement#a2p-placement-}"
   module=argocd
-  [ ! -e "platform/apps/placement-$placement.yaml" ] || module=crossplane-aws # scripts/placement.sh wrote both
+  [ ! -e "platform/apps/placement-$placement.yaml" ] || module="$(sed -n 's,^    path: platform/placement-,crossplane-,p' "platform/apps/placement-$placement.yaml")" # scripts/placement.sh wrote both
   [ "$(sed "s/a2p-placement-$placement\>/a2p-placement-local/; s/placement $placement,/placement local,/; s,capacity/$module/$placement\>,capacity/argocd/local," "$app")" = "$(cat platform/apps/a2p-placement-local.yaml)" ] ||
     fail "$app differs from that of the placement local in more than the name"
   grep -qx '  project: a2p-requests' "$app" && [ -f "capacity/$module/$placement/README.md" ] || fail "$app is not in the project a2p-requests, or its directory has no README.md"
@@ -1978,11 +1978,13 @@ for case in "the database could not be saved" "the backup failed" "GitLab's Depl
   case "$case" in *Deployment*) : >"$tmp/deployment" ;; *cluster*) touch "$tmp/down" ;; esac
   if platform down || called delete; then fail "down removed something although $case"; fi
 done
-# With its Application, Crossplane would delete it in AWS too.
-reset
-echo '{"items": [{"metadata": {"name": "a2p-acc-encoder"}, "spec": {"source": {"path": "platform/access-aws"}}}]}' >"$tmp/sources"
-if platform down --no-backup || called delete; then fail "down removed something although a Capacity in AWS lives"; fi
-grep -qx a2p-acc-encoder "$tmp/out" || fail "down does not name the Capacity in AWS: $(tail -3 "$tmp/out")"
+# With its Application, Crossplane would delete it in the cloud too.
+for cloud in aws gcp; do
+  reset
+  echo '{"items": [{"metadata": {"name": "a2p-acc-encoder"}, "spec": {"source": {"path": "platform/access-'$cloud'"}}}]}' >"$tmp/sources"
+  if platform down --no-backup || called delete; then fail "down removed something although a Capacity in $cloud lives"; fi
+  grep -qx a2p-acc-encoder "$tmp/out" || fail "down does not name the Capacity in $cloud: $(tail -3 "$tmp/out")"
+done
 reset
 touch "$tmp/fail-backup" "$tmp/fail-database"
 platform down --no-backup || fail "down --no-backup: $(tail -3 "$tmp/out")"

@@ -34,6 +34,8 @@ data:
   chart.attachment: a2p-att- uid serviceUid name owner serviceKind service serviceNamespace namespace alias rotation
   chart.object-storage-aws: a2p-os- uid name owner plan placement account region expireNoncurrentDays
   chart.access-aws: a2p-acc- uid name owner placement account service serviceUid namespace serviceAccount role
+  chart.object-storage-gcp: a2p-os- uid name owner plan placement account number region audience expireNoncurrentDays softDeleteDays
+  chart.access-gcp: a2p-acc- uid name owner placement account number audience service serviceUid namespace serviceAccount role
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy

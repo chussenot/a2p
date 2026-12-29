@@ -41,7 +41,7 @@ main="$(scripts/gitlab.sh main)"
 [ -n "$main" ] || fail "GitLab has no main: scripts/gitlab.sh push"
 
 # A commit is the version of a chart, and a number that of a root module.
-case "${#to}" in 0) modules=(argocd crossplane-aws terraform terraform-aws terraform-gcp) ;; 40) modules=(argocd crossplane-aws) ;; *) modules=(terraform terraform-aws terraform-gcp) ;; esac
+case "${#to}" in 0) modules=(argocd crossplane-aws crossplane-gcp terraform terraform-aws terraform-gcp) ;; 40) modules=(argocd crossplane-aws crossplane-gcp) ;; *) modules=(terraform terraform-aws terraform-gcp) ;; esac
 # files [KIND]: those of the placement, on GitLab's main.
 files() {
   local module
@@ -91,7 +91,7 @@ another() {
       elif $argocd then
         .spec.source.helm.valuesObject |= (
           if $new.storage_mib != .storageMiB then error("the storage of \(.name) is \(.storageMiB) MiB, and a volume keeps its size: \($new.storage_mib) is for new ones only") else . end |
-          reduce ({memory_mib: "memoryMiB", max_connections: "maxConnections", expire_noncurrent_days: "expireNoncurrentDays"} | to_entries[] | select($new[.key])) as $one
+          reduce ({memory_mib: "memoryMiB", max_connections: "maxConnections", expire_noncurrent_days: "expireNoncurrentDays", soft_delete_days: "softDeleteDays"} | to_entries[] | select($new[.key])) as $one
             (.; .[$one.value] = $new[$one.key]))
       else .settings = $new end
     end'
@@ -103,7 +103,7 @@ for file in $(files "$kind"); do
   after="$(another "$(cut -d/ -f2 <<<"$file")" <<<"$before")" || fail "nothing was written"
   [ "$(jq -Sc . <<<"$before")" != "$(jq -Sc . <<<"$after")" ] || continue
   now="$(version <<<"$after")"
-  grep -qxF "$now" <<<"$listed" || fail "nothing was written: the platform does not list $now for $placement. It has:"$'\n'"$(grep -E "^$kind(-aws)? " <<<"$listed" || echo none)"
+  grep -qxF "$now" <<<"$listed" || fail "nothing was written: the platform does not list $now for $placement. It has:"$'\n'"$(grep -E "^$kind(-aws|-gcp)? " <<<"$listed" || echo none)"
   changed+="100644 blob $(git hash-object -w --stdin <<<"$after")"$'\t'"$file"$'\n'
   name="$(basename "$file" .json)"
   if [ -n "$to" ]; then names+="- $name, which has $(version <<<"$before" | cut -d' ' -f2)"$'\n'; else names+="- $name"$'\n'; fi

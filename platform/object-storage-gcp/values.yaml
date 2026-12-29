@@ -1,0 +1,18 @@
+# Each Application of capacity/crossplane-gcp/ gives these eleven.
+uid: null
+name: null
+owner: null
+plan: null
+# Where: the namespaces a2p-place-<placement> and a2p-jobs-<placement>, which platform/placement-gcp/ prepares. The account
+# is the id of the project of Google Cloud, and the number is its number.
+placement: null
+account: null
+number: null
+region: null
+# What a2p tells an agent whose pods use it. No chart reads it.
+audience: null
+# Former versions of an object stay for that many days, and Google keeps what was deleted for so many.
+expireNoncurrentDays: null
+softDeleteDays: null
+# Built from platform/attach-image/ by scripts/platform.sh: alpine and the kubectl of mise.toml.
+image: a2p/attach:3.25.1-kubectl-1.37.4

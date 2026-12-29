@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-placement-gcp
+description: What this cluster needs so that Crossplane can make Capacities in one project of Google Cloud, for one placement of a2p.
+version: 0.1.0
