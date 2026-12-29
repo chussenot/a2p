@@ -2684,14 +2684,15 @@ class Load:
                 raise AssertionError(f"no receipt for {sorted(waiting)}")
             time.sleep(1)
 
-    def interrupted(self, whose=""):
-        """The longest time from a failure to the beginning of the next attempt that was answered, in seconds, and how many failed."""
+    def interrupted(self, whose="", after=0):
+        """The longest time without an answer, in seconds, and what failed: from the beginning of an attempt that failed to that of the next one
+        that was answered. An attempt that was under way when the server died, at `after`, had one until then."""
         longest, failed = 0, []
         for who, tries in self.tries.items():
             since = None
             for began, answered, what in tries if who.endswith(whose) else ():
                 if not answered:
-                    since = since or began
+                    since = since or max(began, after)
                     failed.append(f"{who}: {what}")
                 elif since:
                     longest, since = max(longest, began - since), None
@@ -2838,11 +2839,12 @@ def operation(stage):
                 victim = servers()[both[0]]
                 container = victim["status"]["containerStatuses"][0]["containerID"].removeprefix("containerd://")
                 node = kubectl("get", "nodes", "-o", "name").strip().removeprefix("node/")
-                # Not by Kubernetes, which would tell it first and send it nothing new.
-                run("docker", "exec", node, "kill", "-9", run("docker", "exec", node, "crictl", "inspect", "--output", "go-template", "--template", "{{.info.pid}}", container))
+                process = run("docker", "exec", node, "crictl", "inspect", "--output", "go-template", "--template", "{{.info.pid}}", container)
+                killed = time.monotonic()
+                run("docker", "exec", node, "kill", "-9", process)  # not by Kubernetes, which would tell it first and send it nothing new
                 until("it is there again", lambda n: n == 1, lambda: servers().get(both[0], {"status": {"containerStatuses": [{"restartCount": 0}]}})["status"]["containerStatuses"][0]["restartCount"], 120, 1)
                 time.sleep(10)
-            longest, failed = load.interrupted()
+            longest, failed = load.interrupted(after=killed)
             check(f"{sum(map(len, load.tries.values()))} calls, {len(failed)} without an answer, for {longest:.1f} s at most", longest <= 5, (longest, failed))
             load.kept()
             oldest = max(value for _, value in alerts.query("max_over_time(max(a2p_observation_age_seconds)[5m:5s])"))
