@@ -19,6 +19,7 @@ func modules(c *server.Config, project *gitlab.Project, cluster *kube.Client) (*
 		argocd.New(project, cluster),
 		crossplane.New(project, cluster),
 		crossplane.NewAWS(project, cluster),
+		crossplane.NewGCP(project, cluster),
 		terraform.New(project, cluster),
 		terraform.NewAWS(project, cluster),
 		terraform.NewGCP(project, cluster),

@@ -7,7 +7,7 @@ Decisions as for AWS. What is different, and only that.
 | | Terraform, `google_*` | Crossplane, `*.gcp.m.upbound.io` |
 |---|---|---|
 | Storage | `storage_bucket` | `Bucket` |
-| Access | `storage_bucket_iam_member`, one or two | `BucketIAMMember` |
+| Access | `storage_bucket_iam_member` | `BucketIAMMember`, whose object has the role in its name |
 
 A bucket has all its settings in one resource: uniform access, public access prevention *enforced*, versioning, expiry of former versions, a location that is one region, and soft delete with the days of the plan. The API accepts plain HTTP by default. The bootstrap sets the policy `storage.secureHttpTransport` on the project, and the scenario tries it.
 
@@ -54,11 +54,66 @@ The conditions are in the policy of the project, on which `a2p-apply` has no rig
 
 Deleted pools and custom roles keep their ids for about a month. A second bootstrap of one project in that time has to bring them back first.
 
-Crossplane: the provider's identity impersonates `a2p-crossplane` of each placement. Google's provider has no source for a token per namespace, as AWS's has. So placements of one cluster are separated by who may write a `ProviderConfig`, not by the cloud. `spec.forProvider.project` can name another project: the rights of the identity are the boundary, and the chart states the project.
+With `crossplane = true`, the project also trusts the provider of Crossplane, see [Crossplane](#crossplane).
 
 ## Evidence, failure, release
 
 As on AWS, with one bucket resource instead of seven. A full bucket: the API refuses. Changed permissions act within minutes, sometimes more than seven.
+
+## Crossplane
+
+As [run-crossplane-on-aws](../run-crossplane-on-aws/design.md): one Application for each Capacity, in `capacity/crossplane-gcp/<placement>/<kind>/<name>.json`, whose chart has the managed resources and the same three jobs. What is different:
+
+### What was tried
+
+Nothing was tried on Google. The packages are `provider-family-gcp` and `provider-gcp-storage` 3.2.0. Their definitions and their source were read, and Terraform's provider for Google 8.12.0, on which they are built, ran against a stand-in for the token service and for Cloud Storage. That
+proves what this provider sends and what it reads back, and nothing about Google.
+
+| Question | Found |
+|---|---|
+| Does the provider take a credential configuration of the type `external_account` where a key would be? | Yes. It exchanged the token of the file, called the impersonation with the result, and made a bucket and a grant as the account. `Filesystem` gives the content of the file to it as it is |
+| Another role of a grant | Every field of a grant is one that needs a new grant. Terraform replaces it. Crossplane refuses for ever: "cannot change the value of the argument" |
+| The name of a grant for Crossplane | `b/<bucket>/<role>/<member>/<title>/<description>/<expression>`. Without it, an object that was never read counts as one that does not exist, and goes at once |
+| What a bucket says of its project | Only `projectNumber` is Google's. `project` is what was asked for |
+| The rule that ends unfinished uploads | Comes back with `withState: ANY`, which nobody asked for |
+| The version of `Bucket` | `v1beta2`. The cluster keeps `v1beta1`, and the provider translates: without its pod nobody can read one, and the phase is `unknown` |
+| `--skip-default-tags` | This provider has none, and adds no label of its own. It has `--no-enable-secret-cache` and `--poll` |
+
+### The file and the charts
+
+- **Values**: those of AWS, and `softDeleteDays` for a storage. `account` is the id of the project. `number` is its number, and `audience` is what the agent is told. The admission policy lets a value be one word, so the audience of a pool is `NUMBER.POOL.PROVIDER` there, and that of GKE is as it is.
+- **The pool** whose pods are meant is a file of the chart, `platform/access-gcp/files/pools/<placement>`. No request may choose it.
+- **The object of a grant** has the role in its name: `a2p-acc-<name>-read-only` or `a2p-acc-<name>-read-write`. So another role is another object. Argo CD makes it and then removes the former one, `PruneLast`, so the pods always have one. As long as both are there, or the former one only, the Capacity is not `ready`.
+- **The chart states the external name** of a grant, so that a new cluster finds it before a release can remove its object.
+- **The script of the jobs** is the same file for both clouds. It knows Google by `NUMBER`, which only these charts give.
+
+### Identity
+
+Google's provider has no source for a token of each namespace, as AWS's has. So its own ServiceAccount, `provider-gcp-storage` in `crossplane-system`, is known to each project. The bootstrap makes a pool `a2p-crossplane` that knows only this subject, with the audience `a2p-crossplane`, and it may impersonate the account `a2p-crossplane`, which has the rights of `a2p-apply` on buckets, without the states and without the names of the whole project.
+
+The `ProviderConfig` `place` of a placement names a file, `/var/run/a2p/gcp/<placement>.json`: a credential configuration without a secret, which says how the token becomes the account. The files are the ConfigMap `gcp-places` in `platform/gcp-provider/`, one key for each placement. The pod has it in one directory with one projected token.
+
+Placements of one cluster are separated by who may write a `ProviderConfig`, and not by the cloud: the provider can be each `a2p-crossplane`. `spec.forProvider.project` can name another project: the rights of the identity are the boundary, and the chart states the project.
+
+For GKE, the issuer of the cluster has to be given for this pool, though the pods of an access need none: Google's own pool knows ServiceAccounts, and has no condition.
+
+### Evidence
+
+The table of AWS, and before "`Ready` is not `True`":
+
+| Crossplane says | State | Health |
+|---|---|---|
+| `status.atProvider.projectNumber` is not the `number` of the placement | `matching` | Broken |
+| `status.atProvider.labels` has another id or owner | `matching` | Broken |
+| The object of the other role is there | `different` | |
+
+The first two are about a bucket that somebody else made. The provider takes it over, and with rights on it writes the labels too, so the number is what counts. The job `begin` of an access waits until the bucket of its service was read, and refuses one with another number or another id. So nobody gets a grant on a bucket of a stranger.
+
+The messages with the name of the placement, the project or its number are for the log, those of an access too: its connection does not say the project, as the name of a role on AWS does.
+
+### Release
+
+As on AWS. The jobs compare the project of the `ProviderConfig` with that of the file. They cannot see the account in the file of the ConfigMap. That does no harm here: names of buckets are those of the whole world, so an identity of another project is refused, and never told that there is none.
 
 ## Security
 

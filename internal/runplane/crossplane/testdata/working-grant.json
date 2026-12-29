@@ -1,0 +1,70 @@
+[
+  {
+    "apiVersion": "storage.gcp.m.upbound.io/v1beta1",
+    "kind": "BucketIAMMember",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true,PruneLast=true",
+        "crossplane.io/external-create-succeeded": "2026-12-29T06:40:00Z",
+        "crossplane.io/external-name": "b/a2p-os-shop-111111111111/roles/storage.objectViewer/principal://iam.googleapis.com/projects/210987654321/locations/global/workloadIdentityPools/a2p-workloads/subject/system:serviceaccount:a2p-ns-team-a:shop/cap-22222222222222222222222222222222/alice/resource.name.startsWith(\"projects/_/buckets/a2p-os-shop-111111111111\")"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-acc-web-read-only",
+      "namespace": "a2p-place-gcp-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "bucket": "a2p-os-shop-111111111111",
+        "condition": {
+          "description": "alice",
+          "expression": "resource.name.startsWith(\"projects/_/buckets/a2p-os-shop-111111111111\")",
+          "title": "cap-22222222222222222222222222222222"
+        },
+        "member": "principal://iam.googleapis.com/projects/210987654321/locations/global/workloadIdentityPools/a2p-workloads/subject/system:serviceaccount:a2p-ns-team-a:shop",
+        "role": "roles/storage.objectViewer"
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update",
+        "Delete"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "bucket": "b/a2p-os-shop-111111111111",
+        "condition": {
+          "description": "alice",
+          "expression": "resource.name.startsWith(\"projects/_/buckets/a2p-os-shop-111111111111\")",
+          "title": "cap-22222222222222222222222222222222"
+        },
+        "etag": "CAE=",
+        "id": "b/a2p-os-shop-111111111111/roles/storage.objectViewer/principal://iam.googleapis.com/projects/210987654321/locations/global/workloadIdentityPools/a2p-workloads/subject/system:serviceaccount:a2p-ns-team-a:shop/cap-22222222222222222222222222222222/alice/resource.name.startsWith(\"projects/_/buckets/a2p-os-shop-111111111111\")",
+        "member": "principal://iam.googleapis.com/projects/210987654321/locations/global/workloadIdentityPools/a2p-workloads/subject/system:serviceaccount:a2p-ns-team-a:shop",
+        "role": "roles/storage.objectViewer"
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T06:40:00Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T06:40:00Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        }
+      ]
+    }
+  }
+]

@@ -22,8 +22,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 3. Crossplane (a2p-m5r.3)
 
 - [ ] 3.1 The two charts, the packages, the placement's namespace and configuration, the module `crossplane-gcp`; the same names as Terraform's
-- Files: `platform/{object-storage-gcp,access-gcp,gcp-provider}/`, `internal/runplane/crossplane/`
-- Requirements: capacity-object-storage: all; capacity-access: all
+- Files: `platform/{object-storage-gcp,access-gcp,gcp-provider,placement-gcp}/`, `internal/runplane/crossplane/`, `scripts/placement.sh`, `terraform/bootstrap/gcp/`
+- Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: A name proves nothing; cloud-placement: Another role replaces the former one
 - Depends on: 2, run-crossplane-on-aws 4
 - Proof: `mise run check`
 

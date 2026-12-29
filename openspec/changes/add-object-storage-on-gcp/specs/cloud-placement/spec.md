@@ -19,3 +19,17 @@ What differs between providers in what an agent can rely on SHALL be in the desc
 #### Scenario: Comparison
 - **WHEN** the plans of both clouds are read side by side
 - **THEN** each difference that the scenarios of both clouds measured is stated in one of them
+
+### Requirement: A name proves nothing
+Where names of storage are those of all accounts or projects of a provider, a storage SHALL count as that of a Capacity only when it is in the account or project of its placement and has the id and the owner of the Capacity. One that is elsewhere, or has others, SHALL NOT be `ready`, and SHALL NOT get an access.
+
+#### Scenario: Bucket that was there first
+- **WHEN** somebody reads a merge request, and makes a bucket of that name in a project of their own, open to everyone, before the merge
+- **THEN** the storage is `degraded` or `failed`, never `ready`, and no engine gives a grant on that bucket
+
+### Requirement: Another role replaces the former one
+When the role of an access changes, it SHALL NOT be `ready` as long as the rights of the former role exist.
+
+#### Scenario: Former grant that stays
+- **WHEN** a change from `read-write` to `read-only` was applied, and the cloud still has the grant to write
+- **THEN** the phase is not `ready`, and a release waits for both to be gone
