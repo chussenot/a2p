@@ -41,7 +41,8 @@
 #   scripts/e2e.sh rebuild      deletes the cluster with GitLab and all it has, and makes it
 #                               again; then takes GitLab's volume away. Alone
 #
-# Several can be named, one after the other in one run.
+# Several can be named, one after the other in one run. With A2P_E2E_GO_ON=1 a failed check does not stop the
+# run, which fails at its end: it shows every mistake of a new scenario at once.
 #
 # It acts as an agent, and as the owner who merges, with the administrator's token. It works
 # in a project of its own: root/a2p is renamed for the time of the run and put back at the
@@ -54,7 +55,7 @@
 # Capacity exists. Needs scripts/platform.sh up; tests what is committed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -gt 0 ] || usage
 # Some scenarios end by revoking bob or by losing the database, so not all can follow another one.
 if [ "$*" = all ]; then

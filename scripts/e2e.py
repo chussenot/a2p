@@ -44,6 +44,8 @@ RELEASED = 420
 APPLY, SHARED = "apply local", "apply terraform/platform"
 # The version before the one under test, for `upgrade`: the last without modules (ADR-0018).
 FORMER = os.environ.get("A2P_FORMER", "62210f7")
+# To see every mistake of a new scenario in one run: a failed check is said, and the run fails at its end.
+GO_ON, FAILED = "A2P_E2E_GO_ON" in os.environ, []
 START = time.monotonic()
 
 
@@ -53,9 +55,13 @@ def say(text):
 
 
 def check(what, condition, found=""):
-    if not condition:
+    if condition:
+        say(f"ok  {what}")
+    elif GO_ON:
+        FAILED.append(what)
+        say(f"FAILED, and goes on: {what}: {found}")
+    else:
         raise AssertionError(f"{what}: {found}")
-    say(f"ok  {what}")
 
 
 def run(*command, **options):
@@ -5380,22 +5386,23 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that the first project is put back
     if sys.argv[1:] == ["rebuild"]:
         rebuild()
-        if found := existing(administrator()):
-            raise SystemExit(f"e2e: something is left: {found}")
-        say("e2e: ok, nothing is left")
-        return
-    with Stage() as stage:
-        say("--- discovery")
-        discovery(stage)
-        for name in sys.argv[1:]:
-            say(f"=== {name}")
-            SCENARIOS[name](stage)
-        say("--- log")
-        no_secret_in_the_log(stage)
-        no_secret_in_the_database(stage)
-        check("the server stops with 0", stage.stop() == 0)
-    if found := existing(stage.api):
+        api = administrator()
+    else:
+        with Stage() as stage:
+            say("--- discovery")
+            discovery(stage)
+            for name in sys.argv[1:]:
+                say(f"=== {name}")
+                SCENARIOS[name](stage)
+            say("--- log")
+            no_secret_in_the_log(stage)
+            no_secret_in_the_database(stage)
+            check("the server stops with 0", stage.stop() == 0)
+        api = stage.api
+    if found := existing(api):
         raise SystemExit(f"e2e: something is left: {found}")
+    if FAILED:
+        raise SystemExit(f"e2e: {len(FAILED)} checks failed: {'; '.join(FAILED)}")
     say("e2e: ok, nothing is left")
 
 
