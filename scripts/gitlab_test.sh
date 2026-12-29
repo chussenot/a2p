@@ -28,6 +28,7 @@ case "$*" in
   *protected_tags*) cat "$T/tags" ;;
   *--data*pipeline_schedules*) echo '[{"id": 5, "description": "refresh and finish"}]' >"$T/schedules" ;;
   *pipeline_schedules*) cat "$T/schedules" ;;
+  *projects/root%2Fa2p-pipelines/ci/lint) cat "$T/lint" ;;
   *projects/root%2Fa2p) echo '{"id": 7, "path_with_namespace": "root/a2p"}' ;;
   *deploy_tokens/*DELETE* | *DELETE*deploy_tokens/*) rm "$T/tokens/$(grep -oE 'deploy_tokens/[0-9]+' <<<"$*" | cut -d/ -f2)" ;;
   *name=argocd*)
@@ -71,6 +72,7 @@ unset KIND_CLUSTER GITLAB_MAIN
 mkdir -p "$tmp/config/a2p" "$tmp/tokens" "$tmp/live" "$tmp/runners"
 echo '[]' | tee "$tmp/tags" >"$tmp/schedules"
 echo 0 >"$tmp/last-runner"
+echo '{"valid": true, "errors": []}' >"$tmp/lint"
 touch "$tmp/calls" "$tmp/runners-secret" "$tmp/secret" "$tmp/live/applications" "$tmp/live/groups"
 echo 0 >"$tmp/last"
 echo glpat-test >"$tmp/config/a2p/gitlab-token"
@@ -181,6 +183,11 @@ grep -q 'tag_list=terraform-apply .*access_level=ref_protected .*/user/runners$'
 
 # Only GitHub moved: a fast-forward. Nothing to load, as the platform did not change.
 merged_in github work
+# Not while GitLab cannot read the pipeline: it would run nothing for what is merged.
+former="$(ours)"
+echo '{"valid": false, "errors": ["line 46"]}' >"$tmp/lint"
+if run push || ! grep -q "GitLab cannot read the pipeline: line 46" "$tmp/out" || [ "$(ours)" != "$former" ]; then fail "main moved with a pipeline that GitLab cannot read: $(cat "$tmp/out")"; fi
+echo '{"valid": true, "errors": []}' >"$tmp/lint"
 run push || fail "fast-forward: $(cat "$tmp/out")"
 [ "$(ours)" = "$(git rev-parse origin/main)" ] || fail "GitLab's main is not GitHub's"
 [ "$(wc -l <"$tmp/loads")" = 1 ] || fail "images were loaded for a commit that changes none"

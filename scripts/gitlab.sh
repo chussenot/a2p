@@ -167,6 +167,13 @@ send_pipelines() {
   git -c push.negotiate=false push --quiet "$to" "$(git commit-tree "$tree" ${former:+-p "$former"} -m "The pipeline of $1"):refs/heads/main"
 }
 
+# check_pipelines: GitLab takes a file that it cannot read, and then makes no pipeline for what is merged.
+check_pipelines() {
+  local said
+  said="$(api projects/root%2Fa2p-pipelines/ci/lint)"
+  jq -e .valid <<<"$said" >/dev/null || { echo "GitLab cannot read the pipeline: $(jq -r '.errors | join("; ")' <<<"$said")" >&2; return 1; }
+}
+
 # make_project NAME: root/NAME, if it is missing. GitLab redirects the former path of a renamed project: that is not it.
 make_project() {
   api "projects/root%2F$1" 2>/dev/null | jq -e --arg path "root/$1" '.path_with_namespace == $path' >/dev/null 2>&1 ||
@@ -367,6 +374,7 @@ case "${1:-}" in
     prepare_main "$sent" "${2:-}"
     # Before main moves, which starts a pipeline.
     send_pipelines "$target"
+    check_pipelines
     limit_project
     # push.negotiate, set on a cloud machine, fails against an empty repository.
     # Never forced: a request merged in GitLab since prepare_main read its main refuses this.

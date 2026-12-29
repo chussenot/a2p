@@ -64,7 +64,7 @@ spec:
     expire_in: never # nothing else says whether the commit was carried out, or whether a later look found a drift
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes: [capacity/terraform/$[[ inputs.placement ]]/**/*]
+      changes: ["capacity/terraform/$[[ inputs.placement ]]/**/*"]
     # A person started it: every Capacity.
     - if: $CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:

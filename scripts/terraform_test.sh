@@ -88,6 +88,11 @@ grep -qE "default: hashicorp/terraform:$terraform_version\$" templates/terraform
 # The image with a2p-terraform has the provider of each root module as `init` leaves it, and the program is told that.
 [ "$(sed -nE 's/^COPY ([^ ]+) .*/\1/p' platform/terraform-image/a2p-terraform.Dockerfile | paste -sd ' ')" = "providers modules a2p-terraform" ] ||
   fail "the image of a2p-terraform has not the program, the modules and the providers"
+# GitLab reads a template before it puts the inputs in: `[a/$[[ inputs.x ]]]` without quotes is no YAML then.
+uvx --quiet --with "$(grep -oE -m1 'mkdocs-material==[0-9.]+' mise.toml)" python -I -c '
+import sys, yaml
+for name in sys.argv[1:]:
+    list(yaml.safe_load_all(open(name)))' .gitlab-ci.yml templates/*.yml || fail "GitLab cannot read a file of the pipeline"
 grep -qx '      image: a2p/a2p-terraform:unbuilt' .gitlab-ci.yml || fail ".gitlab-ci.yml does not name the image in the way that scripts/gitlab.sh looks for"
 
 # The code that a branch of a2p's account can bring to a plan of terraform/platform: none. What the template does, in a
