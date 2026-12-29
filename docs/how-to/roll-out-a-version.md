@@ -55,6 +55,8 @@ redis              3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b   4
 
 In a placement of [Crossplane](make-with-crossplane-on-aws.md), the list has the charts, `object-storage-aws` and `access-aws`, and the command takes the kind, `object-storage` or `access`.
 
+An attachment whose new chart changes nothing but its jobs stays as it is and is `ready`: Argo CD does not compare jobs. The new ones run at its next rotation, or when it is released.
+
 A new image, or other settings, start the pod again: a service has one, and does not answer meanwhile.
 
 **To take it back**, run the command with the former commit, with or without `--first`. That works as long as it is listed.

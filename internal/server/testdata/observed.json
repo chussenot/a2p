@@ -1,4 +1,37 @@
 {
+ "TestAttachmentEvidence/rule_1:_a_new_commit_of_the_chart_that_Argo_CD_has_yet_to_apply": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD is installing the attachment: OutOfSync, Healthy.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
  "TestAttachmentEvidence/rule_1:_an_error_of_Argo_CD": {
   "conditions": [
    {
@@ -659,6 +692,39 @@
    }
   ]
  },
+ "TestAttachmentEvidence/rule_5:_a_new_commit_of_the_chart_that_changes_nothing": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Every resource matches and works.",
+    "reason": "observed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Available"
+   }
+  ],
+  "phase": "ready observed",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
  "TestAttachmentEvidence/rule_5:_a_whole_operation_that_succeeded_for_this_rotation": {
   "conditions": [
    {
@@ -717,6 +783,39 @@
    }
   ],
   "phase": "ready observed",
+  "resources": [
+   {
+    "kind": "Application",
+    "name": "a2p-att-x",
+    "state": "matching"
+   }
+  ]
+ },
+ "TestAttachmentEvidence/rule_6:_a_new_commit_of_the_chart_and_another_rotation": {
+  "conditions": [
+   {
+    "message": "The file is on main.",
+    "reason": "on_main",
+    "source": "gitlab",
+    "status": "True",
+    "type": "Accepted"
+   },
+   {
+    "message": "Argo CD applied it.",
+    "reason": "executed",
+    "source": "argocd",
+    "status": "True",
+    "type": "Applied"
+   },
+   {
+    "message": "Argo CD has not delivered the credential of this rotation yet.",
+    "reason": "awaiting_provider",
+    "source": "argocd",
+    "status": "False",
+    "type": "Available"
+   }
+  ],
+  "phase": "reconciling awaiting_provider",
   "resources": [
    {
     "kind": "Application",
