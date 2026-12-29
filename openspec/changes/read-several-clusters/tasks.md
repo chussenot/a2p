@@ -15,7 +15,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. Proof on two clusters (a2p-83r.2)
 
-- [ ] 2.1 The scenario `clusters`: points 2, 3 and 5 of the design's acceptance, with a second kind cluster that has an Argo CD and a placement, and nothing more
+- [x] 2.1 The scenario `clusters`: points 2, 3 and 5 of the design's acceptance, with a second kind cluster that has an Argo CD and a placement, and nothing more
 - Files: `scripts/{e2e.py,kind.sh}`, `platform/`
 - Requirements: capacity-offerings: A placement can be in another cluster; serve-command: Health and readiness
 - Depends on: 1
