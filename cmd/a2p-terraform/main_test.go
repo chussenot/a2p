@@ -966,7 +966,9 @@ locals {`)
 func TestPlan(t *testing.T) {
 	p := newProject(t)
 	team, a, attachment := file("team-a"), uid(1), "capacity/argocd/local/attachment/x.json"
-	p.push(0, team, namespace("team-a", a, 5, 1), file("team-b"), namespace("team-b", uid(2), 5, 1), attachment, `{"uid": "`+uid(2)+`"}`)
+	const crossplane = "capacity/crossplane-aws/aws-dev-eu/"
+	p.push(0, team, namespace("team-a", a, 5, 1), file("team-b"), namespace("team-b", uid(2), 5, 1), attachment, `{"uid": "`+uid(2)+`"}`,
+		file("team-d"), namespace("team-d", uid(6), 5, 1), crossplane+"access/encoder.json", onCrossplane(t, "access", "encoder", uid(7)))
 	writes := p.wrote("")
 	for _, c := range []struct {
 		name  string
@@ -984,6 +986,14 @@ func TestPlan(t *testing.T) {
 		{"moved", 1, file("team-c") + " was moved from " + team, []string{team, "", file("team-c"), namespace("team-c", a, 5, 1)}},
 		{"same id", 1, "are both for " + a, []string{file("team-c"), namespace("team-c", a, 5, 1)}},
 		{"same id in a file of Argo CD", 1, "plan: 0 of 0", []string{"capacity/argocd/local/redis/x.json", argo(t, "x", a)}},
+		{"same id in a file of Crossplane", 1, "are both for " + a, []string{crossplane + "object-storage/x.json", onCrossplane(t, "object-storage", "x", a)}},
+		{"storage by Crossplane", 0, "plan: 0 of 0", []string{crossplane + "object-storage/x.json", onCrossplane(t, "object-storage", "x", uid(8))}},
+		{"another name in the file", 1, crossplane + "object-storage/y.json is not a file that a2p writes", []string{crossplane + "object-storage/y.json", onCrossplane(t, "object-storage", "x", uid(8))}},
+		{"another ending", 1, crossplane + "object-storage/x.yaml is not a file that a2p writes", []string{crossplane + "object-storage/x.yaml", onCrossplane(t, "object-storage", "x", uid(8))}},
+		{"another depth", 1, "capacity/argocd/x.json is not a file that a2p writes", []string{"capacity/argocd/x.json", argo(t, "x", uid(8))}},
+		{"another engine", 1, "capacity/other/local/redis/x.json is not a file that a2p writes", []string{"capacity/other/local/redis/x.json", argo(t, "x", uid(8))}},
+		{"text for people, and a file that goes", 0, "plan: 0 of 0", []string{crossplane + "README.md", "other", crossplane + "access/encoder.json", ""}},
+		{"release of the namespace of a grant", 1, "namespace.team-d is in use by " + crossplane + "access/encoder.json", []string{file("team-d"), ""}},
 		{"no JSON", 1, file("team-c") + " has no uid", []string{file("team-c"), "{"}},
 		{"nothing of Terraform", 0, "plan: 0 of 0", []string{"README.md", "other"}},
 	} {
@@ -1066,6 +1076,23 @@ func argo(t *testing.T, name, uid string) string {
 	o.UID, o.Owner, o.Parameters = uid, owner, capacity.Parameters{"plan": "small"}
 	o.Settings = &capacity.Settings{Placement: []byte(`{"project": "p", "repository": "http://gitlab.example.com/a/b.git", "revision": "main"}`), Offering: capacity.Parameters{"memory_mib": 64, "storage_mib": 512}}
 	content, err := modules.Named("argocd").Render(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
+}
+
+// onCrossplane is a file of the module crossplane-aws. An access is for a storage that is not on main, and for team-d.
+func onCrossplane(t *testing.T, kind, name, uid string) string {
+	o := modules.Order(capacity.Lookup(kind), name, capacity.Way{Module: "crossplane-aws", Format: 2, Placement: "aws-dev-eu"})
+	o.Placement.Account, o.Placement.Region = "111122223333", "eu-west-1"
+	o.UID, o.Owner, o.Parameters = uid, owner, capacity.Parameters{"plan": "standard"}
+	o.Settings = &capacity.Settings{Placement: []byte(`{"project": "p", "repository": "http://gitlab.example.com/a/b.git", "revision": "main"}`), Offering: capacity.Parameters{"expire_noncurrent_days": 30}}
+	if kind == "access" {
+		o.Parameters = capacity.Parameters{"service": "object-storage.stems", "namespace": "team-d", "service_account": "encoder", "role": "read-only"}
+		o.Settings.Service, o.Settings.Offering = "cap-0123456789abcdef0123456789abcdef", nil
+	}
+	content, err := modules.Named("crossplane-aws").Render(o)
 	if err != nil {
 		t.Fatal(err)
 	}

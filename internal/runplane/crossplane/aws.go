@@ -1,6 +1,7 @@
 package crossplane
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,8 @@ func (aws) Render(o runplane.Order) ([]byte, error) {
 	return argocd.RenderChart(o, "object-storage-aws", storageOf(o))
 }
 
+// Parse takes the account and the region from the file for who does not know the placement, as the program that compares all
+// files of a merge request.
 func (m aws) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
 	var owner string
 	var parameters capacity.Parameters
@@ -46,10 +49,12 @@ func (m aws) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
 		var v accessValues
 		owner, at.Settings.Placement, err = argocd.ReadChart(content, &v)
 		at.UID, at.Settings.Service, parameters = v.UID, v.ServiceUID, v.parameters()
+		at.Placement.Account = cmp.Or(at.Placement.Account, v.Account)
 	} else {
 		var v storageValues
 		owner, at.Settings.Placement, err = argocd.ReadChart(content, &v)
 		at.UID, at.Settings.Offering, parameters = v.UID, capacity.Parameters{expiry: v.ExpireNoncurrentDays}, capacity.Parameters{"plan": v.Plan}
+		at.Placement.Account, at.Placement.Region = cmp.Or(at.Placement.Account, v.Account), cmp.Or(at.Placement.Region, v.Region)
 	}
 	if err = errors.Join(m.check(at), err); err != nil {
 		return runplane.Order{}, err

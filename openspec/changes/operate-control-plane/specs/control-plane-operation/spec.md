@@ -40,7 +40,7 @@ With two servers, the end of one SHALL lose no accepted request and SHALL interr
 - **THEN** no request fails
 
 ### Requirement: Credentials are renewed before they end
-The credentials that a2p uses for other systems SHALL be renewed by the platform before they end, without a restart and without the loss of an accepted request. While the new one is on its way, for at most 2 minutes, calls can be refused as when the other system is away. Only the job that renews a credential SHALL have the right to do so. A renewal that fails SHALL be seen at least 7 days before the credential ends, and at once when the former one is already refused.
+The credentials that a2p uses for other systems SHALL be renewed by the platform before they end, without a restart and without the loss of an accepted request. While the new one is on its way, for at most 2 minutes, new requests can be refused, each with a time to try again. Only the job that renews a credential SHALL have the right to do so. A renewal that fails SHALL be seen at least 7 days before the credential ends, and at once when the former one is already refused.
 
 #### Scenario: Rotation under load
 - **WHEN** the GitLab token is renewed while requests are delivered

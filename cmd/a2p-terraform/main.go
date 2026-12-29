@@ -254,6 +254,10 @@ func (j *job) proposed(ctx context.Context, commit string) (uids []string, fault
 	if err != nil {
 		return nil, nil, err
 	}
+	foreign, err := after.foreign(ctx, j.repo, merged, changed)
+	if err != nil {
+		return nil, nil, err
+	}
 	after.commit = j.tree.commit
 	j.tree, j.history = after, append(step, j.history...)
 	for _, c := range step {
@@ -262,7 +266,7 @@ func (j *job) proposed(ctx context.Context, commit string) (uids []string, fault
 			faults = errors.Join(faults, j.named(&uids, c.path))
 		}
 	}
-	return uids, errors.Join(faults, after.twice(changed)), nil
+	return uids, errors.Join(faults, after.twice(changed), foreign), nil
 }
 
 // identity notes what a cloud would read in the token of the job, for whoever writes its trust: never the token.
