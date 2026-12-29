@@ -2001,7 +2001,7 @@ def placements(stage):
                  application["spec"]["source"]["helm"]["valuesObject"])
         check(f"{identity} is in {placement}, with {memory} MiB, and its file has its id", found == (
             placement, "argocd", 2, f"a2p-placement-{placement}:argoproj.io/Application:argocd/a2p-redis-{name}", {"local": "default"}.get(placement, f"a2p-{placement}"),
-            {"uid": shown["uid"], "name": name, "owner": shown["agent"]["id"], "plan": "tiny", "memoryMiB": memory, "storageMiB": 256}), found)
+            {"uid": shown["uid"], "name": name, "owner": shown["agent_id"], "plan": "tiny", "memoryMiB": memory, "storageMiB": 256}), found)
         volume = get("persistentvolumeclaim", "data-redis-0", of.namespace(name))["spec"]["resources"]["requests"]["storage"]
         runs = of.admin(name, "CONFIG", "GET", "maxmemory").split()[-1], volume
         check("what runs has these numbers", runs == (str(memory << 20), "256Mi"), runs)
