@@ -92,7 +92,7 @@ A query parameter that the catalog does not know SHALL be ignored, and of one gi
 - **THEN** a call with a token is answered 503 `unavailable`, and one without a token 401
 
 ### Requirement: What the catalog says of one Capacity
-An entry of the catalog SHALL have the parameters, the phase and the reason that an inspection in the latest version of the capability would give its owner, whatever version that owner negotiated, and the time of the observation. A Capacity that such an inspection answers `not_found` SHALL NOT be listed. Until its first observation an entry SHALL have the phase `unknown`, the reason `not_observed` and no `observed_at`.
+An entry of the catalog SHALL have the parameters, the phase and the reason that an inspection would give its owner, whatever version that owner negotiated, with the reasons of `2026-12-25`, and the time of the observation. A Capacity whose inspection in the latest version answers `not_found` SHALL NOT be listed. Until its first observation an entry SHALL have the phase `unknown`, the reason `not_observed` and no `observed_at`.
 
 #### Scenario: Not observed yet
 - **WHEN** the registry has a Capacity and no observation of it, as after `a2p registry import`
@@ -103,7 +103,7 @@ An entry of the catalog SHALL have the parameters, the phase and the reason that
 - **THEN** the catalog has the `redis`, which the owner's own list does not
 
 #### Scenario: Same as its owner sees
-- **WHEN** a reader lists the catalog and the owner of a Capacity inspects it at the same time
+- **WHEN** a reader lists the catalog and the owner of a Capacity inspects it at the same time in `2026-12-25`
 - **THEN** both have the same parameters, phase and reason
 
 ### Requirement: Links of a Capacity in the catalog

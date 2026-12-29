@@ -7,7 +7,7 @@ What a `redis` is: a Redis of one agent with a plan, which keeps its data on a v
 ## Requirements
 
 ### Requirement: Parameters of a redis
-The kind `redis` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`. `small` SHALL be 64 MiB of memory and 512 MiB of storage, `medium` 256 MiB and 2048 MiB. The description of the parameter SHALL state these numbers, and that no plan has backups or a second pod.
+The kind `redis` SHALL belong to the version `2026-12-25` of the capability, be attachable, and have one required, immutable parameter, `plan`, with the values `small` and `medium`, and those that the configuration adds (`capacity-offerings`). `small` SHALL be 64 MiB of memory and 512 MiB of storage, `medium` 256 MiB and 2048 MiB. Its description SHALL state these numbers, and that neither has backups or a second pod.
 
 #### Scenario: Unknown plan
 - **WHEN** an agent requests a `redis` with the plan `large`
@@ -18,7 +18,7 @@ The kind `redis` SHALL belong to the version `2026-12-25` of the capability, be 
 - **THEN** the outcome is `invalid_parameters`, its message says that the plan cannot be changed, and nothing is written
 
 ### Requirement: File of a redis
-The desired state SHALL be `platform/a2p-redis/<name>.json`, one Argo CD Application named `a2p-redis-<name>` that installs the chart `platform/redis` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
+For the plans of the code, the desired state SHALL be `platform/a2p-redis/<name>.json`, one Argo CD Application named `a2p-redis-<name>` that installs the chart `platform/redis` of the repository, with the name, the owner, the plan and the two numbers of the plan as its values, and the owner as an annotation. It SHALL have the finalizer that removes what it installed.
 
 #### Scenario: Reviewer reads the merge request
 - **WHEN** a `redis` of the plan `small` is requested

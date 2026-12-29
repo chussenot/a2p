@@ -2685,14 +2685,15 @@ class Load:
                 raise AssertionError(f"no receipt for {sorted(waiting)}")
             time.sleep(1)
 
-    def interrupted(self, whose=""):
-        """The longest time from a failure to the beginning of the next attempt that was answered, in seconds, and how many failed."""
+    def interrupted(self, whose="", after=0):
+        """The longest time without an answer, in seconds, and what failed: from the beginning of an attempt that failed to that of the next one
+        that was answered. An attempt that was under way when the server died, at `after`, had one until then."""
         longest, failed = 0, []
         for who, tries in self.tries.items():
             since = None
             for began, answered, what in tries if who.endswith(whose) else ():
                 if not answered:
-                    since = since or began
+                    since = since or max(began, after)
                     failed.append(f"{who}: {what}")
                 elif since:
                     longest, since = max(longest, began - since), None
@@ -2839,11 +2840,12 @@ def operation(stage):
                 victim = servers()[both[0]]
                 container = victim["status"]["containerStatuses"][0]["containerID"].removeprefix("containerd://")
                 node = kubectl("get", "nodes", "-o", "name").strip().removeprefix("node/")
-                # Not by Kubernetes, which would tell it first and send it nothing new.
-                run("docker", "exec", node, "kill", "-9", run("docker", "exec", node, "crictl", "inspect", "--output", "go-template", "--template", "{{.info.pid}}", container))
+                process = run("docker", "exec", node, "crictl", "inspect", "--output", "go-template", "--template", "{{.info.pid}}", container)
+                killed = time.monotonic()
+                run("docker", "exec", node, "kill", "-9", process)  # not by Kubernetes, which would tell it first and send it nothing new
                 until("it is there again", lambda n: n == 1, lambda: servers().get(both[0], {"status": {"containerStatuses": [{"restartCount": 0}]}})["status"]["containerStatuses"][0]["restartCount"], 120, 1)
                 time.sleep(10)
-            longest, failed = load.interrupted()
+            longest, failed = load.interrupted(after=killed)
             check(f"{sum(map(len, load.tries.values()))} calls, {len(failed)} without an answer, for {longest:.1f} s at most", longest <= 5, (longest, failed))
             load.kept()
             oldest = max(value for _, value in alerts.query("max_over_time(max(a2p_observation_age_seconds)[5m:5s])"))
@@ -2921,11 +2923,7 @@ def operation(stage):
             say("\n".join(f"    {line}" for line in run("scripts/rollout.sh", "local-b").splitlines()))
 
         say("--- GitLab is away for longer than ten minutes")
-        # What was requested meanwhile was never seen.
-        with alerts.only("A2pDeliveryStandsStill", "A2pObservationStandsStill", "A2pCannotSee", "A2pEvidenceGetsOld"):
-            configured(placements=[places[0], places[1] | {"evidence_max_age": "10m"}])
-            check("the nightly pipeline looked at each", {j["status"] for j in stage.owner.scheduled().values()} == {"success"})
-            ready("namespace.e2e-n")
+        with alerts.only("A2pDeliveryStandsStill", "A2pObservationStandsStill"):
             key, waits = secrets.token_hex(16), secrets.token_hex(16)
             receipt = stage.call("alice", "POST", path, cache("e2e-v"), key)
             relay.breaks("before", "/repository/commits", "e2e-w", lambda: setattr(relay, "down", True))
@@ -2937,24 +2935,28 @@ def operation(stage):
                 refused = stage.call("bob", "POST", path, cache("e2e-x"))
                 seen.add((refused[0], refused[1].get("code"), stage.call("alice", "GET", path)[0], stage.call("bob", "GET", f"{path}/redis.e2e-r3")[0], stage.call("alice", "POST", path, cache("e2e-v"), key)[2] == receipt[2],
                           *(request("GET", f"{stage.url}/{end}", {}, context=stage.trust)[0] for end in ("servez", "readyz")), len(servers())))
-            alerts.fires("A2pDeliveryStandsStill", "A2pObservationStandsStill", "A2pEvidenceGetsOld", limit=900, meanwhile=meanwhile)
+            alerts.fires("A2pDeliveryStandsStill", "A2pObservationStandsStill", limit=900, meanwhile=meanwhile)
             check(f"for {(time.monotonic() - gone) / 60:.0f} minutes agents list, inspect and get their receipts, new requests get 503, and both servers serve", time.monotonic() - gone > 600 and
                   seen == {(503, "upstream_unavailable", 200, 200, True, 200, 503, 2)}, seen)
             relay.down = False
             until("what waited is delivered", lambda s: s == 202, lambda: stage.call("alice", "POST", path, cache("e2e-w"), waits)[0], 120, 3)
             check("the nightly pipeline looked at each", {j["status"] for j in stage.owner.scheduled().values()} == {"success"})
             ready("namespace.e2e-n")
-        configured(placements=places)
         for name in "e2e-v", "e2e-w":
             stage.owner.close(next(m["iid"] for m in stage.api("GET", f"projects/{stage.project['id']}/merge_requests?state=opened&per_page=100") if f"/{name}/" in m["source_branch"]))
 
-        say("--- somebody revokes the token for GitLab")
-        with alerts.only("A2pCredentialIsRefused", "A2pObservationStandsStill"):
+        say("--- the cluster is silent, and somebody revokes the token for GitLab")
+        with alerts.only("A2pCannotSee", "A2pCredentialIsRefused", "A2pObservationStandsStill"):
+            configured(kubernetes={"url": "https://127.0.0.1:1"})
+            for identity, agent in redis.items():
+                stage.reaches(identity, "unknown (kubernetes_unavailable)", agent=agent)
             stage.api("DELETE", f"personal_access_tokens/{secret('a2p', 'a2p-gitlab')['id']}")
-            alerts.fires("A2pCredentialIsRefused", "A2pObservationStandsStill", limit=600)
+            alerts.fires("A2pCannotSee", "A2pCredentialIsRefused", "A2pObservationStandsStill", limit=900)
             said = run("scripts/a2p.sh", "cluster", env=for_cluster)
             check("only this one is made again", [line.split(":")[0] for line in said.splitlines() if "a new" in line] == ["a2p-gitlab"], said)
             watched.append(secret("a2p", "a2p-gitlab")["token"])
+            configured(kubernetes={"url": "https://kubernetes.default.svc"})
+            ready(*redis)
 
         say("--- no runner takes the job of a Capacity")
         with alerts.only("A2pCapacityIsStuck"):
@@ -2997,7 +2999,7 @@ def operation(stage):
             ready(*redis, *attachments, "cache.e2e-l")
 
         say("--- an agent has room for one, and asks for two at once")
-        stage.declares("bob", V1, placements=["local-b"], kinds={"redis": {}, "cache": {"max_capacities": 1}})
+        stage.declares("bob", V1, placements=["local", "local-b"], kinds={"redis": {}, "cache": {"max_capacities": 1}})
         with ThreadPoolExecutor(2) as pool:
             got = list(pool.map(lambda name: stage.call("bob", "POST", path, cache(name)), ("e2e-y", "e2e-z")))
         found = sorted((status, "" if status == 202 else answer["messages"][0]["code"]) for status, answer, _ in got)
@@ -5018,7 +5020,11 @@ def gone_from(cloud, name=""):
     for one in json.loads(kubectl("get", ",".join(cloud.every), "-n", cloud.place, "-o", "json"))["items"]:
         if "deletionTimestamp" in one["metadata"] and name in one["metadata"]["name"]:
             group = one["apiVersion"].split("/")[0]
-            kubectl("patch", f"{one['kind'].lower()}.{group}", one["metadata"]["name"], "-n", cloud.place, "--type=merge", "-p", '{"metadata":{"finalizers":null}}')
+            try:
+                kubectl("patch", f"{one['kind'].lower()}.{group}", one["metadata"]["name"], "-n", cloud.place, "--type=merge", "-p", '{"metadata":{"finalizers":null}}')
+            except RuntimeError as err:
+                if "(NotFound)" not in str(err):  # Crossplane ends by itself what it does not delete in the cloud, as the settings of a bucket
+                    raise
 
 
 @contextlib.contextmanager

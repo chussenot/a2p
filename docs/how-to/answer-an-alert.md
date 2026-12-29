@@ -37,7 +37,7 @@ a2p looks, and cannot say what is there. The label names the placement, and `dis
 
 1. `/readyz` names a cluster: it does not answer, or [refuses the token](#a2pcredentialisrefused). What is in it probably goes on. [Until it is back](add-a-cluster.md#when-it-is-silent), nothing new can be asked for there.
 2. The reason is `evidence_stale`: [the daily pipeline](#a2pevidencegetsold) did not run.
-3. It was observed `never`: it is new, and [nobody has looked yet](#a2pobservationstandsstill), as while GitLab is away.
+3. It was observed `never`: it came with [the import](recover.md), and [nobody has looked yet](#a2pobservationstandsstill), as while GitLab is away.
 4. Another reason: [the history](read-the-history.md) has the message of the last observation.
 
 ## A2pEvidenceGetsOld

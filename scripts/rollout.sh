@@ -124,6 +124,13 @@ commit="$(git commit-tree "$tree" -p "$main" -m "$title" -m "$text")"
 branch="rollout/$placement-$kind-${commit:0:12}"
 git -c push.negotiate=false push --quiet gitlab "$commit:refs/heads/$branch"
 project="$(scripts/gitlab.sh api projects/root%2Fa2p | jq .id)"
-scripts/gitlab.sh api "projects/$project/merge_requests" --data-urlencode "source_branch=$branch" --data target_branch=main --data remove_source_branch=true \
-  --data-urlencode "title=$title" --data-urlencode "description=$text" | jq -r '"merge request !\(.iid): \(.title)\n\(.web_url)"'
+request() {
+  scripts/gitlab.sh api "projects/$project/merge_requests" --data-urlencode "source_branch=$branch" --data target_branch=main --data remove_source_branch=true \
+    --data-urlencode "title=$title" --data-urlencode "description=$text"
+}
+# For a moment after a push, GitLab can say that the branch does not exist.
+made=""
+for _ in {1..9}; do ! made="$(request 2>/dev/null)" || break; sleep 1; done
+[ -n "$made" ] || made="$(request)"
+jq <<<"$made" -r '"merge request !\(.iid): \(.title)\n\(.web_url)"'
 printf %s "$names"

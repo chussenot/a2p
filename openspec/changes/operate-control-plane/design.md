@@ -109,7 +109,7 @@ Unit: labels that must not exist, the limit with two servers at once. Scenario `
 ## Acceptance
 
 1. With one of two servers killed under load, no request is lost, and for no longer than 5 seconds is an agent without an answer. A request that the dead server had in its hands is recorded: its key gets `outcome_unknown` until the other server has taken it over, which can take a minute.
-2. Each alert fires in the scenario when its cause is made, and not otherwise.
+2. Each alert fires in the scenario when its cause is made, and not otherwise. `A2pEvidenceGetsOld` cannot: here everything is read live, and only what is at a cloud provider has evidence that gets old. Its number is tested with the document of a job, and its rule with a series.
 3. The GitLab token is rotated during requests: no accepted one is lost, and new ones are refused for at most 2 minutes.
 4. A restore of last night's backup and an import give the same Capacities, owners and policies as before.
 5. A chart is changed: one Capacity gets it, then the rest, then all go back, and at the end all are `ready`. No Capacity was `failed`, `degraded` or `drifted` in between, and no pod of another one was replaced.
