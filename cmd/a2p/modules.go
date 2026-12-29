@@ -18,7 +18,9 @@ func modules(c *server.Config, project *gitlab.Project) (*runplane.Registry, err
 		argocd.New(project),
 		crossplane.New(project),
 		crossplane.NewAWS(project),
+		crossplane.NewGCP(project),
 		terraform.New(project),
 		terraform.NewAWS(project),
+		terraform.NewGCP(project),
 	)
 }

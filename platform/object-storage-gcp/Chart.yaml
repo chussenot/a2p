@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-object-storage-gcp
+description: A private bucket for one agent in a project of Google Cloud, made by Crossplane.
+version: 0.1.0

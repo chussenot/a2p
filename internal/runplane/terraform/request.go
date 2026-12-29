@@ -33,6 +33,14 @@ type Request struct {
 type Target struct {
 	Account string `json:"account"`
 	Region  string `json:"region"`
+	// Audience is what the pods of an access present on Google Cloud. It names their pool.
+	Audience string `json:"audience,omitempty"`
+}
+
+// Trusts says whether the audience is of this pool, projects/N/locations/global/workloadIdentityPools/ID.
+func (t Target) Trusts(pool string) bool {
+	return strings.HasPrefix(t.Audience, "//iam.googleapis.com/"+pool+"/providers/") ||
+		strings.HasSuffix(t.Audience, ".svc.id.goog") && strings.HasSuffix(pool, "/workloadIdentityPools/"+t.Audience)
 }
 
 // rootModule is the setting that every offering of this module has: the version of the root module.

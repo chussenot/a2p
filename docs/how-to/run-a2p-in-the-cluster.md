@@ -100,4 +100,5 @@ kubectl --context kind-a2p -n a2p wait --for=delete pod --selector app=a2p-serve
 | The Application `a2p-server` waits for the job `a2p-migrate` | `kubectl --context kind-a2p -n a2p-database logs job/a2p-migrate`. Until it succeeds the former servers go on |
 | `ErrImagePull` | The image is not on the node, which cannot download: `scripts/gitlab.sh push` builds and loads it |
 | `readyz` says `gitlab: unavailable` | [The credential is refused](answer-an-alert.md#a2pcredentialisrefused), or GitLab does not run |
+| `too many connections for role "a2p_server"` | All servers on one PostgreSQL have 50 together, and each takes up to 10. In a rollout the former ones count too: two servers need up to 40, three up to 60. Before a third one, as an administrator of PostgreSQL: `ALTER ROLE a2p_server CONNECTION LIMIT 70`, and keep it under `max_connections` |
 | A server is not ready, and its log says `not serving` | It cannot write to the database: `scripts/platform.sh status` |

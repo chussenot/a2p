@@ -53,7 +53,7 @@ redis              3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b   4
 5. Write the new commit as the `revision` of the placement into the [configuration](../reference/cli.md#placements), so that new Capacities get it, and replace the servers.
 6. Merge or close the creations that were open before step 5: they have the former commit, and the script reads only `main`. When `scripts/rollout.sh local-b` then says that nobody has it, take its line off the list. **Not before**: without it the cluster refuses every change of a Capacity that has it.
 
-In a placement of [Crossplane](make-with-crossplane-on-aws.md), the list has the charts, `object-storage-aws` and `access-aws`, and the command takes the kind, `object-storage` or `access`.
+In a placement of [Crossplane](make-with-crossplane-on-aws.md), the list has the charts, `object-storage-aws` and `access-aws`, or `-gcp`, and the command takes the kind, `object-storage` or `access`.
 
 An attachment whose new chart changes nothing but its jobs stays as it is and is `ready`: Argo CD does not compare jobs. The new ones run at its next rotation, or when it is released.
 

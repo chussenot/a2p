@@ -192,7 +192,11 @@ func (s *Server) attempt(ctx context.Context, log *slog.Logger, r *store.Request
 		return databaseError(err)
 	}
 
-	m, err := s.gitlab.CreateMergeRequest(ctx, r.Branch, record.Title(), record.Description())
+	remains := ""
+	if r.Action == capacity.Release {
+		remains = s.left(targetOf(capacity.Lookup(r.Kind), r.Name, r))
+	}
+	m, err := s.gitlab.CreateMergeRequest(ctx, r.Branch, record.Title(), record.Description(remains))
 	switch {
 	case errors.Is(err, upstream.ErrConflict):
 		found, lookup := s.mergeRequestOf(ctx, r.Branch)

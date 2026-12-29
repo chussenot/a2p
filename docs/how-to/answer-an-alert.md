@@ -62,10 +62,11 @@ dist/a2p capacity list             # which one: the phase, and since when it was
 
 | `module` | Look at |
 |---|---|
-| `terraform`, `terraform-aws` | [Its pipeline](repair-a-terraform-capacity.md): a job that waits for a runner or a lock |
+| `terraform`, `terraform-aws`, `terraform-gcp` | [Its pipeline](repair-a-terraform-capacity.md): a job that waits for a runner or a lock |
 | `argocd` | [Its Application](run-the-server.md#repair-a-capacity-that-failed): a pod that is not scheduled, a volume that is not made |
 | `crossplane` | The conditions of its managed resource, and [Crossplane's token](run-platform.md#renew-the-tokens) |
 | `crossplane-aws` | [What AWS answered](make-with-crossplane-on-aws.md#when-something-is-wrong) |
+| `crossplane-gcp` | [What Google answered](make-with-crossplane-on-gcp.md#when-something-is-wrong) |
 
 A release that failed does not raise this alert, for example of [a bucket that is not empty](empty-a-bucket.md). Look for `release_failed` in `dist/a2p capacity list` from time to time.
 

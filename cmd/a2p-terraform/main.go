@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -97,10 +98,10 @@ func (j *job) start(ctx context.Context, place, before, commit, shard string) (e
 	token := os.Getenv("A2P_ID_TOKEN")
 	j.identity(token)
 	end, err := j.session(token, os.Getenv("CI_PIPELINE_ID"))
+	defer end()
 	if err != nil {
 		return err
 	}
-	defer end()
 	for _, dir := range []*string{&j.modules, &j.providers} {
 		if *dir, err = filepath.Abs(*dir); err != nil {
 			return err
@@ -284,33 +285,64 @@ func (j *job) identity(token string) {
 	}
 }
 
-// session tells Terraform how to be the role of the placement in its account of AWS: the backend and the provider both
-// exchange the token of the job for a session of an hour, and nothing that lives longer exists. The name leads from the
-// audit log of the account to the pipeline.
+// session tells Terraform how to be the role of the placement in its cloud: the backend and the provider both exchange
+// the token of the job for a session of an hour, and nothing that lives longer exists.
 func (j *job) session(token, pipeline string) (end func(), err error) {
 	end = func() {}
-	if j.place.Provider != "aws" {
+	if j.place.Provider == "kubernetes" {
 		return end, nil
 	}
 	command := "apply"
 	if j.looks() {
 		command = "plan"
 	}
-	role := j.place.Roles[command]
-	if !strings.HasPrefix(role, "arn:aws:iam::"+j.place.Account+":role/") {
+	role, ours := j.place.Roles[command], false
+	switch j.place.Provider {
+	case "aws":
+		ours = strings.HasPrefix(role, "arn:aws:iam::"+j.place.Account+":role/")
+	case "gcp":
+		ours = strings.HasSuffix(role, "@"+j.place.Account+".iam.gserviceaccount.com") && serviceAccount.MatchString(role)
+	default:
+		return end, fmt.Errorf("the placement %s is in %q, which this program does not know", j.placement, j.place.Provider)
+	}
+	switch {
+	case !ours:
 		return end, fmt.Errorf("the placement %s names no role of its account for %s", j.placement, command)
-	}
-	if token == "" || pipeline == "" {
+	case token == "" || pipeline == "":
 		return end, errors.New("the job has no identity token, or no pipeline")
+	case j.place.Provider == "gcp" && !federation.MatchString(j.place.Federation):
+		return end, fmt.Errorf("the placement %s does not say by which provider of a pool Google Cloud knows the job", j.placement)
 	}
-	file, err := os.CreateTemp("", "identity-") // for this user only
+	dir, err := os.MkdirTemp("", "identity-") // for this user only
 	if err != nil {
 		return end, err
 	}
-	_, err = file.WriteString(token)
-	j.env = []string{"AWS_ROLE_ARN=" + role, "AWS_WEB_IDENTITY_TOKEN_FILE=" + file.Name(), "AWS_ROLE_SESSION_NAME=a2p-" + pipeline + "-" + j.command}
-	return func() { _ = os.Remove(file.Name()) }, errors.Join(err, file.Close())
+	end = func() { _ = os.RemoveAll(dir) }
+	file := filepath.Join(dir, "token")
+	if err := os.WriteFile(file, []byte(token), 0o600); err != nil {
+		return end, err
+	}
+	if j.place.Provider == "aws" {
+		// The name leads from the audit log of the account to the pipeline.
+		j.env = []string{"AWS_ROLE_ARN=" + role, "AWS_WEB_IDENTITY_TOKEN_FILE=" + file, "AWS_ROLE_SESSION_NAME=a2p-" + pipeline + "-" + j.command}
+		return end, nil
+	}
+	// How to exchange it, without a secret. The audit log of the project has the subject of the token.
+	exchange, err := json.Marshal(object{
+		"type": "external_account", "audience": j.place.Federation, "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+		"token_url":                         "https://sts.googleapis.com/v1/token",
+		"service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" + role + ":generateAccessToken",
+		"credential_source":                 object{"file": file},
+	})
+	credentials := filepath.Join(dir, "credentials.json")
+	j.env = []string{"GOOGLE_APPLICATION_CREDENTIALS=" + credentials}
+	return end, errors.Join(err, os.WriteFile(credentials, exchange, 0o600))
 }
+
+var (
+	serviceAccount = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$`)
+	federation     = regexp.MustCompile(`^//iam\.googleapis\.com/projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$`)
+)
 
 const inCluster = "/var/run/secrets/kubernetes.io/serviceaccount/"
 

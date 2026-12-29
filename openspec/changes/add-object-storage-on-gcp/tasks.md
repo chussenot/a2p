@@ -13,19 +13,20 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. Terraform (a2p-m5r.2)
 
-- [ ] 2.1 The two root modules, the backend, the provider in the image, the module `terraform-gcp`, the jobs with Google's federation
+- [x] 2.1 The two root modules, the backend, the provider in the image, the module `terraform-gcp`, the jobs with Google's federation
 - Files: `terraform/modules/gcp/`, `internal/runplane/terraform/`, `cmd/a2p-terraform/`, `templates/a2p-terraform.yml`
-- Requirements: capacity-object-storage: all; capacity-access: An identity is one workload of one trust domain; An access is no more than its role; cloud-placement: Clouds are told apart where they differ
+- Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: Clouds are told apart where they differ
 - Depends on: add-object-storage-on-aws 4, add-object-storage-on-aws 5
 - Proof: `mise run check`
 
 ## 3. Crossplane (a2p-m5r.3)
 
-- [ ] 3.1 The two charts, the packages, the placement's namespace and configuration, the module `crossplane-gcp`; the same names as Terraform's
-- Files: `platform/{object-storage-gcp,access-gcp,gcp-provider}/`, `internal/runplane/crossplane/`
-- Requirements: capacity-object-storage: all; capacity-access: all
+- [x] 3.1 The two charts, the packages, the placement's namespace and configuration, the module `crossplane-gcp`; the same names as Terraform's
+- [x] 3.2 On the local cluster with a project that nobody has: the scenario of `crossplane-aws-offline` for both clouds, and no grant before Google has said whose the bucket is
+- Files: `platform/{object-storage-gcp,access-gcp,gcp-provider,placement-gcp}/`, `internal/runplane/crossplane/`, `scripts/{placement.sh,e2e.py,e2e.sh}`, `terraform/bootstrap/gcp/`
+- Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: A name proves nothing; cloud-placement: What an engine takes over is stated; cloud-placement: Another role replaces the former one
 - Depends on: 2, run-crossplane-on-aws 4
-- Proof: `mise run check`
+- Proof: `mise run check && scripts/e2e.sh crossplane-gcp-offline`
 
 ## 4. Proof on GCP, per engine (a2p-m5r.4)
 
@@ -37,9 +38,18 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Documentation, review and archive (a2p-m5r.5)
 
-- [ ] 5.1 `docs-curator`: how to prepare a project, how a pod uses an access inside and outside GKE, the differences of both clouds
+- [x] 5.1 `docs-curator`: how to prepare a project, how a pod uses an access inside and outside GKE, the differences of both clouds
 - [ ] 5.2 A review of security by a fresh reviewer; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: all
 - Depends on: 4, add-object-storage-on-aws 7
 - Proof: `mise run check-docs && mise run docs-build && openspec validate --all --strict`
+
+## 6. Names that Google refuses (a2p-m5r.6)
+
+- [x] 6.1 A kind says what a provider does not take of a request, and the server refuses it before anything is recorded: a storage with Google's name, an identity that is too long
+
+- Files: `internal/capacity/{kind,access}.go`, `internal/server/write.go`, `docs/reference/capacity-api.md`
+- Requirements: capacity-access: An identity that the cloud cannot take is refused; capacity-object-storage: A name that the provider refuses
+- Depends on: 2
+- Proof: `mise run check`

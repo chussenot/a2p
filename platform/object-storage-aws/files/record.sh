@@ -11,7 +11,11 @@ this="$KIND/$NAME/$OWNER"
 # recorded UID: whose Capacity it is, and whether it was made or has ended. A read that fails ends the job: it is not "nothing".
 recorded() { kubectl get configmap "a2p-$1" --ignore-not-found --output 'jsonpath={.data.kind}/{.data.name}/{.data.owner}/{.data.state}'; }
 had="$(recorded "$CAPACITY")"
-role="$(kubectl --namespace "$place" get providerconfigs.aws.m.upbound.io place --output 'jsonpath={.spec.credentials.webIdentity.roleARN}')"
+if [ -z "${NUMBER:-}" ]; then
+  has="role $(kubectl --namespace "$place" get providerconfigs.aws.m.upbound.io place --output 'jsonpath={.spec.credentials.webIdentity.roleARN}')"
+else # only a project of Google Cloud has one
+  has="project $(kubectl --namespace "$place" get providerconfigs.gcp.m.upbound.io place --output 'jsonpath={.spec.projectID}')"
+fi
 
 case "$had" in
   "" | "$this/made" | "$this/ended") ;;
@@ -20,10 +24,10 @@ case "$had" in
     exit 1
     ;;
 esac
-case "$role" in
-  "arn:aws:iam::$ACCOUNT:role/"*) ;;
+case "$has" in
+  "role arn:aws:iam::$ACCOUNT:role/"* | "project $ACCOUNT") ;;
   *)
-    why="the placement $PLACEMENT has the role $role, and the file says the account $ACCOUNT"
+    why="the placement $PLACEMENT has the $has, and the file says the account $ACCOUNT"
     echo "$why" >&2
     [ "$command" = end ] || exit 1
     # After a removal, Argo CD must not wait for ever: a2p reads that the end is not written down, and why.
@@ -57,6 +61,18 @@ case "$command" in
         sleep 5 # the deadline of the job ends this, and Argo CD begins again
       done
     done
+    # Google's provider takes over a bucket of this name in any project that lets it: somebody could have made it first.
+    if [ -n "${SERVICE:-}" ] && [ -n "${NUMBER:-}" ]; then
+      bucket=/
+      until [ "$bucket" != / ]; do # nothing was read yet
+        bucket="$(kubectl --namespace "$place" get "buckets.storage.gcp.m.upbound.io/a2p-os-$SERVICE" --output 'jsonpath={.status.atProvider.projectNumber}/{.status.atProvider.labels.a2p-uid}')"
+        [ "$bucket" != / ] || sleep 5
+      done
+      if [ "$bucket" != "$NUMBER/$SERVICE_UID" ]; then
+        echo "the bucket of $SERVICE is not that of $SERVICE_UID in the project $NUMBER: Google has $bucket" >&2
+        exit 1
+      fi
+    fi
     ;;
   made)
     # With its finalizer, none goes before the provider has seen that the cloud has nothing.

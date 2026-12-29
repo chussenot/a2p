@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,13 +175,50 @@ func TestNamespaceInAnotherCluster(t *testing.T) {
 	w.want(w.send("alice", http.MethodPost, capacities, attach("y", "redis.small", "team-a", "cache"), 8), 202, "")
 }
 
-// So is an access, whose pods the identity provider of its placement must know.
-func TestAccessInAnotherCluster(t *testing.T) {
-	w := newCloudWorld(t)
-	w.knows(newFakeKube(t))
-	w.offers(in(awsEU), storageEU+","+accessEU)
-	w.stored()
-	writes := w.writes()
-	w.refusedAt(w.send("alice", http.MethodPost, capacities, grant("x", "object-storage.stems", "team-a", "encoder", "read-only"), 2), "namespace", "the service cannot be used from this namespace, which is in another cluster")
-	w.wantWrites(writes)
+// So is an access, whose pods the identity provider of its placement must know. What a cloud has is read where its
+// Crossplane is, and whose the namespace of an access is, where its pods are.
+func TestCloudInAnotherCluster(t *testing.T) {
+	const (
+		charts = `"project":"a2p-eu","repository":"http://gitlab.gitlab.svc/root/a2p.git","revision":"` + v1 + `"`
+		pool   = `"audience":"//iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/a2p-clusters/providers/a2p-dev"`
+		far    = `,{"name":"far","provider":"kubernetes","cluster":"other","environment":"development"}`
+		aws    = `"account":"123456789012","region":"eu-west-1"`
+		gcp    = `"account":"a2p-dev","region":"europe-west1"`
+	)
+	application := applicationPath("a2p-acc-x")
+	for module, tt := range map[string]struct{ provider, where, member, storage, access, reads string }{
+		"terraform-aws":  {"aws", aws, "", `,"settings":{"root_module":1,"expire_noncurrent_days":30}`, `,"settings":{"root_module":1}`, "/api/v1/namespaces/a2p-ns-team-far"},
+		"terraform-gcp":  {"gcp", gcp, `,"terraform-gcp":{` + pool + `}`, `,"settings":{"root_module":1,"expire_noncurrent_days":30,"soft_delete_days":7}`, `,"settings":{"root_module":1}`, "/api/v1/namespaces/a2p-ns-team-far"},
+		"crossplane-aws": {"aws", aws, `,"crossplane-aws":{` + charts + `}`, `,"settings":{"expire_noncurrent_days":30}`, "", application},
+		"crossplane-gcp": {"gcp", gcp, `,"crossplane-gcp":{` + charts + `,` + pool + `,"number":"123456789012"}`, `,"settings":{"expire_noncurrent_days":30,"soft_delete_days":7}`, "", application},
+	} {
+		t.Run(module, func(t *testing.T) {
+			w, other := newCloudWorld(t), newFakeKube(t)
+			w.knows(other)
+			w.offers(`{"name":"eu","provider":"`+tt.provider+`","cluster":"other",`+tt.where+`,"residency":"eu","environment":"development"`+tt.member+`}`+far,
+				`{"kind":"object-storage","plan":"standard","module":"`+module+`","placements":["eu"],"description":"Private"`+tt.storage+`},`+
+					`{"kind":"access","module":"`+module+`","placements":["eu"]`+tt.access+`},`+strings.Replace(namespaceWithState, `"local"`, `"far"`, 1))
+			w.policy("alice", strings.Replace(mayStore, `"local","aws-eu"`, `"far","eu"`, 1))
+			w.stored()
+			writes := w.writes()
+			w.refusedAt(w.send("alice", http.MethodPost, capacities, grant("x", "object-storage.stems", "team-a", "encoder", "read-only"), 2), "namespace", "the service cannot be used from this namespace, which is in another cluster")
+			w.wantWrites(writes)
+
+			w.want(w.send("alice", http.MethodPost, capacities, strings.Replace(createA, "team-a", "team-far", 1), 3), 202, "")
+			w.gitlab.merge(2)
+			w.follow()
+			w.want(w.send("alice", http.MethodPost, capacities, grant("x", "object-storage.stems", "team-far", "encoder", "read-only"), 4), 202, "")
+			w.gitlab.merge(3)
+			w.follow()
+			w.observe()
+			if !slices.Contains(other.seen, tt.reads) {
+				t.Errorf("the other cluster was not asked for %s, but for %v", tt.reads, other.seen)
+			}
+			for _, path := range w.kube.seen {
+				if strings.Contains(path, "stems") || strings.Contains(path, "a2p-acc-x") || strings.Contains(path, "team-far") {
+					t.Errorf("the cluster of the server was asked for %s", path)
+				}
+			}
+		})
+	}
 }

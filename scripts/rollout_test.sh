@@ -125,12 +125,13 @@ mkdir -p "$tmp/work/capacity/crossplane-aws/cloud/object-storage" "$tmp/work/cap
 jq --arg revision "$former" --arg repository $repository -n '{kind: "Application", metadata: {name: "a2p-os-stems"}, spec: {project: "a2p-cloud", source: {repoURL: $repository, targetRevision: $revision,
   path: "platform/object-storage-aws", helm: {valuesObject: {name: "stems", plan: "standard", expireNoncurrentDays: 30}}}}}' >"$tmp/work/capacity/crossplane-aws/cloud/object-storage/stems.json"
 echo '{"format": 2, "kind": "object-storage", "name": "masters", "parameters": {"plan": "standard"}, "settings": {"expire_noncurrent_days": 30, "root_module": 1}}' >"$tmp/work/capacity/terraform-aws/cloud/object-storage/masters.json"
-mkdir -p "$tmp/work/terraform/modules/aws/object-storage/1"
-echo '{}' >"$tmp/work/terraform/modules/aws/object-storage/1/root.json"
+mkdir -p "$tmp/work/terraform/modules/"{aws/object-storage/1,gcp/object-storage/2}
+echo '{}' | tee "$tmp/work/terraform/modules/aws/object-storage/1/root.json" >"$tmp/work/terraform/modules/gcp/object-storage/2/root.json"
 for revision in "$former" "$new"; do echo "    a2p-cloud $repository $revision object-storage-aws access-aws"; done | sed '1i\  parent.a2p-placement-cloud: |-' >>"$tmp/work/platform/a2p/applications.yaml"
 merge
 rollout cloud || fail "the versions in AWS"
 [ "$(tr -s ' ' <"$tmp/out" | head -2)" = "object-storage 1 1"$'\n'"object-storage-aws $former 1" ] || fail "the versions in AWS are not those of the files"
+refused "a root module of another cloud" "does not list object-storage 2" cloud object-storage --to 2
 rollout cloud object-storage --to "$new" || fail "another chart for a storage"
 accepted
 [ "$(changes)" = "capacity/crossplane-aws/cloud/object-storage/stems.json \"targetRevision\": \"$new\"," ] || fail "another chart for a storage changed: $(changes)"
@@ -138,6 +139,20 @@ echo '{"offerings": [{"kind": "object-storage", "plan": "standard", "module": "c
 rollout cloud object-storage --settings "$tmp/config.json" || fail "other settings of a storage"
 accepted
 [ "$(changes)" = 'capacity/crossplane-aws/cloud/object-storage/stems.json "expireNoncurrentDays": 7' ] || fail "other settings of a storage changed: $(changes)"
+# In Google Cloud, where a storage has a second setting.
+mkdir -p "$tmp/work/capacity/crossplane-gcp/google/object-storage"
+jq '.spec |= (.project = "a2p-google" | .source |= (.path = "platform/object-storage-gcp" | .helm.valuesObject.softDeleteDays = 7))' \
+  "$tmp/work/capacity/crossplane-aws/cloud/object-storage/stems.json" >"$tmp/work/capacity/crossplane-gcp/google/object-storage/stems.json"
+for revision in "$former" "$new"; do echo "    a2p-google $repository $revision object-storage-gcp access-gcp"; done | sed '1i\  parent.a2p-placement-google: |-' >>"$tmp/work/platform/a2p/applications.yaml"
+merge
+rollout google object-storage --to "$former" || fail "the former chart for a storage in Google Cloud"
+accepted
+[ "$(changes)" = "capacity/crossplane-gcp/google/object-storage/stems.json \"targetRevision\": \"$former\"," ] || fail "another chart for a storage in Google Cloud changed: $(changes)"
+refused "a chart that is not listed" "object-storage-gcp $new" google object-storage --to 9999999999999999999999999999999999999999
+echo '{"offerings": [{"kind": "object-storage", "plan": "standard", "module": "crossplane-gcp", "placements": ["google"], "settings": {"expire_noncurrent_days": 7, "soft_delete_days": 30}}]}' >"$tmp/config.json"
+rollout google object-storage --settings "$tmp/config.json" || fail "other settings of a storage in Google Cloud"
+accepted
+[ "$(changes)" = 'capacity/crossplane-gcp/google/object-storage/stems.json "softDeleteDays": 30' ] || fail "other settings of a storage in Google Cloud changed: $(changes)"
 
 # A root module.
 mkdir "$tmp/work/terraform/modules/kubernetes/namespace/2"

@@ -396,6 +396,11 @@ func (s *Server) place(ctx context.Context, w *write, a *store.Acceptance) error
 	if namespace != nil && s.modules.Placements[namespace.Placement].Cluster != a.Placement.Cluster {
 		return invalid(capacity.Problem{Path: "$.parameters.namespace", Content: "the service cannot be used from this namespace, which is in another cluster"})
 	}
+	if refuses := w.kind.On(a.Placement.Provider).Refuses; refuses != nil {
+		if problems := refuses(w.name, w.parameters); len(problems) > 0 {
+			return invalid(problems...)
+		}
+	}
 	way := s.modules.Way(offering, a.Placement.Name)
 	if a.Module, a.Format = way.Module, way.Format; !offering.Declared {
 		return nil

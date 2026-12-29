@@ -88,8 +88,8 @@ listed_charts() {
   done
 }
 
-# The packages of Crossplane in what an Application of platform/apps/ installs: those of AWS have 850 MB, and only a
-# platform with a placement there needs them (scripts/placement.sh).
+# The packages of Crossplane in what an Application of platform/apps/ installs: those of the clouds are large,
+# those of AWS have 850 MB, and only a platform with a placement there needs them (scripts/placement.sh).
 packages() {
   local app path directories=()
   for app in "$platform"/apps/*.yaml; do
@@ -458,10 +458,10 @@ case "${1:-}" in
     fi
     # Applications first, while Argo CD runs: it removes what they installed.
     if k get crd applications.argoproj.io >/dev/null 2>&1; then
-      # What is in an account of AWS would go with its Application: a bucket that is empty, and every role.
-      left="$(k -n argocd get applications.argoproj.io -o json | jq -r '.items[] | select(.spec.source.path // "" | test("^platform/(object-storage|access)-aws$")) | .metadata.name')"
+      # What is in a cloud would go with its Application: a bucket that is empty, every role of AWS and every grant of Google.
+      left="$(k -n argocd get applications.argoproj.io -o json | jq -r '.items[] | select(.spec.source.path // "" | test("^platform/(object-storage|access)-(aws|gcp)$")) | .metadata.name')"
       if [ -n "$left" ]; then
-        printf '%s\n' "nothing was removed: Crossplane would remove these from AWS too. Release them, or delete the cluster alone, which tells AWS nothing (scripts/kind.sh down):" "$left" >&2
+        printf '%s\n' "nothing was removed: Crossplane would remove these from AWS or Google Cloud too. Release them, or delete the cluster alone, which tells no cloud anything (scripts/kind.sh down):" "$left" >&2
         exit 1
       fi
       # The root one before all, on its own: it would create the others again.

@@ -5,6 +5,7 @@ package terraform
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -53,32 +54,45 @@ type file struct {
 }
 
 // CheckOffering wants the version of the root module and what that one asks for, and nothing else: what the jobs must
-// know of a placement is in the project of their pipeline, where a2p cannot read it.
+// know of a placement is in the project of their pipeline, where a2p cannot read it. On Google Cloud a2p has to know
+// what it tells the pods of an access.
 func (m module) CheckOffering(o capacity.Offering, places []capacity.Placement) []error {
 	faults := m.checkSettings(o.Kind, o.Settings)
 	for _, p := range places {
-		if p.Modules[m.name] != nil {
+		if m.name == onGCP {
+			if err := checkAudience(audienceOf(&capacity.Settings{Placement: p.Modules[m.name]})); err != nil {
+				faults = append(faults, fmt.Errorf("the member %s of the placement %s: %w", m.name, p.Name, err))
+			}
+		} else if p.Modules[m.name] != nil {
 			faults = append(faults, fmt.Errorf("the member %s of the placement %s: the module reads none, what its jobs need is in the project of their pipeline", m.name, p.Name))
 		}
 	}
 	return faults
 }
 
-// wanted are the settings of a kind beside the version of its root module, all of them days.
-var wanted = map[string][]string{"object-storage": {"expire_noncurrent_days"}}
+// wanted are the settings of a storage beside the version of its root module, all of them days, with the least and the
+// most. Google Cloud keeps what a writer deletes, former versions too, which a writer on AWS cannot delete.
+var wanted = map[string]map[string][2]int{
+	"terraform-aws": {"expire_noncurrent_days": {1, 365}},
+	"terraform-gcp": {"expire_noncurrent_days": {1, 365}, "soft_delete_days": {7, 90}},
+}
 
 func (m module) checkSettings(kind string, s capacity.Parameters) (faults []error) {
+	var days map[string][2]int
+	if kind == "object-storage" {
+		days = wanted[m.name]
+	}
 	for _, setting := range slices.Sorted(maps.Keys(s)) {
-		if setting != rootModule && !slices.Contains(wanted[kind], setting) {
+		if _, known := days[setting]; setting != rootModule && !known {
 			faults = append(faults, fmt.Errorf("the module %s has no setting %s for the kind %s", m.name, setting, kind))
 		}
 	}
 	if version, _ := s[rootModule].(int); version < 1 {
 		faults = append(faults, fmt.Errorf("the setting %s must be the version of a root module, from 1 on", rootModule))
 	}
-	for _, setting := range wanted[kind] {
-		if days, _ := s[setting].(int); days < 1 || days > 365 {
-			faults = append(faults, fmt.Errorf("the setting %s must be a number of days from 1 to 365", setting))
+	for _, setting := range slices.Sorted(maps.Keys(days)) {
+		if n, _ := s[setting].(int); n < days[setting][0] || n > days[setting][1] {
+			faults = append(faults, fmt.Errorf("the setting %s must be a number of days from %d to %d", setting, days[setting][0], days[setting][1]))
 		}
 	}
 	return faults
@@ -100,7 +114,7 @@ func (module) Render(o runplane.Order) ([]byte, error) {
 		r.Settings, r.ServiceUID = o.Settings.Offering, o.Settings.Service
 	}
 	if o.Placement.Account != "" {
-		r.Target = &Target{Account: o.Placement.Account, Region: o.Placement.Region}
+		r.Target = &Target{Account: o.Placement.Account, Region: o.Placement.Region, Audience: audienceOf(o.Settings)}
 	}
 	return runplane.Marshal(r)
 }
@@ -112,6 +126,15 @@ func (m module) Parse(at runplane.Order, content []byte) (runplane.Order, error)
 			return runplane.Order{}, err
 		}
 		at.UID, at.Settings = r.UID, &capacity.Settings{Offering: r.Settings, Service: r.ServiceUID}
+		if m.name == onGCP {
+			if r.Target == nil {
+				return runplane.Order{}, errors.New("the file does not say its project")
+			}
+			if err := checkAudience(r.Target.Audience); err != nil {
+				return runplane.Order{}, err
+			}
+			at.Settings.Placement, _ = json.Marshal(pods{r.Target.Audience}) // a string: it cannot fail
+		}
 		return runplane.ReadBack(m, at, content, r.Owner, r.Parameters)
 	}
 	var f file

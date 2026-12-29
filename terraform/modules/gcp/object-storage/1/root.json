@@ -1,0 +1,4 @@
+{
+  "data": ["google_storage_bucket.this"],
+  "loss": "The bucket is removed once it is empty. No object is deleted: while it has one, or a former version, the release fails, and is tried again each day. Google keeps the empty bucket and what was deleted in it for the days that the plan says."
+}

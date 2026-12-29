@@ -1,0 +1,66 @@
+{{- /* The kinds of the charts, by the group and the plural. */}}
+{{- define "a2p.kinds" }}
+s3:
+  buckets: Bucket
+  bucketownershipcontrols: BucketOwnershipControls
+  bucketpublicaccessblocks: BucketPublicAccessBlock
+  bucketserversideencryptionconfigurations: BucketServerSideEncryptionConfiguration
+  bucketversionings: BucketVersioning
+  bucketlifecycleconfigurations: BucketLifecycleConfiguration
+iam:
+  roles: Role
+  rolepolicies: RolePolicy
+{{- end }}
+{{- $place := printf "a2p-place-%s" .Values.placement }}
+# Whom the role of the placement trusts. Only the providers get a token of it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: a2p-crossplane
+  namespace: {{ $place }}
+automountServiceAccountToken: false
+---
+apiVersion: aws.m.upbound.io/v1beta1
+kind: ProviderConfig
+metadata:
+  name: place
+  namespace: {{ $place }}
+  annotations:
+    # The kind comes with the provider, which can still be starting.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  credentials:
+    source: WebIdentity
+    webIdentity:
+      roleARN: {{ printf "arn:aws:iam::%s:role/a2p-crossplane" (required "account is required" .Values.account) }}
+      tokenConfig:
+        source: ServiceAccount
+        serviceAccountRef:
+          name: a2p-crossplane
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: provider
+  namespace: {{ $place }}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [a2p-crossplane]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: provider
+  namespace: {{ $place }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: provider
+subjects:
+  {{- range list "s3" "iam" }}
+  - kind: ServiceAccount
+    name: provider-aws-{{ . }}
+    namespace: crossplane-system
+  {{- end }}
