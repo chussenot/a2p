@@ -4978,7 +4978,11 @@ def gone_from_aws(only=""):
     for one in json.loads(kubectl("get", kinds, "-n", PLACE, "-o", "json"))["items"]:
         if "deletionTimestamp" in one["metadata"] and one["metadata"]["name"].endswith(only):
             group = one["apiVersion"].split("/")[0]
-            kubectl("patch", f"{one['kind'].lower()}.{group}", one["metadata"]["name"], "-n", PLACE, "--type=merge", "-p", '{"metadata":{"finalizers":null}}')
+            try:
+                kubectl("patch", f"{one['kind'].lower()}.{group}", one["metadata"]["name"], "-n", PLACE, "--type=merge", "-p", '{"metadata":{"finalizers":null}}')
+            except RuntimeError as err:
+                if "(NotFound)" not in str(err):  # Crossplane ends by itself what it does not delete in the cloud, as the settings of a bucket
+                    raise
 
 
 @contextlib.contextmanager
