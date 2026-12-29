@@ -2453,6 +2453,12 @@ def placements(stage):
     }.items():
         said = tried(change)
         check(f"with {what} it is refused: {said}", message in said, said)
+    # What is there would change by a server-side apply, which leaves the note of what was applied before as it is.
+    forged = get("application", there["metadata"]["name"], "argocd")
+    forged["metadata"]["annotations"]["argocd.argoproj.io/sync-options"] = "ServerSideApply=true"
+    forged["operation"] = {"sync": {"revision": "a2p/redis/e2e-far"}}
+    said = applied(forged)
+    check(f"with an operation that a server-side apply brings it is refused: {said}", member in said, said)
     for what, name, parent in ("one of the platform", "a2p-groups", "a2p-placement-local-b"), ("one of another placement", "a2p-redis-e2e-near", "a2p-placement-local-b"), \
             ("one that nobody delivers", "a2p-redis-e2e-none", ""), ("one of an unknown parent", "a2p-redis-e2e-none", "a2p-none"):
         said = tried(lambda *_: None, name, parent)

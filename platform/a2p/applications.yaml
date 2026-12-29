@@ -54,11 +54,13 @@ spec:
   matchConditions:
     # Not what Argo CD notes in it at every round, nor a refresh. What was accepted once stays so when the lists above
     # change, and can end: Argo CD then takes off its finalizers alone. One that is being deleted is no exception,
-    # because Argo CD still carries out an operation in it.
+    # because Argo CD still carries out an operation in it. A file that asks for a server-side apply would leave what was
+    # applied before as it is, so asking for one is something new.
     - name: says-something-new
       expression: >-
         oldObject == null || object.spec != oldObject.spec ||
-        ['a2p.chussenot.github.io/owner', 'argocd.argoproj.io/tracking-id', 'kubectl.kubernetes.io/last-applied-configuration'].exists(name,
+        ['a2p.chussenot.github.io/owner', 'argocd.argoproj.io/tracking-id', 'kubectl.kubernetes.io/last-applied-configuration',
+        'argocd.argoproj.io/sync-options'].exists(name,
         object.metadata.?annotations[?name].orValue('') != oldObject.metadata.?annotations[?name].orValue(''))
     # The platform's own are what its root (platform/root.yaml) delivers, by the annotation that Argo CD writes over
     # that of any file, and the root itself, which nothing delivers. A name alone proves nothing.
