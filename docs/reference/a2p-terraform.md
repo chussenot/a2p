@@ -46,7 +46,7 @@ The project of requests needs these settings. `scripts/gitlab.sh` makes them on 
 |---|---|
 | Merge method: merge commit or squash | The program follows the first parents of `main`. With fast-forward merges every commit of a branch would count |
 | Pipelines must succeed, and a skipped one does not count | The plan is what says that a merge removes more than GitLab shows. Include the template first: a request without a pipeline cannot be merged |
-| Template of the merge commit's message without the title of the request | `[skip ci]` there would keep the merge from being applied |
+| Template of the merge commit's message without the title of the request | `[skip ci]` there would keep the merge from being applied. In the title before the plan has begun, it makes GitLab skip the plan, and then refuse the merge |
 
 Before it changes something, the program reads `main` again, also after it waited for a lock. When `main` or the state changed meanwhile, it starts that
 Capacity again: 5 tries at most.

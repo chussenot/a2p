@@ -4,6 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "platform_test: $*" >&2; exit 1; }
+# A placement has the charts of a former commit, and the checkout of a GitHub runner has the last one only.
+[ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow origin
 
 built="$(kubectl kustomize platform/argocd)" || fail "platform/argocd does not build"
 

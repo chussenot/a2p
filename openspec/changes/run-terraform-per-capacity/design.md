@@ -184,7 +184,7 @@ What this does not separate: whoever controls GitLab itself, or is a Maintainer 
 |---|---|
 | A branch changes the jobs | The file is on a branch that only a Maintainer writes |
 | A branch has an old base and a new one, and lacks a file that came between: its merge removes the file, and GitLab shows nothing | The plan job runs for every merge request, compares `main` with the result of the merge, and refuses a branch that has merges. Without them there is one base, also when `main` moves later. So a branch is rebased and never gets `main` merged into it. GitLab merges nothing whose pipeline did not succeed |
-| `[skip ci]` in the title of a request, which GitLab writes into the message of the merge | The template of that message has the names of the branches and the number only, and no branch can have a space or a bracket |
+| `[skip ci]` in the title of a request, which GitLab writes into the message of the merge | The template of that message has the names of the branches and the number only, and no branch can have a space or a bracket. Seen on 2026-12-29: in the title before the plan has begun, it makes GitLab skip the plan, and a request without its plan cannot be merged |
 | A branch removes a file and puts it back, so that its diff is empty | Only the first parents of `main` count, and a merge makes a commit |
 | A name of two lines, a symbolic link or another repository in the place of a file | Files are read by the id of their content, and only regular ones |
 | A file that has the `uid` of another Capacity for a while | The path of a `uid` is the one where `main` first had it |

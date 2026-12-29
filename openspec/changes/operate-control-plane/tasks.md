@@ -48,7 +48,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 6. Documentation, review and archive (a2p-94g.6)
 
-- [ ] 6.1 `docs-curator`: how to run a2p in a cluster, the pages of the alerts, the rollout
+- [x] 6.1 `docs-curator`: how to run a2p in a cluster, the pages of the alerts, the rollout
 - [ ] 6.2 A fresh reviewer; every finding is corrected; the change is archived
 - Files: `docs/`, `openspec/`
 - Requirements: control-plane-operation: all; agent-access: all; run-plane: all; serve-command: all
