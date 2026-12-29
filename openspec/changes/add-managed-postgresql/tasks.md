@@ -24,7 +24,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 3. Kind and attachment (a2p-12r.3)
 
-- [ ] 3.1 Managed plans in the kind; the refusals; what a release says
+- [ ] 3.1 Managed plans in the kind; the refusals; what a release says; the `provisioner` of a kind with two engines, which the former versions and the catalog say (`add-engine-neutral-capability`, design)
 - [ ] 3.2 The chart `attachment-managed`, its job with the check of owners, the exception in the admission policy, its identity, the certificate; the module `argocd` for a service of another module
 - Files: `internal/capacity/postgresql.go`, `internal/runplane/argocd/`, `platform/attachment-managed/`, `platform/placements/`
 - Requirements: capacity-postgresql: Plans in the cluster and managed plans; capacity-attachment: Attachment to a service outside the cluster; A job outside the cluster checks the owner; The credential is made in the cluster; Rights of the jobs; Objects of an attachment stay with its owner

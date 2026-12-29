@@ -3,11 +3,22 @@
 ## ADDED Requirements
 
 ### Requirement: No engine in 2027-01-01
-In `2027-01-01`, no member of an answer SHALL name an engine, a module, a placement, a cloud account or an object of Kubernetes: a kind and a Capacity have no `provisioner`, a condition has no `source`, neither a Capacity nor an event has `resources`, and an execution in the history is an `id` with its begin and end, whatever the engine. A message, which is for people, MAY name a system. Phases, reasons, conditions and outcomes SHALL be those of the former version.
+In `2027-01-01`, no member of an answer SHALL name an engine, a module, a placement, a cloud account or an object of Kubernetes, but for the Secret of an attachment: a kind and a Capacity have no `provisioner`, neither a condition nor an event has a `source`, neither a Capacity nor an event has `resources`, and an execution in the history is an `id`, with its begin and its end once they are known, whatever the engine. A message or a description, which is for people, MAY name a system.
+
+#### Scenario: Execution of any engine
+- **WHEN** the owner reads in `2027-01-01` the history of a Capacity that Argo CD made, and of one that a pipeline made
+- **THEN** the request of each has an `execution` with an `id`, `began_at` and `ended_at`
+
+### Requirement: One state in every version
+Phases, conditions and outcomes SHALL be the same in every version. So SHALL the reasons, but for the one that names a system: `kubernetes_unavailable` is `provider_unavailable` in `2027-01-01`.
 
 #### Scenario: Three clients
 - **WHEN** three agents whose profiles declare one version each inspect Capacities of the same kind and state
 - **THEN** each answer is valid against its version, the phases and reasons are the same, and the one of `2027-01-01` has no `provisioner`, `source` or `resources`
+
+#### Scenario: Provider that does not answer
+- **WHEN** the Kubernetes API does not answer, and three agents whose profiles declare one version each inspect a Capacity
+- **THEN** the phase is `unknown` for each, with the reason `kubernetes_unavailable` in the two former versions and `provider_unavailable` in `2027-01-01`, there, in its condition and in its history
 
 #### Scenario: Former versions
 - **WHEN** the operations are used in `2026-12-24` and `2026-12-25` as before this version existed
@@ -21,7 +32,7 @@ In `2027-01-01`, the parameter `plan` of a kind SHALL have, for each value the a
 - **THEN** each agent sees the region of its own, and nothing of the other
 
 ### Requirement: One form for a connection
-In `2027-01-01`, a `connection` SHALL have an `interface`, and `attributes` with strings and whole numbers, or for an attachment the reference `secret`. The description of the kind SHALL name the attributes. A kind SHALL say with `connects_by` whether it is used through an `attachment` or through `access`, or have no such member. There SHALL be no credential in a connection.
+In `2027-01-01`, a `connection` SHALL have an `interface`, and `attributes` with strings and whole numbers, or for an attachment the reference `secret`. The description of the kind SHALL name the interface and the attributes. A kind SHALL say with `connects_by` whether it is used through an `attachment` or through `access`, or have no such member. There SHALL be no credential in a connection.
 
 #### Scenario: Service
 - **WHEN** the owner inspects `redis.orders`
