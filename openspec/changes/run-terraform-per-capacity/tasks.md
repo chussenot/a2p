@@ -23,8 +23,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 3. Pipeline out of reach (a2p-3u7.3)
 
-- [ ] 3.1 The protected branch `pipelines`, the settings and the protected tags of `root/a2p`, runners of the project; made and pushed by `scripts/gitlab.sh`
-- [ ] 3.2 The jobs with the image by digest, the two identities, artifacts, the schedule, no automatic cancellation, the claims of the token; the image, and RBAC for what `find` reads
+- [x] 3.1 The protected branch `pipelines`, the settings and the protected tags of `root/a2p`, runners of the project; made and pushed by `scripts/gitlab.sh`
+- [x] 3.2 The jobs with the image by digest, the two identities, artifacts, the schedule, no automatic cancellation, the claims of the token; the image, and RBAC for what `find` reads
 - Files: `templates/`, `.gitlab-ci.yml`, `platform/gitlab-runner/`, `platform/terraform-image/`, `scripts/{gitlab,gitlab_test,platform,platform_test,terraform_test,a2p}.sh`
 - Requirements: terraform-execution: A request brings data and no code; The pipeline is out of a2p's reach; Tokens of a job are for one placement and one command; The plan is on the merge request; What exists is looked at on a schedule; agent-access: GitLab limits the server
 - Depends on: 2
@@ -41,8 +41,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Proof on the cluster (a2p-3u7.5)
 
-- [ ] 5.1 The scenario `terraform` extended by the points of the design's acceptance, all but the sixth; its former checks for format 1 stay
-- [ ] 5.2 A job's pod killed during a creation and during a release; two merges within a second
+- [x] 5.1 The scenario `terraform` extended by the points of the design's acceptance, all but the sixth; its former checks for format 1 stay
+- [x] 5.2 A job's pod killed during a creation and during a release; two merges within a second
 - Files: `scripts/e2e.py`
 - Requirements: terraform-execution: all; capacity-namespace: all; capacity-lifecycle: all; capacity-observation: Age is visible; agent-access: all
 - Depends on: 3, 4

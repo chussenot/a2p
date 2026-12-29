@@ -297,23 +297,29 @@ type stateModule struct {
 	Resources []struct {
 		Address string `json:"address"`
 		Mode    string `json:"mode"`
+		Tainted bool   `json:"tainted"`
 	} `json:"resources"`
 	Children []stateModule `json:"child_modules"`
 }
 
 const inModule = "module.this."
 
-// addresses are those of what the state holds, in the root module.
-func (m stateModule) addresses() (all []string) {
+// addresses are those of what the state holds, in the root module. Tainted is what exists, though making it was
+// reported as a failure: Terraform would make another one in its place.
+func (m stateModule) addresses() (all, tainted []string) {
 	for _, r := range m.Resources {
-		if r.Mode == "managed" {
-			all = append(all, strings.TrimPrefix(r.Address, inModule))
+		if address := strings.TrimPrefix(r.Address, inModule); r.Mode == "managed" {
+			all = append(all, address)
+			if r.Tainted {
+				tainted = append(tainted, address)
+			}
 		}
 	}
 	for _, child := range m.Children {
-		all = append(all, child.addresses()...)
+		more, bad := child.addresses()
+		all, tainted = append(all, more...), append(tainted, bad...)
 	}
-	return all
+	return all, tainted
 }
 
 // existing is a resource that the provider has under a name of the root module.
@@ -376,6 +382,7 @@ type execution struct {
 	backend object
 	values  object   // of the variable of the root module
 	known   []string // what the state holds
+	tainted []string // what of it Terraform would replace
 	lost    []string // what is of this Capacity and not in the state
 	foreign []string // what has a name of this Capacity and is not of it
 	imports []object
@@ -457,7 +464,7 @@ func (x *execution) open(ctx context.Context) (ended bool, err error) {
 	if err := errors.Join(s.Values.Outputs.read("capacity", &of), s.Values.Outputs.read("ended", &ended)); err != nil {
 		return false, err
 	}
-	x.known = s.Values.Root.addresses()
+	x.known, x.tainted = s.Values.Root.addresses()
 	switch {
 	case of != "" && of != x.wish.identity():
 		return false, errors.New("the state of this uid belongs to another Capacity")
@@ -509,6 +516,14 @@ func (x *execution) bring(ctx context.Context) (r result, err error) {
 	if err := x.configure(true, nil); err != nil {
 		return r, err
 	}
+	for _, address := range x.tainted {
+		// What holds data is made once: the plan says what it lacks.
+		if slices.Contains(x.module.Data, address) && !x.looks() {
+			if _, err := x.ws.locked(ctx, "untaint", inModule+address); err != nil {
+				return r, err
+			}
+		}
+	}
 	p, err := x.plan(ctx)
 	if err != nil {
 		return r, err
@@ -541,7 +556,8 @@ func (x *execution) after(ctx context.Context, applied error) (r result, err err
 // keeps refuses a plan that would end what holds data, or make an empty one in its place.
 func (x *execution) keeps(p planned) error {
 	for _, c := range p.Changes {
-		if !slices.Contains(x.module.Data, c.Type+"."+c.Name) {
+		unmarked := x.command == "plan" && c.Reason == "replace_because_tainted" // as apply does it before it plans
+		if !slices.Contains(x.module.Data, c.Type+"."+c.Name) || unmarked {
 			continue
 		}
 		if slices.Contains(c.Change.Actions, "delete") {

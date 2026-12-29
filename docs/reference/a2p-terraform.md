@@ -231,7 +231,7 @@ A module declares the members that it uses.
 
 | Member of `root.json` | Value | Default |
 |---|---|---|
-| `data` | Addresses of the resources that hold data. While the file is on `main` none is deleted, replaced, or made again after somebody deleted it | None |
+| `data` | Addresses of the resources that hold data. While the file is on `main` none is deleted, replaced, or made again after somebody deleted it. One that exists, though its creation was reported as failed, is kept and completed | None |
 | `loss` | What a release destroys, in a sentence for the plan of the merge request | Empty |
 | `prepare` | `true`: before a release, the module is applied once more with `releasing` set, to take off a protection | `false` |
 | `forget` | Addresses that a release leaves out of the state without deleting them: settings that end with their resource | None |
