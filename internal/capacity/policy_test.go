@@ -19,6 +19,9 @@ func TestParsePolicy(t *testing.T) {
 		`{"kinds": {"cache": {}}, "max_open_change": 3}`:              "max_open_change",
 		`{"kinds": {"cache": {}}, "max_open_changes": 0}`:             "max_open_changes",
 		`{"max_open_changes": 3}`:                                     "kinds is missing",
+		`{"kinds": {"cache": {}}, "placements": []}`:                  "placements is an empty list",
+		`{"kinds": {"cache": {}}, "placements": ["local", "local"]}`:  "local",
+		`{"kinds": {"cache": {}}, "placements": ["../x"]}`:            "../x",
 	} {
 		if _, err := ParsePolicy([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", content, err, want)
@@ -37,7 +40,7 @@ func TestPolicyValues(t *testing.T) {
 	for content, want := range map[string]string{
 		`{"kinds": {"later": {"values": {"plan": []}}}}`:                       "plan",
 		`{"kinds": {"later": {"values": {"plan": null}}}}`:                     "plan",
-		`{"kinds": {"later": {"values": {"plan": ["tiny", "huge"]}}}}`:         "huge",
+		`{"kinds": {"later": {"values": {"plan": ["tiny", "Huge!"]}}}}`:        "Huge!",
 		`{"kinds": {"later": {"values": {"size": ["1"]}}}}`:                    "size",
 		`{"kinds": {"later": {"values": {"plans": ["tiny"]}}}}`:                "plans",
 		`{"kinds": {"later": {"Values": {"plan": ["tiny"]}}}}`:                 "Values",

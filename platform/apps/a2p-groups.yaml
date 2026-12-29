@@ -7,13 +7,14 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
+  project: a2p-groups
   source:
     repoURL: http://gitlab.gitlab.svc/root/a2p.git
     targetRevision: main
     path: platform/a2p-groups
   destination:
     server: https://kubernetes.default.svc
+    namespace: a2p-groups
   syncPolicy:
     automated:
       prune: true

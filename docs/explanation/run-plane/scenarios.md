@@ -58,7 +58,7 @@ sequenceDiagram
 | Network | No restriction to a VPC by default; a setting when the placement has an endpoint ⚠ |
 | Change | Another expiry of former versions is a change of the plan by the operator, not of the agent. The agent can change nothing: `plan` is immutable |
 | Release | A person merges. An empty bucket is deleted. One with objects, or with former versions, is refused by S3, and the Capacity is `failed` with the reason `release_failed`; its protection and its expiry stay. The agent deletes its objects before it releases its access; versions end after the days of the plan, and then the release ends by itself. Otherwise the platform empties it, by a procedure |
-| Evidence | Crossplane: the conditions of six managed resources, live. Terraform: six resources in `evidence.json`, at most as old as the schedule allows |
+| Evidence | Crossplane: the conditions of six managed resources, live. Terraform: six resources in `evidence/<uid>.json`, at most as old as the schedule allows |
 
 | Failure | What is seen | Way back |
 |---|---|---|

@@ -76,7 +76,7 @@ nothing outside the cloud (`CLAUDE_CODE_REMOTE` is not `true` on a laptop).
 If the probe reports a blocked host, add it to the environment's allowed domains:
 Go modules need `proxy.golang.org` and `sum.golang.org`, the docs build needs
 `pypi.org` and `files.pythonhosted.org`, and `mise install` needs `dl.k8s.io` for `kubectl`, `get.helm.sh` for `helm` and
-`releases.hashicorp.com` for `terraform`. `mise run lint-scripts` downloads Terraform's
+`releases.hashicorp.com` for `terraform`. `mise run lint-scripts` and `mise run test` download Terraform's
 provider, which also needs `registry.terraform.io`.
 
 ## Bump a pinned tool
@@ -96,7 +96,7 @@ issue open with the same list.
    `.mise/locks/` together, as `build: bump <tool> to <version>`.
 
 Bump `kubectl` with `kind`: it keeps the Kubernetes minor version of kind's node image.
-`terraform` is also in the image of the GitLab pipeline's jobs:
+`terraform` is also in the images of the GitLab pipeline's jobs:
 [bump both](provide-resources-with-terraform.md#bump-terraform).
 
 `locked = true` in `mise.toml` makes step 2 mandatory: `mise install` refuses a

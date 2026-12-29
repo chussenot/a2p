@@ -140,6 +140,50 @@ jq -e '
 ' <<<"$rights" >/dev/null ||
   fail "platform/a2p/attachments.yaml does not keep the objects of an attachment with its owner, or lets a removed attachment be made again"
 
+# An Application of an agent is only what a2p would have written: a policy that is closed, also when what it
+# compares with is not there, and that leaves out what the root delivered, no name alone, and nothing that is being deleted.
+# What it refuses is tried on the cluster (scripts/e2e.py, placements).
+jq -e '
+  map(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "a2p-application"))[0].spec as $p |
+  $p.failurePolicy == "Fail" and
+  $p.matchConstraints.resourceRules == [{apiGroups: ["argoproj.io"], apiVersions: ["*"], operations: ["CREATE", "UPDATE"], resources: ["applications"]}] and
+  ($p.matchConditions | map(.expression)) == ["oldObject == null || object.spec != oldObject.spec || " +
+      "[\u0027a2p.chussenot.github.io/owner\u0027, \u0027argocd.argoproj.io/tracking-id\u0027, \u0027kubectl.kubernetes.io/last-applied-configuration\u0027].exists(name, " +
+      "object.metadata.?annotations[?name].orValue(\u0027\u0027) != oldObject.metadata.?annotations[?name].orValue(\u0027\u0027))",
+    "object.metadata.?annotations[?\u0027argocd.argoproj.io/tracking-id\u0027].orValue(\u0027\u0027) != " +
+      "(object.metadata.name == \u0027platform\u0027 ? \u0027\u0027 : \u0027platform:argoproj.io/Application:argocd/\u0027 + object.metadata.name)"] and
+  (map(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "a2p-application"))[0].spec) == {policyName: "a2p-application",
+    paramRef: {name: "a2p-applications", namespace: "argocd", parameterNotFoundAction: "Deny"}, validationActions: ["Deny"]}
+' <<<"$rights" >/dev/null || fail "platform/a2p/applications.yaml lets an Application through that is not compared"
+lists="$(jq -c 'map(select(.kind == "ConfigMap" and .metadata.name == "a2p-applications"))[0].data' <<<"$rights")"
+[ "$(jq -r 'keys[] | select(startswith("parent.")) | ltrimstr("parent.")' <<<"$lists")" = "$(grep -lx '  project: a2p-requests' platform/apps/*.yaml | xargs -n1 basename -s .yaml | sort)" ] ||
+  fail "platform/a2p/applications.yaml does not list the Applications of platform/apps/ that are in the project a2p-requests"
+jq -r 'to_entries[] | select(.key | startswith("chart.")) | "\(.key | ltrimstr("chart.")) \(.value)"' <<<"$lists" | while read -r chart _ values; do
+  # The image is not one of them, nor is anything else that decides what runs.
+  [ "$(tr ' ' '\n' <<<"$values" | sort)" = "$(sed -nE 's/^([a-zA-Z]+):.*/\1/p' "platform/$chart/values.yaml" | grep -vx image | sort)" ] ||
+    fail "platform/a2p/applications.yaml has other values for the chart $chart than platform/$chart/values.yaml"
+done
+# What agents asked for is an Application, and what one installs in a placement has no right for the whole cluster.
+jq -e 'map(select(.kind == "AppProject")) | (map(select(.metadata.name == "a2p-requests"))[0].spec | has("clusterResourceWhitelist") | not) and
+  map(select(.metadata.name == "a2p-requests"))[0].spec.namespaceResourceWhitelist == [{group: "argoproj.io", kind: "Application"}] and
+  (map(select(.metadata.name == "a2p-groups"))[0].spec | has("clusterResourceWhitelist") | not) and
+  map(select(.metadata.name == "a2p-groups"))[0].spec.namespaceResourceWhitelist == [{group: "groups.gitlab.m.crossplane.io", kind: "Group"}] and
+  all(.[]; .metadata.namespace == "argocd" and .spec.sourceRepos == ["http://gitlab.gitlab.svc/root/a2p.git"] and
+    all(.spec.destinations[]; .server == "https://kubernetes.default.svc") and
+    (.metadata.name as $project | [.spec.destinations[].namespace] | if $project == "a2p-requests" then . == ["argocd"]
+      elif $project == "a2p-groups" then . == ["a2p-groups"] else .[0] == "" and all(.[1:][]; test("^a2p-[a-z]+-\\*$")) end) and
+    all(.spec.clusterResourceWhitelist // [] | .[]; .kind == "Namespace" and (.name | test("^a2p-[a-z]+-\\*$"))) and
+    ((.metadata.name | IN("a2p-requests", "a2p-groups")) or all(.spec.namespaceResourceWhitelist[]; .group != "argoproj.io" and .kind != "*" and .group != "*")))
+' <<<"$rights" >/dev/null || fail "platform/a2p/projects.yaml allows more than Applications or groups to requests, or more than the charts to a placement"
+# Argo CD does nothing for an Application whose own destination its project does not allow, and says so in its status only.
+for app in platform/apps/*.yaml; do
+  project="$(sed -n 's/^  project: //p' "$app")"
+  [ "$project" = default ] ||
+    jq -e --arg project "$project" --arg to "$(sed -n '/^  destination:/,/^  [a-z]*:$/s/^    namespace: //p' "$app" | head -1)" \
+      'map(select(.kind == "AppProject" and .metadata.name == $project))[0].spec.destinations | any(.namespace == $to)' <<<"$rights" >/dev/null ||
+    fail "$app has a destination that its project $project does not allow"
+done
+
 # What agents requested is of one kind per directory, and nothing else is beside it.
 for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2p-postgresql/Application a2p-mysql/Application a2p-rabbitmq/Application a2p-kafka/Application \
   a2p-attachments/Application; do
@@ -151,6 +195,19 @@ for requests in a2p-groups/Group a2p-caches/Application a2p-redis/Application a2
   for setting in 'prune: true' 'selfHeal: true' 'allowEmpty: true' 'refresh: true' 'limit: 20'; do
     grep -qE "^ +$setting\$" "$app" || fail "$app lacks '$setting'"
   done
+  # A file with something else would be installed with every right.
+  if [ "${requests#*/}" = Application ]; then project=a2p-requests; else project=a2p-groups; fi
+  grep -qx "  project: $project" "$app" || fail "$app is not in the project $project"
+done
+# Each placement has one Application, for one directory, and is known to the policy of the Applications.
+for app in platform/apps/a2p-placement-*.yaml; do
+  placement="$(basename "$app" .yaml)" && placement="${placement#a2p-placement-}"
+  [ "$(sed "s/a2p-placement-$placement\>/a2p-placement-local/; s/placement $placement,/placement local,/; s,capacity/argocd/$placement\>,capacity/argocd/local," "$app")" = "$(cat platform/apps/a2p-placement-local.yaml)" ] ||
+    fail "$app differs from that of the placement local in more than the name"
+  grep -qx '  project: a2p-requests' "$app" && [ -f "capacity/argocd/$placement/README.md" ] || fail "$app is not in the project a2p-requests, or its directory has no README.md"
+  while read -r file; do
+    [ "$(jq -r .kind "$file" 2>/dev/null)" = Application ] || fail "$file is not an Application of an agent"
+  done < <(find "capacity/argocd/$placement" -type f -not -name README.md)
 done
 
 # The image scripts/platform.sh loads for Crossplane is built from these two values.
@@ -1710,6 +1767,9 @@ done
 [ "$(printf 'x" y="z' | PATH="$A/bin:$PATH" sh platform/attachment/files/kafka.sh login att_demo kafka.a2p-kafka-orders.svc)" = refused ] && [ ! -s "$A/calls" ] ||
   fail "the commands of a kafka try a password that the job did not make"
 
+# A runner is of the project root/a2p, and scripts/gitlab.sh makes it: one of the instance takes the jobs of every project.
+if grep -rqE '^kind: Runner$' platform; then fail "platform/ has a runner that is not of a project"; fi
+
 # An agent's request that fails must not hold `up`.
 waited="$(scripts/platform.sh waited)"
 # Of everything that Crossplane makes in GitLab, another GitLab gives the number to something else.
@@ -1717,11 +1777,11 @@ forgotten="$(sed -nE 's/^kinds="(.*)"$/\1/p' scripts/gitlab.sh)"
 made="$(awk '/^apiVersion: .*\.gitlab\.m\.crossplane\.io\// {split($2, api, "/"); getline; print tolower($2) "s." api[1]}' platform/*/*.yaml | sort -u)"
 [ "$made" = "$(tr ' ' '\n' <<<"$forgotten" | sort -u)" ] || fail "scripts/gitlab.sh forgets the numbers of $forgotten, but platform/ has $made"
 grep -qx gitlab-groups <<<"$waited" || fail "scripts/platform.sh up does not wait for gitlab-groups"
-if grep -xE 'a2p-(caches|groups|redis|postgresql|mysql|rabbitmq|kafka|attachments)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
+if grep -xE 'a2p-(caches|groups|redis|postgresql|mysql|rabbitmq|kafka|attachments|placement-.*)' <<<"$waited"; then fail "scripts/platform.sh up waits for what agents requested"; fi
 # `down` lets the requested groups go while their provider still runs.
 grep -qE '^ +for app in "\$\{requested\[@\]\}" .*gitlab-provider; do$' scripts/platform.sh ||
   fail "scripts/platform.sh down does not remove what agents requested before gitlab-provider"
-if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-mysql platform/a2p-rabbitmq platform/a2p-kafka platform/a2p-attachments; then
+if grep -rq 'argocd.argoproj.io/sync-wave' platform/a2p-groups platform/a2p-caches platform/a2p-redis platform/a2p-postgresql platform/a2p-mysql platform/a2p-rabbitmq platform/a2p-kafka platform/a2p-attachments capacity; then
   fail "a sync wave among the requests: one that fails would hold up the others"
 fi
 # up and down, with stand-ins for the cluster and the other scripts.
@@ -1743,8 +1803,11 @@ case "$*" in
   *"get statefulset"*) cat "$T/annotations" ;;
   # An attachment that does not end keeps its parent, until its finalizers are taken off.
   *"delete application a2p-attachments "*) [ ! -s "$T/left" ] ;;
-  *"get applications -o name"*) printf 'application.argoproj.io/%s\n' platform a2p-attachments a2p-redis; cat "$T/left" ;;
-  *"patch application.argoproj.io/a2p-att-"*) sed -i "\,^$4\$,d" "$T/left" ;;
+  *"get application a2p-placement-local-b "*) echo application.argoproj.io/a2p-placement-local-b ;;
+  # Those of a placement end when they are named, unless one is stuck.
+  *"delete application.argoproj.io/a2p-att-"*) if grep -q stuck "$T/placed"; then exit 1; fi; : >"$T/placed" ;;
+  *"get applications -o name"*) printf 'application.argoproj.io/%s\n' platform a2p-attachments a2p-redis; cat "$T/left" "$T/placed" ;;
+  *"patch application.argoproj.io/a2p-att-"*) sed -i "\,^$4\$,d" "$T/left" "$T/placed" ;;
   *"get application "*sync.revision*) echo "Synced/Healthy http://gitlab.gitlab.svc/root/a2p.git $(head -1 "$T/revisions")"; sed -i '1{$!d}' "$T/revisions" ;;
 esac
 SH
@@ -1772,6 +1835,7 @@ reset() {
   echo persistentvolumeclaim/data-a2p-database-0 >"$tmp/records"
   echo new >"$tmp/revisions"
   : >"$tmp/left"
+  : >"$tmp/placed"
 }
 
 reset
@@ -1821,6 +1885,18 @@ done
   [ "$(line "delete application a2p-attachments --ignore-not-found --timeout=180s")" -lt "$(line "delete application a2p-kafka ")" ] ||
   fail "down does not give the attachments three minutes to end before it removes a redis, a postgresql, a mysql, a rabbitmq or a kafka"
 if called "patch application.argoproj.io/"; then fail "down took the finalizers off an Application although the attachments ended"; fi
+# An attachment of a placement has the parent of its service, which is stopped, not removed, before it.
+for placed in tiny stuck; do
+  reset
+  echo "application.argoproj.io/a2p-att-$placed" >"$tmp/placed"
+  platform down || fail "down with an attachment in a placement: $(tail -3 "$tmp/out")"
+  if called "patch application a2p-placement-local "; then fail "down stops a placement that the cluster does not have"; fi
+  [ "$(line 'patch application a2p-placement-local-b --type merge --patch {"operation":null,"spec":{"syncPolicy":null}}')" -lt "$(line "delete application.argoproj.io/a2p-att-$placed ")" ] &&
+    [ "$(line "delete application.argoproj.io/a2p-att-$placed ")" -lt "$(line "delete application a2p-placement-local-b ")" ] ||
+    fail "down does not end the attachments of a placement before it removes their services"
+  [ "$(grep -c "patch application.argoproj.io/a2p-att-" "$tmp/calls")" = "$([ "$placed" = tiny ] && echo 0 || echo 1)" ] ||
+    fail "down does not let the attachment $placed of a placement go as it should"
+done
 # Those that are left go without their job, by name, and nothing else does.
 reset
 printf 'application.argoproj.io/%s\n' a2p-att-stuck a2p-att-other >"$tmp/left"

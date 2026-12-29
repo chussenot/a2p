@@ -89,6 +89,7 @@ type Request struct {
 	Action             string              `json:"action"`
 	Parameters         capacity.Parameters `json:"parameters,omitzero"`
 	PreviousParameters capacity.Parameters `json:"previous_parameters,omitzero"`
+	Settings           *capacity.Settings  `json:"settings,omitzero"` // what an agent does not see
 	PolicyVersion      int                 `json:"policy_version,omitzero"`
 	CorrelationID      string              `json:"correlation_id,omitzero"`
 	KeyDigest          []byte              `json:"-"`
@@ -119,18 +120,18 @@ type Request struct {
 // record, which has a module for each kind: this list of its kinds is complete, and is never changed.
 const madeBy = `coalesce(c.module, CASE c.kind WHEN 'namespace' THEN 'terraform' WHEN 'gitlab-group' THEN 'crossplane' ELSE 'argocd' END)`
 
-const wayColumns = madeBy + ` AS module, coalesce(c.format, 1) AS format`
+const wayColumns = madeBy + ` AS module, coalesce(c.format, 1) AS format, c.placement`
 
-// readable is the condition that a program can read a Capacity whose newest format of each module are in
-// this parameter of the statement. Work on another one is left to a server that can: this one would look
-// where the file is not, and take the Capacity for released.
+// readable is the condition that a program can read a Capacity whose Ways are this parameter of the
+// statement. Work on another one is left to a server that can: this one would look where the file is not,
+// and take the Capacity for released.
 func readable(parameter int) string {
-	return fmt.Sprintf(`coalesce(c.format, 1) <= ($%d::jsonb ->> %s)::integer`, parameter, madeBy)
+	return fmt.Sprintf(`coalesce(c.format, 1) <= ($%[1]d::jsonb -> 'formats' ->> %[2]s)::integer AND ($%[1]d::jsonb -> 'placements') ? c.placement`, parameter, madeBy)
 }
 
 const (
 	requestColumns = `r.id, r.capacity_uid, c.kind, c.name, c.ended_at, ` + wayColumns + `, r.agent_id, a.name AS agent_name, a.status AS agent_status,
-		r.actor_type, r.actor_id, r.action, r.parameters, r.previous_parameters, coalesce(r.policy_version, 0) AS policy_version,
+		r.actor_type, r.actor_id, r.action, r.parameters, r.previous_parameters, r.settings, coalesce(r.policy_version, 0) AS policy_version,
 		coalesce(r.correlation_id, '') AS correlation_id, r.key_digest, r.fingerprint, r.status, coalesce(r.reason, '') AS reason, coalesce(r.project_id, 0) AS project_id,
 		r.branch, coalesce(r.commit_sha, '') AS commit_sha, coalesce(r.merge_request, 0) AS merge_request,
 		coalesce(r.merge_request_url, '') AS merge_request_url, r.submitted_at, r.gitlab_updated_at, r.decided_at,
@@ -201,13 +202,17 @@ type Acceptance struct {
 	Agent                *Agent // as it was when its policy was checked
 	Kind, Name, Action   string
 	Parameters, Previous capacity.Parameters
-	Keys                 [][]byte // the digests to look for; the first is recorded
+	Settings             *capacity.Settings // what the file will say beside them
+	Keys                 [][]byte           // the digests to look for; the first is recorded
 	Fingerprint          []byte
 	CorrelationID        string
 	ProjectID            int64
-	Way                  capacity.Way // of what a creation makes
-	Seen                 *Request     // what LatestRequest said before GitLab and the provider were read
-	NameIsFree           bool         // what these said then, for a creation
+	Module               string // of what a creation makes, like the next three
+	Format               int
+	Placement            capacity.Placement
+	Named                map[string]string // the uid of what each reference named, by its parameter
+	Seen                 *Request          // what LatestRequest said before GitLab and the provider were read
+	NameIsFree           bool              // what these said then, for a creation
 }
 
 // Accept records a request as queued, leased to the caller, before GitLab is asked for anything.
@@ -309,8 +314,11 @@ func (a *Acceptance) capacity(ctx context.Context, tx pgx.Tx) (string, error) {
 		}
 	}
 	uid := newID(capacityPrefix)
-	_, err = tx.Exec(ctx, "INSERT INTO capacity (uid, kind, name, agent_id, module, format) VALUES ($1, $2, $3, $4, $5, $6)",
-		uid, a.Kind, a.Name, a.Agent.ID, a.Way.Module, a.Way.Format)
+	if err := use(ctx, tx, a.Placement); err != nil {
+		return "", err
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO capacity (uid, kind, name, agent_id, module, format, placement) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+		uid, a.Kind, a.Name, a.Agent.ID, a.Module, a.Format, a.Placement.Name)
 	return uid, err
 }
 
@@ -342,6 +350,9 @@ func (a *Acceptance) attachments(ctx context.Context, tx pgx.Tx) error {
 		// leaves the Capacity to be named.
 		if last == nil || last.AgentID != a.Agent.ID || last.Action == capacity.Release && (last.isOpen() || last.wasMerged()) {
 			return &Refused{Reason: InvalidParameters, Parameter: reference.Parameter}
+		}
+		if last.CapacityUID != a.Named[reference.Parameter] { // another one, which can be in another placement
+			return ErrReadAgain
 		}
 	}
 	names, err := attachmentsWith(ctx, tx, a.Agent.ID, capacity.SameSecret(a.Parameters))
@@ -377,10 +388,10 @@ func (a *Acceptance) insert(ctx context.Context, tx pgx.Tx, uid string) (*Reques
 	// row, as who asks and when, is PostgreSQL's: the server's role may not write it.
 	_, err := tx.Exec(ctx, `
 		INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, parameters, previous_parameters, policy_version,
-		                     correlation_id, key_digest, fingerprint, status, project_id, branch, attempts, lease_until)
-		VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, 'queued', $11, $12, 1, clock_timestamp() + $13::interval)`,
+		                     correlation_id, key_digest, fingerprint, status, project_id, branch, attempts, lease_until, settings)
+		VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, 'queued', $11, $12, 1, clock_timestamp() + $13::interval, $14)`,
 		id, uid, a.Agent.ID, a.Action, a.Parameters, a.Previous, a.Agent.PolicyVersion, a.CorrelationID, a.Keys[0], a.Fingerprint,
-		a.ProjectID, "a2p/"+a.Kind+"/"+a.Name+"/"+id, lease)
+		a.ProjectID, "a2p/"+a.Kind+"/"+a.Name+"/"+id, lease, a.Settings)
 	if err != nil {
 		return nil, err
 	}
@@ -460,10 +471,10 @@ func ReleaseCapacity(ctx context.Context, pool *pgxpool.Pool, id string) (reques
 		}
 		request = newID(requestPrefix)
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO request (id, capacity_uid, agent_id, actor_type, actor_id, action, previous_parameters, status, branch)
-			VALUES ($1, $2, $3, 'administrator', session_user, 'release',
-			        (SELECT parameters FROM request WHERE capacity_uid = $2 AND status IN ('merged', 'succeeded', 'failed') AND action <> 'release'
-			          ORDER BY decided_at DESC LIMIT 1), 'queued', $4)`,
+			INSERT INTO request (id, capacity_uid, agent_id, actor_type, actor_id, action, previous_parameters, settings, status, branch)
+			SELECT $1, $2, $3, 'administrator', session_user, 'release', main.parameters, main.settings, 'queued', $4
+			  FROM (SELECT) one LEFT JOIN (SELECT parameters, settings FROM request WHERE capacity_uid = $2 AND status IN ('merged', 'succeeded', 'failed')
+			        AND action <> 'release' ORDER BY decided_at DESC LIMIT 1) main ON true`,
 			request, last.CapacityUID, last.AgentID, "a2p/"+k.Name+"/"+name+"/"+request); err != nil {
 			return err
 		}
@@ -481,9 +492,9 @@ const lease = 60 * time.Second
 
 // Lease takes a queued request for one attempt to deliver it, or returns nil when there is none to
 // take: with an id that one, as soon as nobody has it, otherwise the one that is due first. Only
-// those of this project are taken, and those without one, which get it, and only when the formats that
-// the program reads, the newest of each module, have that of the Capacity.
-func Lease(ctx context.Context, pool *pgxpool.Pool, projectID int64, id string, formats map[string]int) (*Request, error) {
+// those of this project are taken, and those without one, which get it, and only when the program can read
+// the Capacity.
+func Lease(ctx context.Context, pool *pgxpool.Pool, projectID int64, id string, ways capacity.Ways) (*Request, error) {
 	taken, err := collect[Request](ctx, pool, `
 		UPDATE request r SET lease_until = now() + $3::interval, attempts = r.attempts + 1, project_id = $1, updated_at = now()
 		  FROM capacity c, agent a
@@ -494,7 +505,7 @@ func Lease(ctx context.Context, pool *pgxpool.Pool, projectID int64, id string, 
 		          AND (q.lease_until IS NULL OR q.lease_until <= now())
 		          AND (q.id = $2 OR $2 = '' AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now()))
 		        ORDER BY coalesce(q.next_attempt_at, q.created_at) LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
-		RETURNING `+requestColumns, projectID, id, lease, formats)
+		RETURNING `+requestColumns, projectID, id, lease, ways)
 	if err != nil || len(taken) == 0 {
 		return nil, err
 	}

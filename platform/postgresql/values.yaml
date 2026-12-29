@@ -1,4 +1,7 @@
-# The namespace is a2p-pg-<name>. Each Application of platform/a2p-postgresql/ gives these six.
+# The namespace is a2p-pg-<name>. Each Application of platform/a2p-postgresql/ gives these six, and one of
+# capacity/argocd/ the next one too.
+# The id of the Capacity, for an import into an empty registry. The chart does not use it.
+uid: null
 name: null
 owner: null
 # The name of the plan the three numbers below come from. The chart uses the numbers only.

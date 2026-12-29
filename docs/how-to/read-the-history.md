@@ -30,7 +30,7 @@ dist/a2p capacity show namespace.team-a
 | What was asked for, and which parameters changed? | `PARAMETERS` of each request |
 | Which policy allowed it? | `POLICY` is a version of the agent's policy. `--json` has the policy itself |
 | Which merge request, and who accepted it? | `MERGE REQUEST`, `DECIDED`, `BY`, `COMMIT` on `main` |
-| Which engine makes it? | `module` at the top, with the format of its file |
+| Which engine makes it, and where? | `module` at the top, with the format of its file, and `placement` |
 | What executed a request, and when? | The second table, [`EXECUTION`](../reference/cli.md#executions). `PAGE` is the pipeline of a `namespace`. For the other kinds, it was a synchronisation of Argo CD, which has no page |
 | Did it fail before it succeeded? | The events `request.failed` and `request.succeeded`: each names its execution. When it failed several times, `request.failed` has the first |
 | When was it provisioned and ready? | The events `capacity.phase_changed` |

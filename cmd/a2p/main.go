@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -152,7 +153,7 @@ func serveFrom(ctx context.Context, path string, logs io.Writer) error {
 	if err != nil {
 		return err
 	}
-	registry, err := modules(nil, nil) // for what they say of themselves
+	registry, err := modules(config, nil, nil) // for what they say of themselves
 	if err != nil {
 		return err
 	}
@@ -172,22 +173,33 @@ func serveFrom(ctx context.Context, path string, logs io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if registry, err = modules(project, cluster); err != nil {
+	if registry, err = modules(config, project, cluster); err != nil {
 		return err
 	}
 	return server.New(config, project, cluster, registry, pool, logs).Run(ctx)
 }
 
-// checkCapacities refuses a program that lacks the module, or the format, of a Capacity that lives: it could
-// neither show nor release it.
+// checkCapacities refuses a program that lacks the module or the format of a Capacity that lives, or whose
+// configuration lacks its placement: it could neither show nor release it. It also refuses a configuration
+// that gives the name of a placement to another place.
 func checkCapacities(ctx context.Context, pool *pgxpool.Pool, modules *runplane.Registry) error {
-	unread, err := store.Unreadable(ctx, pool, modules.Formats())
+	ways := modules.Ways()
+	unread, err := store.Unreadable(ctx, pool, ways)
 	if err != nil {
 		return err
 	}
-	var faults []error
+	lacking := map[string]int{}
 	for _, u := range unread {
-		faults = append(faults, fmt.Errorf("living Capacities that need the module %s and its format %d, which this program does not have: %d", u.Module, u.Format, u.Capacities))
+		if u.Format > ways.Formats[u.Module] {
+			lacking[fmt.Sprintf("need the module %s and its format %d, which this program does not have", u.Module, u.Format)] += u.Capacities
+		}
+		if !slices.Contains(ways.Placements, u.Placement) {
+			lacking[fmt.Sprintf("are in the placement %s, which the configuration does not have", u.Placement)] += u.Capacities
+		}
+	}
+	faults := []error{store.CheckPlacements(ctx, pool, modules.Placements)}
+	for _, what := range slices.Sorted(maps.Keys(lacking)) {
+		faults = append(faults, fmt.Errorf("living Capacities that %s: %d", what, lacking[what]))
 	}
 	return errors.Join(faults...)
 }
@@ -245,7 +257,7 @@ func registry(args []string, stdout, stderr io.Writer) int {
 			return err
 		}
 		project := config.Project()
-		modules, err := modules(project, nil) // nothing is observed
+		modules, err := modules(config, project, nil) // nothing is observed
 		if err != nil {
 			return err
 		}
@@ -297,7 +309,7 @@ func administer(file string, stderr io.Writer, f func(context.Context, *pgxpool.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err := func() error {
-		registry, err := modules(nil, nil) // for what they say of themselves
+		registry, err := modules(&server.Config{}, nil, nil) // for what they say of themselves
 		if err != nil {
 			return err
 		}

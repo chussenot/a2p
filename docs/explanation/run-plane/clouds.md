@@ -22,7 +22,7 @@ before it is relied on is listed in [Risks](migration.md#risks-and-assumptions).
 | One resource fails | The others go on; nothing is rolled back |
 | `prevent_destroy` | [Does not protect once the block is removed](https://developer.hashicorp.com/terraform/language/block/resource), which is what removing a file does |
 | `terraform plan` | Runs code: an `external` data source or a provider of the branch [executes with the plan's credentials](https://www.runatlantis.io/docs/security.html) |
-| The pipeline's file | Can be [in another project](https://docs.gitlab.com/ci/pipelines/settings/), in every edition of GitLab. Then a branch cannot change the jobs |
+| The pipeline's file | Can be [in another project or on another branch](https://docs.gitlab.com/ci/pipelines/settings/), in every edition of GitLab. Then a branch cannot change the jobs |
 | GitLab's token for AWS | From a self-managed GitLab, a trust policy can test [`sub` and `aud` only](https://docs.gitlab.com/ci/cloud_services/aws/); more claims can be put into `sub`. GCP can test [any claim](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines) |
 | Order | `resource_group` [serialises, it does not order](https://docs.gitlab.com/ci/resource_groups/) |
 
@@ -47,19 +47,19 @@ sequenceDiagram
     A->>A: read the file of the newest main, lock this Capacity's state
     A->>C: apply role of the placement: apply
     A->>C: plan again: what does the cloud say now?
-    A-->>G: evidence.json, without secret
-    S->>G: read evidence.json
+    A-->>G: evidence/UID.json, without secret
+    S->>G: read evidence/UID.json
 ```
 
 - **One state per Capacity**, under its `uid`, which is never used again, in a bucket of the placement's own account or project. One agent's failure, lock or slow database is nobody else's.
-- **Data in, nothing else.** The repository of the desired state holds JSON files. The root modules, the providers and the script are in the runner's image, whose digest is pinned; the pipeline's file is in a project that a2p's token
+- **Data in, nothing else.** The repository of the desired state holds JSON files. The root modules, the providers and the script are in the runner's image, whose digest is pinned; the pipeline's file is on a protected branch that a2p's token
   cannot write. A branch can therefore change values, which are checked against a schema, and no code. What [ADR-0007](../decisions/0007-git-only-writes.md) left open is then closed for requests of agents. `terraform/platform` is still code of the repository, planned with a role that only reads the cluster of today.
 - **An apply converges on the newest `main`**, not on its own commit. So order does not matter, a retry is always right, and an old pipeline cannot undo a newer one. Two for one Capacity wait for its lock.
 - **A removed file is a destroy** of that one state, and only when a commit of `main` removed it. Loss is prevented in the provider, where a removal of the block does not remove it: no `force_destroy`, protection against deletion for databases, backups that stay. A scheduled job tries a refused release again.
 - **A saved plan is applied**, never a new one, and only if `main` still has the file it was made from. Terraform refuses a plan whose state changed since.
 - **Each job has one audience**, `a2p:<placement>:plan` or `a2p:<placement>:apply`, which the trust of the placement's role names. It is set where a branch cannot write.
-- **Evidence is a second plan.** After an apply, and on a schedule, a read-only plan compares the cloud with the file: *no action* is matching, *update* is different, *create* is absent. A program in the image writes that and the ids
-  to `evidence.json`, by a schema of a2p. The plan file itself, which holds values in clear, is never kept.
+- **Evidence is a second plan.** After an apply, and on a schedule, a read-only plan compares the cloud with the file: *no action* is matching, *update* is different, *create* is absent. A program in the image writes that
+  to `evidence/<uid>.json`, by a schema of a2p. The plan file itself, which holds values in clear, is never kept.
 - **An interrupted apply** leaves a lock and at most some resources that the state lacks. The next one releases a lock that no job can hold any more, asks the provider by name, and takes over what has the `uid` of the Capacity. So neither needs a person who types a name into a job.
 - **What holds data is made once.** While the file is there, an apply refuses to delete, to replace or to make again a bucket, a database or a namespace. What was lost is released and requested anew, so that nobody takes an empty one for the former.
 - **An end is proven at the provider**, not by an empty state, and written into the state.
@@ -203,7 +203,7 @@ flowchart LR
 | 5 Role of a placement | Federation | Make the listed kinds of resource, under a boundary | Create a role without the boundary, or a user, or a key, or a policy on a bucket | The data of this placement: it writes the trust of the roles it makes, which least privilege cannot limit. An organisation's policy can |
 | 6 Workload | Its ServiceAccount's token | Use the one resource that was granted | Administer it | That resource, until revoked |
 
-**A compromised control plane reaches no account.** This follows from what it holds, not from care in its code. GitLab is another matter: who controls it, or the project of the pipelines, controls every placement that trusts it. That is the price of delivery by Git, and it is why production can have a GitLab and an a2p of its own. Two things would break it, and are refused by design: a cloud role for observation, and a merge without a person or a rule
+**A compromised control plane reaches no account.** This follows from what it holds, not from care in its code. GitLab is another matter: who controls it, or is a Maintainer of the project of requests, controls every placement that trusts it. That is the price of delivery by Git, and it is why production can have a GitLab and an a2p of its own. Two things would break it, and are refused by design: a cloud role for observation, and a merge without a person or a rule
 that belongs to GitLab.
 
 **Trust domains.** The unit of isolation is the placement: an account or project with its own role, state bucket, namespace and ProviderConfig. Runners and clusters are shared inside one environment and **not** between

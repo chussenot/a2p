@@ -16,7 +16,7 @@ import (
 
 func (t *requestTest) take(server *pgxpool.Pool) *store.Observed {
 	t.Helper()
-	o, err := store.LeaseObservation(t.Context(), server, formats)
+	o, err := store.LeaseObservation(t.Context(), server, ways)
 	if err != nil {
 		t.Fatal(err)
 	}

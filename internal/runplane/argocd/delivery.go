@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
@@ -56,6 +57,19 @@ type syncedResource struct {
 	Message   string `json:"message"`
 }
 
+// withoutPlace keeps from an agent where its Capacity is. Argo CD's own words can name the project of the
+// placement: they are for the log then.
+func withoutPlace(s *runplane.Sight, message string) string {
+	if s.Format == 1 || message == "" {
+		return message
+	}
+	if p, err := placeOf(s.Settings); err == nil && (p.Project == ofTheCode.Project || !strings.Contains(message, p.Project)) {
+		return message
+	}
+	s.Log.Warn("argocd", "application", s.ResourceName(), "message", message)
+	return "Argo CD could not install what is on main. The owner has its message."
+}
+
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func applicationPath(name string) string {
@@ -70,13 +84,18 @@ func applicationPath(name string) string {
 // The table is in the design of add-capacity-crossplane, first match first.
 func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits, parent, kind, namespace string) (runplane.Evidence, error) {
 	const unknown = "Argo CD does not say whether it applied it."
+	application := "Application " + parent
+	if s.Format > 1 { // an agent does not see where its Capacity is
+		application = "Application for it"
+	}
 	var app parentApplication
 	switch ok, err := s.Get(ctx, applicationPath(parent), &app); {
 	case err != nil:
 		s.Log.Warn("kubernetes", "error", err.Error())
-		return runplane.Evidence{Execution: capacity.NotKnown, Message: "Argo CD's Application " + parent + " could not be read."}, nil
+		return runplane.Evidence{Execution: capacity.NotKnown, Message: "Argo CD's " + application + " could not be read."}, nil
 	case !ok:
-		return runplane.Evidence{Execution: capacity.NotKnown, Message: "Argo CD has no Application " + parent + "."}, nil
+		s.Log.Warn("argocd", "missing", parent)
+		return runplane.Evidence{Execution: capacity.NotKnown, Message: "Argo CD has no " + application + "."}, nil
 	}
 	operation := app.Status.OperationState
 	// Argo CD's own words can name another agent's Capacity: they are for the log.
@@ -89,7 +108,7 @@ func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits,
 		return runplane.Evidence{Execution: capacity.NotExecuted, Message: own, Run: run}, nil
 	}
 	for _, c := range app.Status.Conditions {
-		if c.Type == "ComparisonError" {
+		if c.Type == "ComparisonError" || c.Type == "InvalidSpecError" { // the second is for a project that does not allow it
 			return failed("", c.Message)
 		}
 	}
@@ -158,7 +177,7 @@ func Delivered(ctx context.Context, s *runplane.Sight, commits runplane.Commits,
 		result := own(operation.SyncResult.Resources)
 		switch {
 		case result != nil && result.Status == "SyncFailed":
-			return failed(result.Message, operation.Message)
+			return failed(withoutPlace(s, result.Message), operation.Message)
 		case operation.Phase == "Succeeded":
 			return applied, nil
 		case operation.Phase == "Failed" || operation.Phase == "Error":

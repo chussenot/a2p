@@ -62,6 +62,10 @@ path would need all of them again.
   cluster except Secrets, and the Terraform state, and writes nothing.
   [ADR-0005](0005-terraform-gitlab-ci.md) accepted this for every branch. Keeping the pipeline's
   file in a project the token cannot reach would close it, at the price of a second repository.
+
+  **Note of 2026-12-29**: this is done ([ADR-0020](0020-terraform-per-capacity.md)). The pipeline comes from the protected branch `pipelines`, which the token
+  cannot change, and the jobs that a2p's account starts run no code of the branch. What remains is a commit of the thief, on a branch of another person or
+  of its own, once a person starts a pipeline there. The token got one more permission, to read what a job published.
 - Accepted requests are commits GitHub lacks. The owner brings them back through a pull request
   with `scripts/gitlab.sh pull`; until then `scripts/gitlab.sh push` refuses.
 - Whoever may edit a merge request's description can change its record. That is the owner.

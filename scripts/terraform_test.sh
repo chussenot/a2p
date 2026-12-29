@@ -85,11 +85,43 @@ grep -qE "default: hashicorp/terraform:$terraform_version\$" templates/terraform
 [ "$(grep -c '^provider ' terraform/platform/.terraform.lock.hcl)" = 1 ] ||
   fail "terraform/platform has another provider: put its version in the image's tag too, and in this test"
 
-# What keeps a branch that is not merged from applying.
-awk '/^  name: terraform-apply$/ {r = 1} r && /accessLevel: ref_protected$/ {ok = 1} /^---/ {r = 0} END {exit !ok}' \
-  platform/gitlab-runner/runners.yaml || fail "the runner terraform-apply is not reserved for protected branches"
+# The image with a2p-terraform has the provider of each root module as `init` leaves it, and the program is told that.
+[ "$(sed -nE 's/^COPY ([^ ]+) .*/\1/p' platform/terraform-image/a2p-terraform.Dockerfile | paste -sd ' ')" = "providers modules a2p-terraform" ] ||
+  fail "the image of a2p-terraform has not the program, the modules and the providers"
+# GitLab reads a template before it puts the inputs in: `[a/$[[ inputs.x ]]]` without quotes is no YAML then.
+uvx --quiet --with "$(grep -oE -m1 'mkdocs-material==[0-9.]+' mise.toml)" python -I -c '
+import sys, yaml
+for name in sys.argv[1:]:
+    list(yaml.safe_load_all(open(name)))' .gitlab-ci.yml templates/*.yml || fail "GitLab cannot read a file of the pipeline"
+grep -qx '      image: a2p/a2p-terraform:unbuilt' .gitlab-ci.yml || fail ".gitlab-ci.yml does not name the image in the way that scripts/gitlab.sh looks for"
+
+# The code that a branch of a2p's account can bring to a plan of terraform/platform: none. What the template does, in a
+# repository whose branch changed everything.
+work="$copy/work"
+git init -q -b main "$work"
+git() { command git -C "$work" -c user.name=test -c user.email=test@example.com "$@"; }
+mkdir -p "$work/terraform/platform/capacity"
+echo main >"$work/terraform/platform/main.tf"
+echo old | tee "$work/terraform/platform/capacity/kept.json" "$work/terraform/platform/capacity/gone.json" >/dev/null
+echo text >"$work/terraform/platform/capacity/README.md"
+git add . && git commit -qm main
+git switch -qc request
+for file in main.tf extra.tf capacity/README.md capacity/kept.json capacity/new.json; do echo branch >"$work/terraform/platform/$file"; done
+ln -s /etc/passwd "$work/terraform/platform/capacity/link.json"
+mkdir "$work/terraform/platform/capacity/deep" && echo branch >"$work/terraform/platform/capacity/deep/x.json"
+rm "$work/terraform/platform/capacity/gone.json"
+git add . && git commit -qm request
+git remote add origin "$work"
+script="$(sed -n '/^    - |$/,/^    - cd /{s/^      //p}' templates/terraform.yml | sed 's,\$\[\[ inputs.directory \]\],terraform/platform,g')"
+echo branch >"$work/terraform/platform/untracked.tf"
+(cd "$work" && DATA_ONLY=true CI_DEFAULT_BRANCH=main CI_COMMIT_SHA="$(git rev-parse HEAD)" sh -ec "$script")
+[ "$(cd "$work/terraform/platform" && grep -r . . | LC_ALL=C sort | paste -sd ' ')" = \
+  "./capacity/README.md:text ./capacity/kept.json:branch ./capacity/new.json:branch ./main.tf:main" ] ||
+  fail "the plan of a request of a2p has other files than main's code and the request's: $(cd "$work/terraform/platform" && grep -r . . | sort)"
+[ ! -e "$work/terraform/platform/capacity/link.json" ] || fail "a request brings a symbolic link"
+unset -f git
 # `down` finds what Terraform made by the label of its namespaces.
-[ "$(grep -ch '^resource "kubernetes_namespace' terraform/platform/*.tf | awk '{n += $1} END {print n}')" = \
-  "$(grep -ch '"app.kubernetes.io/managed-by" = "terraform"' terraform/platform/*.tf | awk '{n += $1} END {print n}')" ] ||
-  fail "a namespace in terraform/platform lacks the label app.kubernetes.io/managed-by = terraform"
+[ "$(grep -ch '^resource "kubernetes_namespace' terraform/platform/*.tf terraform/modules/*/*/*/main.tf | awk '{n += $1} END {print n}')" = \
+  "$(grep -ch '"app.kubernetes.io/managed-by" = "terraform"' terraform/platform/*.tf terraform/modules/*/*/*/main.tf | awk '{n += $1} END {print n}')" ] ||
+  fail "a namespace in terraform/ lacks the label app.kubernetes.io/managed-by = terraform"
 echo "terraform_test: ok"

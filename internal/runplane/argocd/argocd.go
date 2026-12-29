@@ -23,41 +23,69 @@ func New(c runplane.Commits, o runplane.Objects) runplane.Module { return module
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "argocd", Contract: 1, Format: 1, Engine: "argocd", Applied: "argocd", Available: "argocd",
+		Name: "argocd", Contract: 3, Format: 2, Engine: "argocd", Applied: "argocd", Available: "argocd",
 		Kinds: []string{"cache", "redis", "postgresql", "mysql", "rabbitmq", "kafka", "attachment"},
+		Providers: map[string][]string{
+			"redis": inCluster, "postgresql": inCluster, "mysql": inCluster, "rabbitmq": inCluster, "kafka": inCluster, "attachment": inCluster,
+		},
 	}
 }
 
-func (m module) File(o runplane.Order) string {
-	return m.formats[o.Kind.Name].directory + "/" + o.Name + ".json"
+// inCluster are the providers of what an Application installs in the cluster of Argo CD itself.
+var inCluster = []string{"kubernetes"}
+
+// directory has the files of a kind: from format 2 on one for each placement, so that each has its parent, with
+// a project of its own.
+func (m module) directory(o runplane.Order) string {
+	if o.Format == 1 {
+		return m.formats[o.Kind.Name].directory
+	}
+	return path.Join(runplane.Root, "argocd", o.Placement.Name, o.Kind.Name)
 }
 
+// parent is the name of the Application that applies the file.
+func (m module) parent(o runplane.Order) string {
+	if o.Format == 1 { // as a2p-redis for platform/a2p-redis
+		return path.Base(m.directory(o))
+	}
+	return "a2p-placement-" + o.Placement.Name
+}
+
+func (m module) File(o runplane.Order) string { return m.directory(o) + "/" + o.Name + ".json" }
+
 func (m module) Render(o runplane.Order) ([]byte, error) {
-	return runplane.Marshal(m.formats[o.Kind.Name].render(o))
+	a := m.formats[o.Kind.Name].render(o)
+	if o.Format > 1 {
+		p, err := placeOf(o.Settings)
+		if err != nil {
+			return nil, err
+		}
+		a.Spec.Project, a.Spec.Source.RepoURL, a.Spec.Source.TargetRevision = p.Project, p.Repository, p.Revision
+	}
+	return runplane.Marshal(a)
 }
 
 func (m module) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
-	owner, p, err := m.formats[at.Kind.Name].parse(content)
+	found, err := m.formats[at.Kind.Name].parse(at, content)
 	if err != nil {
 		return runplane.Order{}, err
 	}
-	return runplane.ReadBack(m, at, content, owner, p)
+	return runplane.ReadBack(m, found, content, found.Owner, found.Parameters)
 }
 
-func (m module) Connection(o runplane.Order) any {
+func (m module) Connection(o runplane.Order) *runplane.Connection {
 	if connection := m.formats[o.Kind.Name].connection; connection != nil {
 		return connection(o)
 	}
 	return nil
 }
 
-// Observe asks the parent for the execution. What the Application of the Capacity then installs is
-// the reconciliation. The parent applies the directory of the kind and has its name, as a2p-redis
-// for platform/a2p-redis (platform/apps/).
+// Observe asks the parent (platform/apps/) for the execution. What the Application of the Capacity then
+// installs is the reconciliation.
 func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Evidence, err error) {
 	s := runplane.NewSight(l, m.objects)
 	if l.Accepted != "" {
-		if e, err = Delivered(ctx, s, m.commits, path.Base(m.formats[l.Kind.Name].directory), "Application", "argocd"); err != nil {
+		if e, err = Delivered(ctx, s, m.commits, m.parent(l.Order), "Application", "argocd"); err != nil {
 			return e, err
 		}
 	}
@@ -65,6 +93,9 @@ func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Eviden
 		e.Resources = m.attachmentResources(ctx, s)
 	} else {
 		e.Resources = m.resources(ctx, s)
+	}
+	for i := range e.Resources {
+		e.Resources[i].Message = withoutPlace(s, e.Resources[i].Message)
 	}
 	return e, nil
 }

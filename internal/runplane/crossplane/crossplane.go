@@ -20,7 +20,7 @@ func New(c runplane.Commits, o runplane.Objects) runplane.Module { return module
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "crossplane", Contract: 1, Format: 1, Engine: "crossplane", Applied: "argocd", Available: "crossplane", Kinds: []string{"gitlab-group"},
+		Name: "crossplane", Contract: 3, Format: 1, Engine: "crossplane", Applied: "argocd", Available: "crossplane", Kinds: []string{"gitlab-group"},
 	}
 }
 
@@ -52,6 +52,9 @@ type file struct {
 	} `json:"spec"`
 }
 
+// CheckOffering has nothing to check: the module makes what the code offers, and names no provider.
+func (module) CheckOffering(capacity.Offering, []capacity.Placement) []error { return nil }
+
 func (module) File(o runplane.Order) string { return "platform/a2p-groups/" + o.Name + ".json" }
 
 func (module) Render(o runplane.Order) ([]byte, error) {
@@ -73,7 +76,7 @@ func (m module) Parse(at runplane.Order, content []byte) (runplane.Order, error)
 	return runplane.ReadBack(m, at, content, g.Metadata.Annotations[capacity.OwnerAnnotation], capacity.Parameters{"description": g.Spec.ForProvider.Description})
 }
 
-func (module) Connection(runplane.Order) any { return nil }
+func (module) Connection(runplane.Order) *runplane.Connection { return nil }
 
 func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Evidence, err error) {
 	s := runplane.NewSight(l, m.objects)

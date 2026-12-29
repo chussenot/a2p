@@ -19,6 +19,10 @@ import (
 	"github.com/chussenot/a2p/internal/ucp"
 )
 
+// former are the versions before 2027-01-01, which name the engine. Most tests ask as an agent of them, which
+// shows that no answer of theirs has changed.
+var former = []string{ucp.Version20261224, ucp.Version20261225}
+
 const (
 	laterX      = capacities + "/later.x"
 	createLater = `{"kind":"later","name":"x","parameters":{"plan":"tiny","size":1}}`
@@ -26,18 +30,23 @@ const (
 	bothKinds   = `{"kinds":{"namespace":{},"later":{}}}`
 )
 
-// addLater puts a kind of the tests' own in the table until the test ends: one that came with
-// 2026-12-25, and has more than a redis to check. It can be attached, and has a plan with listed values, which
-// cannot be changed, and a size. Its module executes it like a namespace, in a directory of its own.
+// addLater puts a kind of the tests' own in the table until the test ends: one that came with this version,
+// and has more than a redis to check. It can be attached, and has a plan with listed values, which
+// cannot be changed, and a size. Its module executes it like a namespace, in a directory of its own. From
+// 2027-01-01 on its connection has a form that no former version has.
 // A server that starts afterwards has both. Not for a test that runs beside others.
-func addLater(t *testing.T) *capacity.Kind {
+func addLater(t *testing.T, since string) *capacity.Kind {
 	t.Helper()
 	k := *capacity.Lookup("namespace")
-	k.Name, k.Prefix, k.Since, k.Attachable = "later", "later", ucp.Version20261225, true
+	k.Name, k.Prefix, k.Since, k.Attachable = "later", "later", since, true
+	if since >= ucp.Version20270101 {
+		k.Interface, k.Attributes, k.SecretKeys = "s3", []string{"bucket", "region", "parts"}, []string{"token"}
+	}
 	k.Parameters = []capacity.Parameter{
 		{Name: "plan", Type: "string", Required: true, Minimum: 4, Maximum: 5, Values: []string{"tiny", "large"}, Immutable: true, Description: "Its plan."},
 		{Name: "size", Type: "integer", Required: true, Minimum: 1, Maximum: 9, Description: "Its size."},
 	}
+	k.Plans = []capacity.Plan{{Name: "tiny", MemoryMiB: 1, StorageMiB: 2}, {Name: "large", MemoryMiB: 3, StorageMiB: 4}}
 	remove := capacity.Add(&k)
 	added = append(added, func(project *gitlab.Project, cluster *kube.Client) runplane.Module {
 		return laterModule{terraform.New(project, cluster), cluster}
@@ -56,11 +65,18 @@ type laterModule struct {
 
 func (m laterModule) Describe() runplane.Description {
 	d := m.Module.Describe()
-	d.Name, d.Kinds = "later", []string{"later"}
+	d.Name, d.Kinds, d.Format, d.Providers = "later", []string{"later"}, 1, nil
 	return d
 }
 
 func (laterModule) File(o runplane.Order) string { return "platform/later/" + o.Name + ".json" }
+
+func (laterModule) Connection(o runplane.Order) *runplane.Connection {
+	if o.Kind.Interface == "" {
+		return nil
+	}
+	return &runplane.Connection{Interface: "s3", Attributes: map[string]any{"bucket": o.ResourceName(), "region": "eu-west-1", "parts": 3}}
+}
 
 // Observe finds one object, at /later/<name>.
 func (m laterModule) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
@@ -71,7 +87,7 @@ func (m laterModule) Observe(ctx context.Context, l runplane.Look) (runplane.Evi
 
 // A kind needs no line in the server: this one has what it needs in the table of kinds and in its module.
 func TestKindWithoutALineInTheServer(t *testing.T) {
-	addLater(t)
+	addLater(t, ucp.Version20261225)
 	declare(t, "2026-12-24", "2026-12-25")
 	w := newWorld(t)
 	w.policy("alice", `{"kinds":{"later":{}}}`)
@@ -189,7 +205,7 @@ func TestNegotiatedVersion(t *testing.T) {
 // in no list, and an operation that names it is answered like one that names an unknown kind,
 // a replay included. Nothing is lost: the agent sees it again with a profile of the later version.
 func TestLaterKindHidden(t *testing.T) {
-	addLater(t)
+	addLater(t, ucp.Version20261225)
 	declare(t, "2026-12-24", "2026-12-25")
 	w := newWorld(t)
 	w.policy("alice", bothKinds)

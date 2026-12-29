@@ -170,7 +170,13 @@ func TestAgentCommands(t *testing.T) {
 	fails("the name alice belongs to another agent", creation...)
 	id := inspect().ID
 
-	ok("agent", "update", "alice", "--owner", "Team B", "--description", "builds", "--policy", write(t, `{"max_open_changes": 2, "kinds": {"namespace": {"max": {"cpu_millicores": 500}}}}`))
+	// What only the configuration of a server knows is accepted, and said: it can be a typing error.
+	const said = "updated alice\nplacements: local, locla\nredis.tiny is not a plan of a2p itself: it opens something only where a configuration offers it\n"
+	if out := ok("agent", "update", "alice", "--owner", "Team B", "--description", "builds", "--policy", write(t, `{"max_open_changes": 2, "placements": ["local", "locla"],
+		"kinds": {"namespace": {"max": {"cpu_millicores": 500}}, "redis": {"values": {"plan": ["small", "tiny"]}}}}`)); out != said {
+		t.Errorf("stdout = %q", out)
+	}
+	fails("placements is an empty list", "agent", "update", "alice", "--policy", write(t, `{"placements": [], "kinds": {"namespace": {}}}`))
 	if out := ok("agent", "update", "alice", "--owner", "Team B"); out != "nothing to change\n" {
 		t.Errorf("stdout = %q", out)
 	}

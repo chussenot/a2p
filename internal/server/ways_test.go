@@ -13,18 +13,18 @@ import (
 	"github.com/chussenot/a2p/internal/runplane/terraform"
 )
 
-// twoFormats is Terraform in a later a2p, whose files of format 2 have a directory of their own.
-type twoFormats struct{ runplane.Module }
+// laterFormat is Terraform in a later a2p, whose files of format 3 are those of the first in a directory of their own.
+type laterFormat struct{ runplane.Module }
 
-func (m twoFormats) Describe() runplane.Description {
+func (m laterFormat) Describe() runplane.Description {
 	d := m.Module.Describe()
-	d.Format = 2
+	d.Format = 3
 	return d
 }
 
-func (m twoFormats) File(o runplane.Order) string {
-	if o.Format == 2 {
-		return "platform/two/" + o.Name + ".json"
+func (m laterFormat) File(o runplane.Order) string {
+	if o.Format == 3 {
+		return "platform/three/" + o.Name + ".json"
 	}
 	return m.Module.File(o)
 }
@@ -33,17 +33,17 @@ func (m twoFormats) File(o runplane.Order) string {
 func (w *world) newer() *Server {
 	w.t.Helper()
 	added = append(added, func(project *gitlab.Project, cluster *kube.Client) runplane.Module {
-		return twoFormats{terraform.New(project, cluster)}
+		return laterFormat{terraform.New(project, cluster)}
 	})
 	defer func() { added = nil }()
 	return w.start()
 }
 
-const teamAInTwo = "platform/two/team-a.json"
+const teamAInThree = "platform/three/team-a.json"
 
-// createInTwo makes a request for team-a whose file has format 2, which nothing asks a server for yet, and
+// createInThree makes a request for team-a whose file has format 3, which nothing asks a server for yet, and
 // that no server has delivered.
-func (w *world) createInTwo() {
+func (w *world) createInThree() {
 	w.t.Helper()
 	w.gitlab.set(func(r *http.Request) int {
 		if r.Method == http.MethodPost {
@@ -52,7 +52,7 @@ func (w *world) createInTwo() {
 		return 0
 	}, nil)
 	w.want(w.create("alice", 1), 503, "outcome_unknown")
-	w.exec("UPDATE capacity SET format = 2")
+	w.exec("UPDATE capacity SET format = 3")
 	w.gitlab.set(nil, nil)
 }
 
@@ -92,12 +92,24 @@ func TestTwoVersions(t *testing.T) {
 		}
 	}
 
-	w.createInTwo()
+	w.createInThree()
 	leavesAlone("requested awaiting_merge")
 	by(newer, func() { w.deliver(1); w.observe() })
 	leavesAlone("requested awaiting_merge")
+	// The older one is the first to see that the owner refused it, and that it is open again: GitLab alone says so.
+	for _, turn := range [][2]string{{"closed", "rejected closed_without_merge ended"}, {"opened", "requested awaiting_merge"}} {
+		w.gitlab.edit(func() { w.gitlab.requests[0].state = turn[0] })
+		w.follow()
+		if got := w.seen(); got != turn[1] {
+			t.Errorf("the older server recorded %q of a request that is %s", got, turn[0])
+		}
+		if got := w.query("SELECT string_agg(DISTINCT c->>'source', ' ') FROM capacity, jsonb_array_elements(observation->'conditions') AS c"); got != "gitlab" {
+			t.Errorf("it names %q as the source", got)
+		}
+	}
+	leavesAlone("requested awaiting_merge")
 	w.gitlab.merge(1)
-	if _, there := w.gitlab.files[teamAInTwo]; !there {
+	if _, there := w.gitlab.files[teamAInThree]; !there {
 		t.Fatalf("the files are %v", w.gitlab.files)
 	}
 	w.follow() // the older one is the first to see the merge
@@ -151,20 +163,20 @@ func TestImportOfFormats(t *testing.T) {
 	w := newWorld(t)
 	w.backup()
 	w.server = w.newer()
-	w.createInTwo()
+	w.createInThree()
 	w.deliver(1)
 	w.gitlab.merge(1)
 	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
 	w.wantPhase("ready observed")
 	w.restore()
 	w.taken()
-	if got := w.query("SELECT concat_ws(' ', name, module, format) FROM capacity"); got != "team-a terraform 2" {
+	if got := w.query("SELECT concat_ws(' ', name, module, format) FROM capacity"); got != "team-a terraform 3" {
 		t.Errorf("the import recorded %q", got)
 	}
 	w.wantPhase("ready observed")
-	w.gitlab.edit(func() { w.gitlab.files[teamAFile] = w.gitlab.files[teamAInTwo] })
+	w.gitlab.edit(func() { w.gitlab.files[teamAFile] = w.gitlab.files[teamAInThree] })
 	if left := w.taken().Left; !slices.ContainsFunc(left, func(s string) bool {
-		return strings.Contains(s, "main has two files of it, and "+teamAInTwo+" is not looked at")
+		return strings.Contains(s, "main has two files of it, and "+teamAInThree+" is not looked at")
 	}) {
 		t.Errorf("two files: %q", left)
 	}
@@ -200,17 +212,20 @@ func TestExecutionByAPipeline(t *testing.T) {
 	}
 	w.gitlab.edit(func() { w.gitlab.pipelines[0].job = "failed" })
 	w.wantRan("failed 1 2 " + page(1) + " 10:01:00 to 10:01:30")
-	w.gitlab.edit(func() { w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{2, w.gitlab.head, "running"}) })
+	w.gitlab.edit(func() {
+		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{id: 2, commit: w.gitlab.head, job: "running"})
+	})
 	w.wantRan("failed 2 2 " + page(2) + " 10:02:00")
 	if requests, _ := w.past("alice", ""); requests[0]["execution"].(map[string]any)["pipeline"] != 1.0 {
 		t.Errorf("an agent reads another execution than before: %v", requests[0])
 	}
-	w.gitlab.edit(func() { w.gitlab.pipelines[1].job = "success" })
 	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
 	const done = "succeeded 2 2 "
+	w.wantRan(done + page(2) + " 10:02:00") // all is there while the job still runs
+	w.gitlab.edit(func() { w.gitlab.pipelines[1].job = "success" })
 	w.wantRan(done + page(2) + " 10:02:00 to 10:02:30")
 	concluded := "SELECT string_agg(concat_ws(' ', type, data->>'pipeline', data->>'run_id', ltrim(data->>'run_revision', '0'), data->>'run_ended_at'), ', ' ORDER BY id) FROM event WHERE type IN ('request.failed', 'request.succeeded')"
-	if got := w.query(concluded); got != "request.failed 1 1 2 2026-12-24T10:01:30Z, request.succeeded 2 2 2 2026-12-24T10:02:30Z" {
+	if got := w.query(concluded); got != "request.failed 1 1 2 2026-12-24T10:01:30Z, request.succeeded 2 2 2" {
 		t.Errorf("the events are %s", got)
 	}
 

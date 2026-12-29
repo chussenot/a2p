@@ -38,7 +38,7 @@ type catalog struct {
 type spoken interface {
 	Describe(kind string) runplane.Description
 	Engine(module string) string
-	Connection(module string, o runplane.Order) any
+	Connection(w capacity.Way, o runplane.Order) *runplane.Connection
 }
 
 // catalogTurns leaves most connections of the pool to the agents, whatever readers ask.
@@ -197,9 +197,9 @@ func (c *catalog) capacities(ctx context.Context, tx pgx.Tx, q url.Values) (any,
 	return body, nil
 }
 
-// entryOf says of a living Capacity what an inspection in the latest version of the
-// capability says to its owner, whatever version that owner negotiated: the same parameters,
-// phase and reason. What such an inspection answers not_found is not listed.
+// entryOf says of a living Capacity what an inspection says to its owner, whatever version
+// that owner negotiated: the same parameters, phase and reason, in the words of 2026-12-25, which has
+// the engine and the connections of the schemas of the catalog. What such an inspection answers not_found is not listed.
 func (c *catalog) entryOf(o *store.Observed) (catalogEntry, bool) {
 	k := capacity.Lookup(o.Kind)
 	if k == nil || len(o.Requests) == 0 {
@@ -211,7 +211,7 @@ func (c *catalog) entryOf(o *store.Observed) (catalogEntry, bool) {
 	}
 	e := catalogEntry{
 		ID: capacity.ID(k.Name, o.Name), Kind: k.Name, Name: o.Name, Owner: catalogOwner{o.AgentID, o.AgentName}, Provisioner: c.modules.Engine(o.Module),
-		Parameters: parameters, OnMain: onMain, Connection: c.modules.Connection(o.Module, runplane.Order{Kind: k, Name: o.Name, Format: o.Format, Owner: o.AgentID, Parameters: parameters}), DependsOn: []string{},
+		Parameters: parameters, OnMain: onMain, Connection: connectionOf(ucp.Version20261225, c.modules, k, o, parameters), DependsOn: []string{},
 		MergeRequest: o.Latest().MergeRequestURL,
 	}
 	e.Phase, e.Reason = phaseOf(o)
@@ -222,7 +222,7 @@ func (c *catalog) entryOf(o *store.Observed) (catalogEntry, bool) {
 		e.Parameters = capacity.Parameters{}
 	}
 	if o.Seen != nil { // else nobody has looked yet
-		e.ObservedAt = timestamp(o.ObservedAt)
+		e.ObservedAt = timestamp(o.TrueAt())
 	}
 	for _, named := range k.References(parameters) {
 		if named.Kind != nil && capacity.ValidName(named.Name) {

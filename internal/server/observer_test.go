@@ -129,7 +129,7 @@ func TestTerraformInPart(t *testing.T) {
 	pipeline("1 " + w.gitlab.URL + "/root/a2p/-/pipelines/1")
 	// The owner runs it again.
 	w.gitlab.edit(func() {
-		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{2, w.gitlab.head, "success"})
+		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{id: 2, commit: w.gitlab.head, job: "success"})
 	})
 	w.kube.provision(w.id("alice"), "500m", "512Mi", "5")
 	w.wantSeen("ready observed", "succeeded")
@@ -285,7 +285,7 @@ func TestObservationsWithAFailure(t *testing.T) {
 	w.wantSeen("ready observed", "succeeded, submitted")
 	w.gitlab.edit(func() {
 		w.gitlab.head++
-		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{2, w.gitlab.head, "failed"})
+		w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{id: 2, commit: w.gitlab.head, job: "failed"})
 	})
 	before := w.query("SELECT observed_at::text FROM capacity")
 	for i, end := range []string{"/raw", "/repository/commits", "/pipelines", "/merge_base", "/jobs", "/merge_requests/2"} {
@@ -354,7 +354,7 @@ func (w *world) byHand(content, job string) {
 		if g.files[teamAFile] = content; content == "" {
 			delete(g.files, teamAFile)
 		}
-		g.pipelines = append(g.pipelines, fakePipeline{len(g.pipelines) + 1, g.head, job})
+		g.pipelines = append(g.pipelines, fakePipeline{id: len(g.pipelines) + 1, commit: g.head, job: job})
 	})
 }
 
@@ -456,7 +456,7 @@ func TestCallsOfAnObservation(t *testing.T) {
 	w.gitlab.edit(func() {
 		for range 19 {
 			w.gitlab.head++
-			w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{len(w.gitlab.pipelines) + 1, w.gitlab.head, ""})
+			w.gitlab.pipelines = append(w.gitlab.pipelines, fakePipeline{id: len(w.gitlab.pipelines) + 1, commit: w.gitlab.head, job: ""})
 		}
 	})
 	w.observe()
@@ -887,9 +887,9 @@ func (broken) Observe(context.Context, runplane.Look) (runplane.Evidence, error)
 func panicking(t *testing.T) *runplane.Registry {
 	var all []runplane.Module
 	for _, kind := range []string{"namespace", "gitlab-group", "cache"} { // one of each module
-		all = append(all, broken{modules(nil, nil).For(kind)})
+		all = append(all, broken{ofTheCode().For(kind)})
 	}
-	r, err := runplane.NewRegistry(capacity.Kinds(), all...)
+	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, all...)
 	if err != nil {
 		t.Fatal(err)
 	}

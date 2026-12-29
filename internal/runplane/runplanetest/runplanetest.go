@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
@@ -25,20 +27,24 @@ import (
 // Owner is as long as the id of an agent, which is what the files have as the owner.
 const Owner = "agt-0123456789abcdef0123456789abcdef"
 
+// UID is the id of a Capacity, which the files have from format 2 on.
+const UID = "cap-0123456789abcdef0123456789abcdef"
+
 // Build makes the module with clients that the test controls.
 type Build func(*GitLab, *Objects) runplane.Module
 
 // Run is the conformance test: what the specification asks of a module (openspec, run-plane), for
-// each kind that it names. A package of a module without it fails the tests.
-func Run(t *testing.T, build Build) {
+// each kind that it names. A package of a module without it fails the tests. decided has settings that the
+// module takes, for each kind that it can make in a placement.
+func Run(t *testing.T, build Build, decided map[string]capacity.Settings) {
 	t.Helper()
-	for _, fault := range Faults(build) {
+	for _, fault := range Faults(build, decided) {
 		t.Error(fault)
 	}
 }
 
 // Faults are all that Run finds.
-func Faults(build Build) (faults []string) {
+func Faults(build Build, decided map[string]capacity.Settings) (faults []string) {
 	fail := func(format string, args ...any) { faults = append(faults, fmt.Sprintf(format, args...)) }
 	d := build(nil, nil).Describe()
 	if d.Name == "" || d.Contract == 0 || d.Engine == "" || d.Applied == "" || d.Available == "" || d.Format < 1 || len(d.Kinds) == 0 {
@@ -50,10 +56,22 @@ func Faults(build Build) (faults []string) {
 			continue
 		}
 		for format := 1; format <= d.Format; format++ {
-			k, second := Of(build(nil, nil), name), Of(build(nil, nil), name)
-			k.Format, second.Format = format, format
-			checkFiles(k, second, d, fail)
-			checkEvidence(name, format, build, fail)
+			if format > 1 && len(d.Providers[name]) == 0 { // what the code offers has the first one
+				continue
+			}
+			as := func(m runplane.Module, kind string) Kind {
+				k := Of(m, kind)
+				k.UID = UID
+				if k.Format = format; format > 1 {
+					k.Placement = "somewhere"
+					if s, ok := decided[kind]; ok {
+						k.Settings = &s
+					}
+				}
+				return k
+			}
+			checkFiles(as(build(nil, nil), name), as(build(nil, nil), name), d, as, fail)
+			checkEvidence(as, name, build, fail)
 		}
 	}
 	return faults
@@ -93,7 +111,7 @@ func Examples() map[string][]capacity.Parameters {
 var secretField = regexp.MustCompile(`(?i)"[^"]*(password|passwd|token|secret_?key|private_?key|access_?key)[^"]*"\s*:`)
 
 // checkFiles has the module twice: what one of them remembers is not in the file.
-func checkFiles(k, second Kind, d runplane.Description, says func(string, ...any)) {
+func checkFiles(k, second Kind, d runplane.Description, as func(runplane.Module, string) Kind, says func(string, ...any)) {
 	fail := func(format string, args ...any) {
 		if d.Format > 1 {
 			format += fmt.Sprintf(" (format %d)", k.Format)
@@ -102,8 +120,12 @@ func checkFiles(k, second Kind, d runplane.Description, says func(string, ...any
 	}
 	long := strings.Repeat("x", 39)
 	if at := k.Path("x"); at != path.Clean(at) || path.IsAbs(at) || strings.HasPrefix(at, "..") || path.Base(at) != "x.json" ||
-		at != k.Module.File(runplane.Order{Kind: k.Kind, Name: "x", Format: k.Format, Owner: Owner, Parameters: Examples()[k.Name][0]}) || k.Path(long+"x") == k.Path(long+"y") {
-		fail("%s: the path %s is not <directory>/<name>.json, from the kind, the name and the format alone", k.Name, at)
+		at != k.Module.File(k.Whole("x", Owner, Examples()[k.Name][0])) || k.Path(long+"x") == k.Path(long+"y") {
+		fail("%s: the path %s is not <directory>/<name>.json, from the kind, the name, the format and the placement alone", k.Name, at)
+	}
+	elsewhere := k
+	if elsewhere.Placement = "elsewhere"; k.Format > 1 && k.Path("x") == elsewhere.Path("x") {
+		fail("%s: two placements have the path %s", k.Name, k.Path("x"))
 	}
 	for _, p := range Examples()[k.Name] {
 		content, err := k.Render("x", Owner, p)
@@ -112,12 +134,20 @@ func checkFiles(k, second Kind, d runplane.Description, says func(string, ...any
 			fail("%s: two files of %v differ, or are no JSON (%v):\n%s", k.Name, p, err, content)
 			continue
 		}
-		if owner, back, err := k.Parse("x", content); err != nil || owner != Owner || !reflect.DeepEqual(back, p) {
-			fail("%s: the file of %v is read as %s %v, %v", k.Name, p, owner, back, err)
+		want := k.Whole("x", Owner, p)
+		if k.Format == 1 { // which does not say who the Capacity is
+			want.UID = ""
+			if without, _ := k.Module.Render(want); string(without) != string(content) {
+				fail("%s: a file of the first format says more than it did:\n%s", k.Name, content)
+			}
+		}
+		if back, err := k.Module.Parse(k.Order("x"), content); err != nil || !reflect.DeepEqual(back, want) {
+			fail("%s: the file of %+v is read as %+v, %v", k.Name, want, back, err)
 		}
 		// Where another format has its files, this one is that format, or it is none there.
 		for other := 1; other <= d.Format; other++ {
-			at := runplane.Order{Kind: k.Kind, Name: "x", Format: other}
+			at := k.Order("x")
+			at.Format = other
 			found, err := k.Module.Parse(at, content)
 			if same := k.Module.File(at) == k.Path("x"); same && (err != nil || found.Format != k.Format) || !same && err == nil {
 				fail("%s: its file, where format %d has its own, is read as format %d, %v", k.Name, other, found.Format, err)
@@ -127,10 +157,13 @@ func checkFiles(k, second Kind, d runplane.Description, says func(string, ...any
 		if err != nil || secretField.Match(content) || secretField.Match(connection) {
 			fail("%s: the file or the connection has a field for a credential (%v): %s", k.Name, err, connection)
 		}
+		if !agrees(k.Connection("x", p), k.Kind, p) {
+			fail("%s: its connection is not what the table of kinds says of it: %s", k.Name, connection)
+		}
 
 		added, changed := altered(content)
 		for at, file := range changed {
-			if owner, back, err := k.Parse("x", file); err == nil && owner == Owner && reflect.DeepEqual(back, p) {
+			if back, err := k.Module.Parse(k.Order("x"), file); err == nil && reflect.DeepEqual(back, want) {
 				fail("%s: a file with another %s was read as if nothing had changed", k.Name, at)
 			}
 		}
@@ -140,8 +173,8 @@ func checkFiles(k, second Kind, d runplane.Description, says func(string, ...any
 			foreign["a field added to "+at] = file
 		}
 		for _, sibling := range d.Kinds {
-			if other := capacity.Lookup(sibling); other != nil && sibling != k.Name {
-				foreign["what a "+sibling+" has"], _ = Of(k.Module, sibling).Render("x", Owner, Examples()[sibling][0])
+			if other := capacity.Lookup(sibling); other != nil && sibling != k.Name && (k.Format == 1 || len(d.Providers[sibling]) > 0) {
+				foreign["what a "+sibling+" has"], _ = as(k.Module, sibling).Render("x", Owner, Examples()[sibling][0])
 			}
 		}
 		for what, file := range foreign {
@@ -157,6 +190,25 @@ func checkFiles(k, second Kind, d runplane.Description, says func(string, ...any
 		}
 	}
 	_ = k.Connection("x", nil) // before anything is known of it
+}
+
+// agrees says whether a connection has the interface and the attributes, or the keys, that the table of kinds
+// promises to agents.
+func agrees(c *runplane.Connection, k *capacity.Kind, p capacity.Parameters) bool {
+	if k == capacity.Attachment {
+		id, _ := p["service"].(string)
+		service, _ := capacity.ParseID(id)
+		return c != nil && c.Secret != nil && c.Attributes == nil && c.Interface == service.Interface && slices.Equal(c.Secret.Keys, service.SecretKeys)
+	}
+	if c == nil || k.Interface == "" {
+		return c == nil && k.Interface == ""
+	}
+	for _, value := range c.Attributes {
+		if _, whole := value.(int); !whole && (reflect.TypeOf(value) != reflect.TypeFor[string]() || value == "") {
+			return false
+		}
+	}
+	return c.Interface == k.Interface && c.Secret == nil && slices.Equal(slices.Sorted(maps.Keys(c.Attributes)), slices.Sorted(slices.Values(k.Attributes)))
 }
 
 // altered gives the same content with a field more, once for each object in it, and with another
@@ -199,9 +251,9 @@ func altered(content []byte) (added, changed map[string][]byte) {
 
 const planted = "planted-credential"
 
-func checkEvidence(kind string, format int, build Build, fail func(string, ...any)) {
+func checkEvidence(as func(runplane.Module, string) Kind, kind string, build Build, fail func(string, ...any)) {
 	look := runplane.Look{
-		Order:  runplane.Order{Kind: capacity.Lookup(kind), Name: "x", Format: format, Owner: Owner, Parameters: Examples()[kind][0]},
+		Order:  as(nil, kind).Whole("x", Owner, Examples()[kind][0]),
 		OnMain: true, Accepted: strings.Repeat("a", 40), Log: slog.New(slog.DiscardHandler),
 	}
 	released := look
@@ -214,6 +266,9 @@ func checkEvidence(kind string, format int, build Build, fail func(string, ...an
 		}
 		if e.Execution == capacity.Executed && e.Run == nil || e.Run != nil && (e.Run.ID == "" || e.Run.Revision == "") {
 			fail("%s: the execution %s has the run %+v", kind, e.Execution, e.Run)
+		}
+		if e.At.After(time.Now()) { // it would never get old
+			fail("%s: the evidence is of %s, which is to come", kind, e.At)
 		}
 		status, _ := capacity.Decide(capacity.Facts{
 			OnMain: l.OnMain, Action: action, State: capacity.Merged, Execution: e.Execution, ExecutionMessage: e.Message, Resources: e.Resources,
@@ -250,7 +305,7 @@ func checkEvidence(kind string, format int, build Build, fail func(string, ...an
 			}
 		}()
 		l := look
-		l.Owner, l.Parameters = "", nil
+		l.Owner, l.Parameters, l.Settings = "", nil, nil
 		if _, status, err := observe(l, &GitLab{}, &Objects{Answer: compared(l.Accepted)}); err != nil || status.Phase == capacity.Ready {
 			fail("%s: with a file that cannot be read: %+v, %v", kind, status, err)
 		}
@@ -314,6 +369,18 @@ func (g *GitLab) Pipelines(context.Context) ([]gitlab.Pipeline, error) {
 func (g *GitLab) Job(context.Context, gitlab.Pipeline, string) (gitlab.Job, error) {
 	g.Asked++
 	return gitlab.Job{Status: "success"}, g.Err
+}
+
+// PushOf is that of the one pipeline.
+func (g *GitLab) PushOf(ctx context.Context, _ string) (gitlab.Pipeline, bool, error) {
+	all, err := g.Pipelines(ctx)
+	return all[0], err == nil, err
+}
+
+// Artifact is none.
+func (g *GitLab) Artifact(context.Context, gitlab.Job, string) ([]byte, bool, error) {
+	g.Asked++
+	return nil, false, g.Err
 }
 
 // Objects answers a module with the same Answer for every path, and says that there is none without

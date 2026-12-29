@@ -9,12 +9,30 @@ trap 'rm -rf "$tmp"' EXIT
 
 mkdir "$tmp/bin"
 printf '#!/bin/sh\necho 192.0.2.1\n' >"$tmp/bin/docker"
-# GitLab's API: records each call, keeps the deploy tokens as files, accepts the rest.
+# GitLab's API: records each call, keeps the deploy tokens, the runners and the schedules as files, accepts the rest.
 cat >"$tmp/bin/curl" <<'SH'
 #!/bin/bash
 cat >/dev/null
 echo "curl $*" >>"$T/calls"
 case "$*" in
+  *api/v4/user/runners*)
+    id=$(($(cat "$T/last-runner") + 1)); echo "$id" >"$T/last-runner"
+    jq -cn --argjson id "$id" --arg d "$(grep -oE 'description=[a-z-]+' <<<"$*" | cut -d= -f2)" '{id: $id, description: $d}' >"$T/runners/$id"
+    echo "{\"id\": $id, \"token\": \"glrt-secret-$id\"}" ;;
+  # It gets the token as a file, whose name is all that a command line shows.
+  *runners/verify*) id="$(sed 's/.*glrt-secret-//' "$(grep -oE '@[^ ]+' <<<"$*" | cut -c2-)")"; [ -e "$T/runners/${id:-none}" ] || exit 22; echo "{\"id\": $id}" ;;
+  *DELETE*runners/*) rm "$T/runners/$(grep -oE 'runners/[0-9]+' <<<"$*" | cut -d/ -f2)" ;;
+  *projects/*/runners*) cat "$T"/runners/* 2>/dev/null | jq -cs . ;;
+  *--data*protected_tags) echo '[{"name": "*", "create_access_levels": [{"access_level": 0}]}]' >"$T/tags" ;;
+  *DELETE*protected_tags/*) ;;
+  *protected_tags*) cat "$T/tags" ;;
+  *--data*pipeline_schedules*) echo '[{"id": 5, "description": "refresh and finish"}]' >"$T/schedules" ;;
+  *pipeline_schedules*) cat "$T/schedules" ;;
+  *projects/root%2Fa2p/ci/lint*) cat "$T/lint" ;;
+  *--data*protected_branches) echo '{"push_access_levels": [{"access_level": 40}], "merge_access_levels": [{"access_level": 0}]}' >"$T/branch" ;;
+  *DELETE*protected_branches/*) ;;
+  *protected_branches/pipelines) [ -e "$T/branch" ] || exit 22; cat "$T/branch" ;;
+  *projects/root%2Fa2p) echo '{"id": 7, "path_with_namespace": "root/a2p"}' ;;
   *deploy_tokens/*DELETE* | *DELETE*deploy_tokens/*) rm "$T/tokens/$(grep -oE 'deploy_tokens/[0-9]+' <<<"$*" | cut -d/ -f2)" ;;
   *name=argocd*)
     id=$(($(cat "$T/last") + 1)); echo "$id" >"$T/last"
@@ -37,23 +55,28 @@ made() {
 }
 case "$*" in
   *"get namespaces"*) cat "$T/live/namespaces" ;;
-  *"get crd"*) [ ! -e "$T/crd-down" ] || exit 1; printf 'customresourcedefinition.apiextensions.k8s.io/%s\n' applications.argoproj.io groups.groups.gitlab.m.crossplane.io runners.instance.gitlab.m.crossplane.io ;;
+  *"get crd"*) [ ! -e "$T/crd-down" ] || exit 1; printf 'customresourcedefinition.apiextensions.k8s.io/%s\n' applications.argoproj.io groups.groups.gitlab.m.crossplane.io ;;
   *"get applications"*) cat "$T/live/applications" ;;
-  *"get runners"*) made c runner "$(cat "$T/runner")" ;;
   *"get groups.groups.gitlab.m.crossplane.io --all"*) (made a parent 2026-01-01T10:00:05Z; made b child) | jq -s '{items: map(.items[])}' ;;
   *" get groups.groups.gitlab.m.crossplane.io child --ignore-not-found"*) [ ! -e "$T/stays" ] || echo child ;;
   *patch*child*) [ ! -e "$T/child-fails" ] ;;
   *"get groups"*) cat "$T/live/groups" ;;
   *"get secret a2p-repository"* | *"get secret gitlab-token"*) cat "$T/secret" ;;
+  *"get secret runners"*) cat "$T/runners-secret" ;;
   *exec*) read -r user && read -r token && echo "$user $token" >"$T/tried" && [ ! -e "$T/unreadable" ] ;;
-  *"apply --server-side"*) cat >"$T/secret" ;;
+  *"apply --server-side"*)
+    cat >"$T/applied"
+    if grep -q '"name": "runners"' "$T/applied"; then mv "$T/applied" "$T/runners-secret"; else mv "$T/applied" "$T/secret"; fi ;;
 esac
 SH
 chmod +x "$tmp/bin/"*
 export T="$tmp" PATH="$tmp/bin:$PATH" HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
 unset KIND_CLUSTER GITLAB_MAIN
-mkdir -p "$tmp/config/a2p" "$tmp/tokens" "$tmp/live"
-touch "$tmp/calls" "$tmp/secret" "$tmp/live/namespaces" "$tmp/live/applications" "$tmp/live/groups"
+mkdir -p "$tmp/config/a2p" "$tmp/tokens" "$tmp/live" "$tmp/runners"
+echo '[]' | tee "$tmp/tags" >"$tmp/schedules"
+echo 0 >"$tmp/last-runner"
+echo '{"valid": true, "errors": []}' >"$tmp/lint"
+touch "$tmp/calls" "$tmp/runners-secret" "$tmp/secret" "$tmp/live/applications" "$tmp/live/groups"
 echo 0 >"$tmp/last"
 echo glpat-test >"$tmp/config/a2p/gitlab-token"
 git config --global user.name test
@@ -65,14 +88,16 @@ git config --global "url.$tmp/gitlab.git.insteadOf" http://192.0.2.1:30080/root/
 git init -q --bare "$tmp/github.git"
 git init -q --bare "$tmp/gitlab.git"
 git init -q "$tmp/work"
-mkdir -p "$tmp/work/scripts" "$tmp/work/platform" "$tmp/work/terraform"
+mkdir -p "$tmp/work/scripts" "$tmp/work/platform" "$tmp/work/terraform" "$tmp/work/templates" "$tmp/work/cmd/a2p-terraform"
 cp scripts/gitlab.sh "$tmp/work/scripts/"
 cp platform/root.yaml "$tmp/work/platform/"
-touch "$tmp/work/.gitlab-ci.yml" "$tmp/work/terraform/main.tf"
+touch "$tmp/work/terraform/main.tf" "$tmp/work/templates/job.yml" "$tmp/work/cmd/a2p-terraform/main.go"
+echo 'image: a2p/a2p-terraform:unbuilt' >"$tmp/work/.gitlab-ci.yml"
 # What it is given to load, and where GitLab's main was at that time.
 cat >"$tmp/work/scripts/platform.sh" <<'SH'
 #!/bin/bash
 echo "$1 $(ls "$2/platform" | tr '\n' ' ')main=$(git --git-dir="$T/gitlab.git" rev-parse -q --verify main)" >>"$T/loads"
+cat "$2/.gitlab-ci.yml" >"$T/loaded"
 # Somebody merges in GitLab while the images are loaded.
 if [ -e "$T/race" ]; then
   main="$(git --git-dir="$T/gitlab.git" rev-parse main)"
@@ -101,57 +126,90 @@ merged_in() {
 }
 
 # An empty GitLab is not filled with a commit that lacks what lives in the cluster.
-echo namespace/a2p-ns-team >"$tmp/live/namespaces"
-# With the parents, which are no request: a2p-redis has the prefix of a redis but for its hyphen, and
-# a2p-attachments that of an attachment. A redis can have the name of an attachment's Application, or
-# that of a postgresql's, and a postgresql that of an attachment's. A mysql, a rabbitmq and a kafka
-# likewise, and each of the others that of a mysql's, a rabbitmq's or a kafka's.
-printf 'application.argoproj.io/%s\n' a2p-caches a2p-cache-hot a2p-redis a2p-redis-orders a2p-redis-a2p-att-x \
-  a2p-redis-a2p-pg-y a2p-postgresql a2p-pg-ledger a2p-pg-a2p-att-z a2p-rabbitmq a2p-rmq-jobs a2p-rmq-a2p-att-r \
-  a2p-rmq-a2p-pg-p a2p-redis-a2p-rmq-q a2p-pg-a2p-rmq-o \
-  a2p-mysql a2p-mysql-shop a2p-mysql-a2p-att-w a2p-mysql-a2p-pg-v a2p-redis-a2p-mysql-u a2p-pg-a2p-mysql-t a2p-cache-a2p-mysql-s \
-  a2p-kafka a2p-kafka-events a2p-kafka-a2p-att-n a2p-kafka-a2p-pg-m a2p-kafka-a2p-rmq-l a2p-kafka-a2p-mysql-k \
-  a2p-redis-a2p-kafka-j a2p-pg-a2p-kafka-i a2p-mysql-a2p-kafka-h a2p-rmq-a2p-kafka-g a2p-cache-a2p-kafka-f \
-  a2p-attachments a2p-att-orders-team a2p-att-a2p-kafka-e >"$tmp/live/applications"
+# namespaces [NAME]...: what the cluster has, those called "own-" with a state of their own.
+namespaces() {
+  jq -n '{items: [{metadata: {name: "default"}}, ($ARGS.positional[] | {metadata: {name: "a2p-ns-\(.)", annotations: (
+    {"a2p.chussenot.github.io/owner": "agt-1"} + if startswith("own-") then {"a2p.chussenot.github.io/uid": "cap-1"} else {} end)}})]}' --args "$@" >"$tmp/live/namespaces"
+}
+namespaces team own-team
+# applications [PARENT CHART NAME]...: what Argo CD has, with the platform's own, which are no request.
+applications() {
+  jq -n '
+    def application($parent; $name; $source): {metadata: {name: $name, annotations: {
+      "argocd.argoproj.io/tracking-id": "\($parent):argoproj.io/Application:argocd/\($name)"}}, spec: {source: $source}};
+    ($ARGS.positional | [recurse(if length > 0 then .[3:] else empty end) | select(length > 0)[:3]]) as $requests |
+    {items: ([{metadata: {name: "platform"}, spec: {source: {path: "platform/apps"}}}, application("platform"; "gitlab"; {path: "platform/gitlab"})] +
+      ($requests | map(application("platform"; .[0]; {path: "platform/\(.[0])"}))) +
+      ($requests | map(application(.[0]; "a2p-\(.[1])-\(.[2])"; {path: "platform/\(.[1])", helm: {valuesObject: {name: .[2]}}}))))}' \
+    --args "$@" >"$tmp/live/applications"
+}
+# A name can look like that of another kind's Application.
+applications a2p-caches cache hot a2p-redis redis orders a2p-redis redis a2p-att-x a2p-postgresql postgresql ledger a2p-mysql mysql shop \
+  a2p-rabbitmq rabbitmq jobs a2p-kafka kafka events a2p-kafka kafka a2p-redis-l a2p-attachments attachment orders-team \
+  a2p-placement-local redis tiny a2p-placement-local-b postgresql a2p-redis-m a2p-placement-local-b attachment tiny-team
 echo group.groups.gitlab.m.crossplane.io/a2p-group-crew >"$tmp/live/groups"
 if run push; then fail "an empty GitLab was filled without the files of what lives"; fi
-for file in terraform/platform/capacity/team.json platform/a2p-caches/hot.json platform/a2p-redis/orders.json platform/a2p-redis/a2p-att-x.json \
-  platform/a2p-redis/a2p-pg-y.json platform/a2p-postgresql/ledger.json platform/a2p-postgresql/a2p-att-z.json \
-  platform/a2p-mysql/shop.json platform/a2p-mysql/a2p-att-w.json platform/a2p-mysql/a2p-pg-v.json platform/a2p-redis/a2p-mysql-u.json \
-  platform/a2p-postgresql/a2p-mysql-t.json platform/a2p-caches/a2p-mysql-s.json \
-  platform/a2p-rabbitmq/jobs.json platform/a2p-rabbitmq/a2p-att-r.json platform/a2p-rabbitmq/a2p-pg-p.json platform/a2p-redis/a2p-rmq-q.json \
-  platform/a2p-postgresql/a2p-rmq-o.json \
-  platform/a2p-kafka/events.json platform/a2p-kafka/a2p-att-n.json platform/a2p-kafka/a2p-pg-m.json platform/a2p-kafka/a2p-rmq-l.json \
-  platform/a2p-kafka/a2p-mysql-k.json platform/a2p-redis/a2p-kafka-j.json platform/a2p-postgresql/a2p-kafka-i.json \
-  platform/a2p-mysql/a2p-kafka-h.json platform/a2p-rabbitmq/a2p-kafka-g.json platform/a2p-caches/a2p-kafka-f.json \
-  platform/a2p-attachments/a2p-kafka-e.json platform/a2p-attachments/orders-team.json platform/a2p-groups/crew.json; do
-  grep -qx "$file" "$tmp/out" || fail "the refusal does not name $file: $(cat "$tmp/out")"
-done
-if grep -E '^platform/a2p-(caches|redis|postgresql|mysql|rabbitmq|kafka|attachments)/?\.json$' "$tmp/out"; then fail "the refusal takes a parent Application for a request"; fi
-if grep -xE 'platform/a2p-attachments/[xzrwn]\.json|platform/a2p-postgresql/[ypvm]\.json|platform/a2p-rabbitmq/[qol]\.json|platform/a2p-mysql/[utsk]\.json|platform/a2p-kafka/[jihgfe]\.json' "$tmp/out"; then
-  fail "the refusal takes a redis, a postgresql, a mysql, a rabbitmq or a kafka for an attachment, or one service for another"
-fi
+[ "$(grep '\.json$' "$tmp/out" | sort)" = "$(printf '%s.json\n' terraform/platform/capacity/team capacity/terraform/local/namespace/own-team platform/a2p-{caches/hot,redis/orders,redis/a2p-att-x} \
+  platform/a2p-{postgresql/ledger,mysql/shop,rabbitmq/jobs,kafka/events,kafka/a2p-redis-l,attachments/orders-team,groups/crew} \
+  capacity/argocd/{local/redis/tiny,local-b/postgresql/a2p-redis-m,local-b/attachment/tiny-team} | sort)" ] ||
+  fail "the refusal names other files than those of what lives: $(cat "$tmp/out")"
 # The cache alone from here on: it is the one that GitLab's main gets below.
-echo application.argoproj.io/a2p-cache-hot >"$tmp/live/applications"
+applications a2p-caches cache hot
 if ours; then fail "a refused push filled GitLab"; fi
 touch "$tmp/cluster-down"
 if run push; then fail "an empty GitLab was filled although the cluster could not be read"; fi
 rm "$tmp/cluster-down"
 touch "$tmp/crd-down"
-: >"$tmp/live/namespaces"
+namespaces
 if run push; then fail "an empty GitLab was filled although what Argo CD has could not be read"; fi
 rm "$tmp/crd-down"
-echo namespace/a2p-ns-team >"$tmp/live/namespaces"
+namespaces team
 run push --accept-removal || fail "push --accept-removal: $(cat "$tmp/out")"
 [ "$(ours)" = "$(git rev-parse origin/main)" ] || fail "GitLab was not filled"
 grep -q 'squash_option=never' "$tmp/calls" || fail "push does not forbid squashing"
 [ "$(cat "$tmp/loads")" = "load root.yaml main=" ] || fail "the images were not loaded before main moved: $(cat "$tmp/loads")"
 
+# The pipeline is on a branch that only a Maintainer writes, with the image that was loaded, and nobody overrides its variables.
+pipelines() { git --git-dir="$tmp/gitlab.git" "$@"; }
+sent="$(pipelines show pipelines:.gitlab-ci.yml)"
+[[ "$sent" =~ ^image:\ a2p/a2p-terraform:[0-9a-f]{16}$ ]] && [ "$sent" = "$(cat "$tmp/loaded")" ] || fail "the pipeline does not name the image that was loaded: $sent, $(cat "$tmp/loaded")"
+[ "$(pipelines ls-tree -r --name-only pipelines | paste -sd ' ')" = ".gitlab-ci.yml templates/job.yml" ] || fail "the branch pipelines has other files than the pipeline's"
+for setting in ci_config_path=.gitlab-ci.yml@root/a2p:pipelines merge_method=merge 'name=pipelines --data push_access_level=40 --data merge_access_level=0' ci_pipeline_variables_minimum_override_role=no_one_allowed auto_cancel_pending_pipelines=disabled \
+  shared_runners_enabled=false group_runners_enabled=false forking_access_level=disabled 'ci_id_token_sub_claim_components\[\]=job_project_id --data .*=ref_type --data .*=ref --data .*=ref_protected' 'name=\* --data create_access_level=0'; do
+  grep -qE -- "--data $setting" "$tmp/calls" || fail "push does not set $setting"
+done
+[ "$(jq -r '.data | map_values(@base64d) | "\(.plan) \(.apply)"' "$tmp/runners-secret")" = "glrt-secret-1 glrt-secret-2" ] || fail "the Secret does not have the tokens of the runners"
+[ "$(grep -c 'runner_type=project_type --data project_id=7 .*run_untagged=false --data locked=true .*/user/runners$' "$tmp/calls")" = 2 ] || fail "the runners are not of root/a2p alone"
+grep -q 'tag_list=terraform-apply .*access_level=ref_protected .*/user/runners$' "$tmp/calls" || fail "the runner that applies takes jobs of any branch"
+
 # Only GitHub moved: a fast-forward. Nothing to load, as the platform did not change.
 merged_in github work
+# Not while GitLab cannot read the pipeline: it would run nothing for what is merged.
+former="$(ours)"
+echo '{"valid": false, "errors": ["line 46"]}' >"$tmp/lint"
+if run push || ! grep -q "GitLab cannot read the pipeline: line 46" "$tmp/out" || [ "$(ours)" != "$former" ]; then fail "main moved with a pipeline that GitLab cannot read: $(cat "$tmp/out")"; fi
+echo '{"valid": true, "errors": []}' >"$tmp/lint"
 run push || fail "fast-forward: $(cat "$tmp/out")"
 [ "$(ours)" = "$(git rev-parse origin/main)" ] || fail "GitLab's main is not GitHub's"
 [ "$(wc -l <"$tmp/loads")" = 1 ] || fail "images were loaded for a commit that changes none"
+[ "$(pipelines rev-list --count pipelines)" = 1 ] || fail "a pipeline that did not change was sent again"
+[ "$(cat "$tmp/last-runner")" = 2 ] || fail "runners that work were made again"
+grep -q 'request PUT .*active=true .*pipeline_schedules/5$' "$tmp/calls" || fail "the schedule was not found again"
+
+# A change of what the image has: another name of the image, loaded first.
+merged_in github cmd/a2p-terraform/main.go new
+run push || fail "a new program: $(cat "$tmp/out")"
+[ "$(wc -l <"$tmp/loads")/$(pipelines rev-list --count pipelines)" = 2/2 ] && [ "$(pipelines show pipelines:.gitlab-ci.yml)" != "$sent" ] &&
+  [ "$(pipelines show pipelines:.gitlab-ci.yml)" = "$(cat "$tmp/loaded")" ] || fail "a new program did not give the image another name, or it was not loaded"
+
+# Another project has the name, or another GitLab: the token of the one is nothing there. Those with no token go.
+rm "$tmp/runners/2"
+echo '{"id": 3, "description": "terraform-apply"}' >"$tmp/runners/3"
+echo '{"id": 4, "description": "of a person"}' >"$tmp/runners/4"
+echo 4 >"$tmp/last-runner"
+run project || fail "project: $(cat "$tmp/out")"
+[ "$(ls "$tmp/runners" | paste -sd ' ')" = "1 4 5" ] || fail "the runners are not one for each token, and those of others: $(ls "$tmp/runners")"
+[ "$(jq -r '.data | map_values(@base64d) | "\(.plan) \(.apply)"' "$tmp/runners-secret")" = "glrt-secret-1 glrt-secret-5" ] || fail "the token of a new runner is not in the Secret"
 
 # Only GitLab moved: nothing to do, and the request stays.
 merged_in gitlab platform/a2p-caches/hot.json
@@ -168,6 +226,11 @@ run push || fail "merge: $(cat "$tmp/out")"
 [ "$(git -C "$tmp/github.git" rev-parse main)" = "$github" ] || fail "GitHub's main moved"
 [ "$(git status --porcelain; git rev-parse HEAD)" = "$status" ] || fail "push touched the work tree"
 grep -q "new.yaml.* main=$before\$" "$tmp/loads" || fail "the images of the merge were not loaded before main moved: $(cat "$tmp/loads")"
+
+# A program that was merged in GitLab: the next push names its image, and loads it.
+merged_in gitlab cmd/a2p-terraform/main.go newer
+run push || fail "a program that was merged in GitLab: $(cat "$tmp/out")"
+[ "$(pipelines show pipelines:.gitlab-ci.yml)" = "$(cat "$tmp/loaded")" ] && [ "$(pipelines rev-list --count pipelines)" = 3 ] || fail "the pipeline names an image that was not loaded"
 
 # A merge in GitLab during a push: it stays, and the push says that it did not happen.
 merged_in github platform/newer.yaml
@@ -215,7 +278,7 @@ mv "$tmp/gitlab.git" "$tmp/away.git"
 if run backup "$tmp/none.bundle"; then fail "a backup of a GitLab that git cannot read ended with 0"; fi
 rm -rf "$tmp/away.git"
 git init -q --bare "$tmp/gitlab.git"
-echo namespace/other >"$tmp/live/namespaces"
+namespaces
 : >"$tmp/live/groups"
 if run push; then fail "a new GitLab was filled from GitHub although a cache lives"; fi
 (cd "$tmp" && GITLAB_MAIN=main.bundle work/scripts/gitlab.sh push >"$tmp/out" 2>&1) || fail "push from the backup: $(cat "$tmp/out")"
@@ -274,8 +337,6 @@ apply --server-side'
 former=2026-01-01T09:00:00.123Z
 other=2026-01-01T10:00:05.900Z
 later=2026-01-01T10:00:06.100Z
-# The runner is never of a former GitLab here: it keeps its number each time but the last.
-echo 2026-01-01T10:00:07Z >"$tmp/runner"
 # A Secret that does not say which GitLab it is for, as former versions made it.
 echo '{}' >"$tmp/secret"
 secret_in "$later" || fail "secret: $(cat "$tmp/out")"
@@ -285,14 +346,10 @@ secret_in "$later" && [ "$(patches)" = "apply --server-side" ] || fail "the same
 # Another GitLab, and what was made in the same second or after stays.
 secret_in "$other" && [ "$(patches)" = "$(grep -v '^-n a' <<<"$forgotten")" ] || fail "what was made in this GitLab lost its number: $(patches)"
 echo '{}' >"$tmp/secret"
-echo 2025-12-31T00:00:00Z >"$tmp/runner"
 secret_in "$former" || fail "secret: $(cat "$tmp/out")"
-grep -q -- '-n c patch runner' <<<"$(patches)" || fail "a runner of the former GitLab kept its number: $(patches)"
-if grep -q -- '-n c patch runner.*parentId' <<<"$(patches)"; then fail "a runner has no parent"; fi
 
 # A patch that fails: the provider gets no token, and the next run does it all again.
 touch "$tmp/child-fails" "$tmp/stays"
-echo 2026-01-01T10:00:07Z >"$tmp/runner"
 if secret_in "$later"; then fail "a number that could not be removed: secret ended with 0"; fi
 [[ "$(patches)" != *apply* ]] || fail "the provider has the token although a number stays"
 rm "$tmp/child-fails"
@@ -303,5 +360,16 @@ touch "$tmp/child-fails"
 rm "$tmp/stays"
 secret_in "$later" && [ "$(tail -n 1 <<<"$(patches)")" = "apply --server-side" ] || fail "a group deleted meanwhile made secret fail: $(cat "$tmp/out")"
 
-if grep -qE 'gldt-|glpat-' "$tmp/calls" "$tmp/out"; then fail "a token is on a command line or in the output"; fi
+# What was merged in GitLab comes back through a merge commit of GitHub: GitLab's main stays a first parent, where
+# a2p-terraform finds what was removed. The files are GitHub's.
+before="$(ours)"
+git clone -q "$tmp/github.git" "$tmp/other"
+git -C "$tmp/other" pull -q --no-rebase --no-ff --no-edit -X ours "$tmp/gitlab.git" main
+git -C "$tmp/other" push -q origin main
+rm -rf "$tmp/other"
+git fetch -q origin
+run push || fail "what came back: $(cat "$tmp/out")"
+[ "$(git -C "$tmp/gitlab.git" rev-parse main^1 main^2 'main^{tree}')" = "$before"$'\n'"$(git rev-parse origin/main 'origin/main^{tree}')" ] || fail "GitLab's main is no first parent any more"
+
+if grep -qE 'gldt-|glpat-|glrt-' "$tmp/calls" "$tmp/out"; then fail "a token is on a command line or in the output"; fi
 echo "gitlab_test: ok"

@@ -15,6 +15,7 @@ var postgresql = service(Kind{
 		"It is one pod with one volume and no backup, and a full volume stops the service until an operator enlarges or empties it. " +
 		"A pod that does not start shows as reconciling until it starts or the postgresql is released.",
 	Attachable: true,
+	Interface:  "postgresql",
 	SecretKeys: []string{"host", "port", "username", "password", "database", "url", "rotation"},
 	Loss:       "the postgresql, its database, its volume and its roles: nothing of them can be restored",
 }, postgresqlPlans)

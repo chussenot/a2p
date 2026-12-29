@@ -8,13 +8,13 @@ audience: users
 
 | Command | Does |
 |---|---|
-| `a2p serve --config <file>` | Serves agents until SIGTERM or SIGINT, then finishes the requests under way, for at most 50 seconds. Does not start without the module and the format of every living Capacity, and names what it lacks |
+| `a2p serve --config <file>` | Serves agents until SIGTERM or SIGINT, then finishes the requests under way, for at most 50 seconds. Does not start without the module, the format and the placement of every living Capacity, and names what it lacks |
 | `a2p database migrate --database <file>` | Applies the missing migrations, each once and whole, and names them. A server's connection that is in its way for 0.4 seconds is ended |
 | `a2p database status --database <file>` | Prints the schema's version, the missing migrations and the number of records of each table. Exits with 1 when one is missing |
 | `a2p agent …` | [Manages the agents](#a2p-agent) |
 | `a2p reader …` | [Manages the readers](#a2p-reader) |
 | `a2p capacity …`, `a2p audit` | [Read and release every Capacity](#a2p-capacity-and-a2p-audit), as an administrator |
-| `a2p registry import --config <file> --database <file> [--agent <name>=<id>]... [--apply]` | Prints which requests and owners GitLab has and the database lacks, for the server of this configuration, and with `--apply` records them, all or none ([when](../how-to/run-the-database.md#after-a-restore)). What it cannot take goes to stderr, and is no failure. `--agent` says whose the former records are that have a name and no id, when two agents had that name. Refused, like `serve`, when a living Capacity needs a module or a format that this program lacks |
+| `a2p registry import --config <file> --database <file> [--agent <name>=<id>]... [--apply]` | Prints which requests and owners GitLab has and the database lacks, for the server of this configuration, and with `--apply` records them, all or none ([when](../how-to/run-the-database.md#after-a-restore)). What it cannot take goes to stderr, and is no failure. `--agent` says whose the former records are that have a name and no id, when two agents had that name. Refused, like `serve`, for a fault in the configuration, and when a living Capacity needs a module, a format or a placement that is not there |
 | `a2p version`, `--version`, `-v` | Prints `a2p <version>` |
 | `a2p help`, `--help`, `-h` | Prints the usage |
 
@@ -28,10 +28,10 @@ The version is the one set at link time, else the module version of a
 
 | Command | Does |
 |---|---|
-| `create --name <name> --owner <text> --profile <address> --policy <file> [--description <text>]` | Records an agent and prints its token, alone on stdout, once |
+| `create --name <name> --owner <text> --profile <address> --policy <file> [--description <text>]` | Records an agent and prints its token, alone on stdout, once. Prints on stderr what the [policy](#policy) opens, as `update` does |
 | `list [--json]` | Prints every agent. With `--json`, one object per line |
 | `inspect <agent> [--json]` | Prints an agent, its credentials without their tokens, every version of its policy, and its events |
-| `update <agent> [--name <name>] [--owner <text>] [--description <text>] [--profile <address>] [--policy <file>]` | Changes what is given. A policy is replaced as a whole. A new name keeps the agent's id, and so its Capacities |
+| `update <agent> [--name <name>] [--owner <text>] [--description <text>] [--profile <address>] [--policy <file>]` | Changes what is given. A policy is replaced as a whole, and the command prints the placements that it opens and each plan in it that a2p does not have itself. A new name keeps the agent's id, and so its Capacities |
 | `rotate-token <agent> [--overlap <duration>]` | Prints a new token, once, and ends the former ones, at once or after the overlap, `168h` at most |
 | `revoke-token <agent> <credential>` | Ends one token at once |
 | `suspend <agent>`, `reactivate <agent>` | Refuses its requests with 403 until it is reactivated |
@@ -41,12 +41,22 @@ The version is the one set at link time, else the module version of a
 A name has 1 to 39 lower-case letters, digits and hyphens, and starts with a letter, but not with `agt-`. A token is recorded
 as its SHA-256 digest only.
 
-A policy is a JSON object. An unknown field, kind or parameter is refused:
+### Policy
+
+A policy is a JSON object. An unknown field, kind or parameter is refused, and so is an empty list:
 
 | Field | Value |
 |---|---|
 | `max_open_changes` | Most open merge requests at a time, 5 by default |
-| `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies. `{"redis": {"values": {"plan": ["small"]}}}` allows only these values of a parameter that lists its values; without `values`, all of them. A list that is empty or has an unknown value is refused |
+| `placements` | The names of the [placements](#placements) where the agent can get something new. Without it, `local` only |
+| `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies. `{"redis": {"values": {"plan": ["small"]}}}` allows only these values of a parameter that lists its values; without `values`, all that a2p has itself |
+
+- **A plan of an [offering](#offerings) must be named** in `values`. No policy without that list has it.
+- Everything that a2p offers itself is in `local`. A policy with `placements` and without `local` closes all of it.
+- An `attachment` is made where its service is, whatever `placements` says.
+- `placements` and the values of `plan` are names of the configuration of a server, which these commands do not read. They check the form only. A name that no server has
+  opens nothing.
+- The policy decides on what is new. A change and a release of what the agent has need neither the plan nor the placement in it.
 
 ## `a2p reader`
 
@@ -72,7 +82,7 @@ They need an administrator's connection, like `a2p agent`. `<id>` is that of the
 | Command | Does |
 |---|---|
 | `capacity list [--agent <agent>] [--all] [--json]` | Prints the living Capacities, or every one with `--all`: owner, phase, last observation and open request |
-| `capacity show <id> [--json]` | Prints every Capacity that ever had this id, each with its owner, the module and the format that made it, its requests, [their executions](#executions) and its events. With `--json` also the policy that allowed each request |
+| `capacity show <id> [--json]` | Prints every Capacity that ever had this id, each with its owner, the module and the format that made it, its placement, its requests, [their executions](#executions) and its events. With `--json` also the policy that allowed each request, and in `settings` what a [placement](#placements) and an offering added to it |
 | `capacity release <id>` | Records a release in the name of the login, and prints its id. A running server submits it as a merge request. Refused while another request is open, and while a living attachment of the same agent names the Capacity: the command names the attachments and exits with 1. The login becomes the author of the commit: letters, digits, `_`, `.` and `-` only |
 | `audit [--agent <agent>] [--capacity <id>] [--request <request>] [--type <type>] [--since <time>] [--limit <number>] [--json]` | Prints the latest events that match, 100 unless told otherwise, the newest last. A time is such as `2026-12-24T10:00:00Z` |
 
@@ -84,8 +94,8 @@ succeeded or was superseded, another execution can take its place.
 | Column | With `--json` | Value |
 |---|---|---|
 | `EXECUTION` | `run_id` | Of the module `terraform`: the number of the pipeline. Of `argocd` and `crossplane`: the commit and the start of Argo CD's operation, or the commit alone when Argo CD had nothing to change |
-| `COMMIT` | `run_revision` | The commit of `main` that it worked on |
-| `BEGAN`, `ENDED` | `run_began_at`, `run_ended_at` | Of the job `apply terraform/platform`, or of the operation. `-`, or no member, while the engine does not say |
+| `COMMIT` | `run_revision` | The commit of `main` that it worked on. For a namespace with a [state of its own](a2p-terraform.md), the one that the job read, which can be newer than the one that started it |
+| `BEGAN`, `ENDED` | `run_began_at`, `run_ended_at` | Of the job, `apply <placement>` or `apply terraform/platform`, or of the operation. `-`, or no member, while the engine does not say |
 | `PAGE` | `run_url` | The address of the pipeline. An operation of Argo CD has none |
 
 The events `request.failed` and `request.succeeded` have the same members in `data`.
@@ -95,7 +105,7 @@ The events `request.failed` and `request.succeeded` have the same members in `da
 | Code | Meaning |
 |---|---|
 | 0 | Success, or `serve` stopped as asked |
-| 1 | `serve` could not start or listen, or cut a request off while stopping; or the command failed. One line on stderr says why |
+| 1 | `serve` could not start or listen, or cut a request off while stopping; or the command failed. stderr says why, with one line for each fault of the configuration |
 | 2 | Usage error: no argument, a missing or unknown one. The usage goes to stderr |
 
 ## Connection to the database
@@ -124,16 +134,110 @@ nothing. `scripts/a2p.sh setup` writes a first one ([how](../how-to/run-the-serv
 | `gitlab.url` | `http[s]://host[:port]`, also the start of the addresses given to agents |
 | `gitlab.project_id` | The project that gets the merge requests |
 | `gitlab.username` | The server's own account. Merge requests of others are ignored |
-| `gitlab.token_file` | Its token, read at each call: a rotation needs no restart |
+| `gitlab.token_file` | Its [token](#the-token-for-gitlab), read at each call: a rotation needs no restart |
 | `database.url_file` | The [connection string](#connection-to-the-database) of the server's role, read at each new connection |
 | `kubernetes.url`, `kubernetes.ca_file` | The API server and its authority |
 | `kubernetes.token_file` | The token of the read-only service account, read at each call |
+| `placements`, `offerings` | Lists, both optional: [where](#placements) something can be made, and [what](#offerings) is offered beside the plans that a2p has itself |
 | `log_level` | `debug`, `info` (default), `warn` or `error` |
 
 Agents and their policies are not in it: they are [records in the database](../how-to/manage-agents.md).
 
 `HTTP_PROXY` and `HTTPS_PROXY` are ignored: the server calls GitLab, Kubernetes and the profiles
 directly.
+
+An example of both lists. `local-b` is an example too: its part of the platform is in this repository, and no server has it before its configuration says so
+([how to offer a plan](../how-to/offer-a-plan.md)).
+
+```json
+{
+  "placements": [
+    {"name": "local-b", "provider": "kubernetes", "environment": "development",
+     "argocd": {"project": "a2p-local-b", "repository": "http://gitlab.gitlab.svc/root/a2p.git", "revision": "main"}}
+  ],
+  "offerings": [
+    {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local-b", "local"],
+     "description": "64 MiB, 256 MiB of storage", "settings": {"memory_mib": 64, "storage_mib": 256}},
+    {"kind": "attachment", "module": "argocd", "placements": ["local-b"]}
+  ]
+}
+```
+
+### The token for GitLab
+
+`scripts/a2p.sh setup` makes a fine-grained token of the server's account, for 30 days. It is for the project `root/a2p` only, with these permissions:
+
+| Permission | For |
+|---|---|
+| `read_repository`, `read_commit` | The files and the commits of `main` and of its own branches |
+| `create_commit` | The branch of a request |
+| `read_merge_request`, `create_merge_request` | The merge requests |
+| `read_pipeline`, `read_job` | The plan of a request, and what applied it |
+| `read_job_artifact` | The [document](a2p-terraform.md#document) of a job about a namespace with a state of its own |
+
+The account is a Developer of `root/a2p`, and GitLab lets it be a member of no other project. It can write neither to `main` nor to `pipelines`, where the
+[pipeline](harness.md#gitlab-pipeline) is.
+
+### Placements
+
+A placement is a name for a place where a2p can have something made. It has no credential. Where a *word* is asked for, it has 1 to 32 lower-case letters, digits and
+hyphens, starts with a letter and does not end with a hyphen.
+
+| Member | Value |
+|---|---|
+| `name` | A word, once in the list |
+| `provider` | `kubernetes`, `aws` or `gcp` |
+| `environment` | A word for people, such as `development`. a2p does not use it |
+| `account` | For `aws`, 12 digits. For `gcp`, the id of a project: 6 to 30 lower-case letters, digits and hyphens. Refused for `kubernetes` |
+| `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes`. Of a placement, [agents read](capacity-api.md#a-kind) these two only, with each plan that they would get there |
+| `evidence_max_age` | How old the word of a job may be about what a2p cannot read itself: from `10m` to `168h`, `26h` by default. An older one makes the phase `unknown`, with the reason [`evidence_stale`](capacity-api.md#phases) |
+| The name of a module | What that module needs to know of the place. Only `argocd` reads its own |
+
+The member `argocd` is needed for a placement that an offering of the module `argocd` names, except `local`. It says what a2p writes into each Application, and has all three:
+
+| Member of `argocd` | Value |
+|---|---|
+| `project` | The `AppProject` of the Applications |
+| `repository` | The `http` or `https` address of the repository with the charts, without a user or a password |
+| `revision` | The branch, the tag or the commit of the charts: 1 to 200 letters, digits, `.`, `_`, `/` and `-` |
+
+- **There is one cluster.** Every placement of the provider `kubernetes` is in the cluster of `kubernetes.url`, and no member names another one.
+- **Nothing can be made in `aws` or `gcp` yet.** Such a placement can be declared, but no module serves it, so an offering that names it is refused.
+- `local` is always there. Declare it, with the provider `kubernetes`, only to give it another `argocd`; without that it has the project `default`, this repository in the
+  cluster's GitLab, and `main`.
+- A name stands for one place for ever. a2p records provider, account and region with the first Capacity in it, and does not start when the name gets others later, also when
+  no Capacity is left there. The rest can change.
+
+### Offerings
+
+An offering is one plan of a kind, or a kind without plans, with the module that makes it and the placements where it can be made.
+
+| Member | Value |
+|---|---|
+| `kind` | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` or `namespace`. No other kind can be offered yet |
+| `plan` | A word, and none of the plans that a2p has itself. Not for an `attachment` or a `namespace` |
+| `module` | `terraform` for a `namespace`, `argocd` for the others |
+| `placements` | Names of placements, at least one, in the order of preference |
+| `description` | What an agent reads of the plan. Not needed for an `attachment` or a `namespace` |
+| `settings` | Every setting of the kind, as below |
+
+| Setting | Value | Of |
+|---|---|---|
+| `memory_mib` | 32 to 131072 | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka` |
+| `storage_mib` | 64 to 1048576 | The same |
+| `max_connections` | 10 to 1000 | `postgresql`, `mysql` |
+| `root_module` | The version of the [root module](a2p-terraform.md#root-module), from 1 on | `namespace` |
+
+They are whole numbers. These limits only stop a typing error: whether a service starts with little memory, or whether the pipeline has the root module, a2p does not check. An `attachment` has no setting.
+
+- A new Capacity is made in the first placement of its offering that the agent's [policy](#policy) lists. There is no other criterion.
+  When none is open, the answer is 403 `forbidden` for a kind without plans, such as `namespace`, and for the others
+  `limit_exceeded`, and names no placement.
+- A plan is offered once for each kind, and a `namespace` once. An `attachment` can be offered once for each placement.
+- The offering of a `namespace` takes the place of what a2p offers itself, in every placement: a namespace is then made in its placements only, each with a Terraform
+  state of its own. Without one, it is made in `local`, in the state of `terraform/platform/`.
+- A placement with a service must have an offering of `attachment` too, or nobody could use the service. For `local`, a2p has it.
+- What an offering and its placement say is recorded with the request and written into the file. A later configuration changes nothing that was accepted.
 
 ## Health
 

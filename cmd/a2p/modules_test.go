@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/server"
 )
 
 // What agents and readers are told of who provides each kind. The registry refuses a program that
 // has a kind without a module.
 func TestModules(t *testing.T) {
-	r, err := modules(nil, nil)
+	r, err := modules(&server.Config{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,18 +30,18 @@ func TestModules(t *testing.T) {
 
 // sources are those that the program gives the store.
 func sources(w capacity.Way) (applied, available string, readable bool) {
-	r, err := modules(nil, nil)
+	r, err := modules(&server.Config{}, nil, nil)
 	if err != nil {
 		panic(err)
 	}
 	return r.Sources(w)
 }
 
-func formats(t *testing.T) map[string]int {
+func ways(t *testing.T) capacity.Ways {
 	t.Helper()
-	r, err := modules(nil, nil)
+	r, err := modules(&server.Config{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r.Formats()
+	return r.Ways()
 }

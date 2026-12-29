@@ -241,6 +241,12 @@ func TestPolicyVersions(t *testing.T) {
 	if after := inspect(t, admin, "alice"); after.PolicyVersion != 2 || len(after.Policies) != 2 || len(after.Events) != len(r.Events) || !after.UpdatedAt.Equal(r.UpdatedAt) {
 		t.Errorf("something changed: %+v", after)
 	}
+	opened := cpu(500)
+	opened.Placements = []string{"local", "local-b"}
+	update(t, admin, "alice", store.AgentChanges{Policy: opened})
+	if got := accepted(t, server, token); got.PolicyVersion != 3 || !slices.Equal(got.Policy.Placements, opened.Placements) {
+		t.Errorf("placements alone are no change: %+v", got.Policy)
+	}
 }
 
 func TestTokenRotated(t *testing.T) {

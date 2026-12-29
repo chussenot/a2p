@@ -18,15 +18,27 @@ import (
 
 // Contract is the version of Module. A module that was written for another one is refused when the
 // program starts.
-const Contract = 1
+const Contract = 3
+
+// Root is the directory of the files that have a module and a placement in their path:
+// capacity/<module>/<placement>/<kind>/<name>.json. Format 1 has the paths from before.
+const Root = "capacity"
 
 // Order is a Capacity as the control plane decided it: all that a module may know of it.
 type Order struct {
 	Kind *capacity.Kind
 	Name string
+	// UID is the id that a2p gave the Capacity: another one of this name later has another. A file of format 1
+	// does not say it.
+	UID string
 	// Format is that of the file: the control plane says it for a new one, and has it on record for
 	// one that exists.
 	Format int
+	// Placement is where it is made. A file of format 1 says nothing of it: that is capacity.Local. What the
+	// configuration says to the module about it now is not there: what counts is in the Settings.
+	Placement capacity.Placement
+	// Settings are those that were decided when it was requested, nil for format 1.
+	Settings *capacity.Settings
 	// Owner is the id of the agent, for an annotation or a tag. A module decides nothing from it.
 	Owner      string
 	Parameters capacity.Parameters
@@ -43,7 +55,10 @@ type Description struct {
 	// Applied and Available are the sources of the conditions of these names: who applies main, and
 	// who says what became of the resources.
 	Applied, Available string
-	Kinds              []string
+	// Kinds are those of which the module makes what the code offers, in the first format.
+	Kinds []string
+	// Providers are those of the placements in which it makes a kind, for what a configuration offers.
+	Providers map[string][]string
 	// Format is the newest format of its files. A module reads and writes every one from 1 on: another
 	// content for the same Capacity is a new format, and no file is rewritten for it.
 	Format int
@@ -66,6 +81,9 @@ type Evidence struct {
 	Message   string
 	Run       *Run // which one is meant, nil while there is none
 	Resources []capacity.Resource
+	// At is when the oldest part was true that the module did not read for this Look, but that its engine wrote
+	// down. Zero when there is no such part, or when it says that the Capacity has ended, which stays true.
+	At time.Time
 }
 
 // Run is an execution of a commit that has the accepted one behind it.
@@ -77,20 +95,39 @@ type Run struct {
 	Began, Ended time.Time
 }
 
+// Connection is what a client needs to use a Capacity: references only, never a credential. Its JSON is what the
+// API says from 2027-01-01 on.
+type Connection struct {
+	Interface string `json:"interface"` // that of the kind
+	// Attributes has the names that the kind lists, with strings and whole numbers.
+	Attributes map[string]any `json:"attributes,omitempty"`
+	// Secret has the credential of an attachment.
+	Secret *Secret `json:"secret,omitempty"`
+}
+
+// Secret names a Secret and the keys of its data: never a value.
+type Secret struct {
+	Namespace string   `json:"namespace"`
+	Name      string   `json:"name"`
+	Keys      []string `json:"keys"`
+}
+
 // Module executes the Capacities of some kinds through one engine.
 type Module interface {
 	Describe() Description
-	// File is the path of the file of a Capacity in the repository, from its kind, its name and its
-	// format alone.
+	// CheckOffering says all that the module cannot do with an offering of a configuration: with its settings,
+	// or with what one of its placements says of this engine.
+	CheckOffering(capacity.Offering, []capacity.Placement) []error
+	// File is the path of the file of a Capacity in the repository, from its kind, its name, its format
+	// and its placement alone.
 	File(Order) string
 	// Render is the content of that file: the same bytes for the same Capacity, always.
 	Render(Order) ([]byte, error)
 	// Parse completes at, which has what the path says, with what the content says. When two formats have
 	// one path, the content says which it is. It refuses a file that Render would not have written.
 	Parse(at Order, content []byte) (Order, error)
-	// Connection is where the Capacity is used from once it is ready, or nil. It holds references only,
-	// never a credential, and nothing is read for it.
-	Connection(Order) any
+	// Connection is what the Capacity is used with once it is ready, or nil. Nothing is read for it.
+	Connection(Order) *Connection
 	// Observe reads the execution, then the resources: an execution that ends in between is not taken
 	// for a drift. It fails when GitLab did not answer. An engine that did not answer is evidence.
 	Observe(context.Context, Look) (Evidence, error)
@@ -115,8 +152,8 @@ func Marshal(file any) ([]byte, error) {
 	return append(content, '\n'), err
 }
 
-// ReadBack completes at with the owner and the parameters that a module found in the content of a
-// file. It fails when the module would not have written this file for them.
+// ReadBack completes at, which has what a file of its format says besides, with the owner and the parameters
+// that a module found in the content. It fails when the module would not have written this file for them.
 func ReadBack(m Module, at Order, content []byte, owner string, p capacity.Parameters) (Order, error) {
 	if !capacity.ValidAgent(owner) {
 		return Order{}, errors.New("no valid owner")

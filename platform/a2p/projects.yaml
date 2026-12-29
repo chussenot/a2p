@@ -1,0 +1,62 @@
+# What the files of agents can hold: Applications, or groups of GitLab, and nothing else. What an Application can
+# say is decided by applications.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: a2p-requests
+  namespace: argocd
+spec:
+  sourceRepos: [http://gitlab.gitlab.svc/root/a2p.git]
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+  namespaceResourceWhitelist:
+    - group: argoproj.io
+      kind: Application
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: a2p-groups
+  namespace: argocd
+spec:
+  sourceRepos: [http://gitlab.gitlab.svc/root/a2p.git]
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: a2p-groups
+  namespaceResourceWhitelist:
+    - group: groups.gitlab.m.crossplane.io
+      kind: Group
+---
+# The placement local-b: what the charts of services and attachments install, in the namespaces that they make.
+# There is no right for the whole cluster but to make these.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: a2p-local-b
+  namespace: argocd
+spec:
+  sourceRepos: [http://gitlab.gitlab.svc/root/a2p.git]
+  destinations:
+    # The Application itself names no namespace, as its chart knows it. Without this, Argo CD does nothing for it.
+    - {server: https://kubernetes.default.svc, namespace: ""}
+    - {server: https://kubernetes.default.svc, namespace: a2p-redis-*}
+    - {server: https://kubernetes.default.svc, namespace: a2p-pg-*}
+    - {server: https://kubernetes.default.svc, namespace: a2p-mysql-*}
+    - {server: https://kubernetes.default.svc, namespace: a2p-rmq-*}
+    - {server: https://kubernetes.default.svc, namespace: a2p-kafka-*}
+    - {server: https://kubernetes.default.svc, namespace: a2p-ns-*}
+  clusterResourceWhitelist:
+    - {group: "", kind: Namespace, name: a2p-redis-*}
+    - {group: "", kind: Namespace, name: a2p-pg-*}
+    - {group: "", kind: Namespace, name: a2p-mysql-*}
+    - {group: "", kind: Namespace, name: a2p-rmq-*}
+    - {group: "", kind: Namespace, name: a2p-kafka-*}
+  namespaceResourceWhitelist:
+    - {group: "", kind: Secret}
+    - {group: "", kind: Service}
+    - {group: "", kind: ServiceAccount}
+    - {group: apps, kind: StatefulSet}
+    - {group: batch, kind: Job}
+    - {group: rbac.authorization.k8s.io, kind: Role}
+    - {group: rbac.authorization.k8s.io, kind: RoleBinding}

@@ -7,12 +7,47 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/runplane/runplanetest"
 	"github.com/chussenot/a2p/internal/runplane/terraform"
 )
+
+// simple is Terraform with its first format alone, whatever format it is asked for.
+type simple struct{ runplane.Module }
+
+func (m simple) Describe() runplane.Description {
+	d := m.Module.Describe()
+	d.Format, d.Providers = 1, nil
+	return d
+}
+
+func (m simple) File(o runplane.Order) string {
+	o.Format = 1
+	return m.Module.File(o)
+}
+
+func (m simple) Render(o runplane.Order) ([]byte, error) {
+	o.Format = 1
+	return m.Module.Render(o)
+}
+
+func (m simple) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
+	format := at.Format
+	at.Format = 1
+	found, err := m.Module.Parse(at, content)
+	if err == nil {
+		found.Format = format
+	}
+	return found, err
+}
+
+func (m simple) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
+	l.Format = 1
+	return m.Module.Observe(ctx, l)
+}
 
 // altered is a module that passes, with one method that a test replaced.
 type altered struct {
@@ -21,7 +56,7 @@ type altered struct {
 	file       func(runplane.Order) string
 	render     func(runplane.Order, []byte) []byte
 	parse      func(runplane.Order, []byte) (runplane.Order, error)
-	connection any
+	connection *runplane.Connection
 	observe    func(context.Context, runplane.Look, runplane.Evidence, error) (runplane.Evidence, error)
 }
 
@@ -55,7 +90,7 @@ func (m altered) Parse(at runplane.Order, content []byte) (runplane.Order, error
 	return m.Module.Parse(at, content)
 }
 
-func (m altered) Connection(runplane.Order) any { return m.connection }
+func (m altered) Connection(runplane.Order) *runplane.Connection { return m.connection }
 
 func (m altered) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
 	e, err := m.Module.Observe(ctx, l)
@@ -82,81 +117,111 @@ func goneWhen(so bool, e runplane.Evidence) runplane.Evidence {
 	return e
 }
 
-// twoFormats is Terraform with a format 2, whose files have a member more and a directory of their own,
-// or the one of format 1.
-type twoFormats struct {
+// moreFormats is Terraform with formats 2 and 3, whose files have a member more, which says the id and the
+// format, and a directory for each placement: one for both formats, or one for each.
+type moreFormats struct {
 	runplane.Module
-	directory string
-	reads     func(at runplane.Order, content []byte) int // which format a file is
+	directories [2]string
+	reads       func(at runplane.Order, content []byte) int // which format a file is
 }
 
-func (m twoFormats) Describe() runplane.Description {
+func (m moreFormats) Describe() runplane.Description {
 	d := m.Module.Describe()
-	d.Format = 2
+	d.Format, d.Providers = 3, map[string][]string{"namespace": {"kubernetes"}}
 	return d
 }
 
-func (m twoFormats) File(o runplane.Order) string {
-	if o.Format == 2 {
-		return m.directory + "/" + o.Name + ".json"
+func (m moreFormats) File(o runplane.Order) string {
+	if o.Format == 1 {
+		return m.Module.File(o)
 	}
-	return m.Module.File(o)
+	return m.directories[o.Format-2] + "/" + o.Placement.Name + "/" + o.Name + ".json"
 }
 
-func (m twoFormats) Render(o runplane.Order) ([]byte, error) {
+func (m moreFormats) Render(o runplane.Order) ([]byte, error) {
 	content, err := m.Module.Render(o)
-	if o.Format == 2 {
-		content = withChart(o, content)
+	if o.Format > 1 {
+		content = []byte(strings.Replace(string(content), "{", fmt.Sprintf(`{"chart":"%d %s %s",`, o.Format, o.UID, o.ResourceName()), 1))
 	}
 	return content, err
 }
 
-func (m twoFormats) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
+func (m moreFormats) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
 	at.Format = m.reads(at, content)
-	if at.Format == 2 {
-		if string(content) != string(withChart(at, chart.ReplaceAll(content, []byte("{")))) {
-			return runplane.Order{}, errors.New("not the chart of this Capacity")
-		}
-		content = chart.ReplaceAll(content, []byte("{"))
+	if at.Format == 1 {
+		return m.Module.Parse(at, content)
 	}
-	return m.Module.Parse(at, content)
+	if said := strings.Fields(string(chart.Find(content))); len(said) > 1 {
+		at.UID = said[1]
+	}
+	found, err := m.Module.Parse(at, chart.ReplaceAll(content, []byte("{")))
+	if want, _ := m.Render(found); err != nil || !runplanetest.SameJSON(want, content) || at.UID == "" {
+		return runplane.Order{}, errors.New("not the file of this Capacity")
+	}
+	return found, nil
 }
 
-// A module with two formats passes when it knows them apart, by their places or by their contents.
-func TestTwoFormats(t *testing.T) {
+// A module with several formats passes when it knows them apart, by their places or by their contents.
+func TestFormats(t *testing.T) {
 	byPlace := func(at runplane.Order, _ []byte) int { return at.Format }
 	byContent := func(_ runplane.Order, content []byte) int {
-		if chart.Match(content) {
+		switch said := string(chart.Find(content)); {
+		case strings.Contains(said, `"3 `):
+			return 3
+		case said != "":
 			return 2
 		}
 		return 1
 	}
-	const former = "terraform/platform/capacity"
+	byBoth := func(at runplane.Order, content []byte) int {
+		if at.Format == 1 {
+			return 1
+		}
+		return max(2, byContent(at, content))
+	}
+	one, two := [2]string{"capacity/x", "capacity/x"}, [2]string{"capacity/x", "capacity/y"}
 	for name, tt := range map[string]struct {
-		directory string
-		reads     func(runplane.Order, []byte) int
-		want      string
+		directories [2]string
+		reads       func(runplane.Order, []byte) int
+		want        string
 	}{
-		"two places":                       {"capacity/terraform", byPlace, ""},
-		"one place":                        {former, byContent, ""},
-		"one place, content not looked at": {former, byPlace, "its file, where format 2 has its own, is read as format 0"},
-		"two places, place not looked at":  {"capacity/terraform", byContent, "its file, where format 1 has its own, is read as format 2, <nil> (format 2)"},
-		"always the first":                 {former, func(runplane.Order, []byte) int { return 1 }, "(format 2)"},
+		"two places":                       {two, byPlace, ""},
+		"one place":                        {one, byBoth, ""},
+		"one place, content not looked at": {one, byPlace, "its file, where format 3 has its own, is read as format 0"},
+		"two places, place not looked at":  {two, byContent, "its file, where format 1 has its own, is read as format 2, <nil> (format 2)"},
+		"always the first":                 {two, func(runplane.Order, []byte) int { return 1 }, "(format 2)"},
 	} {
 		faults := strings.Join(runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
-			return twoFormats{terraform.New(g, o), tt.directory, tt.reads}
-		}), "\n")
+			return moreFormats{simple{terraform.New(g, o)}, tt.directories, tt.reads}
+		}, nil), "\n")
 		if tt.want == "" && faults != "" || !strings.Contains(faults, tt.want) {
 			t.Errorf("%s: %q, want %q", name, faults, tt.want)
 		}
 	}
 }
 
+// oneDirectory is a module that forgets the placement.
+type oneDirectory struct{ moreFormats }
+
+func (m oneDirectory) File(o runplane.Order) string {
+	o.Placement.Name = "x"
+	return m.moreFormats.File(o)
+}
+
+func TestPlacementForgotten(t *testing.T) {
+	faults := runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
+		return oneDirectory{moreFormats{simple{terraform.New(g, o)}, [2]string{"a", "b"}, func(at runplane.Order, _ []byte) int { return at.Format }}}
+	}, nil)
+	if want := "two placements have the path a/x/x.json"; !strings.Contains(strings.Join(faults, "\n"), want) {
+		t.Errorf("no fault %q in %q", want, faults)
+	}
+}
+
 // Each rule of the conformance test, broken once: a test that finds nothing proves nothing.
 func TestARuleBroken(t *testing.T) {
 	if faults := runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
-		return altered{Module: terraform.New(g, o)}
-	}); faults != nil {
+		return altered{Module: simple{terraform.New(g, o)}}
+	}, nil); faults != nil {
 		t.Fatalf("a module that passes: %v", faults)
 	}
 	count := 0
@@ -167,7 +232,7 @@ func TestARuleBroken(t *testing.T) {
 		"names nosuchkind, which is no kind": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.describe = func(d runplane.Description) runplane.Description { d.Kinds = append(d.Kinds, "nosuchkind"); return d }
 		},
-		"from the kind, the name and the format alone": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+		"from the kind, the name, the format and the placement alone": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.file = func(o runplane.Order) string { return "platform/" + o.Owner + "/" + o.Name + ".json" }
 		},
 		"the path platform/x.json is not": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
@@ -206,8 +271,16 @@ func TestARuleBroken(t *testing.T) {
 				return m.Module.Parse(at, chart.ReplaceAll(content, []byte("{")))
 			}
 		},
+		"a file of the first format says more than it did": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.render = func(o runplane.Order, content []byte) []byte {
+				return []byte(strings.Replace(string(content), "{", `{"uid":"`+o.UID+`",`, 1))
+			}
+		},
 		"has a field for a credential": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
-			m.connection = map[string]string{"password": "x"}
+			m.connection = &runplane.Connection{Attributes: map[string]any{"password": "x"}}
+		},
+		"its connection is not what the table of kinds says of it": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.connection = &runplane.Connection{Interface: "redis", Attributes: map[string]any{"host": "x"}}
 		},
 		"with a file that cannot be read: panic": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.observe = func(_ context.Context, l runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
@@ -287,6 +360,12 @@ func TestARuleBroken(t *testing.T) {
 				return e, err
 			}
 		},
+		"the evidence is of": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				e.At = time.Now().Add(time.Hour)
+				return e, err
+			}
+		},
 		"a Secret was read": func(m *altered, _ *runplanetest.GitLab, o *runplanetest.Objects) {
 			m.observe = func(ctx context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
 				_, _ = o.Get(ctx, "/api/v1/namespaces/a2p-ns-x/secrets/x", &struct{}{})
@@ -295,10 +374,10 @@ func TestARuleBroken(t *testing.T) {
 		},
 	} {
 		faults := runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
-			m := altered{Module: terraform.New(g, o)}
+			m := altered{Module: simple{terraform.New(g, o)}}
 			breaks(&m, g, o)
 			return m
-		})
+		}, nil)
 		if !strings.Contains(strings.Join(faults, "\n"), want) {
 			t.Errorf("no fault %q in %q", want, faults)
 		}

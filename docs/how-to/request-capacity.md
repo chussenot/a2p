@@ -31,15 +31,17 @@ The profile is a JSON file you publish. It must name the capability, or the serv
     "capabilities": {
       "io.github.chussenot.platform.capacity": [
         {
-          "version": "2026-12-25",
+          "version": "2027-01-01",
           "spec": "https://chussenot.github.io/a2p/reference/capacity-api/",
-          "schema": "https://chussenot.github.io/a2p/ucp/2026-12-25/capacity.json"
+          "schema": "https://chussenot.github.io/a2p/ucp/2027-01-01/capacity.json"
         }
       ]
     }
   }
 }
 ```
+
+For an agent that works with a former version: [Move it to `2027-01-01`](move-to-2027-01-01.md).
 
 Then, for the commands of this page:
 
@@ -60,7 +62,7 @@ curl --silent --cacert tls.crt "$a2p/.well-known/ucp"   # needs no token
 call "$a2p/v1/kinds" | jq .kinds
 ```
 
-The minimum and the maximum of each parameter are those of your agent.
+The minimum and the maximum of each parameter are those of your agent, and so are the `values` and the `plans` of a `plan`.
 
 ## Request it
 

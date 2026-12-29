@@ -4,15 +4,17 @@
 #
 #   scripts/gitlab.sh token   make an administrator token if the kept one no longer works,
 #                             and keep it in ~/.config/a2p/gitlab-token, outside the repository
-#   scripts/gitlab.sh push    the same, then create the project root/a2p if it is missing,
-#                             point the remote `gitlab` at it, load the images that the
-#                             commit needs, and push the current branch, the tags and main:
-#                             GitHub's main, merged with what GitLab's main has of its own.
+#   scripts/gitlab.sh push    the same, then create the project root/a2p if it is missing, point
+#                             the remote `gitlab` at it, load the images that the commit needs,
+#                             send its pipeline to the branch `pipelines`, and push the current
+#                             branch and main: GitHub's main, merged with what GitLab's main has
+#                             of its own. With what `project` does.
 #                             GITLAB_MAIN=HEAD sends another commit, for good: a commit that
 #                             reverts it is the way back. GITLAB_MAIN=FILE sends a backup.
 #                             A new GitLab is not filled with a commit that lacks a requested
 #                             resource that lives in the cluster, which would destroy it;
 #                             `push --accept-removal` does it all the same
+#   scripts/gitlab.sh project    what limits root/a2p, again: its settings, its runners and its schedule
 #   scripts/gitlab.sh main    fetch GitLab's main and print its commit
 #   scripts/gitlab.sh backup FILE   write GitLab's main to FILE, a git bundle
 #   scripts/gitlab.sh argocd  give Argo CD a new token that can only read root/a2p, and delete
@@ -91,10 +93,10 @@ gitlab_main() {
   echo "$commit"
 }
 
-# prepare_main COMMIT [--accept-removal]: sets `target`, what GitLab's main becomes, and
-# makes the cluster ready for it.
+# prepare_main COMMIT [--accept-removal]: sets `theirs`, where GitLab's main is, `target`, what it becomes, and
+# `pipelines`, and makes the cluster ready for them.
 prepare_main() {
-  local sent="$1" theirs missing
+  local sent="$1" missing
   if ! grep -q "repoURL: $source\$" <<<"$(git show "$sent:platform/root.yaml")"; then
     echo "nothing was sent: platform/root.yaml of $sent does not read $source, and Argo CD would stop following it" >&2
     return 1
@@ -113,10 +115,12 @@ prepare_main() {
       echo "these will be destroyed" >&2
     fi
     target="$sent"
-  elif git merge-base --is-ancestor "$theirs" "$sent"; then
-    target="$sent"
   elif git merge-base --is-ancestor "$sent" "$theirs"; then
     target="$theirs"
+  # GitLab's main stays among the first parents, where a2p-terraform looks for what was removed. It would not when what
+  # was merged in GitLab came back through a merge commit of GitHub.
+  elif git rev-list --first-parent "$sent" | grep -x "$theirs" >/dev/null; then
+    target="$sent"
   else
     local merged
     if ! merged="$(git merge-tree --write-tree --name-only --no-messages "$theirs" "$sent")"; then
@@ -124,27 +128,153 @@ prepare_main() {
       tail -n +2 <<<"$merged" >&2
       return 1
     fi
-    # GitLab's main first: the history of what is provisioned.
     target="$(git commit-tree "$merged" -p "$theirs" -p "$sent" -m "Merge GitHub's main into GitLab's")"
   fi
-  # The node cannot download: what Argo CD and the jobs will run must be there before they do.
-  if [ -z "$theirs" ] || ! git diff --quiet "$theirs" "$target" -- platform terraform .gitlab-ci.yml; then
+  # The node cannot download: what Argo CD and the jobs will run must be there before they do. The pipeline names what
+  # the image of a2p-terraform is built from.
+  local former
+  former="$(git ls-remote gitlab refs/heads/pipelines | cut -f1)"
+  make_pipelines "$target" "$former"
+  if [ "$pipelines" != "$former" ] || ! git diff --quiet "$theirs" "$target" -- platform terraform; then
     local tree
     tree="$(mktemp -d)"
-    git archive "$target" platform terraform .gitlab-ci.yml | tar -x -C "$tree"
+    git archive "$target" | tar -x -C "$tree"
+    pipeline_file "$target" >"$tree/.gitlab-ci.yml"
     scripts/platform.sh load "$tree"
     rm -rf "$tree"
   fi
 }
 
+# What the image of a2p-terraform is built from (scripts/platform.sh).
+built_from=(cmd/a2p-terraform internal go.mod go.sum mise.toml terraform/modules platform/terraform-image)
+# pipeline_file COMMIT: its .gitlab-ci.yml with the name of that image, whose tag is a hash of those. There is no
+# registry here that would give it a digest.
+pipeline_file() {
+  local tag
+  tag="$(git ls-tree "$1" -- "${built_from[@]}" | sha256sum | cut -c1-16)"
+  git show "$1:.gitlab-ci.yml" | sed "s,a2p/a2p-terraform:unbuilt,a2p/a2p-terraform:$tag,"
+}
+
+# make_pipelines COMMIT FORMER: sets `pipelines`, a commit with the pipeline of COMMIT and nothing else. It is for the
+# protected branch of this name, from which GitLab takes the pipeline of every branch, and which a2p's account cannot
+# write. It is FORMER, the one that is there, when that has the same.
+make_pipelines() {
+  local file index tree
+  file="$(pipeline_file "$1" | git hash-object -w --stdin)"
+  index="$(mktemp -d)"
+  { printf '100644 blob %s\t.gitlab-ci.yml\n' "$file"; git ls-tree -r "$1" -- templates; } |
+    GIT_INDEX_FILE="$index/index" git update-index --index-info
+  tree="$(GIT_INDEX_FILE="$index/index" git write-tree)"
+  rm -rf "$index"
+  pipelines="$2"
+  if [ -n "$2" ]; then
+    git fetch --quiet gitlab refs/heads/pipelines
+    [ "$(git rev-parse "$2^{tree}")" != "$tree" ] || return 0
+  fi
+  pipelines="$(git commit-tree "$tree" ${2:+-p "$2"} -m "The pipeline of $1")"
+}
+
+# check_pipelines: GitLab takes a file that it cannot read, and then makes no pipeline for what is merged.
+check_pipelines() {
+  local said
+  said="$(api projects/root%2Fa2p/ci/lint --data 'content=include: {project: root/a2p, ref: pipelines, file: .gitlab-ci.yml}')"
+  jq -e .valid <<<"$said" >/dev/null || { echo "GitLab cannot read the pipeline: $(jq -r '.errors | join("; ")' <<<"$said")" >&2; return 1; }
+}
+
+# root/a2p, if it is missing. GitLab redirects the former path of a renamed project: that is not it.
+make_project() {
+  api projects/root%2Fa2p 2>/dev/null | jq -e '.path_with_namespace == "root/a2p"' >/dev/null 2>&1 ||
+    api projects --data name=a2p --data visibility=private --data auto_devops_enabled=false >/dev/null
+}
+
+# What limits root/a2p. Its pipeline is the one of the branch `pipelines`, whatever another branch has, and nobody sets
+# variables for it. An apply does only what its push changed, so none is canceled for a newer one. Only its own runners
+# take its jobs, and no fork has jobs. A merge makes a merge commit: what a branch removed and put back on its way was
+# never on main, and a2p-terraform relies on that. No squashing, which would replace the author of an agent's request.
+# Nobody makes a tag: one could have the name of a branch. The subject of an identity token has the number of the
+# project whose job runs: a path can have been another project's, and for such a one GitLab gives no token.
+limit_project() {
+  local project
+  project="$(api projects/root%2Fa2p | jq .id)"
+  api "projects/$project" --request PUT --data merge_method=merge --data squash_option=never \
+    --data ci_config_path=.gitlab-ci.yml@root/a2p:pipelines --data ci_pipeline_variables_minimum_override_role=no_one_allowed \
+    --data auto_cancel_pending_pipelines=disabled --data shared_runners_enabled=false --data group_runners_enabled=false \
+    --data forking_access_level=disabled --data 'ci_id_token_sub_claim_components[]=job_project_id' \
+    --data 'ci_id_token_sub_claim_components[]=ref_type' --data 'ci_id_token_sub_claim_components[]=ref' \
+    --data 'ci_id_token_sub_claim_components[]=ref_protected' >/dev/null
+  if ! api "projects/$project/protected_tags" | jq -e 'any(.[]; .name == "*" and all(.create_access_levels[]; .access_level == 0))' >/dev/null; then
+    api "projects/$project/protected_tags/%2A" --request DELETE >/dev/null 2>&1 || true
+    api "projects/$project/protected_tags" --data name='*' --data create_access_level=0 >/dev/null
+  fi
+  if ! api "projects/$project/protected_branches/pipelines" 2>/dev/null |
+    jq -e 'all(.push_access_levels[], .merge_access_levels[]; .access_level == 0 or .access_level >= 40)' >/dev/null; then
+    api "projects/$project/protected_branches/pipelines" --request DELETE >/dev/null 2>&1 || true
+    api "projects/$project/protected_branches" --data name=pipelines --data push_access_level=40 --data merge_access_level=0 >/dev/null
+  fi
+  make_runners "$project"
+}
+
+# The runners of root/a2p, one for each identity (platform/gitlab-runner/). GitLab says a token only once, so one whose
+# token is not in the Secret is made again: when another project, or another GitLab, has the name root/a2p.
+make_runners() {
+  local project="$1" secret listed role id made mine=() new=""
+  secret="$(k -n gitlab-runner get secret runners --ignore-not-found -o json | jq -c '(.data // {}) | map_values(@base64d)')"
+  [ -n "$secret" ] || secret='{}'
+  listed="$(api "projects/$project/runners?type=project_type&per_page=100")"
+  for role in plan apply; do
+    local settings=(--data "tag_list=terraform-$role" --data run_untagged=false --data locked=true --data "description=terraform-$role")
+    # GitLab gives the second one jobs of protected branches only, such as main.
+    if [ "$role" = apply ]; then settings+=(--data access_level=ref_protected); else settings+=(--data access_level=not_protected); fi
+    id="$(api runners/verify --data @<(jq -jr --arg role "$role" '"token=\(.[$role] // "")"' <<<"$secret") 2>/dev/null | jq .id)" || id=""
+    if [ -n "$id" ] && jq -e --argjson id "$id" 'any(.[]; .id == $id)' <<<"$listed" >/dev/null; then
+      api "runners/$id" --request PUT "${settings[@]}" >/dev/null
+    else
+      made="$(api user/runners --data runner_type=project_type --data "project_id=$project" "${settings[@]}")"
+      id="$(jq .id <<<"$made")"
+      secret="$(jq -c --arg role "$role" 'input as $made | . + {($role): $made.token}' <<<"$secret"$'\n'"$made")"
+      new=1
+    fi
+    mine+=("$id")
+  done
+  if [ -n "$new" ]; then
+    # Argo CD takes the namespace over.
+    k get namespace gitlab-runner >/dev/null 2>&1 || k create namespace gitlab-runner >/dev/null
+    # Server-side: a client-side apply would repeat the tokens in an annotation.
+    jq '{apiVersion: "v1", kind: "Secret", metadata: {name: "runners", namespace: "gitlab-runner"}, data: map_values(@base64)}' <<<"$secret" |
+      k apply --server-side --force-conflicts --field-manager=a2p -f - >/dev/null
+    # Any change of the pod makes the node look at its Secrets at once, instead of within some minutes.
+    k -n gitlab-runner annotate pod --selector app=gitlab-runner --overwrite "a2p.chussenot.github.io/runners=${mine[*]}" >/dev/null 2>&1 || true
+    echo "runners: new ones for root/a2p"
+  fi
+  # Those of before, whose tokens nobody has.
+  for id in $(jq --argjson plan "${mine[0]}" --argjson apply "${mine[1]}" '.[] | select(.id != $plan and .id != $apply and (.description | startswith("terraform-"))).id' <<<"$listed"); do
+    api "runners/$id" --request DELETE >/dev/null
+  done
+}
+
+# Once a day a2p-terraform compares what exists with main, and goes on with releases that have not ended.
+make_schedule() {
+  local found
+  found="$(api 'projects/root%2Fa2p/pipeline_schedules?per_page=100' | jq -r 'map(select(.description == "refresh and finish"))[0].id // empty')"
+  api "projects/root%2Fa2p/pipeline_schedules${found:+/$found}" ${found:+--request PUT} --data 'description=refresh and finish' \
+    --data ref=refs/heads/main --data 'cron=17 3 * * *' --data cron_timezone=UTC --data active=true >/dev/null
+}
+
 # The files of what agents requested and that lives in the cluster, when COMMIT lacks them.
 missing_requests() {
   local live path crds
-  live="$(k get namespaces -o name | sed -n 's,^namespace/a2p-ns-,terraform/platform/capacity/,p')"
+  # A namespace with an id has a state of its own.
+  live="$(k get namespaces -o json | jq -r '.items[].metadata | select(.name | startswith("a2p-ns-")) |
+    (if .annotations["a2p.chussenot.github.io/uid"] then "capacity/terraform/local/namespace/" else "terraform/platform/capacity/" end) + (.name | ltrimstr("a2p-ns-"))')"
   # Not inside a test: a call that failed is not "none".
   crds="$(k get crd -o name)"
   if [[ "$crds" == *"/applications.argoproj.io"* ]]; then
-    live+=$'\n'"$(k -n argocd get applications.argoproj.io -o name | sed -n 's,.*/a2p-cache-,platform/a2p-caches/,p; s,.*/a2p-redis-,platform/a2p-redis/,p; s,^[^/]*/a2p-pg-,platform/a2p-postgresql/,p; s,^[^/]*/a2p-mysql-,platform/a2p-mysql/,p; s,^[^/]*/a2p-rmq-,platform/a2p-rabbitmq/,p; s,^[^/]*/a2p-kafka-,platform/a2p-kafka/,p; s,^[^/]*/a2p-att-,platform/a2p-attachments/,p')"
+    # Each says itself who applied it from which file, and which chart it has.
+    live+=$'\n'"$(k -n argocd get applications.argoproj.io -o json | jq -r '.items[] |
+      ((.metadata.annotations // {})["argocd.argoproj.io/tracking-id"] // ":" | split(":")[0]) as $parent |
+      (.spec.source.path // "" | ltrimstr("platform/")) as $chart | .spec.source.helm.valuesObject.name as $name |
+      if ($parent | startswith("a2p-placement-")) then "capacity/argocd/\($parent | ltrimstr("a2p-placement-"))/\($chart)/\($name)"
+      elif ($parent | startswith("a2p-")) then "platform/\($parent)/\($name)" else empty end')"
   fi
   if [[ "$crds" == *"/groups.groups.gitlab.m.crossplane.io"* ]]; then
     live+=$'\n'"$(k -n a2p-groups get groups.groups.gitlab.m.crossplane.io -o name | sed -n 's,.*/a2p-group-,platform/a2p-groups/,p')"
@@ -155,11 +285,10 @@ missing_requests() {
 }
 
 # The kinds that a2p has Crossplane make in GitLab.
-kinds="groups.groups.gitlab.m.crossplane.io runners.instance.gitlab.m.crossplane.io"
+kinds="groups.groups.gitlab.m.crossplane.io"
 # forget_numbers INSTALLED: Crossplane finds what it made by GitLab's number for it. Another GitLab
-# gives the same numbers to others, so that one object would take over what belongs to another: the
-# runner that applies, opened to every branch. Without its number, each one that was made before
-# this GitLab was installed is made again.
+# gives the same numbers to others, so that one object would take over what belongs to another.
+# Without its number, each one that was made before this GitLab was installed is made again.
 forget_numbers() {
   local crds kind objects made="" patch status namespace object left
   crds="$(k get crd -o name)"
@@ -178,7 +307,6 @@ forget_numbers() {
     [[ "$patch" != *atProvider* ]] || status=(--subresource status)
     while read -r kind namespace object; do
       [ -n "$object" ] || continue
-      [[ "$patch" != *parentId* || "$kind" == groups.* ]] || continue
       k -n "$namespace" patch "$kind" "$object" "${status[@]}" --type merge --patch "$patch" >/dev/null || {
         # One that was being deleted may be gone by now, and only that is no error.
         left="$(k -n "$namespace" get "$kind" "$object" --ignore-not-found -o name)"
@@ -186,7 +314,7 @@ forget_numbers() {
       }
     done <<<"$made"
   done
-  echo "secret: GitLab is not the one of before, Crossplane makes its groups and runners again"
+  echo "secret: GitLab is not the one of before, Crossplane makes its groups again"
 }
 
 # Whether the token Argo CD has works for 30 days more.
@@ -250,12 +378,7 @@ case "${1:-}" in
   push)
     url="$(address)"
     token
-    # No pipeline but .gitlab-ci.yml's. Fast-forward merges, so that GitLab adds no commit
-    # of its own, and no squashing, which would replace the author of an agent's request.
-    # GitLab redirects the former path of a renamed project: that is not root/a2p.
-    api projects/root%2Fa2p 2>/dev/null | jq -e '.path_with_namespace == "root/a2p"' >/dev/null 2>&1 ||
-      api projects --data name=a2p --data visibility=private --data auto_devops_enabled=false >/dev/null
-    api projects/root%2Fa2p --request PUT --data merge_method=ff --data squash_option=never >/dev/null
+    make_project
     remote
     main="${GITLAB_MAIN:-refs/remotes/origin/main}"
     if file="$(cd "$from" && realpath -e "$main" 2>/dev/null)" && [ -f "$file" ]; then
@@ -264,17 +387,31 @@ case "${1:-}" in
     fi
     sent="$(git rev-parse --verify "$main^{commit}")"
     prepare_main "$sent" "${2:-}"
+    limit_project
     # push.negotiate, set on a cloud machine, fails against an empty repository.
+    # Before main moves, which starts a pipeline. Except in a new project, whose first branch becomes the default one.
+    if [ -n "$theirs" ]; then
+      git -c push.negotiate=false push gitlab "$pipelines:refs/heads/pipelines"
+      check_pipelines
+    fi
     # Never forced: a request merged in GitLab since prepare_main read its main refuses this.
-    git -c push.negotiate=false push gitlab "$target:refs/heads/main" ||
+    git -c push.negotiate=false push --atomic gitlab "$pipelines:refs/heads/pipelines" "$target:refs/heads/main" ||
       { echo "GitLab's main was not moved. If somebody merged there meanwhile, run this again" >&2; exit 1; }
+    [ -n "$theirs" ] || check_pipelines
+    make_schedule
     branch="$(git branch --show-current)"
     if [ -n "$branch" ] && [ "$branch" != main ]; then
       # What the cluster runs does not depend on it.
-      git -c push.negotiate=false push --tags gitlab "refs/heads/$branch" ||
-        echo "warning: main was sent, but not the branch $branch or a tag: see above" >&2
+      git -c push.negotiate=false push gitlab "refs/heads/$branch" ||
+        echo "warning: main was sent, but not the branch $branch: see above" >&2
     fi
     echo "pushed to $url/root/a2p (remote: gitlab)"
+    ;;
+  project)
+    url="$(address)"
+    token
+    limit_project
+    make_schedule
     ;;
   main)
     url="$(address)"
@@ -326,7 +463,7 @@ case "${1:-}" in
     echo "argocd: a new token, read_repository only, until $(jq -r '.expires_at[:10]' <<<"$made")"
     ;;
   *)
-    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

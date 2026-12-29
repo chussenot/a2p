@@ -30,6 +30,10 @@ type Takeover struct {
 	Ways map[string]capacity.Way
 	// Owners has whom each of these files names, by id or by name, or "" when it cannot be read.
 	Owners map[string]string
+	// UIDs has the id of the Capacity that each of these files says, or "" for format 1.
+	UIDs map[string]string
+	// Placements are those of the configuration.
+	Placements map[string]capacity.Placement
 	// Looked is the Unexplained for which Files was filled: what was recorded since is newer than Files.
 	Looked map[string]string
 	// Named has the ids of the agents that an administrator gives for names in records without an id.
@@ -184,13 +188,22 @@ func (i *importer) run(ctx context.Context) error {
 	}
 	for id, way := range i.Ways {
 		k, name := capacity.ParseID(id)
-		if _, err := i.tx.Exec(ctx, "UPDATE capacity SET module = $1, format = $2 WHERE kind = $3 AND name = $4 AND ended_at IS NULL AND uid = ANY ($5)",
-			way.Module, way.Format, k.Name, name, slices.Collect(maps.Keys(i.made))); err != nil {
+		if _, err := i.tx.Exec(ctx, "UPDATE capacity SET module = $1, format = $2, placement = $3 WHERE kind = $4 AND name = $5 AND ended_at IS NULL AND uid = ANY ($6)",
+			way.Module, way.Format, way.Placement, k.Name, name, slices.Collect(maps.Keys(i.made))); err != nil {
+			return err
+		}
+	}
+	used, err := collect[struct{ Placement string }](ctx, i.tx, "SELECT DISTINCT placement FROM capacity WHERE uid = ANY ($1) ORDER BY 1", slices.Collect(maps.Keys(i.made)))
+	if err != nil {
+		return err
+	}
+	for _, u := range used {
+		if err := use(ctx, i.tx, i.Placements[u.Placement]); err != nil {
 			return err
 		}
 	}
 	// Also back: what changes from now on is read again.
-	_, err := i.tx.Exec(ctx, `
+	_, err = i.tx.Exec(ctx, `
 		INSERT INTO follower (project_id, since) VALUES ($1, $2)
 		ON CONFLICT (project_id) DO UPDATE SET since = excluded.since`, i.ProjectID, i.Since)
 	return err
@@ -400,12 +413,12 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 		ended = status == Rejected
 	case p.Action == capacity.Create:
 		ended = status == Rejected
-	case living != nil && living.AgentID == a.ID:
+	case living != nil && living.AgentID == a.ID && (p.UID == "" || p.UID == living.CapacityUID):
 		uid = living.CapacityUID
 	default: // its creation is unknown, or the Capacity ended
 		ended = living != nil
-		former, err := collect[struct{ UID string }](ctx, i.tx, `SELECT uid FROM capacity WHERE kind = $1 AND name = $2 AND agent_id = $3
-			ORDER BY created_at DESC LIMIT 1`, p.Kind, p.Name, a.ID)
+		former, err := collect[struct{ UID string }](ctx, i.tx, `SELECT uid FROM capacity WHERE kind = $1 AND name = $2 AND agent_id = $3 AND ($4 = '' OR uid = $4)
+			ORDER BY created_at DESC LIMIT 1`, p.Kind, p.Name, a.ID, p.UID)
 		if err != nil {
 			return err
 		}
@@ -446,13 +459,16 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 	}
 	made := uid == ""
 	if made {
-		uid = newID(capacityPrefix)
+		if uid = p.UID; uid == "" {
+			uid = newID(capacityPrefix)
+		}
 		var end *time.Time
 		if ended {
 			end = decided
 		}
-		if _, err := i.tx.Exec(ctx, "INSERT INTO capacity (uid, kind, name, agent_id, created_at, ended_at) VALUES ($1, $2, $3, $4, $5, $6)",
-			uid, p.Kind, p.Name, a.ID, p.SubmittedAt, end); err != nil {
+		if _, err := i.tx.Exec(ctx, `INSERT INTO capacity (uid, kind, name, agent_id, created_at, ended_at, module, format, placement)
+			VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, 0), coalesce(NULLIF($9, ''), 'local'))`,
+			uid, p.Kind, p.Name, a.ID, p.SubmittedAt, end, p.Module, p.Format, p.Placement); err != nil {
 			return err
 		}
 		i.made[uid] = true
@@ -548,7 +564,7 @@ func (i *importer) file(ctx context.Context, id string) error {
 	if a, ok := i.agents[owner]; ok { // a name, of whom the records or the administrator say
 		who = a.ID
 	}
-	explained := living != nil && (who == "" || who == living.AgentID || who == living.AgentName) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
+	explained := living != nil && (i.UIDs[id] == "" || i.UIDs[id] == living.CapacityUID) && (who == "" || who == living.AgentID || who == living.AgentName) && (living.Action != capacity.Release || !living.wasMerged()) && (living.Action != capacity.Create || !living.isOpen())
 	if explained {
 		return nil
 	}

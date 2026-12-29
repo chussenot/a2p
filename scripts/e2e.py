@@ -23,23 +23,25 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 CONTEXT = "kind-" + os.environ.get("KIND_CLUSTER", "a2p")
 PROJECT, ASIDE = "a2p", "a2p-before-e2e"
 DIRECTORIES = ("terraform/platform/capacity", "platform/a2p-groups", "platform/a2p-caches", "platform/a2p-redis", "platform/a2p-postgresql",
-               "platform/a2p-mysql", "platform/a2p-rabbitmq", "platform/a2p-kafka", "platform/a2p-attachments")
+               "platform/a2p-mysql", "platform/a2p-rabbitmq", "platform/a2p-kafka", "platform/a2p-attachments", "capacity")
 # What holds the requests of agents: Argo CD delivers a merge through one of them.
-PARENTS = ("a2p-caches", "a2p-groups", "a2p-redis", "a2p-postgresql", "a2p-mysql", "a2p-rabbitmq", "a2p-kafka", "a2p-attachments")
+PARENTS = ("a2p-caches", "a2p-groups", "a2p-redis", "a2p-postgresql", "a2p-mysql", "a2p-rabbitmq", "a2p-kafka", "a2p-attachments", "a2p-placement-local", "a2p-placement-local-b")
 # The versions of the capability, the oldest first: a profile declares each of them up to its own.
-VERSIONS = ("2026-12-24", "2026-12-25")
+VERSIONS = ("2026-12-24", "2026-12-25", "2027-01-01")
 GROUPS = "groups.groups.gitlab.m.crossplane.io"
 SOURCE = "http://gitlab.gitlab.svc/root/a2p.git"
 OWNER = "a2p.chussenot.github.io/owner"
+TRACKING, APPLIED = "argocd.argoproj.io/tracking-id", "kubectl.kubernetes.io/last-applied-configuration"
 # Argo CD can begin to repair a cache while it removes it. The cluster refuses, and it gives up after 5 minutes and some seconds.
 RELEASED = 420
-APPLY = "apply terraform/platform"
+# The job that applies: the namespaces that have a state of their own, and those from before, which share one.
+APPLY, SHARED = "apply local", "apply terraform/platform"
 # The version before the one under test, for `upgrade`: the last without modules (ADR-0018).
 FORMER = os.environ.get("A2P_FORMER", "62210f7")
 START = time.monotonic()
@@ -185,19 +187,15 @@ class Owner:
         self.api, self.path = api, f"projects/{project}"
 
     def merge(self, number, squash=False):
-        """As the owner merges: once the plan has passed, after a rebase when main has moved."""
+        """As the owner merges: once GitLab says that it can be."""
         path = f"{self.path}/merge_requests/{number}"
 
         def state():
             return self.api("GET", path)["detailed_merge_status"]
 
-        # Just after another merge GitLab can still say "mergeable" of a branch that is behind, and then refuse: look again.
+        # Just after another merge GitLab can refuse although it said "mergeable": look again.
         for _ in range(5):
-            until(f"merge request {number} can be merged", lambda s: s in ("mergeable", "need_rebase"), state)
-            if state() == "need_rebase":
-                self.api("PUT", f"{path}/rebase")
-                until(f"merge request {number} is rebased", lambda m: not m["rebase_in_progress"] and m["detailed_merge_status"] == "mergeable",
-                      lambda: self.api("GET", f"{path}?include_rebase_in_progress=true"))
+            until(f"merge request {number} can be merged", lambda s: s == "mergeable", state)
             status, text, _ = self.api.status("PUT", f"{path}/merge", {"squash": squash})
             if status not in (405, 409):
                 break
@@ -231,31 +229,57 @@ class Owner:
             return (busy or pipelines or [{"status": "none"}])[0]["status"]
         return until("the pipelines of main end", lambda s: s in ("success", "failed", "canceled", "skipped", "manual", "none"), last, 600)[-1]
 
-    def apply_again(self):
+    def applies(self, name=APPLY):
+        """The jobs of the last pipelines of main that apply, the newest first."""
+        return [j for p in self.api("GET", f"{self.path}/pipelines?ref=main&per_page=8") for j in self.api("GET", f"{self.path}/pipelines/{p['id']}/jobs") if j["name"] == name]
+
+    def apply_again(self, name=APPLY):
         """Runs the last apply job of main again, or a new pipeline when it had succeeded."""
-        pipeline = self.api("GET", f"{self.path}/pipelines?ref=main&per_page=1")[0]
-        job = next(j for j in self.api("GET", f"{self.path}/pipelines/{pipeline['id']}/jobs") if j["name"] == APPLY)
+        job = self.applies(name)[0]
         if job["status"] == "success":
             self.api("POST", f"{self.path}/pipeline", {"ref": "main"})
         else:
             self.api("POST", f"{self.path}/jobs/{job['id']}/retry")
         say("    the owner ran the apply again")
 
-    def canceled(self, number):
-        """Merges, and cancels the apply before a runner takes it: one that is stopped halfway leaves Terraform's state locked."""
-        def applies():
-            return [j for p in self.api("GET", f"{self.path}/pipelines?ref=main&per_page=5") for j in self.api("GET", f"{self.path}/pipelines/{p['id']}/jobs") if j["name"] == APPLY]
-        self.wait_for_main()
-        before = applies()
-        runner = f"runners/{before[0]['runner']['id']}"
+    @contextlib.contextmanager
+    def paused(self):
+        """While it lasts, no runner takes a job that applies."""
+        runner = f"runners/{self.api('GET', f'{self.path}/runners?tag_list=terraform-apply')[0]['id']}"
         self.api("PUT", runner, {"paused": True})
         try:
-            self.merge(number)
-            waiting = until("the apply waits for a runner", bool, lambda: [j for j in applies() if j["id"] > before[0]["id"] and j["status"] == "pending"], 120)[-1]
-            self.api("POST", f"{self.path}/jobs/{waiting[0]['id']}/cancel")
+            yield
         finally:
             self.api("PUT", runner, {"paused": False})
+
+    def canceled(self, number, name=APPLY):
+        """Merges, and cancels the apply before a runner takes it: one that is stopped halfway leaves Terraform's state locked."""
+        self.wait_for_main()
+        last = max((j["id"] for j in self.applies(name)), default=0)
+        with self.paused():
+            self.merge(number)
+            waiting = until("the apply waits for a runner", bool, lambda: [j for j in self.applies(name) if j["id"] > last and j["status"] == "pending"], 120)[-1]
+            self.api("POST", f"{self.path}/jobs/{waiting[0]['id']}/cancel")
         say("    the owner canceled the apply")
+
+    def ended(self, job):
+        """The job, once it has ended."""
+        return until(f"job {job['id']} ends", lambda j: j["status"] in ("success", "failed", "canceled"), lambda: self.api("GET", f"{self.path}/jobs/{job['id']}"), 600)[-1]
+
+    def said(self, job, uid=None):
+        """The log of a job, or what it published of a Capacity."""
+        status, text, _ = self.api.status("GET", f"{self.path}/jobs/{job['id']}/{f'artifacts/evidence/{uid}.json' if uid else 'trace'}")
+        if status != 200:
+            raise AssertionError(f"job {job['id']}, {uid or 'its log'}: {status}")
+        return json.loads(text) if uid else text
+
+    def scheduled(self):
+        """The pipeline of each night, now. Returns its jobs by their names, once they have ended."""
+        path = f"{self.path}/pipelines?source=schedule&per_page=1"
+        before = [p["id"] for p in self.api("GET", path)]
+        self.api("POST", f"{self.path}/pipeline_schedules/{self.api('GET', f'{self.path}/pipeline_schedules')[0]['id']}/play")
+        new = until("the schedule has a pipeline", lambda ids: ids and ids != before, lambda: [p["id"] for p in self.api("GET", path)], 120)[-1][0]
+        return {j["name"]: self.ended(j) for j in self.api("GET", f"{self.path}/pipelines/{new}/jobs")}
 
 
 @contextlib.contextmanager
@@ -280,14 +304,51 @@ def refusing(resource, operation, expression):
         kubectl("delete", "validatingadmissionpolicybinding,validatingadmissionpolicy", "a2p-e2e", "--ignore-not-found")
 
 
+@contextlib.contextmanager
+def waiting(operation, namespace):
+    """While it lasts, the cluster asks this process about the quota of the namespace, and gets no answer for 30 seconds. Gives what waits for the first question."""
+    host = run("docker", "exec", f"{CONTEXT.removeprefix('kind-')}-control-plane", "ip", "route", "show", "default").split()[2]
+    with socket.create_server(("0.0.0.0", 0)) as nobody:
+        nobody.settimeout(300)
+        kubectl("apply", "-f", "-", input=json.dumps({
+            "apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingWebhookConfiguration", "metadata": {"name": "a2p-e2e"},
+            "webhooks": [{"name": "waiting.a2p.e2e", "admissionReviewVersions": ["v1"], "sideEffects": "None", "failurePolicy": "Fail", "timeoutSeconds": 30,
+                          "clientConfig": {"url": f"https://{host}:{nobody.getsockname()[1]}/"},
+                          "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}},
+                          "rules": [{"apiGroups": [""], "apiVersions": ["v1"], "operations": [operation], "resources": ["resourcequotas"]}]}]}))
+        asked = []  # a connection that is not kept is closed
+        try:
+            yield lambda: asked.append(nobody.accept())
+        finally:
+            kubectl("delete", "validatingwebhookconfiguration", "a2p-e2e", "--ignore-not-found")
+
+
+def killed(job):
+    """The pod of a job is gone at once, as with its node."""
+    [pod] = [p["metadata"]["name"] for p in json.loads(kubectl("get", "pods", "-n", "gitlab-runner", "-o", "json"))["items"]
+             if p["metadata"].get("annotations", {}).get("job.runner.gitlab.com/id") == str(job["id"])]
+    kubectl("delete", "pod", pod, "-n", "gitlab-runner", "--grace-period=0", "--force")
+    say(f"    the pod of job {job['id']} was killed")
+
+
+def aged(uid):
+    """The lock that a killed job left is of two hours ago: nobody waits for so long here, and it is all that a job looks at."""
+    lease = get("lease", f"lock-tfstate-default-{uid}-state", "terraform")
+    name = "app.terraform.io/lock-info"
+    lock = json.loads(lease["metadata"]["annotations"][name])
+    check("the killed job left its lock", lock["ID"] and lease["spec"].get("holderIdentity"), lease)
+    lock["Created"] = f"{datetime.now(timezone.utc) - timedelta(hours=2):%Y-%m-%dT%H:%M:%SZ}"
+    kubectl("annotate", "--overwrite", "lease", lease["metadata"]["name"], "-n", "terraform", f"{name}={json.dumps(lock)}")
+
+
 def existing(api):
     """Every Capacity there is: on GitLab's main, in the commit under test and in the cluster."""
     found = []
     for directory in DIRECTORIES:
-        status, text, _ = api.status("GET", f"projects/root%2F{PROJECT}/repository/tree?ref=main&per_page=100&path={directory}")
+        status, text, _ = api.status("GET", f"projects/root%2F{PROJECT}/repository/tree?ref=main&recursive=true&per_page=100&path={directory}")
         if status == 200:
             found += [f"GitLab: {f['path']}" for f in json.loads(text) if f["name"].endswith(".json")]
-    found += [f"HEAD: {f}" for f in run("git", "ls-tree", "--name-only", "HEAD", *(d + "/" for d in DIRECTORIES)).splitlines() if f.endswith(".json")]
+    found += [f"HEAD: {f}" for f in run("git", "ls-tree", "-r", "--name-only", "HEAD", *(d + "/" for d in DIRECTORIES)).splitlines() if f.endswith(".json")]
     kinds = f"namespaces,applications.argoproj.io,{GROUPS}"
     for name in kubectl("get", kinds, "-A", "-o", "name").splitlines():
         if re.search(r"/a2p-(ns|cache|group|redis|pg|mysql|rmq|kafka|att)-", name):
@@ -522,20 +583,23 @@ class Stage:
 
     def executed(self, identity, *wanted, agent="alice"):
         """The records name the executions of its last request: one in each event that concluded it, and the last one in the request."""
-        shown = [json.loads(line) for line in self.a2p("show", identity, "--json", command="capacity").splitlines()][-1]
-        last = shown["requests"][-1]
+        def show():
+            shown = [json.loads(line) for line in self.a2p("show", identity, "--json", command="capacity").splitlines()][-1]
+            return shown, shown["requests"][-1]
+        # Everything can be there before the job has ended. The event does not have its end then.
+        shown, last = until(f"{identity}: the end of its execution is known", lambda s: "run_began_at" not in s[1] or "run_ended_at" in s[1], show, 90)[-1]
 
         def run_of(record):
             return {k: v for k, v in record.items() if k.startswith("run_")}
         concluded = [(e["type"], run_of(e["data"])) for e in shown["events"] if e.get("request_id") == last["id"] and e["type"] in ("request.failed", "request.succeeded")]
         check(f"{identity}: its last request was concluded as {', '.join(wanted)}", [t.removeprefix("request.") for t, _ in concluded] == list(wanted), concluded)
-        check("the request has the execution of its last event", run_of(last) == concluded[-1][1], (last, concluded))
+        check("the request has the execution of its last event", concluded[-1][1].items() <= run_of(last).items(), (last, concluded))
         for _, ran in concluded:
             behind = self.api("GET", f"projects/{self.project['id']}/repository/merge_base?refs[]={ran['run_revision']}&refs[]={last['merged_sha']}")
             check(f"execution {ran['run_id']} worked on a commit that has the request's", behind["id"] == last["merged_sha"], (ran, last))
         answer = self.call(agent, "GET", f"/capacities/{identity}/history")[2]
         check("agents do not read it", "run_" not in answer, answer)
-        return shown, [ran for _, ran in concluded]
+        return shown, [ran for _, ran in concluded[:-1]] + [run_of(last)]
 
     def writes(self):
         """How many branches and merge requests GitLab has."""
@@ -565,6 +629,8 @@ class Stage:
         for account in self.api("GET", f"projects/{project}/service_accounts"):
             for token in self.api("GET", f"personal_access_tokens?state=active&user_id={account['id']}"):
                 self.api("DELETE", f"personal_access_tokens/{token['id']}")
+            # A GitLab without a licence has 100 of them at most.
+            self.api("DELETE", f"projects/{project}/service_accounts/{account['id']}")
         for token in self.api("GET", f"projects/{project}/deploy_tokens"):
             self.api("DELETE", f"projects/{project}/deploy_tokens/{token['id']}")
         # Last: the next run cleans up only what still has this name.
@@ -580,6 +646,7 @@ class Stage:
             self.retire(project["id"])
         rename(self.api, ASIDE, PROJECT)
         first = self.project = self.api("GET", f"projects/root%2F{PROJECT}")
+        run("scripts/gitlab.sh", "project")
         run("scripts/gitlab.sh", "argocd")
         self.followed()
         # What the run left there goes with its files.
@@ -595,6 +662,13 @@ class Stage:
 
         # Longer than the retries of an attachment that failed.
         until("Argo CD has removed what the run requested", lambda names: not names, left, 420)
+        # A namespace with a state of its own outlives its file: a job removes only what main had, and this main had none.
+        for one in kubectl("get", "namespaces", "-o", "name").split():
+            if one.startswith("namespace/a2p-ns-e2e-"):
+                made = json.loads(kubectl("get", one, "-o", "json"))["metadata"].get("annotations", {}).get("a2p.chussenot.github.io/uid")
+                if made:
+                    kubectl("delete", one, "--timeout=120s")
+                    kubectl("delete", "secret", f"tfstate-default-{made}-state", "-n", "terraform", "--ignore-not-found")
         self.api("POST", f"projects/{first['id']}/pipeline", {"ref": "main"})
         status = Owner(self.api, first["id"]).wait_for_main()
         self.renamed = False
@@ -658,8 +732,9 @@ def limits_of_the_server(stage, number):
         ("close", "PUT", f"merge_requests/{number}", {"state_event": "close"}),
         ("rebase", "PUT", f"merge_requests/{number}/rebase", {}),
         ("delete a branch", "DELETE", f"repository/branches/{urllib.parse.quote(branch, safe='')}", None),
-        ("commit to main", "POST", "repository/commits", {"branch": "main", "commit_message": "x", "actions": [
-            {"action": "create", "file_path": "x", "content": "x"}]}),
+        *((f"commit to {name}", "POST", "repository/commits", {"branch": name, "commit_message": "x", "actions": [
+            {"action": "create", "file_path": "x", "content": "x"}]}) for name in ("main", "pipelines")),
+        ("delete the branch of the pipeline", "DELETE", "repository/branches/pipelines", None),
         ("run a pipeline", "POST", "pipeline", {"ref": "main"}),
     ]:
         status = gitlab.status(method, f"{path}/{end}", body)[0]
@@ -693,9 +768,42 @@ def no_secret_in_the_log(stage):
     check(f"the log has {len(lines)} lines, {len(writes)} of them the audit trail, and no token or key", not found and len(writes) + stage.kills == len(stage.keys), (len(writes), stage.kills, len(stage.keys)))
 
 
+def namespace(name, cpu=500, memory=512, pods=5):
+    return {"kind": "namespace", "name": name, "parameters": {"cpu_millicores": cpu, "memory_mib": memory, "pods": pods}}
+
+
 def terraform(stage):
-    def body(name, cpu=500, memory=512, pods=5):
-        return {"kind": "namespace", "name": name, "parameters": {"cpu_millicores": cpu, "memory_mib": memory, "pods": pods}}
+    """A namespace, with the state that all of them shared before, and with one of its own: the same for its agent."""
+    offered, old = stage.config["offerings"], "namespace.e2e-o"
+    say("--- without an offering: one state for all")
+    stage.config["offerings"] = []
+    stage.restart()
+    life(stage, 1, "terraform/platform/capacity/e2e-a.json", SHARED)
+    stage.owner.merge(stage.submit("alice", "POST", "/capacities", namespace("e2e-o")))
+    stage.reaches(old, "ready")
+
+    say("--- offered: a state for each")
+    stage.config["offerings"] = offered
+    stage.restart()
+    life(stage, 2, "capacity/terraform/local/namespace/e2e-a.json", APPLY)
+    states(stage)
+
+    say("--- one from before, beside all this")
+    stage.owner.merge(stage.submit("alice", "PUT", f"/capacities/{old}", {"parameters": namespace("e2e-o", pods=6)["parameters"]}))
+    stage.reaches(old, "ready")
+    check("it is changed", quota_of("e2e-o")["pods"] == "6", quota_of("e2e-o"))
+    stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{old}/release"))
+    stage.reaches(old, "released")
+    check("its namespace is gone", get("namespace", "a2p-ns-e2e-o") is None)
+
+
+def quota_of(name):
+    return get("resourcequota", "capacity", f"a2p-ns-{name}")["spec"]["hard"]
+
+
+def life(stage, format, file, job):
+    """From the request to the removal. job: what applies this format."""
+    body = namespace
 
     a, b, c = "namespace.e2e-a", "namespace.e2e-b", "namespace.e2e-c"
 
@@ -720,7 +828,7 @@ def terraform(stage):
     check("the merge request is the server's, the commit alice's", request_of["author"]["username"] == stage.config["gitlab"]["username"]
           and commit["author_name"] == "alice" and "A2P-Agent: alice" in commit["message"], commit)
     changed = stage.diff(number)
-    check("it adds one file", [(d["new_path"], d["new_file"]) for d in changed] == [("terraform/platform/capacity/e2e-a.json", True)], changed)
+    check("it adds one file", [(d["new_path"], d["new_file"]) for d in changed] == [(file, True)], changed)
     check("the phase is requested, and nothing is provisioned", stage.phase(a).startswith("requested") and get("namespace", "a2p-ns-e2e-a") is None)
     check("the server stops with 0", stage.stop() == 0)
     stage.start()
@@ -728,7 +836,10 @@ def terraform(stage):
     check("the same request after a restart gets the same receipt", (status, again) == (202, first), again)
     check("the same key for another request is refused", stage.outcome("alice", "POST", "/capacities", body("e2e-a", pods=6), key) == "idempotency_key_reused")
     check("a second request for it is refused", stage.outcome("alice", "POST", "/capacities", body("e2e-a")) == "change_in_progress")
-    check("another agent does not see it", stage.outcome("bob", "GET", f"/capacities/{a}") == "not_found")
+    if format == 1:
+        check("another agent does not see it", stage.outcome("bob", "GET", f"/capacities/{a}") == "not_found")
+    else:  # the life before ended with a request of bob's for the same name
+        check("another agent sees its own of before", (stage.capacity(a, "bob")["owner"], stage.capacity(a, "bob")["phase"]) == ("bob", "rejected"), stage.capacity(a, "bob"))
     check("another agent cannot have its name", stage.outcome("bob", "POST", "/capacities", body("e2e-a")) == "name_unavailable")
     check("there is still one merge request", stage.writes() == one, stage.writes())
     limits_of_the_server(stage, number)
@@ -761,7 +872,7 @@ def terraform(stage):
     check(f"the quota on the cluster is {quota}", quota == {"requests.cpu": "1", "requests.memory": "1Gi", "limits.memory": "1Gi", "pods": "6"})
 
     say("--- failure half way, and its recovery")
-    until("the open request is behind main", lambda m: m == "needs_rebase", lambda: stage.capacity(b)["change"]["mergeability"], 120)
+    until("the open request can be merged without a rebase, though main moved", lambda m: m == "mergeable", lambda: stage.capacity(b)["change"]["mergeability"], 120)
     # The namespace is made, its quota is not.
     with refusing("/resourcequotas", "CREATE", "object.metadata.namespace == 'a2p-ns-e2e-b'"):
         stage.owner.merge(failing)
@@ -770,13 +881,13 @@ def terraform(stage):
         check(f"each resource has its own state: {states}", states["Namespace"] == "matching" and states["ResourceQuota"] == "absent")
         check("the Capacity of the other request is still ready", stage.phase(a).startswith("ready"))
     stage.owner.wait_for_main()
-    stage.owner.apply_again()
+    stage.owner.apply_again(job)
     stage.reaches(b, "ready")
 
     def ran(identity):
         """Two executions, each as GitLab has it."""
         shown, both = stage.executed(identity, "failed", "succeeded")
-        check("it says how it is made", (shown["module"], shown["format"]) == ("terraform", 1), shown)
+        check("it says how it is made", (shown["module"], shown["format"]) == ("terraform", format), shown)
         for run in both:
             pipeline = stage.api("GET", f"projects/{stage.project['id']}/pipelines/{run['run_id']}")
             check(f"pipeline {pipeline['id']} is at its address", run["run_revision"] == pipeline["sha"] and run["run_url"].endswith(f"/pipelines/{pipeline['id']}"), run)
@@ -786,16 +897,16 @@ def terraform(stage):
     ran(b)
 
     say("--- an apply that the owner cancels, and runs again")
-    stage.owner.canceled(stage.submit("alice", "PUT", f"/capacities/{a}", {"parameters": {"cpu_millicores": 1000, "memory_mib": 1024, "pods": 7}}))
+    stage.owner.canceled(stage.submit("alice", "PUT", f"/capacities/{a}", {"parameters": {"cpu_millicores": 1000, "memory_mib": 1024, "pods": 7}}), job)
     stage.reaches(a, "failed (execution_canceled)")
-    stage.owner.apply_again()
+    stage.owner.apply_again(job)
     stage.reaches(a, "ready")
     ran(a)
 
     say("--- drift")
     kubectl("patch", "resourcequota", "capacity", "-n", "a2p-ns-e2e-a", "--type=merge", "--patch", '{"spec":{"hard":{"pods":"40"}}}')
     stage.reaches(a, "drifted (differs_from_main)", 90)
-    stage.owner.apply_again()
+    stage.owner.apply_again(job)
     stage.reaches(a, "ready")
 
     say("--- release")
@@ -810,6 +921,154 @@ def terraform(stage):
     last = stage.submit("bob", "POST", "/capacities", body("e2e-a"))
     check("the name is free for another agent, and the first one sees its own as it ended", stage.phase(a).startswith("released"), stage.phase(a))
     stage.owner.close(last)
+
+
+def states(stage):
+    """A state for each: what becomes of one is no matter of another, and nobody has to do more than start a job (ADR-0020)."""
+    path, owner, project = "/capacities", stage.owner, f"projects/{stage.project['id']}"
+    p, q, r, k = "namespace.e2e-p", "namespace.e2e-q", "namespace.e2e-r", "namespace.e2e-k"
+
+    def uid(identity):
+        return json.loads(stage.a2p("show", identity, "--json", command="capacity").splitlines()[-1])["uid"]
+
+    def changed(identity, pods):
+        return stage.submit("alice", "PUT", f"{path}/{identity}", {"parameters": namespace("", pods=pods)["parameters"]})
+
+    def newest(before):
+        """The apply that a merge has started since."""
+        return until("the apply has a job that runs", bool, lambda: [j for j in owner.applies() if j["id"] > before and j["status"] == "running"], 120)[-1][0]
+
+    say("--- two agents, two merges, and the cluster refuses one")
+    numbers = [stage.submit(agent, "POST", path, namespace(f"e2e-{name}")) for agent, name in (("alice", "p"), ("bob", "q"))]
+    with refusing("/resourcequotas", "CREATE", "object.metadata.namespace == 'a2p-ns-e2e-q'"):
+        for number in numbers:
+            owner.merge(number)
+        stage.reaches(q, "failed (partially_applied)", agent="bob")
+        stage.reaches(p, "ready")
+        said = [c["message"] for c in stage.capacity(q, "bob")["conditions"]]
+        check("bob reads what the job said of his", any(re.match(r"Pipeline \d+ did not apply it: .", m) for m in said), said)
+        for job in owner.applies()[:2]:
+            owner.ended(job)
+        failed = next(j for j in owner.applies() if j["status"] == "failed")
+    document = owner.said(failed, uid(q))
+    states_of = {d["type"]: d["state"] for d in document["resources"]}
+    check(f"the document says it: {document['message']}", (document["outcome"], states_of["kubernetes_namespace_v1"], states_of["kubernetes_resource_quota_v1"]) == (
+        "failed", "matching", "absent"), document)
+    owner.wait_for_main()
+    owner.apply_again()
+    stage.reaches(q, "ready", agent="bob")
+
+    say("--- four merges while no runner works, and an old job that runs last")
+    owner.wait_for_main()
+    last = owner.applies()[0]["id"]
+    with owner.paused():
+        owner.merge(changed(p, 10))
+        stage.reaches(p, "provisioning (awaiting_execution)")
+        owner.merge(changed(p, 20))
+        owner.merge(stage.submit("alice", "POST", path, namespace("e2e-r")))
+        stage.reaches(r, "provisioning (awaiting_execution)")
+        owner.merge(stage.submit("alice", "POST", f"{path}/{r}/release"))
+        jobs = until("each merge has its job, and none was canceled", lambda js: len(js) == 4 and {j["status"] for j in js} == {"pending"},
+                     lambda: [j for j in owner.applies() if j["id"] > last], 120)[-1]
+    stage.reaches(p, "ready")
+    check("the newest value is there", quota_of("e2e-p")["pods"] == "20", quota_of("e2e-p"))
+    stage.reaches(r, "released")
+    check("a namespace that was released before a job made it was never made", get("namespace", "a2p-ns-e2e-r") is None)
+    statuses = {j["id"]: owner.ended(j)["status"] for j in jobs}
+    check(f"all four jobs ran: {statuses}", set(statuses.values()) == {"success"}, statuses)
+    for job in (jobs[-1], jobs[1]):  # of the change to 10 pods, and of the creation of what is released
+        again = owner.ended(owner.api("POST", f"{project}/jobs/{job['id']}/retry"))
+        say(f"    job {job['id']}, run again as {again['id']}: {again['status']}")
+    check("they undid nothing and made nothing again", quota_of("e2e-p")["pods"] == "20" and get("namespace", "a2p-ns-e2e-r") is None, quota_of("e2e-p"))
+    check("and nothing else is said of them", (now := (stage.capacity(p)["phase"], stage.capacity(r)["phase"])) == ("ready", "released"), now)
+
+    say("--- a job is killed when it has made a half")
+    owner.wait_for_main()
+    last = owner.applies()[0]["id"]
+    number = stage.submit("alice", "POST", path, namespace("e2e-k"))
+    with waiting("CREATE", "a2p-ns-e2e-k") as asked:
+        owner.merge(number)
+        asked()
+        job = newest(last)
+        killed(job)
+    check("the job failed", owner.ended(job)["status"] == "failed")
+    stage.reaches(k, "failed")
+    made = get("namespace", "a2p-ns-e2e-k")["metadata"]["uid"]
+    aged(uid(k))
+    owner.apply_again()
+    stage.reaches(k, "ready")
+    check("the next one took the namespace over, and made none again", get("namespace", "a2p-ns-e2e-k")["metadata"]["uid"] == made)
+
+    say("--- the job of a release is killed, and nobody does anything")
+    owner.wait_for_main()
+    last = owner.applies()[0]["id"]
+    number = stage.submit("alice", "POST", f"{path}/{k}/release")
+    with waiting("DELETE", "a2p-ns-e2e-k") as asked:
+        owner.merge(number)
+        asked()
+        job = newest(last)
+        killed(job)
+    owner.ended(job)
+    stage.reaches(k, "failed")
+    check("its name is not free", stage.outcome("bob", "POST", path, namespace("e2e-k")) == "name_unavailable")
+    aged(uid(k))
+    kubectl("patch", "resourcequota", "capacity", "-n", "a2p-ns-e2e-p", "--type=merge", "--patch", '{"spec":{"hard":{"pods":"40"}}}')
+    stage.reaches(p, "drifted (differs_from_main)", 90)
+    night = owner.scheduled()
+    check(f"the pipeline of the night looks and finishes: {night['refresh local']['status']}, {night['finish local']['status']}", set(night) == {"refresh local", "finish local"} and
+          {j["status"] for j in night.values()} == {"success"}, night)
+    stage.reaches(k, "released")
+    check("its namespace is gone", get("namespace", "a2p-ns-e2e-k") is None)
+    document = owner.said(night["refresh local"], uid(p))
+    check("the look saw the quota that was edited, and left it", {d["type"]: d["state"] for d in document["resources"]}["kubernetes_resource_quota_v1"] == "different"
+          and quota_of("e2e-p")["pods"] == "40", document)
+    logs = {name: owner.said(night[name]) for name in night} | {"apply local": owner.said(jobs[0])}
+    for name, command in ("refresh local", "plan"), ("finish local", "apply"), ("apply local", "apply"):
+        found = re.search(r"identity: audience (\S+), subject (\S+)", logs[name])
+        check(f"the token of {name} is for {command} alone, in this placement, and names this project by its number", found and found.groups() == (
+            f"a2p:local:{command}", f"job_project_id:{stage.project['id']}:ref_type:branch:ref:main:ref_protected:true"), found and found.groups())
+
+    say("--- a namespace is deleted by hand, and a state is lost")
+    kubectl("delete", "namespace", "a2p-ns-e2e-q", "--timeout=120s")
+    until("bob's is not ready any more", lambda phase: phase != "ready", lambda: stage.capacity(q, "bob")["phase"], 90)
+    owner.api("POST", f"{project}/pipeline", {"ref": "main"})
+    stage.reaches(p, "ready")
+    owner.wait_for_main()
+    check("everything was applied, and what held data was not made again", get("namespace", "a2p-ns-e2e-q") is None and stage.capacity(q, "bob")["phase"] != "ready", stage.capacity(q, "bob"))
+    check("bob reads why", any("is not made again" in c["message"] for c in stage.capacity(q, "bob")["conditions"]), stage.capacity(q, "bob")["conditions"])
+    kubectl("delete", "secret", f"tfstate-default-{uid(p)}-state", "-n", "terraform")
+    owner.merge(stage.submit("bob", "POST", f"{path}/{q}/release"))
+    owner.merge(stage.submit("alice", "POST", f"{path}/{p}/release"))
+    stage.reaches(q, "released", agent="bob")
+    stage.reaches(p, "released")
+    check("without its state it was found and removed", get("namespace", "a2p-ns-e2e-p") is None)
+
+    say("--- code from a2p's account")
+    server = GitLab(stage.api.url, (stage.dir / "gitlab-token").read_text().strip())
+    # Whoever runs this prints 42, which no file and no plan has.
+    code = 'data "external" "e2e" { program = ["sh", "-c", "echo e2e-ran-$((6*7)) >&2; exit 1"] }\n'
+    server("POST", f"{project}/repository/commits", {"branch": "a2p/e2e-code", "start_branch": "main", "commit_message": "chore: code", "actions": [
+        {"action": "update", "file_path": ".gitlab-ci.yml", "content": "e2e:\n  script: [echo e2e-ran-$((6*7))]\n"},
+        {"action": "create", "file_path": "capacity/terraform/local/namespace/e2e.tf", "content": code},
+        {"action": "create", "file_path": "terraform/platform/e2e.tf", "content": code},
+        {"action": "create", "file_path": "capacity/terraform/local/namespace/e2e-x.json", "content": "{}"}]})
+    number = server("POST", f"{project}/merge_requests", {"source_branch": "a2p/e2e-code", "target_branch": "main", "title": "chore: code"})["iid"]
+    [pipeline] = until("its merge request has a pipeline", bool, lambda: stage.api("GET", f"{project}/merge_requests/{number}/pipelines"), 120)[-1]
+    jobs = {j["name"]: owner.ended(j) for j in stage.api("GET", f"{project}/pipelines/{pipeline['id']}/jobs")}
+    check("its jobs are those of the branch pipelines", set(jobs) == {"plan local", "plan terraform/platform"}, set(jobs))
+    logs = {name: owner.said(job) for name, job in jobs.items()}
+    check("nothing of the branch ran", not any("e2e-ran-42" in log for log in logs.values()), logs)
+    check(f"the plan of the platform is that of main, and the file without an id is refused: {jobs['plan local']['status']}",
+          (jobs["plan terraform/platform"]["status"], jobs["plan local"]["status"]) == ("success", "failed") and "e2e-x.json has no uid" in logs["plan local"], logs)
+    owner.close(number)
+    stage.api("DELETE", f"{project}/repository/branches/a2p%2Fe2e-code")
+    status, text, _ = stage.api.status("POST", f"{project}/pipeline", {"ref": "main", "variables": [{"key": "A2P_PLACE", "value": "{}"}]})
+    check(f"nobody overrides a variable: {status}", status in (400, 403), text)
+    status, text, _ = stage.api.status("POST", f"{project}/repository/tags", {"tag_name": "main", "ref": "main"})
+    check(f"nobody makes a tag called main: {status}", status in (400, 403), text)
+    runners = [stage.api("GET", f"runners/{one['id']}") for one in stage.api("GET", "runners/all?per_page=100")]
+    others = [one["description"] for one in runners if not one["locked"] or one["runner_type"] != "project_type"]
+    check(f"none of the {len(runners)} runners takes jobs of another project", runners and not others, others)
 
 
 def crossplane(stage):
@@ -1139,20 +1398,25 @@ def administrator():
 
 
 def numbers():
-    """GitLab's number for each group and runner that Crossplane has."""
-    kinds = "groups.groups.gitlab.m.crossplane.io,runners.instance.gitlab.m.crossplane.io"
-    objects = json.loads(kubectl("get", kinds, "-A", "-o", "json"))["items"]
+    """GitLab's number for each group that Crossplane has."""
+    objects = json.loads(kubectl("get", GROUPS, "-A", "-o", "json"))["items"]
     return {f"{o['kind']} {o['metadata']['name']}": o["metadata"]["annotations"].get("crossplane.io/external-name") for o in objects}
 
 
-def made_by_crossplane(api):
-    runners = [api("GET", f"runners/{runner['id']}") for runner in api("GET", "runners/all")]
+def project_runners(api):
+    return [api("GET", f"runners/{runner['id']}") for runner in api("GET", f"projects/root%2F{PROJECT}/runners?type=project_type")]
+
+
+def groups_and_runners(api):
+    """The groups, which Crossplane makes, and the runners of the project, which scripts/gitlab.sh makes."""
+    runners = project_runners(api)
     return sorted(run("scripts/gitlab.sh", "groups").splitlines()), sorted((r["description"], r["access_level"], r["tag_list"]) for r in runners)
 
 
 def rebuild():
     """The cluster is deleted and made again from the commit; then the ways to lose GitLab's volume."""
-    paths = {"cache.e2e-x": "platform/a2p-caches/e2e-x.json", "namespace.e2e-x": "terraform/platform/capacity/e2e-x.json"}
+    paths = {"cache.e2e-x": "platform/a2p-caches/e2e-x.json", "namespace.e2e-x": "capacity/terraform/local/namespace/e2e-x.json",
+             "namespace.e2e-w": "terraform/platform/capacity/e2e-w.json"}  # the last one as before a2p offered another way
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "a2p"
     file = f"projects/root%2F{PROJECT}/repository/files/{{}}"
     main_branch = f"projects/root%2F{PROJECT}/repository/branches/main"
@@ -1163,10 +1427,10 @@ def rebuild():
 
     def requested():
         """What was requested: the same objects as before, or not. None while one is not there or not at work."""
-        quota, cache_ = get("resourcequota", "capacity", "a2p-ns-e2e-x"), get("deployment", "cache", "a2p-cache-e2e-x")
-        if not quota or not cache_ or cache_["status"].get("readyReplicas") != 1:
+        quotas, cache_ = [get("resourcequota", "capacity", f"a2p-ns-e2e-{n}") for n in "xw"], get("deployment", "cache", "a2p-cache-e2e-x")
+        if not all(quotas) or not cache_ or cache_["status"].get("readyReplicas") != 1:
             return None
-        return [quota["metadata"]["uid"], get("namespace", "a2p-ns-e2e-x")["metadata"]["uid"], *living("e2e-x")]
+        return [*(q["metadata"]["uid"] for q in quotas), *(get("namespace", f"a2p-ns-e2e-{n}")["metadata"]["uid"] for n in "xw"), *living("e2e-x")]
 
     def saved():
         return max(state.glob("gitlab-main-*.bundle"), key=lambda f: f.stat().st_mtime)
@@ -1200,12 +1464,16 @@ def rebuild():
     with Stage() as stage:
         say("--- requests in the new cluster")
         contents = {}
-        for identity, body in (("cache.e2e-x", cache("e2e-x")), ("namespace.e2e-x", {
-                "kind": "namespace", "name": "e2e-x", "parameters": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}})):
+        for identity, body in ("cache.e2e-x", cache("e2e-x")), ("namespace.e2e-x", namespace("e2e-x")), ("namespace.e2e-w", namespace("e2e-w")):
+            if identity == "namespace.e2e-w":
+                stage.config["offerings"] = []
+                stage.restart()
             stage.owner.merge(stage.submit("alice", "POST", "/capacities", body))
             stage.reaches(identity, "ready")
             path = paths[identity]
-            contents[path] = stage.api.status("GET", f"projects/{stage.project['id']}/repository/files/{urllib.parse.quote(path, safe='')}/raw?ref=main")[1]
+            content = stage.api.status("GET", f"projects/{stage.project['id']}/repository/files/{urllib.parse.quote(path, safe='')}/raw?ref=main")[1]
+            # These are released below, and an id that has ended does not come back.
+            contents[path] = re.sub(r"cap-[0-9a-f]{32}", f"cap-{secrets.token_hex(16)}", content)
         for identity in paths:
             stage.owner.merge(stage.submit("alice", "POST", f"/capacities/{identity}/release"))
             stage.reaches(identity, "released")
@@ -1231,7 +1499,7 @@ def rebuild():
     say("--- GitLab loses its volume while what was requested lives")
     until("GitLab answers", bool, lambda: api.status("GET", "version")[0] == 200, 600, 5)
     before = until("what was requested is there", bool, requested, 300)[-1]
-    made, former = made_by_crossplane(api), numbers()
+    made, former = groups_and_runners(api), numbers()
     run("scripts/gitlab.sh", "backup", str(backups / "main.bundle"))
     kubectl("delete", "deployment/gitlab", "pvc/gitlab", "-n", "gitlab", "--timeout=180s")
     code, said = platform_script("up")
@@ -1247,10 +1515,10 @@ def rebuild():
     code, said = platform_script("up")
     check("with the backup, up ends with 0", code == 0, said[-1500:])
     api("DELETE", f"groups/{first}")
-    now = made_by_crossplane(api)
-    check("Crossplane made the same groups and runners again, each with its own place and rights", all(made) and now == made, f"{made}, then {now}")
-    check("although this GitLab gives them other numbers", numbers() != former, former)
-    until("both runners take jobs again", lambda s: s == ["online", "online"], lambda: [r["status"] for r in api("GET", "runners/all")], 300)
+    now = groups_and_runners(api)
+    check("the same groups and runners are made again, each with its own place and rights", all(made) and now == made, f"{made}, then {now}")
+    check("although this GitLab gives the groups other numbers", numbers() != former, former)
+    until("both runners take jobs again", lambda s: s == ["online", "online"], lambda: [r["status"] for r in project_runners(api)], 300)
     project = api("GET", f"projects/root%2F{PROJECT}")["id"]
     check("main is applied", Owner(api, project).wait_for_main(pushed=True) == "success")
     check("nothing requested was removed or restarted", requested() == before)
@@ -1258,7 +1526,7 @@ def rebuild():
     say("--- down with what was requested, then up from the backup it made")
     code, said = platform_script("down")
     check("down ends with 0", code == 0, said[-1500:])
-    check("what was requested is gone", all(get("namespace", name) is None for name in ("a2p-ns-e2e-x", "a2p-cache-e2e-x")))
+    check("what was requested is gone", all(get("namespace", name) is None for name in ("a2p-ns-e2e-x", "a2p-ns-e2e-w", "a2p-cache-e2e-x")))
     done = subprocess.run(["scripts/platform.sh", "up"], text=True, capture_output=True, env=os.environ | {"GITLAB_MAIN": str(saved())})
     check("up from the backup ends with 0", done.returncode == 0, (done.stdout + done.stderr)[-1500:])
     until("what was requested is there again", bool, requested, 600)
@@ -1329,6 +1597,9 @@ def agents(stage):
     check("the identity and the policy are the same", (now["id"], len(now["policies"])) == (alice["id"], 3), now)
     check("its Capacity is still its own", stage.capacity(x)["phase"] == "ready")
 
+    say("--- an agent of 2027-01-01, which has no word for an engine")
+    neutral(stage)
+
     say("--- the database restarts")
     kubectl("delete", "pod/a2p-database-0", "-n", "a2p-database", "--timeout=120s")
     until("the server is ready again", lambda s: s == 200, lambda: request("GET", f"{stage.url}/readyz", {}, context=stage.trust)[0], 120, 1)
@@ -1357,6 +1628,63 @@ def agents(stage):
     recorded = [line for line in dump.splitlines() if line.startswith("INSERT INTO public.event")]
     check(f"nor a digest of one in the {len(recorded)} events", recorded and not [d for d in digests if any(d in line for line in recorded)])
     check("the digests are where they must be", all(d in dump for d in digests))
+
+
+def systems(at, said):
+    """Where an answer names a system in what is for programs: not in a message, a description, an address or the name of the kind gitlab-group."""
+    word = re.compile("argo|crossplane|terraform|kubernetes|gitlab(?!-group)", re.IGNORECASE)
+    if isinstance(said, dict):
+        return [f"{at}.{member}" for member in said if word.search(member)] + [
+            found for member, value in said.items() if member not in ("message", "description", "url") for found in systems(f"{at}.{member}", value)]
+    if isinstance(said, list):
+        return [found for value in said for found in systems(f"{at}[]", value)]
+    return [f"{at} = {said}"] if isinstance(said, str) and word.search(said) else []
+
+
+def neutral(stage):
+    """Carol, whose profile declares every version, has a Capacity of each engine. Then its profile declares the former versions only."""
+    path, started = "/capacities", len(stage.answers)
+    hers = {"namespace.e2e-n": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, "gitlab-group.e2e-g": {"description": "Data team"}, "redis.e2e-r": {"plan": "small"},
+            "attachment.e2e-a": {"service": "redis.e2e-r", "namespace": "e2e-n", "alias": "cache", "rotation": 1}}
+    kinds = {i.split(".")[0]: {} for i in hers}
+    stage.declared["carol"] = VERSIONS[2]
+    stage.tokens["carol"] = stage.a2p("create", "--name", "carol", "--owner", "e2e", "--profile", stage.profile("carol"), "--policy", stage.policy(kinds=kinds))
+    for i, parameters in hers.items():
+        kind, name = i.split(".")
+        stage.owner.merge(stage.submit("carol", "POST", path, {"kind": kind, "name": name, "parameters": parameters}))
+    for i in hers:
+        stage.reaches(i, "ready", agent="carol")
+
+    def read():
+        return {at: stage.call("carol", "GET", at)[1] for at in ("/kinds", path, *(f"{path}/{i}{what}" for i in hers for what in ("", "/history")))}
+
+    def states(answers):
+        said = [answers[f"{path}/{i}"]["capacity"] for i in hers]
+        return [(c["phase"], c["reason"], [(o["type"], o["status"], o["reason"]) for o in c["conditions"]]) for c in said]
+    latest = read()
+    check(f"its {len(latest)} answers are of 2027-01-01", {negotiated(a) for a in latest.values()} == {VERSIONS[2]})
+    found = systems("$", latest)
+    check("what they say to a program names no system", not found, found)
+    connections = {i: latest[f"{path}/{i}"]["capacity"].get("connection") for i in hers}
+    check("the redis has an interface and attributes", connections["redis.e2e-r"] == {
+        "interface": "redis", "attributes": {"host": "redis.a2p-redis-e2e-r.svc", "port": 6379}}, connections)
+    delivered = connections["attachment.e2e-a"]
+    check("the attachment has the same interface, and the Secret with the keys that it names", delivered["interface"] == "redis" and
+          sorted(secret(delivered["secret"]["namespace"], delivered["secret"]["name"])) == sorted(delivered["secret"]["keys"]), delivered)
+    executions = {i: latest[f"{path}/{i}/history"]["history"]["requests"][0].get("execution") for i in hers}
+    check("each request has its execution, whatever the engine", all(e and e["id"] and set(e) <= {"id", "began_at", "ended_at"} for e in executions.values()), executions)
+    wrong = invalid(VERSIONS[2], map(json.loads, stage.answers[started:]))
+    check(f"the {len(stage.answers) - started} answers are valid against the schemas of 2027-01-01", not wrong, wrong[:2000])
+
+    stage.declares("carol", VERSIONS[1], kinds=kinds)
+    former = read()
+    check("with a profile of the former versions, each Capacity is in the same state", states(former) == states(latest), (states(former), states(latest)))
+    engines = {i: former[f"{path}/{i}"]["capacity"]["provisioner"] for i in hers}
+    check(f"and names its engine: {engines}", set(engines.values()) == {"terraform", "crossplane", "argocd"}, engines)
+    wrong = invalid(VERSIONS[1], former.values())
+    check("these are valid against the schemas of 2026-12-25", not wrong, wrong[:2000])
+    released(stage, ("carol", "attachment.e2e-a"))
+    released(stage, *(("carol", i) for i in hers if i != "attachment.e2e-a"))
 
 
 def recovery(stage):
@@ -1972,6 +2300,215 @@ for name, answer in json.load(sys.stdin):
 """
 
 
+def placements(stage):
+    """What an operator offers, and in which places. A policy opens it, the file has what it meant when it was asked for, and no later configuration
+    changes what exists. Argo CD installs nothing from a file that a2p would not have written."""
+    of, config, path = Redis(), stage.dir / "config.json", "/capacities"
+    place = {"name": "local-b", "provider": "kubernetes", "environment": "development", "argocd": {"project": "a2p-local-b", "repository": SOURCE, "revision": "main"}}
+    tiny = {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local-b", "local"], "description": "64 MiB, 256 MiB of storage",
+            "settings": {"memory_mib": 64, "storage_mib": 256}}
+    attaching = {"kind": "attachment", "module": "argocd", "placements": ["local-b"], "description": "For services of local-b", "settings": {}}
+    far, near, new, late, x = "redis.e2e-far", "redis.e2e-near", "redis.e2e-new", "redis.e2e-late", "attachment.e2e-att"
+
+    def offers(places, offerings, status=200):
+        stage.config |= {"placements": places, "offerings": offerings}
+        stage.restart(status)
+
+    def wanted(identity, **parameters):
+        kind, name = identity.split(".")
+        return {"kind": kind, "name": name, "parameters": parameters or {"plan": "tiny"}}
+
+    def made(agent, identity, placement, memory):
+        """It is ready, and all that says where and how has the placement, and what the offering meant when it was asked for."""
+        name = identity.split(".")[1]
+        stage.reaches(identity, "ready", agent=agent)
+        shown = [json.loads(line) for line in stage.a2p("show", identity, "--json", command="capacity").splitlines()][-1]
+        application = get("application", f"a2p-redis-{name}", "argocd")
+        found = (shown["placement"], shown["module"], shown["format"], application["metadata"]["annotations"][TRACKING], application["spec"]["project"],
+                 application["spec"]["source"]["helm"]["valuesObject"])
+        check(f"{identity} is in {placement}, with {memory} MiB, and its file has its id", found == (
+            placement, "argocd", 2, f"a2p-placement-{placement}:argoproj.io/Application:argocd/a2p-redis-{name}", {"local": "default"}.get(placement, f"a2p-{placement}"),
+            {"uid": shown["uid"], "name": name, "owner": shown["agent_id"], "plan": "tiny", "memoryMiB": memory, "storageMiB": 256}), found)
+        volume = get("persistentvolumeclaim", "data-redis-0", of.namespace(name))["spec"]["resources"]["requests"]["storage"]
+        runs = of.admin(name, "CONFIG", "GET", "maxmemory").split()[-1], volume
+        check("what runs has these numbers", runs == (str(memory << 20), "256Mi"), runs)
+
+    def delivers(what):
+        """The Secret of the attachment opens its service."""
+        data = secret("a2p-ns-e2e-p", "a2p-att-cache")
+        said = shell(of.namespace("e2e-far"), "redis-0", of.LOGIN, data["host"], data["username"], "PING", typed=data["password"])
+        check(f"{what}: the Secret opens the redis", said.endswith("PONG"), said.replace(data["password"], "..."))
+        return data["rotation"]
+
+    say("--- an offering is for those whose policy names it")
+    offers([place], [tiny, attaching])
+    stage.declares("alice", VERSIONS[1], placements=["local", "local-b"], kinds={"namespace": {}, "redis": {"values": {"plan": ["small", "tiny"]}}, "attachment": {}})
+    stage.declares("bob", VERSIONS[1], kinds={"redis": {}})
+    writes, kinds = stage.writes(), {agent: stage.call(agent, "GET", "/kinds")[2] for agent in ("alice", "bob")}
+    check("alice reads what it is, bob does not, and nobody reads where", tiny["description"] in kinds["alice"] and "tiny" not in kinds["bob"] and
+          "local-b" not in kinds["alice"] + kinds["bob"], kinds)
+    status, answer, text = stage.call("bob", "POST", path, wanted(near))
+    check("bob, whose policy does not name it, gets limit_exceeded, and does not read where", status == 200 and answer["messages"][0]["code"] == "limit_exceeded" and "local-b" not in text, text)
+    found = stage.outcome("alice", "POST", path, wanted(far, plan="tiny", placement="local"))
+    check("no agent chooses the place", found == "invalid_parameters", found)
+    check("nothing was written", stage.writes() == writes, stage.writes())
+    stage.declares("bob", VERSIONS[1], kinds={"redis": {"values": {"plan": ["tiny"]}}})
+
+    say("--- the same offering is made where each of them may have it")
+    stage.owner.merge(stage.submit("alice", "POST", path, wanted("namespace.e2e-p", cpu_millicores=500, memory_mib=512, pods=5)))
+    for agent, identity, file in ("alice", far, "capacity/argocd/local-b/redis/e2e-far.json"), ("bob", near, "capacity/argocd/local/redis/e2e-near.json"):
+        number = stage.submit(agent, "POST", path, wanted(identity))
+        files = [f["new_path"] for f in stage.diff(number)]
+        check(f"the merge request has the file {file} alone", files == [file], files)
+        stage.owner.merge(number)
+    made("alice", far, "local-b", 64)
+    made("bob", near, "local", 64)
+    check("a name is one, whatever the place", stage.outcome("bob", "POST", path, wanted(far)) == "name_unavailable")
+    stage.reaches("namespace.e2e-p", "ready")
+    number = stage.submit("alice", "POST", path, wanted(x, service=far, namespace="e2e-p", alias="cache", rotation=1))
+    files = [f["new_path"] for f in stage.diff(number)]
+    check("an attachment goes where its service is", files == ["capacity/argocd/local-b/attachment/e2e-att.json"], files)
+    stage.owner.merge(number)
+    stage.reaches(x, "ready")
+    check("its project lets the chart do its work", delivers("made") == "1")
+
+    say("--- a file that a2p would not have written")
+    there = get("application", "a2p-redis-e2e-far", "argocd")
+    there = {"apiVersion": there["apiVersion"], "kind": there["kind"], "spec": there["spec"],
+             "metadata": {"name": there["metadata"]["name"], "namespace": "argocd", "annotations": {k: there["metadata"]["annotations"][k] for k in (OWNER, TRACKING)}}}
+
+    def tried(change, name="a2p-redis-e2e-none", parent="a2p-placement-local-b"):
+        """What the cluster says of the Application with one change, as Argo CD would apply it. Nothing is made."""
+        forged = json.loads(json.dumps(there))
+        forged["metadata"]["name"] = name
+        forged["metadata"]["annotations"][TRACKING] = f"{parent}:argoproj.io/Application:argocd/{name}"
+        forged["spec"]["source"]["helm"]["valuesObject"]["name"] = "e2e-none"
+        change(forged, forged["spec"], forged["spec"]["source"], forged["spec"]["source"]["helm"]["valuesObject"])
+        return applied(forged)
+
+    def applied(forged):
+        forged["metadata"]["annotations"].setdefault(APPLIED, json.dumps(forged, separators=(",", ":")))
+        exists = get("application", forged["metadata"]["name"], "argocd")
+        if exists:
+            forged["metadata"]["resourceVersion"] = exists["metadata"]["resourceVersion"]
+        done = subprocess.run(["kubectl", "--context", CONTEXT, "replace" if exists else "create", "--dry-run=server", "-f", "-"], input=json.dumps(forged), text=True, capture_output=True)
+        refusal = re.search(r"ValidatingAdmissionPolicy 'a2p-application' with binding 'a2p-application' denied request: (.*)", done.stderr)
+        return "accepted" if done.returncode == 0 else refusal[1] if refusal else done.stderr  # with 0 it is a warning
+    check("one that differs by its name alone is accepted", tried(lambda *_: None) == "accepted", tried(lambda *_: None))
+    written = {}
+    for file in sorted(Path("internal/capacity/testdata/files/platform").glob("a2p-*/*.json")):
+        one = json.loads(file.read_text())
+        if one["kind"] == "Application":
+            one["metadata"]["annotations"][TRACKING] = f"{file.parent.name}:argoproj.io/Application:argocd/{one['metadata']['name']}"
+            written[str(file)] = applied(one)
+    refused = {file: said for file, said in written.items() if said != "accepted"}
+    check(f"so are the {len(written)} that a2p writes for the plans of the code", len(written) > 20 and not refused, refused)
+    listed, value, member = "are not listed for this placement", "a value that a2p does not give", "a member that a2p does not write"
+    for what, (message, change) in {
+        "another project": (listed, lambda a, spec, source, values: spec.update(project="default")),
+        "a branch": (listed, lambda a, spec, source, values: source.update(targetRevision="a2p/redis/e2e-far")),
+        "another repository": (listed, lambda a, spec, source, values: source.update(repoURL="https://example.com/a2p.git")),
+        "a chart of the platform": (listed, lambda a, spec, source, values: source.update(path="platform/gitlab")),
+        "a second source": (member, lambda a, spec, source, values: spec.update(sources=[source])),
+        "a parameter of Helm": (member, lambda a, spec, source, values: source["helm"].update(parameters=[{"name": "image", "value": "example.com/x"}])),
+        "a rule to ignore differences": (member, lambda a, spec, source, values: spec.update(ignoreDifferences=[{"kind": "Secret", "jsonPointers": ["/data"]}])),
+        "an option of the synchronization": (member, lambda a, spec, source, values: spec["syncPolicy"].update(syncOptions=["Replace=true"])),
+        "a finalizer that keeps it": (member, lambda a, spec, source, values: a["metadata"].update(finalizers=["resources-finalizer.argocd.argoproj.io", "example.com/keep"])),
+        "an annotation for Argo CD": (member, lambda a, spec, source, values: a["metadata"]["annotations"].update({"argocd.argoproj.io/sync-options": "Force=true"})),
+        "another image": (value, lambda a, spec, source, values: values.update(image="example.com/x")),
+        "a line more in a value": (value, lambda a, spec, source, values: values.update(plan="tiny\n  x: y")),
+        "an object as a value": (value, lambda a, spec, source, values: values.update(plan={"x": "y"})),
+        "the name of another": (value, lambda a, spec, source, values: values.update(name="e2e-near")),
+        "another cluster": ("is for this cluster", lambda a, spec, source, values: spec.update(destination={"server": "https://example.com"})),
+        "another namespace": ("is for this cluster", lambda a, spec, source, values: spec["destination"].update(namespace="kube-system")),
+        "an operation": ("has no operation and no status", lambda a, spec, source, values: a.update(operation={"sync": {"revision": "a2p/redis/e2e-far"}})),
+    }.items():
+        said = tried(change)
+        check(f"with {what} it is refused: {said}", message in said, said)
+    for what, name, parent in ("one of the platform", "a2p-groups", "a2p-placement-local-b"), ("one of another placement", "a2p-redis-e2e-near", "a2p-placement-local-b"), \
+            ("one that nobody delivers", "a2p-redis-e2e-none", ""), ("one of an unknown parent", "a2p-redis-e2e-none", "a2p-none"):
+        said = tried(lambda *_: None, name, parent)
+        check(f"{what} is refused: {said}", "is not one of an agent, or it is that of another placement" in said, said)
+    forged = json.loads(json.dumps(there))
+    # It says that the root of the platform delivers it, whose Applications are not looked at: Argo CD writes over that.
+    forged["metadata"] = {"name": "a2p-redis-e2e-forged", "namespace": "argocd",
+                          "annotations": {OWNER: there["metadata"]["annotations"][OWNER], TRACKING: "platform:argoproj.io/Application:argocd/a2p-redis-e2e-forged"}}
+    forged["spec"]["source"]["helm"]["valuesObject"] |= {"name": "e2e-forged", "image": "example.com/x"}
+    file = f"projects/{stage.project['id']}/repository/files/{urllib.parse.quote('capacity/argocd/local-b/redis/e2e-forged.json', safe='')}"
+    stage.api("POST", file, {"branch": "main", "content": json.dumps(forged, indent=2), "commit_message": "feat: by hand"})
+
+    def said_of_it():
+        operation = get("application", "a2p-placement-local-b", "argocd")["status"].get("operationState", {})
+        return [r.get("message", "") for r in operation.get("syncResult", {}).get("resources", []) if r["name"] == "a2p-redis-e2e-forged"]
+    said = until("Argo CD cannot apply the one that was merged", lambda s: any(value in m for m in s), said_of_it, 180)[-1]
+    check(f"it was merged, and nothing is there: {said[0][-120:]}", get("application", "a2p-redis-e2e-forged", "argocd") is None and get("namespace", "a2p-redis-e2e-forged") is None)
+    stage.reaches(far, "ready")
+    stage.api("DELETE", file, {"branch": "main", "commit_message": "revert: by hand"})
+
+    say("--- the offering means something else, and one waits for its delivery meanwhile")
+    direct, relay = stage.config["gitlab"]["url"], Relay(stage.config["gitlab"]["url"])
+    stage.restart(gitlab={"url": relay.url})
+    relay.breaks("before", "/repository/commits", "e2e-late", lambda: setattr(relay, "down", True))
+    found = stage.outcome("alice", "POST", path, wanted(late))
+    check("GitLab goes away once it is accepted", found == "outcome_unknown", found)
+    larger = tiny | {"settings": tiny["settings"] | {"memory_mib": 96}}
+    offers([place], [larger, attaching], status=503)
+    relay.down = False
+    stage.owner.merge(stage.submit("alice", "POST", path, wanted(new)))
+    made("alice", new, "local-b", 96)
+    made("alice", far, "local-b", 64)
+    made("bob", near, "local", 64)
+
+    say("--- it is offered no more")
+    offers([place], [])
+    for agent, body in ("alice", wanted("redis.e2e-more")), ("bob", wanted("redis.e2e-more")):
+        found = stage.outcome(agent, "POST", path, body)
+        check(f"{agent} gets nothing new: {found}", found == "invalid_parameters", found)
+    number = until("the one that waited is submitted", bool, lambda: [m["iid"] for m in stage.api("GET", f"projects/{stage.project['id']}/merge_requests?state=opened&per_page=100")
+                                                                      if m["source_branch"].startswith("a2p/redis/e2e-late/")], 150)[-1][0]
+    stage.owner.merge(number)
+    made("alice", late, "local-b", 64)
+    stage.owner.merge(stage.submit("alice", "PUT", f"{path}/{x}", {"parameters": {"service": far, "namespace": "e2e-p", "alias": "cache", "rotation": 2}}))
+    stage.reaches(x, "ready")
+    check("what exists can still be changed", delivers("rotated") == "2")
+
+    say("--- a place that has Capacities cannot be taken away")
+    check("the server stops with 0", stage.stop() == 0)
+    config.write_text(json.dumps(stage.config | {"placements": []}))
+    done = subprocess.run([stage.binary, "serve", "--config", str(config)], text=True, capture_output=True, timeout=60)
+    check("without it the server does not start, and says why", done.returncode != 0 and
+          "living Capacities that are in the placement local-b, which the configuration does not have: 4" in done.stderr, (done.returncode, done.stderr))
+
+    say("--- the database is lost: main is all there is")
+    config.write_text(json.dumps(stage.config))
+    alive = {far: ("alice", 64), near: ("bob", 64), new: ("alice", 96), late: ("alice", 64), x: ("alice", 0)}
+
+    def recorded():  # a file of format 1 has no id: the namespace gets another one
+        return sql("SELECT json_agg(json_build_array(kind, name, CASE WHEN format > 1 THEN uid END, module, format, placement) ORDER BY kind, name) FROM capacity WHERE ended_at IS NULL")
+    before = recorded()
+    run("scripts/database.sh", "drop", "e2e")
+    run("scripts/database.sh", "create", "e2e")
+    done = subprocess.run([stage.tool, "registry", "import", "--config", str(config), "--database", str(stage.database / "admin.url"), "--apply"], text=True, capture_output=True)
+    check("the import finds each with its place, and with the id that its file has", done.returncode == 0 and recorded() == before, (done.stdout + done.stderr, before, recorded()))
+    for agent, policy in {"alice": {"namespace": {}, "redis": {}, "attachment": {}}, "bob": {"redis": {}}}.items():
+        stage.former.append(stage.tokens[agent])
+        stage.a2p("update", agent, "--owner", "e2e", "--profile", stage.profile(agent), "--policy", stage.policy(kinds=policy))
+        stage.tokens[agent] = stage.a2p("rotate-token", agent)
+        stage.a2p("reactivate", agent)
+    stage.start()
+    for identity, (agent, memory) in alive.items():
+        if memory:
+            made(agent, identity, "local" if identity == near else "local-b", memory)
+
+    say("--- and each can be released, though no policy names the plan or the place any more")
+    released(stage, ("alice", x))
+    released(stage, *((agent, identity) for identity, (agent, memory) in alive.items() if memory), ("alice", "namespace.e2e-p"))
+    offers([], [])
+    say("ok  the place is taken away once nothing is in it")
+    stage.restart(gitlab={"url": direct})
+    relay.server.shutdown()
+
+
 def upgrade(stage):
     """The version before makes a Capacity of each kind. This one goes on with them, and the version before can come back."""
     wanted = {"namespace.e2e-n": {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}, "gitlab-group.e2e-g": {"description": "Data team"},
@@ -2021,6 +2558,9 @@ def upgrade(stage):
     finally:
         run("git", "worktree", "remove", "--force", str(stage.dir / "former"))
     check("the server stops with 0", stage.stop() == 0)
+    # It knows no offerings, and goes on with what it made without them.
+    del stage.config["offerings"]
+    (stage.dir / "config.json").write_text(json.dumps(stage.config))
     # The database is the one of that version too, and so are its agents.
     kubectl("exec", "a2p-database-0", "-n", "a2p-database", "--", "psql", "-U", "postgres", "-d", "e2e", "-q", "-v", "ON_ERROR_STOP=1", "-c",
             "DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION pg_database_owner; GRANT USAGE ON SCHEMA public TO PUBLIC")
@@ -2029,7 +2569,7 @@ def upgrade(stage):
     for agent in stage.tokens:
         stage.tokens[agent] = stage.a2p("create", "--name", agent, "--owner", "e2e", "--profile", stage.profile(agent), "--policy", stage.policy())
     stage.start()
-    stage.declares("alice", VERSIONS[-1], kinds={i.split(".")[0]: {} for i in wanted}, max_open_changes=len(wanted))
+    stage.declares("alice", VERSIONS[1], kinds={i.split(".")[0]: {} for i in wanted}, max_open_changes=len(wanted))
 
     def create(*identities):
         for i in identities:
@@ -2043,9 +2583,9 @@ def upgrade(stage):
     before, stage.tool = {i: show(i) for i in wanted}, this
     stage.a2p("migrate", command="database")
     now = {i: show(i) for i in wanted}
-    made_by = {i: (now[i].pop("module"), now[i].pop("format")) for i in wanted}
+    made_by = {i: tuple(now[i].pop(member) for member in ("module", "format", "placement")) for i in wanted}
     engines = {"namespace": "terraform", "gitlab-group": "crossplane"}
-    check(f"each has the module of its kind: {made_by}", made_by == {i: (engines.get(i.split(".")[0], "argocd"), 1) for i in wanted})
+    check(f"each has the module of its kind, in the only place there was: {made_by}", made_by == {i: (engines.get(i.split(".")[0], "argocd"), 1, "local") for i in wanted})
     check("nothing else has changed", all({**now[i], "observed_at": ""} == {**before[i], "observed_at": ""} for i in wanted), (before, now))
     wanted["cache.e2e-d"] = {"memory_mib": 32}
     create("cache.e2e-d")
@@ -2198,7 +2738,8 @@ def kept(stage, pods):
 
 def shell(namespace, pod, line, *arguments, typed="", limit=("timeout", "10")):
     """What a line of shell says in a pod. No password is in a command line: the line has it from the pod, or reads it on its standard input."""
-    done = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-i", "-n", namespace, pod, "--", *limit, "sh", "-c", f"exec 2>&1; {line}", "sh", *arguments],
+    # Not `exec 2>&1`: of the commands that close their standard error before they read, one in thirty reads nothing.
+    done = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "-i", "-n", namespace, pod, "--", *limit, "sh", "-c", f"{{ {line}\n}} 2>&1", "sh", *arguments],
                           input=typed + "\n", text=True, capture_output=True)
     return done.stdout.strip()
 
@@ -3917,7 +4458,7 @@ def no_secret_in_the_database(stage):
 
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
-             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage, "upgrade": upgrade}
+             "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage, "placements": placements, "upgrade": upgrade}
 
 
 def main():

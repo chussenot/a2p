@@ -12,7 +12,6 @@ import (
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
-	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/upstream"
 )
@@ -80,7 +79,7 @@ func (s *Server) deliverNext(ctx context.Context) (found bool) {
 	// From before the lease, so that the work ends before the lease does.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.requestLimit)
 	defer cancel()
-	r, err := store.Lease(ctx, s.database, int64(s.config.GitLab.ProjectID), "", s.modules.Formats())
+	r, err := store.Lease(ctx, s.database, int64(s.config.GitLab.ProjectID), "", s.modules.Ways())
 	if err != nil {
 		log.Warn("upstream", "error", databaseError(err).Error())
 	}
@@ -236,7 +235,11 @@ func (s *Server) written(r *store.Request) (capacity.Record, gitlab.Commit, erro
 	if k == nil {
 		return record, gitlab.Commit{}, errUnknownKind(r.Kind)
 	}
-	module, order := s.modules.Named(r.Module), runplane.Order{Kind: k, Name: r.Name, Format: r.Format, Owner: r.AgentID, Parameters: r.Parameters}
+	module, order := s.modules.Named(r.Module), s.modules.Order(k, r.Name, r.Way)
+	order.UID, order.Owner, order.Parameters, order.Settings = r.CapacityUID, r.AgentID, r.Parameters, r.Settings
+	if r.Format > 1 { // else it is as the code has it, and a record is as it always was
+		record.Module, record.Placement, record.Format, record.UID = r.Module, r.Placement, r.Format, r.CapacityUID
+	}
 	commit := gitlab.Commit{
 		Branch: r.Branch, Message: record.CommitMessage(), AuthorName: author, AuthorEmail: email,
 		Action: map[string]string{capacity.Create: "create", capacity.Change: "update", capacity.Release: "delete"}[r.Action],
@@ -316,7 +319,7 @@ func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (*gitlab.Li
 	if !s.modules.Reads(r.Way) {
 		return nil, errUnreadable
 	}
-	commits, err := s.gitlab.FileCommits(ctx, s.modules.Named(r.Module).File(runplane.Order{Kind: k, Name: r.Name, Format: r.Format}))
+	commits, err := s.gitlab.FileCommits(ctx, s.modules.Named(r.Module).File(s.modules.Order(k, r.Name, r.Way)))
 	for _, c := range commits {
 		if !capacity.IsCommitOf(c.Message, r.ID) {
 			continue

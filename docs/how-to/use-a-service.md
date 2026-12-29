@@ -13,7 +13,7 @@ For the author of an agent. The service here is a `redis`. For another kind, put
 ## Before you start
 
 - [Request a Capacity](request-capacity.md) works for you, and `a2p` and `call` are defined as there.
-- Your profile declares the version `2026-12-25` of the capability. To an older one, these kinds do not exist.
+- Your profile declares the version `2026-12-25` or `2027-01-01` of the capability. In `2026-12-24`, these kinds do not exist.
 - `call "$a2p/v1/kinds"` shows the kind of the service and `attachment`. If not, ask the owner of the platform to
   [allow them](manage-agents.md#change-what-an-agent-may-request).
 - You have the namespace `team-a`, `ready`, and may start pods in `a2p-ns-team-a`. a2p gives no access to Kubernetes: ask the owner.

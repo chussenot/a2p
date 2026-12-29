@@ -143,3 +143,4 @@ All with real AWS:
 6. The database of a2p is lost and imported: both Capacities are back.
 7. The pipelines' list of placements gets a wrong account: a release fails, and the storage is as it was.
 8. The access is released: the time until a running pod gets 403 is measured ten times and written down.
+9. The schedule is stopped and `evidence_max_age` is its least, 10 minutes: then both Capacities are `unknown` with `evidence_stale`, and as before after the next `refresh`.

@@ -184,7 +184,7 @@ func TestCatalogOfTwoAgents(t *testing.T) {
 	}
 
 	// The kinds are those of the table, whatever an agent may request: alice has one.
-	later := addLater(t)
+	later := addLater(t, ucp.Version20261225)
 	w.server = w.start()
 	kinds := w.catalog(token, catalogOfKinds)
 	w.want(kinds, 200, "")
@@ -193,7 +193,7 @@ func TestCatalogOfTwoAgents(t *testing.T) {
 		t.Fatalf("kinds: %s", kinds.raw)
 	}
 	for i, k := range capacity.Kinds() {
-		want := map[string]any{"name": k.Name, "description": k.Description, "provisioner": modules(nil, nil).For(k.Name).Describe().Engine, "attachable": k.Attachable}
+		want := map[string]any{"name": k.Name, "description": k.Description, "provisioner": ofTheCode().For(k.Name).Describe().Engine, "attachable": k.Attachable}
 		if !reflect.DeepEqual(list[i], want) {
 			t.Errorf("the kind %s is %v", k.Name, list[i])
 		}

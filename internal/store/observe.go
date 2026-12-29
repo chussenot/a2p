@@ -33,6 +33,8 @@ type Observation struct {
 	Request      string `json:"request,omitempty"`
 	Plan         string `json:"plan,omitempty"`
 	Mergeability string `json:"mergeability,omitempty"`
+	// EvidenceAt is when an engine wrote down what was read, nil when everything was read live.
+	EvidenceAt *time.Time `json:"evidence_at,omitempty"`
 }
 
 // Observed is a Capacity as it was last seen.
@@ -140,7 +142,7 @@ func LivingCapacities(ctx context.Context, pool *pgxpool.Pool, agentID string) (
 
 // LeaseObservation takes the Capacity that is due first for one observation, or returns nil when
 // none is that the program can read, as for Lease. Its requests are read after the observation began.
-func LeaseObservation(ctx context.Context, pool *pgxpool.Pool, formats map[string]int) (*Observed, error) {
+func LeaseObservation(ctx context.Context, pool *pgxpool.Pool, ways capacity.Ways) (*Observed, error) {
 	taken, err := collect[Observed](ctx, pool, `
 		WITH c AS (
 		  UPDATE capacity SET observation_lease_until = now() + $1::interval, observation_number = observation_number + 1
@@ -149,23 +151,23 @@ func LeaseObservation(ctx context.Context, pool *pgxpool.Pool, formats map[strin
 		                   AND observation_number < 1000000000000 -- as in the CHECK
 		                 ORDER BY next_observation_at LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED)
 		  RETURNING *)
-		SELECT `+observedColumns+` FROM c JOIN agent a ON a.id = c.agent_id`, lease, formats)
+		SELECT `+observedColumns+` FROM c JOIN agent a ON a.id = c.agent_id`, lease, ways)
 	if err != nil || len(taken) == 0 {
 		return nil, err
 	}
 	return &taken[0], taken[0].readRequests(ctx, pool)
 }
 
-// Unread counts the living Capacities of a module and a format.
+// Unread counts the living Capacities of a module, a format and a placement.
 type Unread struct {
 	capacity.Way
 	Capacities int
 }
 
-// Unreadable returns those that a program with these formats, the newest of each module, cannot read.
-func Unreadable(ctx context.Context, pool *pgxpool.Pool, formats map[string]int) ([]Unread, error) {
+// Unreadable returns those that a program cannot read.
+func Unreadable(ctx context.Context, pool *pgxpool.Pool, ways capacity.Ways) ([]Unread, error) {
 	return collect[Unread](ctx, pool, "SELECT "+wayColumns+", count(*) AS capacities FROM capacity c WHERE c.ended_at IS NULL AND ("+readable(1)+
-		") IS NOT TRUE GROUP BY 1, 2 ORDER BY 1, 2", formats)
+		") IS NOT TRUE GROUP BY 1, 2, 3 ORDER BY 1, 2, 3", ways)
 }
 
 // Sight is what an observation found.
@@ -226,6 +228,15 @@ const staleAfter = 3 * time.Minute
 // Stale says whether what was seen is too old to be said of a Capacity that lives.
 func (o *Observed) Stale() bool {
 	return o.EndedAt == nil && o.Seen != nil && o.Now.Sub(o.ObservedAt) > staleAfter
+}
+
+// TrueAt is when that was true which is said of a Capacity: when it was observed, or, when an engine wrote it
+// down before, when it did.
+func (o *Observed) TrueAt() time.Time {
+	if o.Seen != nil && o.Seen.EvidenceAt != nil && o.Seen.EvidenceAt.Before(o.ObservedAt) {
+		return *o.Seen.EvidenceAt
+	}
+	return o.ObservedAt
 }
 
 func (o *Observed) record(ctx context.Context, tx pgx.Tx, began time.Time, s *Sight) error {
@@ -377,6 +388,10 @@ func (r *Request) setPhase(ctx context.Context, tx pgx.Tx, s capacity.Status, be
 func (r *Request) conclude(ctx context.Context, tx pgx.Tx, s *Sight) error {
 	done := map[string]string{capacity.Create: capacity.Ready, capacity.Change: capacity.Ready, capacity.Release: capacity.Released}[r.Action]
 	e, status, reason := RequestSucceeded, Succeeded, ""
+	if r.Status == Succeeded && r.RunEndedAt == nil && r.RunID == s.RunID && s.RunEndedAt != nil { // all was there before the job ended
+		_, err := tx.Exec(ctx, "UPDATE request SET run_ended_at = $2 WHERE id = $1", r.ID, s.RunEndedAt)
+		return err
+	}
 	if r.Status != Merged && r.Status != Failed { // what comes later is of other requests too
 		return nil
 	}
@@ -412,7 +427,10 @@ func (r *Request) conclude(ctx context.Context, tx pgx.Tx, s *Sight) error {
 // or that the owner refused it.
 func (r *Request) project(ctx context.Context, tx pgx.Tx, state capacity.ChangeState) error {
 	f := capacity.Facts{Action: capacity.Create, State: state}
-	f.ExecutionSource, f.AvailableSource, _ = sourcesOf(tx, r.Way)
+	var readable bool
+	if f.ExecutionSource, f.AvailableSource, readable = sourcesOf(tx, r.Way); !readable {
+		f.ExecutionSource, f.AvailableSource = "gitlab", "gitlab" // which alone says that nothing was accepted
+	}
 	s, _ := capacity.Decide(f)
 	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
 		return err

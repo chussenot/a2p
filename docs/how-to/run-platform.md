@@ -20,7 +20,7 @@ scripts/platform.sh status
 In order, `up`:
 
 1. starts the [kind cluster](run-containers.md) if needed, and loads into its node the images,
-   the [image of the Terraform jobs](provide-resources-with-terraform.md) and the image of the
+   the [images of the Terraform jobs](../reference/harness.md#gitlab-pipeline) and the image of the
    attachments' jobs it lacks, as a node cannot
    download; serves Crossplane's packages from a registry container
    ([why](../explanation/decisions/0004-crossplane-packages.md));
@@ -30,15 +30,18 @@ In order, `up`:
 4. gives Argo CD a token that can only read that project;
 5. applies [`platform/root.yaml`](../../platform/root.yaml), from which Argo CD installs the rest;
 6. gives Crossplane's provider its token, and waits until every Application is synced and healthy,
-   except the eight that hold what agents requested: `a2p-groups`
+   except the ten that hold what agents requested: `a2p-groups`
    ([`platform/a2p-groups/`](../../platform/a2p-groups/)), `a2p-caches`
    ([`platform/a2p-caches/`](../../platform/a2p-caches/)), `a2p-redis`
    ([`platform/a2p-redis/`](../../platform/a2p-redis/)), `a2p-postgresql`
    ([`platform/a2p-postgresql/`](../../platform/a2p-postgresql/)), `a2p-mysql`
    ([`platform/a2p-mysql/`](../../platform/a2p-mysql/)), `a2p-rabbitmq`
    ([`platform/a2p-rabbitmq/`](../../platform/a2p-rabbitmq/)), `a2p-kafka`
-   ([`platform/a2p-kafka/`](../../platform/a2p-kafka/)) and `a2p-attachments`
-   ([`platform/a2p-attachments/`](../../platform/a2p-attachments/)).
+   ([`platform/a2p-kafka/`](../../platform/a2p-kafka/)), `a2p-attachments`
+   ([`platform/a2p-attachments/`](../../platform/a2p-attachments/)), and one for each
+   [placement](offer-a-plan.md#prepare-a-placement): `a2p-placement-local`
+   ([`capacity/argocd/local/`](../../capacity/argocd/local/)) and `a2p-placement-local-b`
+   ([`capacity/argocd/local-b/`](../../capacity/argocd/local-b/)).
 
 GitLab takes about 3 minutes for its first start, after 70 seconds to pull and load its image in a
 new session. On a platform that already runs, `up` takes about 10 seconds: it sends what is new and waits until it is
@@ -144,22 +147,28 @@ why it is one container is in
 scripts/gitlab.sh push        # or: mise run gitlab -- push
 ```
 
-It makes an administrator token of `root` and the private project `root/a2p` if they are missing, and
-sends the current branch, the tags, and GitHub's `main` (as `origin` has it: `git fetch origin` first). GitHub
+It makes an administrator token of `root` and the private project `root/a2p` if they are missing. It sends the current branch, GitHub's `main`
+(as `origin` has it: `git fetch origin` first) and, to the branch `pipelines`, the pipeline of what `main` becomes. GitHub
 stays `origin`, and is where this repository's pull requests are merged.
 
 - GitLab's `main` keeps what it has of its own: when both sides moved, `push` makes a merge commit in GitLab.
   Nothing goes back to GitHub, and your work tree is not touched.
 - If somebody merges in GitLab meanwhile, `main` does not move and `push` says so: run it again.
-- If only your branch or a tag is refused, because it was rewritten, `main` is sent all the same, with a warning.
+- If only your branch is refused, because it was rewritten, `main` is sent all the same, with a warning.
 - On a conflict it sends nothing and names the files. Merge `gitlab/main` into a branch, resolve it, and send
   that branch with `GITLAB_MAIN=BRANCH scripts/gitlab.sh push`.
 - Images and packages that the commit needs are loaded before `main` moves.
-- The project gets fast-forward merges without squashing, so that GitLab adds no commit of its own to a request and
-  its author is kept.
+- Tags are not sent, and nobody can make one in `root/a2p`: it could have the name of a branch.
+- The pipeline is what the branch `pipelines` has, so a change of `.gitlab-ci.yml` or of `templates/` counts only once it is on `main` and this
+  command has sent it. When GitLab cannot read it, `main` does not move.
+- The runners of `root/a2p`, the daily schedule and the [settings of the project](../reference/harness.md#gitlab-pipeline) are set again. After somebody
+  changed them in GitLab, `scripts/gitlab.sh project` does this alone.
+- The project merges with a merge commit and without squashing: the author of a request is kept, and what a branch removed and put back on its way
+  [releases nothing](../explanation/decisions/0020-terraform-per-capacity.md).
 
 A push of `main` that changes `terraform/platform/`, the pipeline or
-its template [applies Terraform](provide-resources-with-terraform.md).
+its template [applies that directory](provide-resources-with-terraform.md). One that changes a file in `capacity/terraform/local/`
+[applies those namespaces](../reference/a2p-terraform.md#jobs).
 
 From then on:
 
@@ -235,6 +244,7 @@ is removed from the cluster.
 | The Application or the Deployment of GitLab was deleted | `scripts/platform.sh up`. The volume is still there: no commit can remove it |
 | A commit broke GitLab | [Repair it](#repair-a-gitlab-that-a-commit-broke) |
 | GitLab lost its volume | [Fill the new one from a backup](#save-and-restore-gitlabs-main) |
+| Jobs stay pending: the runners were deleted in GitLab, or their Secret in the cluster | `scripts/gitlab.sh project` |
 
 ### Repair a GitLab that a commit broke
 
@@ -328,7 +338,7 @@ scripts/platform.sh down      # saves GitLab's main and the database, then remov
 The namespaces labelled `app.kubernetes.io/managed-by=terraform` go first, with everything
 in them: no pipeline destroys them. Then the attachments agents requested go, each with a job that drops its
 user in its service; after three minutes, `down` names those that are left and removes them without that job, as their
-services go next. Then the kafka, the rabbitmq, the mysql, the postgresql, the redis and the caches agents requested, the runner and the
+services go next. Then what was made from [offerings](offer-a-plan.md), the kafka, the rabbitmq, the mysql, the postgresql, the redis and the caches agents requested, the runner and the
 groups go, while the provider and GitLab still answer. An `up --no-wait` still at work in the background is stopped.
 
 Removing everything took 2 min 36 s, and the next `up` 7 min 23 s while other checks ran
@@ -357,7 +367,7 @@ GitLab cannot reach the internet either: no import from a URL, no mirroring, no
 outgoing webhook or e-mail. It has no container registry, Pages or agent server for
 Kubernetes.
 
-Its runner takes only jobs tagged `terraform-plan` or `terraform-apply`: any other job stays
+Its runners take only jobs of `root/a2p` tagged `terraform-plan` or `terraform-apply`: any other job stays
 pending. A job has no outbound network either, and its image must be loaded into the node.
 On an arm64 machine, name the arm64 helper image in
 `platform/gitlab-runner/deployment.yaml` first.

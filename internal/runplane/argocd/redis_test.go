@@ -20,12 +20,12 @@ func TestRedis(t *testing.T) {
 		t.Errorf("a2p-redis-orders is %s, in %s", k.ResourceName("orders"), k.Path("orders"))
 	}
 	for body, want := range map[string]string{`{"plan": "large"}`: "small, medium", `{}`: "required", `{"plan": 64}`: "must be a string"} {
-		p, problems := k.Check(raw(t, body))
+		p, problems := k.Check("", raw(t, body))
 		if p != nil || len(problems) != 1 || problems[0].Path != "$.parameters.plan" || !strings.Contains(problems[0].Content, want) {
 			t.Errorf("%s: %v, %v", body, p, problems)
 		}
 	}
-	if _, problems := k.Check(raw(t, `{"plan": "small", "memory_mib": 64}`)); len(problems) != 1 || problems[0].Path != "$.parameters.memory_mib" {
+	if _, problems := k.Check("", raw(t, `{"plan": "small", "memory_mib": 64}`)); len(problems) != 1 || problems[0].Path != "$.parameters.memory_mib" {
 		t.Errorf("a setting of the plan as a parameter: %v", problems)
 	}
 
@@ -73,7 +73,7 @@ func TestRedis(t *testing.T) {
 func TestConnection(t *testing.T) {
 	redis := kind("redis")
 	got, _ := json.Marshal(redis.Connection("orders", capacity.Parameters{"plan": "small"}))
-	if string(got) != `{"host":"redis.a2p-redis-orders.svc","port":6379}` {
+	if string(got) != `{"interface":"redis","attributes":{"host":"redis.a2p-redis-orders.svc","port":6379}}` {
 		t.Errorf("the connection of redis.orders: %s", got)
 	}
 	if without, _ := json.Marshal(redis.Connection("orders", nil)); string(without) != string(got) {

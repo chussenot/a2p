@@ -8,6 +8,17 @@ audience: contributors
 
 Status: Accepted. Changed for the Capacities that agents request by [ADR-0020](0020-terraform-per-capacity.md).
 
+**Note of 2026-12-29**, once ADR-0020 was carried out. The text below stands for what is written by hand in `terraform/platform/`, except:
+
+- GitLab takes the pipeline of every branch from the protected branch `pipelines`, which `scripts/gitlab.sh push` fills. A `.gitlab-ci.yml` or a template
+  that another branch changes has no effect until it was merged and sent.
+- GitLab merges with a merge commit, not by fast-forward.
+- `scripts/gitlab.sh` makes the two runners, not Crossplane. They belong to `root/a2p` and take the jobs of no other project: such a runner needs the
+  number of the project, which a file in Git cannot know.
+- The code of a branch still reaches the plan runner through `terraform/platform/`, but not from the account of a2p: its requests are planned with the
+  code of `main`.
+- A namespace that an agent gets from an offering is not in this state. It has its own.
+
 ## Context
 
 The platform's resources come from manifests that Argo CD applies

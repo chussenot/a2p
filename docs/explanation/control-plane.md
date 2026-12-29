@@ -33,7 +33,7 @@ flowchart LR
 | Desired state | What should exist? | The files on GitLab's `main` | `parameters` |
 | Accepted change | Did the owner agree to this request? | The merge request | `change`, condition `Accepted` |
 | Provisioning operation | Did a tool execute it? | The Terraform pipeline, or Argo CD's synchronisation | condition `Applied` |
-| Observed provider state | What does the tool say of each resource? | Kubernetes, Crossplane, Argo CD | `resources` |
+| Observed provider state | What does the tool say of each resource? | Kubernetes, Crossplane, Argo CD | `resources`, before version `2027-01-01`. Since then only the reason and the message of `Available` |
 | Availability | Can the agent use it now? | The resources themselves, read together | condition `Available`, phase `ready` |
 
 None follows from the one before. A merged request may wait for a runner. A pipeline that passed may be followed by a deletion by hand.
@@ -70,7 +70,7 @@ A change and a release take the same way. An administrator has no other one eith
 
 | Who | Holds | Can | Cannot |
 |---|---|---|---|
-| Agent | A token of a2p, of which the database has the digest only | Ask for the kinds in its policy, within its limits; see and release its own | See another agent's, or learn that they exist; reach GitLab |
+| Agent | A token of a2p, of which the database has the digest only | Ask for the kinds and plans in its policy, within its limits; see and release its own | See another agent's, or learn that they exist; choose or see a placement; reach GitLab |
 | Reader, such as Backstage | A token of a2p for the [catalog](../reference/catalog.md) only, of which the database has the digest | See the Capacities of every agent | Request, change or release one; see a policy, a request or the history; read a Secret |
 | Server | A GitLab account for one project; a database role; a Kubernetes identity that only reads | Create branches and merge requests; record | Merge, approve, close, write to `main`; change an agent, a policy or an event; read a Secret; write to the cluster |
 | Administrator of a2p | A database login of their own | Make, limit, suspend and revoke agents; make and revoke readers; read everything; ask for the release of any Capacity | Get around the merge request; change or remove an event, unless they first remove the trigger that refuses it |
@@ -83,6 +83,32 @@ What a thief of each token could do is in [Run the server](../how-to/run-the-ser
 An agent is recognised by an id that never changes. Its name, its token and its policy can change without a Capacity changing hands, and the name of a
 revoked agent is not given to another one's history.
 
+## What a merged file can do
+
+The owner reads what is merged, and can miss a line. For Argo CD one line is enough: an Application says what is installed, from where, and with which rights. It could follow a
+branch that somebody changes later, without another merge, or give a chart another image. So the cluster itself refuses what a2p would not have written, whoever wrote it:
+
+- **The admission policy `a2p-application`** looks at every new Application and at every change of what one says. The platform's own pass: those that its root Application delivered, which
+  Argo CD notes itself, not those that have a name of the platform. Any other one must come from a listed directory of requests. Its project, repository, revision and chart must
+  be together in the list for that directory. It has only the values that a2p gives this chart, each a whole number or one word, and the name that belongs to them. It installs into this
+  cluster, and has no member that a2p does not write. Nor can it take over the Application of another directory. When the list is missing, everything is refused.
+- **The project `a2p-requests`** holds these directories, and lets them have Applications only. In Argo CD's project `default`, where they were before, a merged file could hold a
+  right for the whole cluster, which a policy on Applications does not see. The project `a2p-groups` does the same for the directory of the groups.
+- **A project for each declared placement**, such as `a2p-local-b`, limits what its Applications install: the kinds of object that the charts have, in the namespaces that they make
+  and those of agents. The Applications of `local` are still in `default`: there the charts alone decide that.
+
+The lists are in [`platform/a2p/applications.yaml`](../../platform/a2p/applications.yaml), not in the configuration of a2p. So a configuration that names another repository installs
+nothing. A list that gets shorter stops nothing that runs, but from then on Argo CD cannot apply a change of it. Without the ConfigMap, the cluster refuses every change of an Application,
+the platform's own included, so Argo CD cannot put it back: apply the file by hand.
+
+This does not cover everything:
+
+- The file of a `gitlab-group` or of a `namespace` is not an Application. A file of a group can hold a group with any values, and only review sees them. A file of a namespace is checked by
+  Terraform's code, or by [the program that runs Terraform](../reference/a2p-terraform.md) when it has a state of its own, and its plan shows what it does.
+- What the jobs of Terraform do is not in the merge request. It comes from the protected branch `pipelines` and from their image, so whoever is a Maintainer
+  of `root/a2p`, or controls GitLab, controls what is applied ([ADR-0020](decisions/0020-terraform-per-capacity.md)).
+- A merged change of `platform/` can change the policy itself. A request of a2p has one file, in a directory of requests: look at the list of files first.
+
 ## Two planes
 
 The *control plane* decides and records: who asks, what a kind is, whether the policy allows it, how a request reaches `main`, and which phase a set of
@@ -94,24 +120,35 @@ control plane makes the phase from the evidence by the same rules for every engi
 
 | Module | Kinds | Executed by | Read from |
 |---|---|---|---|
-| `terraform` | `namespace` | The pipeline of `main` | GitLab, Kubernetes |
+| `terraform` | `namespace` | The pipeline of `main` | GitLab, with what the job published of the Capacity, and Kubernetes |
 | `crossplane` | `gitlab-group` | Argo CD, then Crossplane | Kubernetes, and GitLab for the history of `main` |
 | `argocd` | `cache`, `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` | Argo CD | Kubernetes, and GitLab for the history of `main` |
 
-The contract is the interface `Module` in `internal/runplane`. A kind is added in `internal/capacity` and in the module that executes it. A new engine
-is a new package, one line in `cmd/a2p/modules.go`, and a call of `runplanetest.Run`, the test that every module passes. An engine with a new name also needs a
-version of the capability: the published ones allow only these three as `provisioner` ([ADR-0023](decisions/0023-engine-neutral-capability.md)). The program does not start with
+An *offering* binds a plan of a kind to a module and to *placements*, the places where it can be made. a2p has its own for the placement `local`; the operator declares others in the
+[configuration](../reference/cli.md#offerings), and the policy of an agent opens them. The control plane takes the first placement that the policy lists. It weighs nothing, and takes no other one
+when that is down, for this would be a decision about data. The agent chooses the plan and never sees the placement. Every placement is in one cluster today
+([ADR-0019](decisions/0019-offerings-and-placements.md)).
+
+The contract is the interface `Module` in `internal/runplane` ([what it says of a connection](run-plane/target.md#a-connection)). A kind is added in
+`internal/capacity` and in the module that executes it. A new engine
+is a new package, one line in `cmd/a2p/modules.go`, and a call of `runplanetest.Run`, the test that every module passes. The program does not start with
 a kind that has no module or two.
 
-**Module and format are recorded with each Capacity**, when its request is accepted, and every later step uses what was recorded. A *format* is a number for the
+**Neither needs a version of the capability any more.** Version `2027-01-01` names no engine, and a kind that is added belongs to it
+([ADR-0023](decisions/0023-engine-neutral-capability.md)). The former versions are served as they are, and allow only these three names as `provisioner`. So an engine with another name
+can make only kinds that those versions do not have.
+
+**Module, format and placement are recorded with each Capacity**, when its request is accepted, and every later step uses what was recorded, not what the configuration says by then. A *format* is a number for the
 content of a module's file: other bytes for the same Capacity are a new format. A module reads every format it ever wrote, and no file is rewritten because a newer
-format exists. Each module has one today. A server does not start without the module and the format of every living Capacity, because it could neither
+format exists. The modules `argocd` and `terraform` have two: format 1 for what a2p offers itself, and format 2 for what the operator offers, from which the settings can be read back.
+`crossplane` has one. A server does not start without the module, the format and the placement of every living Capacity, because it could neither
 observe, change nor release it. One that runs already, beside a newer server, would look for a file where it is not and take the Capacity for released: so it leaves alone what it cannot read.
 
 **An execution is what an engine did for a commit of `main`**: a pipeline, or an operation of Argo CD. It counts for a request when its commit contains that of the
 request. So an engine knows nothing of requests, one execution can count for several, and a request can have several, one after the other. The one that counts is
 recorded with the request until that has succeeded, and stays then: every later commit is executed too, and contains the request's. a2p starts, cancels and
-repeats none. The owner does, in the engine. An administrator [reads all of this](../how-to/read-the-history.md); an agent reads the name of the engine, and in its history the pipeline.
+repeats none. The owner does, in the engine. An administrator [reads all of this](../how-to/read-the-history.md). An agent reads in its history that something was executed, and when. Only the versions before
+`2027-01-01` tell it the name of the engine, and the pipeline if there was one.
 
 The reasons are in [ADR-0018](decisions/0018-execution-modules.md), and what comes next in the
 [study](run-plane/index.md).
@@ -133,7 +170,7 @@ The commands: [Recover from a loss](../how-to/recover.md).
 ## What it does not do
 
 - **It approves nothing.** Rules for merging small changes without a person would belong to GitLab.
-- **It repairs nothing.** Argo CD and Crossplane do so continuously, Terraform at the next pipeline. a2p says `drifted`.
+- **It repairs nothing.** Argo CD and Crossplane do so continuously, Terraform at the next apply. a2p says `drifted`.
 - **It does not guess.** If a system does not answer, the phase is `unknown`, and if two records of an owner disagree, nobody owns the Capacity.
 
 The reasons: [ADR-0007](decisions/0007-git-only-writes.md) (two writes), [ADR-0009](decisions/0009-gitlab-gitops-source.md) (GitLab as the source),

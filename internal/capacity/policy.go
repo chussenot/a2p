@@ -12,12 +12,23 @@ const DefaultOpenChanges = 5
 
 // Policy is what an agent may request.
 type Policy struct {
-	MaxOpenChanges int               `json:"max_open_changes"`
-	Kinds          map[string]Limits `json:"kinds"`
+	MaxOpenChanges int `json:"max_open_changes"`
+	// Placements are those where the agent can get something new: without a list, Local only.
+	Placements []string          `json:"placements,omitempty"`
+	Kinds      map[string]Limits `json:"kinds"`
+}
+
+// Opened are the names of the placements that the policy opens. One that the configuration does not
+// have opens nothing.
+func (p *Policy) Opened() []string {
+	if p.Placements == nil {
+		return []string{Local}
+	}
+	return p.Placements
 }
 
 // Limits are those of a kind. A parameter that is not named has the range of the kind, and
-// every value that the kind lists.
+// every value that the code lists: a plan that an operator added must be named.
 type Limits struct {
 	Max map[string]int `json:"max,omitempty"`
 	// Values are those the agent may use, for a parameter with listed values.
@@ -35,10 +46,19 @@ func ParsePolicy(content []byte) (*Policy, error) {
 }
 
 // Check refuses a policy that names an unknown kind or parameter, or that lists values which
-// cannot be: none, one that the kind does not list, or some for a parameter without listed values.
+// cannot be: none, one that the kind does not list, or some for a parameter without listed values. The
+// plans and placements that a server has are in its configuration: of those only the form is checked.
 func (p *Policy) Check() error {
 	if p.MaxOpenChanges < 1 {
 		return errors.New("max_open_changes must be at least 1")
+	}
+	if p.Placements != nil && len(p.Placements) == 0 {
+		return errors.New("placements is an empty list, which allows nothing")
+	}
+	for i, name := range p.Placements {
+		if !wordPattern.MatchString(name) || slices.Contains(p.Placements[:i], name) {
+			return fmt.Errorf("placements: %q cannot be the name of one, or is there twice", name)
+		}
 	}
 	if len(p.Kinds) == 0 {
 		return errors.New("kinds is missing")
@@ -66,11 +86,24 @@ func (p *Policy) Check() error {
 				return fmt.Errorf("%s: the values of %s are an empty list, which allows nothing", name, parameter)
 			}
 			for _, value := range values {
-				if !slices.Contains(k.Parameters[i].Values, value) {
+				if !slices.Contains(k.Parameters[i].Values, value) && (parameter != planName || !wordPattern.MatchString(value)) {
 					return fmt.Errorf("%s: %s has no value %q", name, parameter, value)
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// Foreign are the plans that a policy names and the code does not have, each as redis.tiny. They can be
+// those of a configuration, or typing errors.
+func (p *Policy) Foreign() (plans []string) {
+	for _, k := range kinds {
+		for _, plan := range p.Kinds[k.Name].Values[planName] {
+			if !slices.Contains(k.plans(), plan) {
+				plans = append(plans, k.Name+"."+plan)
+			}
+		}
+	}
+	return plans
 }

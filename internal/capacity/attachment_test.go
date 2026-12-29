@@ -79,16 +79,16 @@ func TestAttachmentParameters(t *testing.T) {
 		content, _ := json.Marshal(p)
 		return raw(t, string(content))
 	}
-	if p, problems := k.Check(body(func(map[string]any) {})); len(problems) > 0 || !reflect.DeepEqual(p, attached) {
+	if p, problems := k.Check("", body(func(map[string]any) {})); len(problems) > 0 || !reflect.DeepEqual(p, attached) {
 		t.Fatalf("%v, %v", p, problems)
 	}
 	for _, alias := range []string{"a", "c-1", "a2345678901234567890"} {
-		if _, problems := k.Check(body(func(p map[string]any) { p["alias"] = alias })); len(problems) > 0 {
+		if _, problems := k.Check("", body(func(p map[string]any) { p["alias"] = alias })); len(problems) > 0 {
 			t.Errorf("the alias %q: %v", alias, problems)
 		}
 	}
 	addLater(t) // attachable too
-	if _, problems := k.Check(body(func(p map[string]any) { p["service"] = "later.orders" })); len(problems) > 0 {
+	if _, problems := k.Check("", body(func(p map[string]any) { p["service"] = "later.orders" })); len(problems) > 0 {
 		t.Errorf("a service of another attachable kind: %v", problems)
 	}
 	for name, values := range map[string][]any{
@@ -99,7 +99,7 @@ func TestAttachmentParameters(t *testing.T) {
 		"rotation":  {0, -1, 1000001, "1", nil},
 	} {
 		for _, value := range values {
-			p, problems := k.Check(body(func(p map[string]any) {
+			p, problems := k.Check("", body(func(p map[string]any) {
 				if p[name] = value; value == nil {
 					delete(p, name)
 				}
@@ -109,10 +109,10 @@ func TestAttachmentParameters(t *testing.T) {
 			}
 		}
 	}
-	if _, problems := k.Check(body(func(p map[string]any) { p["password"] = "x" })); len(problems) != 1 || problems[0].Path != "$.parameters.password" {
+	if _, problems := k.Check("", body(func(p map[string]any) { p["password"] = "x" })); len(problems) != 1 || problems[0].Path != "$.parameters.password" {
 		t.Errorf("a parameter more: %v", problems)
 	}
-	if _, problems := k.Check(body(func(p map[string]any) { p["service"], p["alias"] = "cache.orders", "Cache" })); len(problems) != 2 {
+	if _, problems := k.Check("", body(func(p map[string]any) { p["service"], p["alias"] = "cache.orders", "Cache" })); len(problems) != 2 {
 		t.Errorf("two faults are not both reported: %v", problems)
 	}
 }

@@ -25,8 +25,19 @@ func (t *requestTest) of(agent *store.Agent, action, kind, name string, p capaci
 		t.Fatal(err)
 	}
 	a.Kind, a.Seen, a.Fingerprint, a.Parameters = kind, seen, sum(action+kind+name), nil
-	if action != capacity.Release {
-		a.Parameters = p
+	if action == capacity.Release {
+		return a
+	}
+	a.Parameters, a.Named = p, map[string]string{}
+	for _, reference := range capacity.Lookup(kind).References(p) { // as the server found it
+		if reference.Kind == nil {
+			continue
+		}
+		if named, err := store.LatestRequest(t.Context(), t.server, reference.Kind.Name, reference.Name); err != nil {
+			t.Fatal(err)
+		} else if named != nil {
+			a.Named[reference.Parameter] = named.CapacityUID
+		}
 	}
 	return a
 }
