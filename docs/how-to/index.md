@@ -17,6 +17,7 @@ audience: contributors
 - [Prepare an AWS account](prepare-an-aws-account.md)
 - [Prepare a project of Google Cloud](prepare-a-gcp-project.md)
 - [Make Capacities in AWS with Crossplane](make-with-crossplane-on-aws.md)
+- [Make Capacities in Google Cloud with Crossplane](make-with-crossplane-on-gcp.md)
 - [Repair a Capacity that Terraform makes](repair-a-terraform-capacity.md)
 - [Run the database](run-the-database.md)
 - [Run the server](run-the-server.md)

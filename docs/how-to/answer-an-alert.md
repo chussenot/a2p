@@ -56,6 +56,7 @@ dist/a2p capacity list             # which one: the phase, and since when it was
 | `argocd` | [Its Application](run-the-server.md#repair-a-capacity-that-failed): a pod that is not scheduled, a volume that is not made |
 | `crossplane` | The conditions of its managed resource, and [Crossplane's token](run-platform.md#renew-the-tokens) |
 | `crossplane-aws` | [What AWS answered](make-with-crossplane-on-aws.md#when-something-is-wrong) |
+| `crossplane-gcp` | [What Google answered](make-with-crossplane-on-gcp.md#when-something-is-wrong) |
 
 A release that takes days usually waits for something in the namespace that somebody else made, or for a [service that an attachment still needs](run-the-server.md#end-an-attachment-that-cannot-be-removed).
 

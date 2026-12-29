@@ -44,6 +44,13 @@ This is for the administrator of the project. It is done once, with your own rig
 
    Leave `cluster_issuer` out for GKE.
 
+   When [Crossplane](make-with-crossplane-on-gcp.md) makes Capacities here too, add `crossplane = true`. It is then trusted in the cluster of `cluster_issuer`. When it runs in another one, and always with GKE, give the issuer of that one as `crossplane_issuer`,
+   where Google can read its keys. The cluster says which it is:
+
+   ```bash
+   kubectl get --raw /.well-known/openid-configuration | jq -r .issuer
+   ```
+
 2. Sign in, and enable the two services that the rest needs:
 
    ```bash
@@ -66,12 +73,13 @@ This is for the administrator of the project. It is done once, with your own rig
 | The pool `a2p-workloads`, not for GKE | The pods of the cluster, in the namespaces `a2p-ns-*` |
 | The account `a2p-plan` | A job of any branch of the project that plans, or the daily look. It reads the settings of buckets and the states, never another object |
 | The account `a2p-apply` | A job of protected `main` that applies. It makes and removes buckets, and on `a2p-os-*` it can give and take the two roles that an `access` can have, and no other |
+| The pool and the account `a2p-crossplane`, only with `crossplane = true` | The provider of Crossplane in that cluster, by the one ServiceAccount it has. It can do to buckets what `a2p-apply` can, reads no state, and cannot list the buckets of the project |
 | The bucket `a2p-state-<project>-<region>` | A state for each Capacity, and its lock. What is deleted there can be brought back for 90 days |
 | Six policies of the project | No bucket with another name or in another region, none that is public or has rights on single objects, no plain HTTP, no keys of service accounts, no HMAC keys |
 
 What [each account may do](../../terraform/tests/bootstrap/gcp/rights.json) is a file for a review.
 
-**What a stolen `a2p-apply` could do.** Google limits which roles it gives, not to whom. So it can open the buckets of this placement to anyone it knows, and reach nothing else of the project. The policy
+**What a stolen `a2p-apply` or `a2p-crossplane` could do.** Google limits which roles it gives, not to whom. So it can open the buckets of this placement to anyone it knows, and reach nothing else of the project. The policy
 `iam.managed.allowedPolicyMembers` closes this. It is not set here, because it needs the list of all who have rights in the project.
 
 ## Give it to the pipeline

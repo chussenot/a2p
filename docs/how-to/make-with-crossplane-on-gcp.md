@@ -1,0 +1,109 @@
+---
+title: Make Capacities in Google Cloud with Crossplane
+description: Add a placement in a project of Google Cloud whose buckets and grants Crossplane makes, offer it, read what is wrong, and take the placement away.
+audience: maintainers
+---
+
+# Make Capacities in Google Cloud with Crossplane
+
+**Unproven.** No project of Google Cloud has seen what is on this page, and no cluster has run it. The charts were compared with the root modules of Terraform, and Terraform's provider for Google, on which Crossplane's is built, ran against a stand-in.
+
+The module `crossplane-gcp` makes the same buckets and grants as [`terraform-gcp`](prepare-a-gcp-project.md), and an agent cannot tell them apart. When to choose it is as [on AWS](make-with-crossplane-on-aws.md).
+
+## Before you begin
+
+- [Prepare the project](prepare-a-gcp-project.md), with `crossplane = true` in its file. For GKE, `crossplane_issuer` too.
+- **Use a cluster that has nothing else that matters**, for [the same reason](make-with-crossplane-on-aws.md#before-you-begin) as on AWS. Here all placements of a cluster have one identity too: the provider's ServiceAccount can become `a2p-crossplane` in each of their projects.
+- The provider needs two pods, with up to 1 GiB each.
+
+## Add the placement
+
+1. In a checkout, on a branch, name the placement, the project, its number, and the audience of the pods that will use the buckets:
+
+   ```bash
+   number="$(gcloud projects describe example-a2p-dev --format='value(projectNumber)')"
+   audience="$(terraform -chdir=terraform/bootstrap/gcp output -raw audience)"
+   scripts/placement.sh crossplane-gcp gcp-dev-eu example-a2p-dev "$number" "$audience"
+   ```
+
+   This writes the pool of these pods into the chart of an access, where no request can change it. Commit that.
+
+2. Run the same command again. It writes the placement, which has the charts of the last commit. Read the files with `git status` and `git diff`. The credentials in `platform/gcp-provider/places.yaml` have no secret, and must be those that the project gives:
+
+   ```bash
+   terraform -chdir=terraform/bootstrap/gcp output -raw crossplane | jq .
+   ```
+
+   Commit the files, and check them:
+
+   ```bash
+   scripts/platform_test.sh && scripts/placement_test.sh
+   ```
+
+3. [Merge and send them](run-platform.md#change-what-runs). The packages are loaded with the push. Go on when these three are `Synced` and `Healthy`:
+
+   ```bash
+   kubectl --context kind-a2p -n argocd get applications gcp-provider placement-gcp-dev-eu a2p-placement-gcp-dev-eu
+   ```
+
+A name means one place for ever: the script refuses one that exists.
+
+## Offer it
+
+In the [configuration](../reference/cli.md#offerings) of every server. The first three members of `crossplane-gcp` are those of the line that the script added to `platform/a2p/applications.yaml`, here with the commit `3f9a…`. The other two are what you gave to the script.
+
+```json
+"placements": [
+  {"name": "gcp-dev-eu", "provider": "gcp", "account": "example-a2p-dev", "region": "europe-west1", "residency": "eu", "environment": "development",
+   "crossplane-gcp": {"project": "a2p-gcp-dev-eu", "repository": "http://gitlab.gitlab.svc/root/a2p.git", "revision": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f0a9b8c7",
+     "audience": "//iam.googleapis.com/projects/210987654321/locations/global/workloadIdentityPools/a2p-workloads/providers/cluster", "number": "210987654321"}}
+],
+"offerings": [
+  {"kind": "object-storage", "plan": "gcs-standard", "module": "crossplane-gcp", "placements": ["gcp-dev-eu"],
+   "description": "Private, encrypted, former versions stay for 30 days", "settings": {"expire_noncurrent_days": 30, "soft_delete_days": 30}},
+  {"kind": "access", "module": "crossplane-gcp", "placements": ["gcp-dev-eu"]}
+]
+```
+
+Then [open both kinds to an agent](offer-a-plan.md#open-it-to-an-agent). Later charts, other settings and a change from `terraform-gcp` are as [on AWS](make-with-crossplane-on-aws.md#offer-it).
+
+## When something is wrong
+
+`dist/a2p capacity show` has the message of Crossplane. An agent does not read one that names the project, its number or the placement: that is in the log of the server. What Crossplane knows, for a storage called `stems` and an access called `encoder` that reads it:
+
+```bash
+kubectl --context kind-a2p -n a2p-place-gcp-dev-eu describe buckets.storage.gcp.m.upbound.io a2p-os-stems
+kubectl --context kind-a2p -n a2p-place-gcp-dev-eu describe bucketiammembers.storage.gcp.m.upbound.io a2p-acc-encoder-read-only
+```
+
+| It says | Do |
+|---|---|
+| `degraded`, and an error about a token or credentials | Google does not trust the provider: compare the issuer of the cluster, and `platform/gcp-provider/places.yaml`, with the output `crossplane` of the bootstrap |
+| `degraded`, with an error 403 | The account lacks a right, or somebody else has a bucket of this name and it cannot be read. The row below is about one that can |
+| `degraded`, and in the log that the bucket is `in the project` of another number | Somebody made a bucket of this name before. Names are those of the whole world. Nobody gets an access to it. Release the Capacity, and request another one |
+| `degraded`, and `with the labels of something else` | The bucket in the project belongs to another Capacity. Look at the ids in both files |
+| `drifted` after a change of the role, for more than some minutes | The grant of the former role is still there: read what its object says, `a2p-acc-encoder-read-write` |
+| `unknown` for every storage | The provider does not run. It translates between the versions of a `Bucket`, so the cluster cannot read one without it |
+| `failed` with `release_failed`, and that the bucket is not empty | Empty it, with all versions, as an administrator of the project. The release then ends by itself |
+| `failed` with `release_failed`, and `never had it whole` | [Put it back](make-with-crossplane-on-aws.md#a-release-without-a-proof), as on AWS |
+
+## Upgrade the provider
+
+Change the version of both packages in [`platform/gcp-provider/provider.yaml`](../../platform/gcp-provider/provider.yaml) together, as [on AWS](make-with-crossplane-on-aws.md#upgrade-the-providers). Read
+[the release notes](https://github.com/crossplane-contrib/provider-upjet-gcp/releases).
+
+After the loss of the cluster, everything is as [on AWS](make-with-crossplane-on-aws.md#after-the-loss-of-the-cluster).
+
+## Take it away
+
+1. [Release everything in it](offer-a-plan.md#take-it-away), and remove it from the configuration of every server.
+2. In one commit, remove `platform/apps/a2p-placement-gcp-dev-eu.yaml`, `platform/apps/placement-gcp-dev-eu.yaml`, `platform/access-gcp/files/pools/gcp-dev-eu`, `capacity/crossplane-gcp/gcp-dev-eu/`, its key in
+   `platform/gcp-provider/places.yaml` and its line in `platform/a2p/applications.yaml`. Send it, and wait until both Applications are gone.
+3. If it was the last one, remove `platform/apps/gcp-provider.yaml` with a second commit. The provider goes, with its kinds.
+4. No commit removes the two namespaces, because they say what Google has or had. Once you need the records of the releases no more:
+
+   ```bash
+   kubectl --context kind-a2p delete namespace a2p-place-gcp-dev-eu a2p-jobs-gcp-dev-eu
+   ```
+
+`scripts/platform.sh down` stops while a Capacity of such a placement lives, because Crossplane would delete it in Google Cloud too.
