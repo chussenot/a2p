@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/runplane/terraform"
@@ -229,6 +230,22 @@ func (p *project) version(n int, changes ...string) {
 	}
 }
 
+// holds makes the lock of a state that of a job which took it so long ago, and gives the one that was there.
+func (p *project) holds(uid string, ago time.Duration) (former []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	former = p.locks[uid]
+	p.locks[uid] = fmt.Appendf(nil, `{"ID": "11111111-1111-1111-1111-111111111111", "Operation": "OperationTypeApply", "Who": "job@one", "Version": "1.17.3", "Created": %q, "Path": ""}`,
+		time.Now().Add(-ago).UTC().Format(time.RFC3339Nano))
+	return former
+}
+
+func (p *project) free(uid string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.locks, uid)
+}
+
 func (p *project) pods(want string) {
 	p.Helper()
 	q := p.get(quota)
@@ -442,6 +459,45 @@ func TestReleases(t *testing.T) {
 			p.must(0, "finish")
 			gone(p)
 		}},
+		{"removed by a job that could not say so, and put back", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			var removed atomic.Bool
+			p.when(func(call string) int {
+				if call == "DELETE /api/v1/namespaces/a2p-ns-team-a" {
+					removed.Store(true)
+				} else if removed.Load() && call == "GET /apis/apiextensions.k8s.io/v1/customresourcedefinitions" {
+					return 503
+				}
+				return 0
+			})
+			p.push(1, team, "")
+			p.when(nil)
+			// Its data are gone, so an empty one with the same id would be a lie.
+			p.push(1, team, namespace("team-a", a, 5, 1))
+			p.says(a, "failed, limit_range=absent, namespace=absent, resource_quota=absent, kubernetes_namespace_v1.this held data and was deleted: it is not made again, that needs a release and a new request")
+			p.push(0, team, "")
+			gone(p)
+		}},
+		{"unreadable when it was removed", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.push(1, team, namespace("team-a", a, 5, 1)+"}")
+			p.pods("5")
+			p.push(0, team, "")
+			gone(p)
+			if log := p.push(1, file("team-b"), "{"); !strings.Contains(log, file("team-b")+" has no uid") {
+				p.Error(log)
+			}
+			if log := p.push(1, file("team-b"), ""); !strings.Contains(log, file("team-b")+" was removed, and never had a uid") {
+				p.Error(log)
+			}
+		}},
+		{"unreadable when it was removed, and never carried out", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.commit(team, "{")
+			p.commit(team, "")
+			p.must(0, "finish")
+			gone(p)
+		}},
 		{"in use by one of format 1", func(p *project) {
 			attachment, err := os.ReadFile("../../internal/capacity/testdata/files/platform/a2p-attachments/x0.json")
 			if err != nil {
@@ -480,7 +536,15 @@ func TestReleases(t *testing.T) {
 			killed(p)
 			p.must(1, "apply", "--before="+zeros)
 			p.says(a, "failed, limit_range=matching working, namespace=matching working, resource_quota=absent, Error acquiring the state lock")
-			p.limit = "0s"
+			p.holds(a, 2*time.Hour)
+			p.when(func(call string) int {
+				if call != "UNLOCK /state/"+a {
+					return 0
+				}
+				p.when(nil)
+				p.free(a) // another job has just done it
+				return 409
+			})
 			if released {
 				p.push(0, team, "")
 				gone(p)
@@ -512,10 +576,54 @@ func TestNewestMain(t *testing.T) {
 			return 0
 		})
 	}
+	// waiting runs once, while the job of a push waits for a lock that somebody holds who changes nothing.
+	waiting := func(p *project, beside func(j *project)) {
+		p.holds(a, 0)
+		var begun atomic.Bool
+		p.when(func(made string) int {
+			if made == "LOCK /state/"+a && begun.CompareAndSwap(false, true) {
+				p.when(nil)
+				p.free(a)
+				p.git("", "clone", "--quiet", "origin", "beside")
+				j := *p
+				j.clone = "beside"
+				beside(&j)
+				p.holds(a, 0)
+				p.when(func(made string) int {
+					if made == "LOCK /state/"+a {
+						p.free(a)
+					}
+					return 0
+				})
+			}
+			return 0
+		})
+	}
 	for _, c := range []struct {
 		name string
 		do   func(p *project)
 	}{
+		{"changed back while a job waits", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.must(0, "apply") // from here on, nothing to do does not write the state
+			waiting(p, func(j *project) {
+				j.push(0, team, namespace("team-a", a, 5, 1))
+				j.says(a, whole)
+			})
+			p.push(0, team, namespace("team-a", a, 10, 1))
+			p.pods("5")
+		}},
+		{"put back while the job of its release waits", func(p *project) {
+			p.push(0, team, namespace("team-a", a, 5, 1))
+			p.must(0, "apply")
+			waiting(p, func(j *project) {
+				j.push(0, team, namespace("team-a", a, 5, 1))
+				j.says(a, whole)
+			})
+			p.push(0, team, "")
+			p.says(a, whole)
+			p.pods("5")
+		}},
 		{"older pipeline last", func(p *project) {
 			p.push(0, team, namespace("team-a", a, 5, 1))
 			before := p.git("author", "rev-parse", "HEAD")
@@ -647,14 +755,23 @@ func TestNewestMain(t *testing.T) {
 		{"documents in the repository", func(p *project) {
 			p.push(0, team, namespace("team-a", a, 5, 1))
 			forged := filepath.Join(p.dir, "evidence", uid(7)+".json")
-			if err := os.WriteFile(forged, []byte("{}"), 0o600); err != nil {
-				p.Fatal(err)
+			forge := func() {
+				if err := os.WriteFile(forged, []byte("{}"), 0o600); err != nil {
+					p.Fatal(err)
+				}
 			}
+			forge()
 			p.must(0, "refresh")
 			if _, err := os.Stat(forged); err == nil {
 				p.Error("a document that was in the repository is published")
 			}
 			p.says(a, whole)
+			forge()
+			p.place = "{"
+			p.must(1, "refresh")
+			if _, err := os.Stat(forged); err == nil {
+				p.Error("a job that could not begin publishes a document that was in the repository")
+			}
 		}},
 		{"another id in the same file", func(p *project) {
 			p.push(0, team, namespace("team-a", a, 5, 1))
@@ -736,7 +853,7 @@ func TestLooks(t *testing.T) {
 			delete(p.objects, "/api/v1/namespaces/"+quota)
 			delete(p.objects, "/api/v1/namespaces/a2p-ns-team-a/limitranges/defaults")
 			p.push(1, file("team-b"), namespace("team-b", uid(2), 5, 1), team, namespace("team-a", a, 6, 1))
-			p.says(a, "failed, limit_range=absent, namespace=absent, resource_quota=absent, kubernetes_namespace_v1.this held data and was deleted by somebody else: it is not made again, that needs a release and a new request")
+			p.says(a, "failed, limit_range=absent, namespace=absent, resource_quota=absent, kubernetes_namespace_v1.this held data and was deleted: it is not made again, that needs a release and a new request")
 			p.says(uid(2), whole)
 			p.must(0, "refresh")
 			p.says(a, "succeeded, limit_range=absent, namespace=absent, resource_quota=absent")
@@ -875,6 +992,64 @@ func TestPlan(t *testing.T) {
 	}
 	if p.wrote("") != writes {
 		t.Error("a plan has written")
+	}
+}
+
+// What a merge does can be more than what the branch seems to change, and less than what tells it from main.
+func TestPlanOfAMerge(t *testing.T) {
+	p := newProject(t)
+	mine, old := file("mine"), p.git("author", "rev-parse", "HEAD")
+	p.push(0, file("victim"), strings.Replace(namespace("victim", uid(1), 5, 1), owner, other, 1))
+	victims := p.git("author", "rev-parse", "HEAD")
+	plan := func(code int, commit string, wants ...string) {
+		p.Helper()
+		p.git("author", "push", "--quiet", "--force", "origin", commit+":refs/heads/work")
+		p.git("author", "checkout", "--quiet", "main")
+		p.git("job", "fetch", "--quiet", "origin", "work")
+		log := p.must(code, "plan", "--commit="+commit)
+		for _, want := range wants {
+			if !strings.Contains(log, want) {
+				p.Errorf("the log does not say %q:\n%s", want, log)
+			}
+		}
+	}
+	// A branch that lacks what main got since is no release of it.
+	p.git("author", "checkout", "--quiet", "-B", "one", old)
+	p.change(mine, namespace("mine", uid(2), 5, 1))
+	first := p.git("author", "rev-parse", "HEAD")
+	plan(0, first, "Plan: 3 to add, 0 to change, 0 to destroy.", "plan: 1 of 1")
+
+	p.git("author", "merge", "--quiet", "--no-ff", "--no-edit", "one")
+	p.git("author", "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	p.must(0, "apply")
+	// The next one says that it knows the file of the other agent, and lacks it. Seen from its newest base it has one line more.
+	p.git("author", "checkout", "--quiet", "-B", "two", first)
+	p.change(mine, namespace("mine", uid(2), 6, 1))
+	plan(1, p.git("author", "commit-tree", "HEAD^{tree}", "-p", first, "-p", victims, "-m", "more pods"),
+		"namespace.victim will be released", "Plan: 0 to add, 0 to change, 3 to destroy.", "the branch has merges")
+
+	p.push(0, mine, namespace("mine", uid(2), 7, 1))
+	p.git("author", "checkout", "--quiet", "two")
+	plan(1, p.git("author", "rev-parse", "HEAD"), "it cannot be merged")
+}
+
+// A job ends before GitLab does it, so that it gives back its lock and keeps its documents.
+func TestTimeLimit(t *testing.T) {
+	p := newProject(t)
+	a := uid(1)
+	p.push(0, file("team-a"), namespace("team-a", a, 5, 1))
+	p.limit = "5s"
+	p.when(func(call string) int {
+		if strings.HasPrefix(call, "PATCH") {
+			time.Sleep(6 * time.Second)
+		}
+		return 0
+	})
+	if log := p.push(1, file("team-a"), namespace("team-a", a, 6, 1)); !strings.Contains(log, "the job was stopped after 0 of 1") {
+		t.Error(log)
+	}
+	if p.locks[a] != nil {
+		t.Errorf("the lock stays: %s", p.locks[a])
 	}
 }
 

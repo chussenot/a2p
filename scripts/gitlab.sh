@@ -210,13 +210,17 @@ make_project() {
 # What limits root/a2p. Its pipeline is the one of the branch `pipelines`, whatever another branch has, and nobody sets
 # variables for it. An apply does only what its push changed, so none is canceled for a newer one. Only its own runners
 # take its jobs, and no fork has jobs. A merge makes a merge commit: what a branch removed and put back on its way was
-# never on main, and a2p-terraform relies on that. No squashing, which would replace the author of an agent's request.
+# never on main, and a2p-terraform relies on that. The message of that commit has no words of the request: "[skip ci]"
+# there would keep it from being applied. Nothing is merged whose pipeline failed, was skipped or is missing: the plan
+# is what says that a merge does more than GitLab shows. No squashing, which would replace the author of an agent's request.
 # Nobody makes a tag: one could have the name of a branch. The subject of an identity token has the number of the
 # project whose job runs: a path can have been another project's, and for such a one GitLab gives no token.
 limit_project() {
   local project
   project="$(api projects/root%2Fa2p | jq .id)"
   api "projects/$project" --request PUT --data merge_method=merge --data squash_option=never \
+    --data only_allow_merge_if_pipeline_succeeds=true --data allow_merge_on_skipped_pipeline=false \
+    --data-urlencode "merge_commit_template=Merge branch '%{source_branch}' into '%{target_branch}'"$'\n\n''See merge request %{full_reference}' \
     --data ci_config_path=.gitlab-ci.yml@root/a2p:pipelines --data ci_pipeline_variables_minimum_override_role=no_one_allowed \
     --data auto_cancel_pending_pipelines=disabled --data shared_runners_enabled=false --data group_runners_enabled=false \
     --data forking_access_level=disabled --data 'ci_id_token_sub_claim_components[]=job_project_id' \

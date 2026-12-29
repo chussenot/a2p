@@ -988,7 +988,9 @@ def states(stage):
     with owner.paused():
         owner.merge(changed(p, 10))
         stage.reaches(p, "provisioning (awaiting_execution)")
-        owner.merge(changed(p, 20))
+        twenty = changed(p, 20)
+        stage.api("PUT", f"{project}/merge_requests/{twenty}", {"title": "chore: twenty pods [skip ci]"})  # no word of a request keeps it from its apply
+        owner.merge(twenty)
         owner.merge(stage.submit("alice", "POST", path, namespace("e2e-r")))
         stage.reaches(r, "provisioning (awaiting_execution)")
         owner.merge(stage.submit("alice", "POST", f"{path}/{r}/release"))
@@ -1084,6 +1086,8 @@ def states(stage):
     check("nothing of the branch ran", not any("e2e-ran-42" in log for log in logs.values()), logs)
     check(f"the plan of the platform is that of main, and the file without an id is refused: {jobs['plan local']['status']}",
           (jobs["plan terraform/platform"]["status"], jobs["plan local"]["status"]) == ("success", "failed") and "e2e-x.json has no uid" in logs["plan local"], logs)
+    status, text, _ = stage.api.status("PUT", f"{project}/merge_requests/{number}/merge")
+    check(f"nobody merges what its plan refuses: {status}", status == 405, text)
     owner.close(number)
     stage.api("DELETE", f"{project}/repository/branches/a2p%2Fe2e-code")
     status, text, _ = stage.api.status("POST", f"{project}/pipeline", {"ref": "main", "variables": [{"key": "A2P_PLACE", "value": "{}"}]})
