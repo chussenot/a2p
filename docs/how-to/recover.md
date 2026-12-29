@@ -40,6 +40,7 @@ The cluster also saves the database [every night](run-the-database.md#back-up-an
 | GitLab's volume | [Fill the new one from the backup](run-platform.md#save-and-restore-gitlabs-main), then [tell a2p](run-the-database.md#after-gitlab-was-made-again) |
 | The service of an attachment, for good | [End the attachment by hand](run-the-server.md#end-an-attachment-that-cannot-be-removed) once its release is merged |
 | The cluster | All of it, [below](#the-whole-cluster) |
+| [Another cluster](add-a-cluster.md) that a2p reads | It alone, [below](#another-cluster) |
 | A credential, to a thief | [What it could do, and how to end it](run-the-server.md#if-a-token-of-the-server-is-stolen) |
 
 ## The whole cluster
@@ -69,6 +70,16 @@ The cluster also saves the database [every night](run-the-database.md#back-up-an
 
    Every attachment has another password. One whose namespace or service was made after its last attempt is `degraded`:
    [make Argo CD deliver it](run-the-server.md#repair-a-degraded-attachment).
+
+## Another cluster
+
+The first cluster goes on, and what was in this one is `unknown` until it is back:
+
+1. [Prepare it](add-a-cluster.md#prepare-the-cluster) as for the first time. What is in the repository is still there; the tokens of its Argo CD and of its runners were in the cluster, so make new ones. Argo CD
+   then makes again, empty, what is on `main`.
+2. If it had a `namespace`, start a pipeline of `main` in GitLab. Its job `apply` makes them all again.
+3. [Correct its address, authority and token](add-a-cluster.md#change-it) under the same name.
+4. Compare, and repair each `degraded` attachment, as for [the whole cluster](#the-whole-cluster).
 
 ## What nobody can bring back
 
