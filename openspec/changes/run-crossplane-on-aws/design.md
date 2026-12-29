@@ -49,7 +49,7 @@ Only the platform writes a `ProviderConfig`. The `AppProject` of a placement all
 
 ## Evidence
 
-Execution is that of `argocd`: the parent Application delivered the file, then the Application synchronised it. Resources are the managed resources, read live by the names the chart gives:
+Execution is that of `argocd`: the parent Application delivered the file, then the Application synchronised it. While a managed resource is absent and the Application is still at work, the phase is `provisioning`, and `failed` when it gave up: only what is absent after that has `drifted`. Resources are the managed resources, read live by the names the chart gives:
 
 | Crossplane says | State | Health |
 |---|---|---|

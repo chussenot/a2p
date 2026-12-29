@@ -117,6 +117,19 @@ func argo(t *testing.T, l runplane.Look, application bool) cluster {
 	return c
 }
 
+// installing is an Application that has not made its resources, and what became of its operation.
+func installing(phase string) func(cluster) {
+	return func(c cluster) {
+		for path, application := range c {
+			if strings.Contains(path, "/applications/") && !strings.Contains(path, "a2p-placement-") {
+				status := at(application, "status")
+				at(status, "sync")["status"], at(status, "health")["status"] = "OutOfSync", "Missing"
+				status["operationState"] = map[string]any{"phase": phase, "message": "the job begin failed", "syncResult": map[string]any{"source": at(application, "spec", "source")}}
+			}
+		}
+	}
+}
+
 // judged is what a2p says of a Capacity in a cluster.
 func judged(t *testing.T, l runplane.Look, c cluster) (runplane.Evidence, capacity.Status) {
 	t.Helper()

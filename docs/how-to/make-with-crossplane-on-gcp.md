@@ -82,7 +82,8 @@ kubectl --context kind-a2p -n a2p-place-gcp-dev-eu describe bucketiammembers.sto
 | `degraded`, with an error 403 | The account lacks a right, or [somebody else has a bucket of this name](#a-bucket-of-somebody-else) and it cannot be read. The row below is about one that can |
 | `degraded`, and in the log that the bucket is `in the project` of another number | Somebody made a bucket of this name before. Names are those of the whole world. Nobody gets an access to it. [Release the Capacity, and end the release yourself](#a-bucket-of-somebody-else) |
 | `degraded`, and `with the labels of something else` | A file has the name and the id of a bucket that another file made. You see this for a moment only: Crossplane writes the labels of the file on the bucket, and then counts it as that of the file. Find the commit that added the file. Do not simply remove it: Crossplane would delete the bucket if it is empty |
-| `drifted` after a change of the role, for more than some minutes | The grant of the former role is still there: read what its object says, `a2p-acc-encoder-read-write` |
+| `provisioning`, of an access, for more than some minutes | Google has not said whose the bucket is, and nobody gets an access before. Look at the storage: while it is `degraded`, its reason is that of the access too |
+| `drifted` after a change of the role | The grant of the former role is still there: read what its object says, `a2p-acc-encoder-read-write` |
 | `unknown` for every storage | The provider does not run. It translates between the versions of a `Bucket`, so the cluster cannot read one without it |
 | `failed` with `release_failed`, and that the bucket is not empty | Empty it, with all versions, as an administrator of the project. The release then ends by itself |
 | `failed` with `release_failed`, and `never had it whole` | [Put it back](make-with-crossplane-on-aws.md#a-release-without-a-proof), as on AWS |

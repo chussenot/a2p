@@ -5127,13 +5127,13 @@ def crossplane_offline(stage, cloud):
             time.sleep(20)  # it looks every 5 seconds
             now = stage.phase(identity)
             check(f"no grant is made while Google has not said whose the bucket is, and a2p says {now}",
-                  first_job(job[0]) == job[1] and not any(managed(identity)) and not now.startswith("ready"), (first_job(job[0]), managed(identity)))
+                  first_job(job[0]) == job[1] and not any(managed(identity)) and now.startswith("provisioning (executing)"), (first_job(job[0]), managed(identity)))
             bucket = managed(storage)[0]
             read = {"projectNumber": int(NUMBER), "labels": bucket["spec"]["forProvider"]["labels"]}
             kubectl("patch", cloud.kinds["object-storage"][0], bucket["metadata"]["name"], "-n", cloud.place, "--subresource=status", "--type=merge", "-p", json.dumps({"status": {"atProvider": read}}))
             say("    the provider has read the bucket: written by hand, as nobody answers it")
         seen = stage.reaches(identity, "degraded (provider_error)", 420)
-        check(f"{identity} was never ready", not any(phase.startswith("ready") for phase in seen), seen)
+        check(f"{identity} was never ready, nor drifted", not any(phase.startswith(("ready", "drifted")) for phase in seen), seen)
         found = managed(identity)
         check(f"Crossplane has {identity} whole, {len(found)} in number, and can end nothing of it without an answer of {cloud.name}",
               all(one and one["metadata"]["finalizers"] == ["finalizer.managedresource.crossplane.io"] for one in found), found)

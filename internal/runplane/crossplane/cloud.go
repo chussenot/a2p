@@ -137,13 +137,14 @@ func (c cloud) observe(ctx context.Context, l runplane.Look, content []byte, all
 	if err != nil {
 		return e, err
 	}
-	refusal := ""
+	refusal, unmade := "", false
 	for i, w := range all {
 		var live managed
 		r := s.Resource(ctx, w.kind, w.name, w.path(l.Order), &live, func() bool { return live.says(w) })
 		if w.is == nil && r.State == capacity.Absent {
 			continue
 		}
+		unmade = unmade || w.is == nil || r.State == capacity.Absent
 		switch {
 		case r.State == capacity.Matching:
 			r.Health, r.Message = live.health(w, c.name)
@@ -160,6 +161,15 @@ func (c cloud) observe(ctx context.Context, l runplane.Look, content []byte, all
 		}
 		r.Message = c.withoutPlace(s, r.Message)
 		e.Resources = append(e.Resources, r)
+	}
+	// The delivery is half of an execution: the Application makes the rest, after a job that can wait for the cloud.
+	if application := e.Resources[0]; l.OnMain && e.Execution == capacity.Executed && application.State == capacity.Matching && unmade {
+		switch application.Health {
+		case capacity.Pending:
+			e.Execution, e.Message = capacity.Executing, application.Message
+		case capacity.Broken:
+			e.Execution, e.Message = capacity.NotExecuted, application.Message
+		}
 	}
 	switch {
 	case l.OnMain && l.Kind.Name == "access":

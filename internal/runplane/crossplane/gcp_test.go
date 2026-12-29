@@ -153,6 +153,14 @@ func TestEvidenceOfAnAccessOnGCP(t *testing.T) {
 			former := maps.Clone(g)
 			c[objects+"read-write"] = former
 		}, "drifted differs_from_main", 4},
+		"the grant to write is about to go": {projectOnGCP, func(c cluster, g map[string]any) {
+			c[objects+"read-write"] = maps.Clone(g)
+			installing("Running")(c)
+		}, "provisioning executing", 4},
+		"no grant while the bucket was not read": {projectOnGCP, func(c cluster, _ map[string]any) {
+			delete(c, objects+"read-only")
+			installing("Running")(c)
+		}, "provisioning executing", 3},
 	} {
 		l := onGCP("access", "web", uidOfWeb, true)
 		l.Settings.Placement = json.RawMessage(tt.placement)
