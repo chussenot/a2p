@@ -104,6 +104,7 @@ load_a2p_terraform_image() {
     rm -rf "$data"
   done
   cp -R "$root/terraform/modules" "$context/modules"
+  find "$context/modules" -name .terraform -prune -exec rm -rf {} + # what a `terraform init` by hand left
   docker build --quiet --build-arg "TERRAFORM_VERSION=$(terraform version -json | jq -r .terraform_version)" --tag "$image" \
     --file "$platform/terraform-image/a2p-terraform.Dockerfile" "$context" >/dev/null
   rm -rf "$context"

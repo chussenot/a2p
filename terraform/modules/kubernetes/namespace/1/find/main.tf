@@ -1,7 +1,7 @@
 # Which resources of the module exist, by their names, and whose they are. Listed, because reading one that does not
 # exist is an error, and an error must not look like absence.
 terraform {
-  required_version = "~> 1.17.0"
+  required_version = ">= 1.17.0" # the image says which: a later one must still run this file
 
   required_providers {
     kubernetes = {

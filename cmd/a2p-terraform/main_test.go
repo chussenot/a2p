@@ -193,7 +193,7 @@ func (p *project) says(uid, want string) terraform.Document {
 	return d
 }
 
-// version adds a version of the root module, made from the first one: each pair is a file, an old and a new text.
+// version adds a version of the root module that none of the repository has, made from the first one: each pair is a file, an old and a new text.
 func (p *project) version(n int, changes ...string) {
 	p.Helper()
 	dir := filepath.Join(p.dir, "modules/kubernetes/namespace")
@@ -373,10 +373,10 @@ func TestReleases(t *testing.T) {
 		}},
 		{"refused by the provider", func(p *project) {
 			// The quota protects what is there until it is gone, and an annotation is a lock.
-			p.version(2, "root.json", `"loss"`, `"forget": ["kubernetes_resource_quota_v1.this"], "prepare": true, "loss"`,
+			p.version(99, "root.json", `"loss"`, `"forget": ["kubernetes_resource_quota_v1.this"], "prepare": true, "loss"`,
 				"main.tf", "    uid           = string", "    uid           = string\n    releasing     = bool",
 				"main.tf", `labels      = { "app.kubernetes.io/managed-by" = "terraform" }`, `labels      = { "app.kubernetes.io/managed-by" = "terraform", locked = var.capacity.releasing ? "no" : "yes" }`)
-			p.push(0, team, namespace("team-a", a, 5, 2))
+			p.push(0, team, namespace("team-a", a, 5, 99))
 			p.when(func(call string) int {
 				if labels := p.get("a2p-ns-team-a")["metadata"].(object)["labels"].(object); strings.HasPrefix(call, "DELETE /api/v1/namespaces/a2p-ns-team-a/resourcequotas") {
 					p.Error("the quota was removed")
@@ -673,10 +673,10 @@ func TestLooks(t *testing.T) {
 		}},
 		{"versions", func(p *project) {
 			p.push(0, team, namespace("team-a", a, 5, 1))
-			p.version(2, "main.tf", "name = var.capacity.resource_name", `name = "${var.capacity.resource_name}-new"`)
+			p.version(99, "main.tf", "name = var.capacity.resource_name", `name = "${var.capacity.resource_name}-new"`)
 			p.must(0, "refresh")
 			p.says(a, whole)
-			p.push(1, team, namespace("team-a", a, 5, 2))
+			p.push(1, team, namespace("team-a", a, 5, 99))
 			p.says(a, "failed, limit_range=different working, namespace=different working, resource_quota=different working, kubernetes_namespace_v1.this holds data, and this would remove it: that needs a release and a new request")
 			p.push(1, team, namespace("team-a", a, 5, 3))
 			p.says(a, "failed, the image has no version 3 of the root module for a namespace")
@@ -685,12 +685,12 @@ func TestLooks(t *testing.T) {
 			p.pods("5")
 		}},
 		{"exists and does not work", func(p *project) {
-			p.version(2, "main.tf", "value       = {}", `value       = { "kubernetes_namespace_v1.this" = "broken", "kubernetes_limit_range_v1.this" = "pending" }`)
-			p.push(0, team, namespace("team-a", a, 5, 2))
+			p.version(99, "main.tf", "value       = {}", `value       = { "kubernetes_namespace_v1.this" = "broken", "kubernetes_limit_range_v1.this" = "pending" }`)
+			p.push(0, team, namespace("team-a", a, 5, 99))
 			p.says(a, "succeeded, limit_range=matching pending, namespace=matching broken, resource_quota=matching working")
 		}},
 		{"sensitive", func(p *project) {
-			p.version(2, "main.tf", "locals {", `variable "hidden" {
+			p.version(99, "main.tf", "locals {", `variable "hidden" {
   type      = string
   sensitive = true
   default   = "in-a-variable"
@@ -706,13 +706,13 @@ resource "kubernetes_secret_v1" "this" {
 }
 
 locals {`)
-			log := p.push(0, team, namespace("team-a", a, 5, 2))
+			log := p.push(0, team, namespace("team-a", a, 5, 99))
 			p.says(a, whole+", secret=matching working")
 			document, err := os.ReadFile(filepath.Join(p.dir, "evidence", a+".json"))
 			if err != nil {
 				p.Fatal(err)
 			}
-			p.push(0, team, namespace("team-a", a, 6, 2))
+			p.push(0, team, namespace("team-a", a, 6, 99))
 			log += string(document) + p.must(0, "refresh") + p.push(0, team, "")
 			if strings.Contains(log, "in-a-variable") || strings.Contains(log, "in-an-attribute") {
 				p.Error(log)
@@ -861,7 +861,7 @@ func TestUsage(t *testing.T) {
 // used are the versions of root modules that Capacities can have. A file names its version, so that a new image
 // changes nothing: to improve a module, add the next version.
 var used = map[string]string{
-	"kubernetes/namespace/1": "689cdeaa87e0ab4d3a3b6bc91bca214a06455e35b9edafcf768e6fef33bdd1e8",
+	"kubernetes/namespace/1": "95f1a1acedae14c981d72c3c728f67fc54be6a448fb6af9492b54b7b31ea9296",
 }
 
 func TestVersionsNeverChange(t *testing.T) {

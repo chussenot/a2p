@@ -24,7 +24,7 @@ plan: harmless while it can only read this cluster, not once it has a role in a 
 - **What holds data is made once**, and never replaced or made again while its file is there.
 - **The provider is asked, not only the state.** What a killed job or a lost state left is taken over when it has the `uid` of the Capacity, and an end counts only when the provider has nothing left. So nothing of this needs a person who gives a job a name.
 - **Only a commit that removed the file destroys**, not a file that is absent. A daily job, `finish`, tries again what a provider refused, such as a bucket that was not empty.
-- **Evidence is a document** with a schema of a2p, an artifact of the job: the Capacity, the revision that was read, the run, begin and end, the outcome, each resource with *matching*, *different* or
+- **Evidence is a document** with a schema of a2p, an artifact of the job: the Capacity, the revision that was read, begin and end, the outcome, each resource with *matching*, *different* or
   *absent*, whether the provider says that it works, and the time. A scheduled pipeline refreshes it for every Capacity, without changing anything.
 - **a2p reads that document through GitLab's API**, only from pipelines of `main`. The state and a plan file never leave the job.
 - **Roles by federation.** The job's identity token is exchanged for a role of the placement. The role for applying trusts protected `main` only. The one for planning reads, and may read no secret. Each job asks for a token with an audience of its placement and command, and a role trusts one audience, so that a job gets no other placement's. The trust names the project whose job runs, because GitLab's `project_id` is that of the branch.

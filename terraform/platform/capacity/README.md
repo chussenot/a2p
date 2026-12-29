@@ -1,7 +1,8 @@
 # Namespaces requested by agents
 
-`a2p serve` writes here, through merge requests: one file per namespace, `<name>.json`. Do
-not edit them by hand. To provide a namespace yourself, add an entry to
+`a2p serve` writes here, through merge requests: one file per namespace, `<name>.json`, unless
+its configuration has an offering for namespaces: then a new one is in `capacity/terraform/`
+and has a state of its own. Do not edit them by hand. To provide a namespace yourself, add an entry to
 [`capacity.tf`](../capacity.tf).
 
 `team-a.json` makes the namespace `a2p-ns-team-a`, with its owner as an annotation:

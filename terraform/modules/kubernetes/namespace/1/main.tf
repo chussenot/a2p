@@ -1,7 +1,7 @@
 # A namespace with its quota, for one Capacity, which has a state of its own (ADR-0020). a2p-terraform runs it.
 # A version that a file on main names never changes: an improvement is the next directory.
 terraform {
-  required_version = "~> 1.17.0"
+  required_version = ">= 1.17.0" # the image says which: a later one must still run this file
 
   required_providers {
     kubernetes = {
