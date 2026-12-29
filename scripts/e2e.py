@@ -641,6 +641,16 @@ class Stage:
         until("Argo CD reads GitLab's main", lambda seen: seen == {self.main()},
               lambda: {get("application", name, "argocd") and argo(name)[0] for name in parents}, 120)
 
+    def commit(self, message, wanted, branch="main"):
+        """What a branch has at these paths from now on; None: nothing."""
+        project = f"projects/{self.project['id']}/repository"
+        there = {path: self.api.status("GET", f"{project}/files/{urllib.parse.quote(path, safe='')}?ref={branch}")[0] == 200 for path in wanted}
+        actions = [{"action": "delete" if content is None else "update" if there[path] else "create", "file_path": path} | ({} if content is None else {"content": content})
+                   for path, content in wanted.items() if content is not None or there[path]]
+        if actions:
+            self.api("POST", f"{project}/commits", {"branch": branch, "commit_message": message, "actions": actions})
+            say(f"    the owner committed to {branch}: {message}")
+
     def retire(self, project):
         """The project of the run ends: nobody has a token for it, and its name is free."""
         for account in self.api("GET", f"projects/{project}/service_accounts"):
@@ -4978,15 +4988,6 @@ def placement_in_aws(stage):
     def files():
         return {str(f.relative_to(tree)): f.read_text() for top in ("platform", "capacity") for f in (tree / top).rglob("*") if f.is_file() and not f.is_symlink()}
 
-    def commit(message, wanted):
-        """What main has at these paths from now on; None: nothing."""
-        there = {path: stage.api.status("GET", f"projects/{stage.project['id']}/repository/files/{urllib.parse.quote(path, safe='')}?ref=main")[0] == 200 for path in wanted}
-        actions = [{"action": "delete" if content is None else "update" if there[path] else "create", "file_path": path} | ({} if content is None else {"content": content})
-                   for path, content in wanted.items() if content is not None or there[path]]
-        if actions:
-            stage.api("POST", f"projects/{stage.project['id']}/repository/commits", {"branch": "main", "commit_message": message, "actions": actions})
-            say(f"    the owner committed to main: {message}")
-
     def there(name):
         found = get("application", name, "argocd")
         return found and (found.get("status", {}).get("sync", {}).get("status"), found.get("status", {}).get("health", {}).get("status"))
@@ -4996,7 +4997,7 @@ def placement_in_aws(stage):
         return {path: content for path, content in files().items() if before.get(path) != content}
     newest()
     before = files()
-    commit("feat: trust the pods of the cluster", written())
+    stage.commit("feat: trust the pods of the cluster", written())
     charts = newest()
     added = written()
     packages = [p for p in run(str(tree / "scripts/platform.sh"), "packages").split() if "aws" in p]
@@ -5004,14 +5005,14 @@ def placement_in_aws(stage):
     try:
         run("scripts/platform.sh", "load", str(tree))
         say(f"    the {len(packages)} packages are served")
-        commit(f"feat: add the placement {AWS}", added)
+        stage.commit(f"feat: add the placement {AWS}", added)
         for name in applications:
             until(f"{name} is synced and healthy", lambda s: s == ("Synced", "Healthy"), lambda: there(name), 900, 5)
-        yield commit, charts
+        yield stage.commit, charts
     finally:
         # In this order: Argo CD cannot remove what a chart made without the project, nor the configuration of a provider without the provider.
         listed = stage.api("GET", f"projects/{stage.project['id']}/repository/tree?ref=main&recursive=true&per_page=100&path=capacity")
-        commit("chore: end what is left", {f["path"]: None for f in listed if f["path"].startswith(f"capacity/crossplane-aws/{AWS}/") and f["path"].endswith(".json")})
+        stage.commit("chore: end what is left", {f["path"]: None for f in listed if f["path"].startswith(f"capacity/crossplane-aws/{AWS}/") and f["path"].endswith(".json")})
 
         def left():
             if installed_by("s3.aws.m.upbound.io") and installed_by("iam.aws.m.upbound.io"):
@@ -5019,9 +5020,9 @@ def placement_in_aws(stage):
             return requested_in_aws()
         until("nothing is left in the placement", lambda names: not names, left, 600)
         provider = "platform/apps/aws-provider.yaml"
-        commit(f"revert: take the placement {AWS} away", {path: before.get(path) for path in added if path != provider})
+        stage.commit(f"revert: take the placement {AWS} away", {path: before.get(path) for path in added if path != provider})
         until("its Applications are gone", lambda found: found == [None, None], lambda: [there(name) for name in applications[1:]], 300)
-        commit("revert: take the providers for AWS away", {provider: None})
+        stage.commit("revert: take the providers for AWS away", {provider: None})
         until("the providers are gone", lambda found: found == (None, []), lambda: (there("aws-provider"), installed_by("aws.m.upbound.io")), 600, 5)
         # No commit removes these: what is in them stands for what is in the cloud, or proves that it is gone.
         kubectl("delete", "namespace", PLACE, JOBS, "--ignore-not-found", "--timeout=120s")
@@ -5204,9 +5205,170 @@ def no_secret_in_the_database(stage):
     check(f"none of {len(looked)} tokens and keys is in the database", "INSERT INTO public.event" in dump and not [s for s in looked if s in dump or s.encode().hex() in dump])
 
 
+FAR = "a2p-far"  # the second cluster of `clusters`
+
+
+def far(*arguments, **options):
+    return run("kubectl", "--context", f"kind-{FAR}", *arguments, **options)
+
+
+def far_has(kind, name, namespace="argocd"):
+    text = far("get", kind, name, "-n", namespace, "--ignore-not-found", "-o", "json")
+    return json.loads(text) if text else None
+
+
+@contextlib.contextmanager
+def cluster_far(stage):
+    """Another cluster with the placement `far`: an Argo CD of its own, and a runner whose jobs have the rights there. It has no GitLab, and reads
+    the one of the first cluster. Gives what the server's configuration says of the cluster and of the placement."""
+    def at(path, ref="main"):
+        return stage.api.status("GET", f"projects/{stage.project['id']}/repository/files/{urllib.parse.quote(path, safe='')}/raw?ref={ref}")[1]
+    lists, projects, applications = "platform/a2p/applications.yaml", "platform/a2p/projects.yaml", ("a2p", "gitlab-runner", "a2p-placement-far")
+    before, pipeline = {path: at(path) for path in (lists, projects)}, at(".gitlab-ci.yml", "pipelines")
+    [line] = re.findall(r"^  parent\.a2p-placement-local-b: .*\n", before[lists], re.M)
+    [project] = [part for part in before[projects].split("---\n") if "\n  name: a2p-local-b\n" in part]
+    [jobs] = re.findall(r"^  - local: /templates/a2p-terraform\.yml\n(?:    .*\n)+", pipeline, re.M)
+    charts, image = line.split()[3], re.search(r"image: (\S+)", jobs)[1]
+
+    def as_far(text):
+        return text.replace("local-b", "far")
+    added = {lists: before[lists].replace(line, line + as_far(line)), projects: before[projects].rstrip("\n") + "\n---\n" + as_far(project).rstrip("\n") + "\n",
+             **{f"platform/far/{name}.yaml": as_far(at(f"platform/apps/{name.replace('far', 'local-b')}.yaml")) for name in applications}}
+    kind = os.environ | {"KIND_CLUSTER": FAR}
+    run("scripts/kind.sh", "down", env=kind)
+    try:
+        run("scripts/kind.sh", "up", env=kind)
+        others = re.compile(r"gitlab-ce|postgres|mysql|rabbitmq|kafka|crossplane|distribution|^a2p/a2p:|^a2p/terraform:")
+        images = [i for i in run("scripts/platform.sh", "images").split() if not others.search(i)]
+        run("scripts/kind.sh", "load", *images, image, env=kind)
+        say(f"    the cluster {FAR} runs, and has {len(images) + 1} images")
+        far("apply", "--server-side", "-k", "platform/argocd")
+        far("-n", "argocd", "rollout", "status", "statefulset/argocd-application-controller", "deployment/argocd-repo-server", "--timeout=300s")
+        node = run("docker", "inspect", f"{CONTEXT.removeprefix('kind-')}-control-plane", "--format", "{{.NetworkSettings.Networks.kind.IPAddress}}")
+        port = get("service", "gitlab", "gitlab")["spec"]["ports"][0]["nodePort"]
+        tokens = {}
+        for role, access in ("plan", "not_protected"), ("apply", "ref_protected"):
+            tokens[role] = stage.api("POST", "user/runners", {"runner_type": "project_type", "project_id": stage.project["id"], "tag_list": f"far-{role}", "run_untagged": False,
+                                                              "locked": True, "description": f"far-{role}", "access_level": access})["token"]
+        repository = get("secret", "a2p-repository", "argocd")
+        objects = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}} for name in ("gitlab", "gitlab-runner")] + [
+            # GitLab has the same name in both clusters, which is the name in every file.
+            {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "gitlab", "namespace": "gitlab"}, "spec": {"ports": [{"name": "http", "port": 80, "targetPort": port}]}},
+            {"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSlice", "metadata": {"name": "gitlab", "namespace": "gitlab", "labels": {"kubernetes.io/service-name": "gitlab"}},
+             "addressType": "IPv4", "ports": [{"name": "http", "port": port}], "endpoints": [{"addresses": [node]}]},
+            {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "runners", "namespace": "gitlab-runner"}, "stringData": tokens},
+            {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "a2p-repository", "namespace": "argocd", "labels": repository["metadata"]["labels"]}, "data": repository["data"]}]
+        far("apply", "--server-side", "-f", "-", input=json.dumps({"apiVersion": "v1", "kind": "List", "items": objects}))
+        stage.commit("feat: add the placement far", added)
+        stage.commit("ci: run the jobs of the placement far", {".gitlab-ci.yml": pipeline.replace(jobs, jobs + jobs.replace("placement: local\n", "placement: far\n").replace("[terraform-", "[far-"))}, "pipelines")
+        far("apply", "-f", "-", input=Path("platform/root.yaml").read_text().replace("path: platform/apps", "path: platform/far"))
+        for name in ("platform", *applications):
+            until(f"{name} is synced and healthy there", lambda s: s == ("Synced", "Healthy"),
+                  lambda: (lambda s: (s.get("sync", {}).get("status"), s.get("health", {}).get("status")))((far_has("application", name) or {}).get("status", {})), 420, 5)
+        [cluster] = [c["cluster"] for c in json.loads(run("kubectl", "config", "view", "--raw", "-o", "json"))["clusters"] if c["name"] == f"kind-{FAR}"]
+        files = {"ca_file": base64.b64decode(cluster["certificate-authority-data"]).decode(), "token_file": far("-n", "a2p", "create", "token", "server", "--duration=12h")}
+        for name, content in files.items():
+            (stage.dir / f"far-{name}").write_text(content)
+        yield {"url": cluster["server"]} | {name: str(stage.dir / f"far-{name}") for name in files}, \
+            {"name": "far", "provider": "kubernetes", "cluster": "far", "environment": "development", "argocd": {"project": "a2p-far", "repository": SOURCE, "revision": charts}}
+    finally:
+        subprocess.run(["docker", "unpause", f"{FAR}-control-plane"], capture_output=True)
+        # Without its runner a job of far would wait without end.
+        stage.commit("revert: no jobs of the placement far", {".gitlab-ci.yml": pipeline}, "pipelines")
+        stage.commit("revert: take the placement far away", {path: before.get(path) for path in added})
+        run("scripts/kind.sh", "down", env=kind)
+        for runner in stage.api("GET", f"projects/{stage.project['id']}/runners?type=project_type"):
+            if runner["description"].startswith("far-"):
+                stage.api("DELETE", f"runners/{runner['id']}")
+
+
+def clusters(stage):
+    """Capacities in two clusters: each is made and observed in its own, one that is silent takes nothing from the other, and what is in one cannot be
+    used from the other."""
+    of, path = Redis(), "/capacities"
+    service, attachment, there, here = "redis.e2e-r", "attachment.e2e-att", "namespace.e2e-there", "namespace.e2e-here"
+
+    def wanted(identity, **parameters):
+        kind, name = identity.split(".")
+        return {"kind": kind, "name": name, "parameters": parameters}
+
+    def ready(url="readyz"):
+        status, text, _ = request("GET", f"{stage.url}/{url}", {}, context=stage.trust)
+        return status, json.loads(text) if url == "readyz" else text
+
+    def recorded():
+        return sql("SELECT count(*) FROM request"), stage.writes()
+
+    with cluster_far(stage) as (cluster, place):
+        say("--- a placement in another cluster")
+        stage.config |= {"clusters": {"far": cluster}, "placements": [place], "offerings": [
+            {"kind": "namespace", "module": "terraform", "placements": ["local", "far"], "description": "A namespace", "settings": {}},
+            {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["far"], "description": "64 MiB, 256 MiB of storage", "settings": {"memory_mib": 64, "storage_mib": 256}},
+            {"kind": "attachment", "module": "argocd", "placements": ["far"], "description": "For services of far", "settings": {}}]}
+        stage.restart()
+        check("/readyz names both clusters", {name: state for name, state in ready()[1].items() if name.startswith("kubernetes")} == {"kubernetes": "ok", "kubernetes/far": "ok"}, ready())
+        kinds = {"namespace": {}, "redis": {"values": {"plan": ["tiny"]}}, "attachment": {}}
+        stage.declares("alice", VERSIONS[1], placements=["far"], kinds=kinds)
+        for identity, parameters in (there, {"cpu_millicores": 500, "memory_mib": 512, "pods": 5}), (service, {"plan": "tiny"}):
+            stage.owner.merge(stage.submit("alice", "POST", path, wanted(identity, **parameters)))
+        stage.reaches(there, "ready", 420)
+        stage.reaches(service, "ready", 420)
+        stage.owner.merge(stage.submit("alice", "POST", path, wanted(attachment, service=service, namespace="e2e-there", alias="cache", rotation=1)))
+        stage.reaches(attachment, "ready", 420)
+        stage.declares("alice", VERSIONS[1], placements=["local", "far"], kinds=kinds)
+        stage.owner.merge(stage.submit("alice", "POST", path, wanted(here, cpu_millicores=500, memory_mib=512, pods=5)))
+        stage.reaches(here, "ready")
+
+        say("--- each is in its cluster, and in no other")
+        made = {"namespace": ("a2p-ns-e2e-there", "a2p-redis-e2e-r"), "application": ("a2p-redis-e2e-r", "a2p-att-e2e-att")}
+        found = {name: (bool(far_has(kind, name)), bool(get(kind, name, "argocd"))) for kind, names in made.items() for name in names}
+        check(f"{len(found)} objects are there and not here", set(found.values()) == {(True, False)}, found)
+        check("and the namespace from here is not there", get("namespace", "a2p-ns-e2e-here") and not far_has("namespace", "a2p-ns-e2e-here"))
+        data = {key: base64.b64decode(value).decode() for key, value in far_has("secret", "a2p-att-cache", "a2p-ns-e2e-there")["data"].items()}
+        said = far("exec", "-i", "-n", "a2p-redis-e2e-r", "redis-0", "--", "sh", "-c", of.LOGIN, "sh", data["host"], data["username"], "PING", input=data["password"] + "\n")
+        check("the Secret opens the redis", said == "PONG", said)
+
+        say("--- a namespace of one cluster cannot use a service of the other")
+        before = recorded()
+        status, answer, text = stage.call("alice", "POST", path, wanted("attachment.e2e-across", service=service, namespace="e2e-here", alias="cache", rotation=1))
+        message = answer["messages"][0]
+        check("it is refused at the namespace", (message["code"], message["path"]) == ("invalid_parameters", "$.parameters.namespace") and "another cluster" in message["content"], text)
+        check("no answer names a cluster or a place", not re.search(r"\bfar\b|local", text), text)
+        check("nothing was recorded or written", recorded() == before, (before, recorded()))
+
+        say("--- one cluster is silent")
+        run("docker", "pause", f"{FAR}-control-plane")
+        begun, late = time.monotonic(), 0
+        for identity in service, there, attachment:
+            stage.reaches(identity, "unknown (kubernetes_unavailable)", 240)
+        check("/readyz says which one", ready() == (503, ready()[1]) and ready()[1]["kubernetes"] == "ok" and ready()[1]["kubernetes/far"] != "ok", ready())
+        check("the server still serves", ready("servez")[0] == 200, ready("servez"))
+        while time.monotonic() - begun < 300:
+            c = stage.capacity(here)
+            late = max(late, (datetime.now(timezone.utc) - datetime.fromisoformat(c["observed_at"])).total_seconds())
+            assert c["phase"] == "ready", c
+            time.sleep(5)
+        check(f"the namespace of the other one was ready for 5 minutes, and observed {late:.0f} s ago at most", late < 120)
+        run("docker", "unpause", f"{FAR}-control-plane")
+        for identity in service, there, attachment:
+            stage.reaches(identity, "ready")
+        until("/readyz is well again", lambda s: s == 200, lambda: ready()[0], 60)
+
+        say("--- the name of a placement stays in its cluster")
+        moved = stage.dir / "moved.json"
+        moved.write_text(json.dumps(stage.config | {"listen": "127.0.0.1:0", "metrics_listen": "127.0.0.1:0", "placements": [{k: v for k, v in place.items() if k != "cluster"}]}))
+        done = subprocess.run([stage.binary, "serve", "--config", str(moved)], text=True, capture_output=True, timeout=60, env=os.environ | {"SSL_CERT_FILE": str(stage.dir / "tls.crt")})
+        check("a server that has it in another one does not start", done.returncode != 0 and "far stands for" in done.stderr, done.stderr[-500:])
+
+        released(stage, ("alice", attachment))
+        released(stage, ("alice", service), ("alice", there), ("alice", here))
+        gone = {name: far_has(kind, name) for kind, names in made.items() for name in names}
+        check("nothing is left there", not any(gone.values()), gone)
+
+
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
              "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage, "placements": placements,
-             "operation": operation, "crossplane-aws-offline": crossplane_aws_offline, "upgrade": upgrade}
+             "operation": operation, "crossplane-aws-offline": crossplane_aws_offline, "clusters": clusters, "upgrade": upgrade}
 
 
 def main():
