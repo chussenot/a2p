@@ -6,7 +6,7 @@ audience: contributors
 
 # ADR-0014: Services and attachments are Capacities, and Argo CD makes the credentials
 
-Status: Accepted.
+Status: Accepted. Extended by [ADR-0019](0019-offerings-and-placements.md): an offering is one plan of a kind, and an operator can declare more of them.
 
 ## Context
 
