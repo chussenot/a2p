@@ -273,7 +273,9 @@ missing_requests() {
     live+=$'\n'"$(k -n argocd get applications.argoproj.io -o json | jq -r '.items[] |
       ((.metadata.annotations // {})["argocd.argoproj.io/tracking-id"] // ":" | split(":")[0]) as $parent |
       (.spec.source.path // "" | ltrimstr("platform/")) as $chart | .spec.source.helm.valuesObject.name as $name |
-      if ($parent | startswith("a2p-placement-")) then "capacity/argocd/\($parent | ltrimstr("a2p-placement-"))/\($chart)/\($name)"
+      if ($parent | startswith("a2p-placement-")) then
+        (if $chart | endswith("-aws") then "crossplane-aws" else "argocd" end) as $module |
+        "capacity/\($module)/\($parent | ltrimstr("a2p-placement-"))/\($chart | rtrimstr("-aws"))/\($name)"
       elif ($parent | startswith("a2p-")) then "platform/\($parent)/\($name)" else empty end')"
   fi
   if [[ "$crds" == *"/groups.groups.gitlab.m.crossplane.io"* ]]; then

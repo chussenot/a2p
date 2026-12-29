@@ -146,6 +146,7 @@ run = [
   "scripts/trim_test.sh",
   "scripts/resources_test.sh",
   "scripts/platform_test.sh",
+  "scripts/placement_test.sh",
   "scripts/automerge_test.sh",
   "scripts/gitlab_test.sh",
 ]

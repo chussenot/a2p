@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-access-aws
+description: A role in an account of AWS that the pods of one ServiceAccount take to use one bucket, made by Crossplane.
+version: 0.1.0

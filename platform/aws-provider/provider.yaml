@@ -1,0 +1,30 @@
+# Crossplane's providers for S3 and IAM, and that of the family, which has their configurations. The first two need it, and
+# Crossplane would install it by itself under this name: stated here, it has a fixed version too. A new version comes with a
+# merged change. `revisionActivationPolicy: Manual` would not help: it stops the former one at once
+# (docs/explanation/run-plane/clouds.md).
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: crossplane-contrib-provider-family-aws
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-family-aws:v2.11.0
+  runtimeConfigRef:
+    name: provider-family-aws
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-s3
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-s3:v2.11.0
+  runtimeConfigRef:
+    name: provider-aws-s3
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-iam
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-iam:v2.11.0
+  runtimeConfigRef:
+    name: provider-aws-iam

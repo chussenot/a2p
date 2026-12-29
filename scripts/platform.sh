@@ -69,6 +69,17 @@ images() {
   awk '$1 == "appVersion:" {print "v" $2}' "$platform/crossplane/Chart.yaml"
 }
 
+# The packages of Crossplane in what an Application of platform/apps/ installs: those of AWS have 850 MB, and only a
+# platform with a placement there needs them (scripts/placement.sh).
+packages() {
+  local app path directories=()
+  for app in "$platform"/apps/*.yaml; do
+    path="$(awk '$1 == "path:" {print $2}' "$app")"
+    [ ! -d "$platform/${path#platform/}" ] || directories+=("$platform/${path#platform/}")
+  done
+  find "${directories[@]}" -name '*.yaml' -exec awk '$1 == "package:" && $2 ~ /^xpkg\.crossplane\.io\// {print $2}' {} + | sort -u
+}
+
 # The image of the Terraform jobs, which .gitlab-ci.yml names: terraform and the providers
 # terraform/platform pins. Built here, as a job cannot download them. The image's tag has
 # their versions (scripts/terraform_test.sh), so an image the node has is the right one.
@@ -152,7 +163,7 @@ serve_packages() {
   fi
   ip="$(docker inspect "$name-registry" --format '{{.NetworkSettings.Networks.kind.IPAddress}}')"
   host="localhost:$(docker port "$name-registry" 5000/tcp | awk -F: 'NR == 1 {print $NF}')"
-  packages="$(find "$platform" -name '*.yaml' -exec awk '$1 == "package:" && $2 ~ /^xpkg\.crossplane\.io\// {print $2}' {} + | sort -u)"
+  packages="$(packages)"
   for package in $packages; do
     path="${package#xpkg.crossplane.io/}"
     docker image inspect "$package" >/dev/null 2>&1 || docker pull --quiet "$package" >/dev/null
@@ -400,6 +411,14 @@ case "${1:-}" in
       "$here/gitlab.sh" backup "$state/gitlab-main-$(date -u +%Y%m%dT%H%M%SZ).bundle" ||
         { echo "nothing was removed: GitLab's main could not be saved. If GitLab does not run, scripts/platform.sh up starts it; --no-backup removes it all the same" >&2; exit 1; }
     fi
+    # What is in an account of AWS would go with its Application: a bucket that is empty, and every role.
+    if k get crd managedresourcedefinitions.apiextensions.crossplane.io >/dev/null 2>&1; then
+      left="$(k -n argocd get applications.argoproj.io -o json | jq -r '.items[] | select(.spec.source.path // "" | test("^platform/(object-storage|access)-aws$")) | .metadata.name')"
+      if [ -n "$left" ]; then
+        printf '%s\n' "nothing was removed: Crossplane would remove these from AWS too. Release them, or delete the cluster alone, which tells AWS nothing (scripts/kind.sh down):" "$left" >&2
+        exit 1
+      fi
+    fi
     # Applications first, while Argo CD runs: it removes what they installed.
     if k get crd applications.argoproj.io >/dev/null 2>&1; then
       # The root one before all, on its own: it would create the others again.
@@ -426,6 +445,7 @@ case "${1:-}" in
     docker rm --force "$name-registry" >/dev/null 2>&1 || true
     ;;
   images) images | sort -u ;; # what `up` would load: for scripts/platform_test.sh
+  packages) packages ;;       # and what it would serve: likewise
   waited) waited ;;           # what `up` waits for: for scripts/platform_test.sh
   *)
     sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'

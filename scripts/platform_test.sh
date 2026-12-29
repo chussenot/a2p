@@ -202,12 +202,14 @@ done
 # Each placement has one Application, for one directory, and is known to the policy of the Applications.
 for app in platform/apps/a2p-placement-*.yaml; do
   placement="$(basename "$app" .yaml)" && placement="${placement#a2p-placement-}"
-  [ "$(sed "s/a2p-placement-$placement\>/a2p-placement-local/; s/placement $placement,/placement local,/; s,capacity/argocd/$placement\>,capacity/argocd/local," "$app")" = "$(cat platform/apps/a2p-placement-local.yaml)" ] ||
+  module=argocd
+  [ ! -e "platform/apps/placement-$placement.yaml" ] || module=crossplane-aws # scripts/placement.sh wrote both
+  [ "$(sed "s/a2p-placement-$placement\>/a2p-placement-local/; s/placement $placement,/placement local,/; s,capacity/$module/$placement\>,capacity/argocd/local," "$app")" = "$(cat platform/apps/a2p-placement-local.yaml)" ] ||
     fail "$app differs from that of the placement local in more than the name"
-  grep -qx '  project: a2p-requests' "$app" && [ -f "capacity/argocd/$placement/README.md" ] || fail "$app is not in the project a2p-requests, or its directory has no README.md"
+  grep -qx '  project: a2p-requests' "$app" && [ -f "capacity/$module/$placement/README.md" ] || fail "$app is not in the project a2p-requests, or its directory has no README.md"
   while read -r file; do
     [ "$(jq -r .kind "$file" 2>/dev/null)" = Application ] || fail "$file is not an Application of an agent"
-  done < <(find "capacity/argocd/$placement" -type f -not -name README.md)
+  done < <(find "capacity/$module/$placement" -type f -not -name README.md)
 done
 
 # The image scripts/platform.sh loads for Crossplane is built from these two values.

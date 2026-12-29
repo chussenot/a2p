@@ -30,6 +30,8 @@ data:
   chart.rabbitmq: a2p-rmq- uid name owner plan memoryMiB storageMiB
   chart.kafka: a2p-kafka- uid name owner plan memoryMiB storageMiB
   chart.attachment: a2p-att- uid serviceUid name owner serviceKind service serviceNamespace namespace alias rotation
+  chart.object-storage-aws: a2p-os- uid name owner plan placement account region expireNoncurrentDays
+  chart.access-aws: a2p-acc- uid name owner placement account service serviceUid namespace serviceAccount role
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
