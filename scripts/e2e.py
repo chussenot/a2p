@@ -80,6 +80,17 @@ def get(kind, name, namespace="default"):
     return json.loads(text) if text else None
 
 
+def free_ports(n):
+    """Held together, so that they are different ones."""
+    with contextlib.ExitStack() as held:
+        ports = []
+        for _ in range(n):
+            free = held.enter_context(socket.socket())
+            free.bind(("127.0.0.1", 0))
+            ports.append(free.getsockname()[1])
+        return ports
+
+
 def until(what, wanted, read, limit=300, pause=2):
     """Reads until wanted(value), and returns it with every different value seen before."""
     seen, end = [], time.monotonic() + limit
@@ -440,12 +451,10 @@ class Stage:
         self.profiles = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Profile)
         self.profiles.socket = context.wrap_socket(self.profiles.socket, server_side=True)
         threading.Thread(target=self.profiles.serve_forever, daemon=True).start()
-        with socket.socket() as free:
-            free.bind(("127.0.0.1", 0))
-            port = free.getsockname()[1]
+        port, metrics = free_ports(2)
         self.url = f"https://127.0.0.1:{port}"
         self.trust = ssl.create_default_context(cafile=str(self.dir / "tls.crt"))
-        self.config |= {"listen": f"127.0.0.1:{port}", "public_url": self.url}
+        self.config |= {"listen": f"127.0.0.1:{port}", "metrics_listen": f"127.0.0.1:{metrics}", "public_url": self.url}
         (self.dir / "config.json").write_text(json.dumps(self.config))
         # `setup` made alice. A token that was replaced stays in `former`, to be looked for.
         self.tokens, self.former = {"alice": (self.dir / "alice.token").read_text().strip()}, []
@@ -493,10 +502,8 @@ class Stage:
     @contextlib.contextmanager
     def second(self):
         """Another server on the same database. Gives its address."""
-        with socket.socket() as free:
-            free.bind(("127.0.0.1", 0))
-            port = free.getsockname()[1]
-        (self.dir / "second.json").write_text(json.dumps(self.config | {"listen": f"127.0.0.1:{port}"}))
+        port, metrics = free_ports(2)
+        (self.dir / "second.json").write_text(json.dumps(self.config | {"listen": f"127.0.0.1:{port}", "metrics_listen": f"127.0.0.1:{metrics}"}))
         url = f"https://127.0.0.1:{port}"
         with self.log.open("a") as log:
             other = subprocess.Popen(["dist/a2p", "serve", "--config", str(self.dir / "second.json")], stderr=log,

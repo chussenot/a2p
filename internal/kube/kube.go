@@ -30,7 +30,7 @@ func New(address, caFile, tokenFile string) (*Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	return &Client{upstream.Client{
-		URL: address, TokenFile: tokenFile, Header: "Authorization", Prefix: "Bearer ",
+		System: "kubernetes", URL: address, TokenFile: tokenFile, Header: "Authorization", Prefix: "Bearer ",
 		HTTP: upstream.HTTPClient(10*time.Second, transport),
 	}}, nil
 }

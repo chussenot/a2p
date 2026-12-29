@@ -72,6 +72,8 @@ kind = "0.33.0"
 kubectl = "1.37.4"
 # helm, to render platform/cache/ in scripts/platform_test.sh: the version Argo CD has.
 helm = "4.3.3"
+# promtool, of Prometheus: `mise run lint-scripts` tests the alerts of platform/alerts/ with it.
+"aqua:prometheus/prometheus" = "3.17.0"
 # The merge rule's JSON (scripts/automerge.sh). The workflow uses the runner's own jq.
 jq = "1.8.2"
 
@@ -148,6 +150,7 @@ run = [
   "scripts/platform_test.sh",
   "scripts/automerge_test.sh",
   "scripts/gitlab_test.sh",
+  "scripts/alerts_test.sh",
 ]
 
 [tasks."openspec-check"]

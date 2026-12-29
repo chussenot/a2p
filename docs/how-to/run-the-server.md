@@ -25,6 +25,7 @@ these files in `~/.config/a2p/serve/`, readable by you alone:
 | File | Is | A second `setup` |
 |---|---|---|
 | `gitlab-token` | The token of that account, for 30 days | Replaces it, and revokes the one before |
+| `gitlab-token-expires` | The day on which that token ends, for the [metrics](../reference/metrics.md) | Replaces it |
 | `kubernetes-token` | A token of the service account `a2p/server`, for 30 days | Replaces it |
 | `kubernetes-ca.crt` | The cluster's certificate authority | Writes it again |
 | `tls.crt`, `tls.key` | A self-signed certificate for `127.0.0.1` and `localhost`, for a year | Leaves them |
@@ -61,6 +62,9 @@ the log says which call failed.
 
 A client must trust `tls.crt`.
 
+The numbers for your monitoring are at `http://127.0.0.1:9443/metrics`, [with alerts](answer-an-alert.md). A `config.json` from before has neither `metrics_listen` nor
+`gitlab.token_expires_file`: [add them](../reference/cli.md#configuration-of-serve).
+
 ## Rotate the tokens
 
 Before the 30 days are over, and with the server running if you like:
@@ -95,7 +99,7 @@ Accepted requests stay in GitLab. They do not go to GitHub, and `scripts/gitlab.
 ## Run several servers
 
 Start each with the same database and the same GitLab project. They share the work by the database: any of them answers any agent, and
-finishes what another one left, within two minutes when it was killed. Nothing else is to be configured.
+finishes what another one left, within two minutes when it was killed. Nothing else is to be configured, but on one machine each needs a `listen` and a `metrics_listen` of its own.
 
 They may have different versions while you replace them, and different [placements](../reference/cli.md#placements) while you restart them. A server leaves alone a Capacity whose
 module, format or placement only another one has: it answers a change or a release of it with 503, and the other one does the work.

@@ -6,17 +6,20 @@ At `/metrics` on an address of its own, `metrics_listen`, which is not reachable
 
 | Metric | Labels | For |
 |---|---|---|
-| `a2p_requests_total` | operation, outcome | Use and refusals |
+| `a2p_requests_total` | operation, outcome | Use and refusals. `read`, or the action of a write; `ok`, or the code of the answer |
 | `a2p_request_duration_seconds` | route, status | Speed |
 | `a2p_capacities` | kind, module, placement, phase | What exists, and in which state |
-| `a2p_oldest_seconds` | kind, module, placement, phase | How long the oldest one has been `provisioning`, `reconciling`, `releasing`, `failed`, `degraded` or `unknown` |
+| `a2p_oldest_seconds` | kind, module, placement, phase | How long the one that has been longest in this phase is in it |
 | `a2p_deliveries_waiting`, `a2p_delivery_oldest_seconds` | | The outbox |
 | `a2p_observation_age_seconds` | module | The oldest one |
-| `a2p_evidence_age_seconds` | module, placement | The oldest one |
-| `a2p_upstream_calls_total`, `…_duration_seconds` | system, result | GitLab, Kubernetes, the database |
+| `a2p_evidence_age_seconds` | module, placement | The oldest one, of what is read from the documents of jobs |
+| `a2p_evidence_max_age_seconds` | placement | What the placement allows, for the alert |
+| `a2p_upstream_call_duration_seconds` | system, result | GitLab, Kubernetes, the database. A histogram counts too |
 | `a2p_credential_expires_seconds` | credential | Days that are left |
 
-No label has the name of an agent or of a Capacity: they are many, and they belong to people who may not read metrics. The numbers about Capacities come from one query every 30 seconds, by any server.
+No label has the name of an agent or of a Capacity: they are many, and they belong to people who may not read metrics. The numbers about Capacities come from the database when somebody reads the metrics: each server gives the same ones, so an alert takes the maximum. No other system is asked, since metrics are for the time when one is away; when it
+is the database, its numbers are missing and the rest is there. The end of the Kubernetes token is in the token, that of the password in the database. A GitLab token with the rights of a2p cannot read its own (tried: 403, it would need to read all tokens of its user), so whoever
+makes it writes the day into a file. The library is that of Prometheus ([ADR-0024](../../../docs/explanation/decisions/0024-metrics.md)).
 
 ## Alerts
 
@@ -26,10 +29,11 @@ No label has the name of an agent or of a Capacity: they are many, and they belo
 | Observation stands still | The oldest one is 5 minutes old | Servers, leases, database |
 | Evidence is getting old | 80% of what the placement allows | The schedule of the refresh |
 | Stuck | `provisioning` for 60 minutes, `releasing` for 24 hours | The engine of the label |
-| A credential ends | 7 days are left | The renewal |
-| Schema and program disagree | A server does not start | The migration |
+| A credential ends | 7 days are left; 10 minutes of the Kubernetes token, which the cluster renews when 12 are left | The renewal |
+| A credential is refused | GitLab or Kubernetes refuses calls for 3 minutes, which is longer than a renewal takes | Who revoked it, the renewal |
+| No numbers | No server gave those of the database for 5 minutes | Whether servers start, the migration, the database |
 
-Rules are files, tested with `promtool`. The local cluster has no Prometheus: 16 GB are taken. A scenario reads `/metrics` and evaluates the rules with `promtool` on what it read.
+Rules are a file, `platform/alerts/a2p.yaml`, tested with `promtool`. One of two servers that does not start is not seen here, since the other gives the same numbers: what watches the Deployment sees it. The local cluster has no Prometheus: 16 GB are taken. A scenario reads `/metrics` and evaluates the rules with `promtool` on what it read.
 
 ## Two servers
 

@@ -88,6 +88,7 @@ nav:
       - Move an agent to 2027-01-01: how-to/move-to-2027-01-01.md
       - Show Capacity in Backstage: how-to/show-capacity-in-backstage.md
       - Read the history of a Capacity: how-to/read-the-history.md
+      - Answer an alert: how-to/answer-an-alert.md
       - Recover from a loss: how-to/recover.md
       - Configure the GitHub repository: how-to/configure-github.md
       - Write documentation: how-to/write-documentation.md
@@ -99,6 +100,7 @@ nav:
       - Catalog API: reference/catalog.md
       - Backstage integration: reference/backstage.md
       - Terraform for each Capacity: reference/a2p-terraform.md
+      - Metrics: reference/metrics.md
       - Development harness: reference/harness.md
   - Explanation:
       - explanation/index.md
@@ -137,3 +139,4 @@ nav:
           - explanation/decisions/0021-crossplane-by-chart.md
           - explanation/decisions/0022-cloud-identities.md
           - explanation/decisions/0023-engine-neutral-capability.md
+          - explanation/decisions/0024-metrics.md

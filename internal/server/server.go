@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -16,6 +17,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +48,7 @@ type Server struct {
 	kube     *kube.Client
 	modules  *runplane.Registry
 	profiles *ucp.Resolver
+	metrics  metrics
 	routes   http.Handler
 	catalog  *catalog // for readers, apart: it has the database only
 
@@ -69,6 +72,7 @@ func New(c *Config, project *gitlab.Project, cluster *kube.Client, modules *runp
 		kube:     cluster,
 		modules:  modules,
 		profiles: ucp.NewResolver(c.loopback()),
+		metrics:  newMetrics(),
 
 		requestLimit:  45 * time.Second,
 		databaseLimit: 10 * time.Second,
@@ -128,6 +132,20 @@ func (s *Server) Run(ctx context.Context) error {
 	defer background.Wait()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	if s.config.MetricsListen != "" {
+		apart, err := net.Listen("tcp", s.config.MetricsListen)
+		if err != nil {
+			return err
+		}
+		s.log.Info("metrics", "address", apart.Addr().String())
+		numbers := &http.Server{Handler: s.metricsHandler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second}
+		background.Go(func() {
+			if err := numbers.Serve(apart); !errors.Is(err, http.ErrServerClosed) {
+				s.log.Error("metrics", "error", err.Error())
+			}
+		})
+		context.AfterFunc(ctx, func() { _ = numbers.Close() })
+	}
 	for range deliverers {
 		background.Go(func() { s.deliverDue(ctx) })
 	}
@@ -221,6 +239,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		c.log.Info("request", "method", r.Method, "route", r.Pattern, "status", c.status,
 			"duration_ms", time.Since(start).Milliseconds(), who, name)
+		method := r.Method
+		if !slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut}, method) {
+			method = "other" // a client can send any word
+		}
+		s.metrics.duration.WithLabelValues(method, r.Pattern, strconv.Itoa(c.status)).Observe(time.Since(start).Seconds())
 	}()
 	if r.URL.Path != path.Clean(r.URL.Path) {
 		// The mux would answer with a redirect.
@@ -337,9 +360,11 @@ func (s *Server) operation(action string, f func(context.Context, request) (answ
 			c.log.Info("write", "agent", c.agent, "action", action, "capacity", shortened(r.PathValue("id")), "outcome", codeOf(err))
 		}
 		if err != nil {
+			s.metrics.requests.WithLabelValues(cmp.Or(action, "read"), codeOf(err)).Inc()
 			s.fail(w, c, err)
 			return
 		}
+		s.metrics.requests.WithLabelValues(cmp.Or(action, "read"), "ok").Inc()
 		result.body["ucp"] = ucp.Success(c.version)
 		if result.location != "" {
 			w.Header().Set("Location", result.location)

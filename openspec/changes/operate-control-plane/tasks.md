@@ -4,9 +4,9 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 1. Metrics and alerts (a2p-94g.1)
 
-- [ ] 1.1 The ADR for the library; the metrics, their address, the query for Capacities; a test of the labels
-- [ ] 1.2 The rules with their tests; `promtool` pinned; a page per alert
-- Files: `internal/server/`, `internal/store/`, `platform/a2p/alerts.yaml`, `docs/`, `mise.toml`
+- [x] 1.1 The ADR for the library; the metrics, their address, the query for Capacities; a test of the labels
+- [x] 1.2 The rules with their tests; `promtool` pinned; a page per alert
+- Files: `internal/server/`, `internal/store/`, `platform/alerts/`, `docs/`, `mise.toml`
 - Requirements: control-plane-operation: Metrics; Alerts lead to a page
 - Depends on: run-terraform-per-capacity 4
 - Proof: `mise run check`

@@ -1,0 +1,54 @@
+# The ways in which a2p stops doing its work without failing (docs/how-to/answer-an-alert.md). A file of
+# rules for Prometheus: nothing in the local cluster reads it. a2p_test.yaml has a series for each that fires
+# it and one that does not; scripts/alerts_test.sh runs them.
+#
+# Every server gives the numbers of the database, so each rule takes the worst one.
+groups:
+  - name: a2p
+    rules:
+      - alert: A2pDeliveryStandsStill
+        expr: max(a2p_delivery_oldest_seconds) > 600
+        labels: {severity: page}
+        annotations:
+          summary: "An accepted request waits {{ $value | humanizeDuration }} for its merge request."
+          page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pdeliverystandsstill
+      - alert: A2pObservationStandsStill
+        expr: max by (module) (a2p_observation_age_seconds) > 300
+        labels: {severity: page}
+        annotations:
+          summary: "Nobody looked at a Capacity of the module {{ $labels.module }} for {{ $value | humanizeDuration }}."
+          page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pobservationstandsstill
+      - alert: A2pEvidenceGetsOld
+        expr: max by (module, placement) (a2p_evidence_age_seconds) > on (placement) group_left 0.8 * max by (placement) (a2p_evidence_max_age_seconds)
+        labels: {severity: ticket}
+        annotations:
+          summary: "The evidence about a Capacity of {{ $labels.module }} in {{ $labels.placement }} is {{ $value | humanizeDuration }} old. Its phase becomes unknown soon."
+          page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pevidencegetsold
+      - alert: A2pCapacityIsStuck
+        expr: max by (kind, module, placement, phase) (a2p_oldest_seconds{phase="provisioning"} > 3600 or a2p_oldest_seconds{phase="releasing"} > 86400)
+        labels: {severity: ticket}
+        annotations:
+          summary: "A {{ $labels.kind }} in {{ $labels.placement }} has been {{ $labels.phase }} for {{ $value | humanizeDuration }}."
+          page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcapacityisstuck
+      # The cluster renews a projected token when a fifth of its hour is left.
+      - alert: A2pCredentialEnds
+        expr: min by (credential) (a2p_credential_expires_seconds{credential!="kubernetes"} < 7 * 86400 or a2p_credential_expires_seconds{credential="kubernetes"} < 600)
+        labels: {severity: ticket}
+        annotations:
+          summary: "The credential of a2p for {{ $labels.credential }} ends in {{ $value | humanizeDuration }}, and nothing renewed it."
+          page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcredentialends
+      # A renewal of the GitLab token can take two minutes, in which the former one is refused.
+      - alert: A2pCredentialIsRefused
+        expr: sum by (system) (increase(a2p_upstream_call_duration_seconds_count{result="refused", system=~"gitlab|kubernetes"}[2m])) > 0
+        for: 3m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.system }} refuses a2p."
+          page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pcredentialisrefused
+      - alert: A2pGivesNoNumbers
+        expr: absent(a2p_deliveries_waiting)
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "No server of a2p runs, or none reaches its database."
+          page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pgivesnonumbers

@@ -25,6 +25,7 @@ audience: contributors
 - [Move an agent to 2027-01-01](move-to-2027-01-01.md)
 - [Show Capacity in Backstage](show-capacity-in-backstage.md)
 - [Read the history of a Capacity](read-the-history.md)
+- [Answer an alert](answer-an-alert.md)
 - [Recover from a loss](recover.md)
 - [Configure the GitHub repository](configure-github.md)
 - [Write documentation](write-documentation.md)

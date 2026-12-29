@@ -95,6 +95,7 @@ request="$(jq -nc --argjson project "$project" '{name: "a2p serve", expires_at: 
     "read_pipeline", "read_job", "read_job_artifact"]}]}')"
 made="$(api "users/$user/personal_access_tokens" --header 'Content-Type: application/json' --data "$request")"
 jq -r '.token // empty' <<<"$made" | keep gitlab-token
+jq -r .expires_at <<<"$made" | keep gitlab-token-expires
 # The new one is in place: revoke those earlier runs made, and no other.
 api "personal_access_tokens?user_id=$user&state=active&per_page=100" |
   jq --argjson new "$(jq .id <<<"$made")" '.[] | select(.name == "a2p serve" and .id != $new).id' |
@@ -116,9 +117,9 @@ if [ -e "$dir/config.json" ]; then
   echo "configuration: $dir/config.json, unchanged"
 else
   jq --arg dir "$dir" '{
-    listen: "127.0.0.1:8443", public_url: "https://127.0.0.1:8443",
+    listen: "127.0.0.1:8443", public_url: "https://127.0.0.1:8443", metrics_listen: "127.0.0.1:9443",
     tls: {certificate_file: "\($dir)/tls.crt", key_file: "\($dir)/tls.key"},
-    gitlab: (.gitlab + {token_file: "\($dir)/gitlab-token"}),
+    gitlab: (.gitlab + {token_file: "\($dir)/gitlab-token", token_expires_file: "\($dir)/gitlab-token-expires"}),
     kubernetes: (.kubernetes + {ca_file: "\($dir)/kubernetes-ca.crt", token_file: "\($dir)/kubernetes-token"}),
     database: .database, log_level: "info",
     offerings: [{kind: "namespace", module: "terraform", placements: ["local"], settings: {root_module: 1}}]}' <<<"$upstreams" | keep config.json

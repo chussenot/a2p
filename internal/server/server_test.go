@@ -38,6 +38,9 @@ func TestConfig(t *testing.T) {
 		"no database":            {w.database.ServerFile, ``},
 		"not JSON":               {`{"listen"`, `"listen"`},
 		"twice":                  {`"}}`, `"}} {}`},
+		"metrics for agents":     {`"listen"`, `"metrics_listen":"127.0.0.1:0","listen"`},
+		"metrics without a port": {`"listen"`, `"metrics_listen":"127.0.0.1","listen"`},
+		"no day of the token":    {`"username"`, `"token_expires_file":"` + w.path("gitlab") + `","username"`},
 	} {
 		if !strings.Contains(w.config, edit[0]) {
 			t.Fatalf("%s: the configuration has no %s", name, edit[0])
@@ -51,7 +54,8 @@ func TestConfig(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 			continue
 		}
-		wanted := map[string]string{"agents": "a2p agent import", "no database": "database.url_file is missing", "token file": w.path("absent")}
+		wanted := map[string]string{"agents": "a2p agent import", "no database": "database.url_file is missing", "token file": w.path("absent"),
+			"metrics for agents": "metrics_listen", "metrics without a port": "metrics_listen", "no day of the token": "gitlab.token_expires_file"}
 		if !strings.Contains(err.Error(), wanted[name]) {
 			t.Errorf("%s: %v", name, err)
 		}

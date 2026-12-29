@@ -120,5 +120,9 @@ func readConfig(file string) (*pgxpool.Config, error) {
 	if invalid, ok := errors.AsType[*pgconn.ParseConfigError](err); ok {
 		invalid.ConnString = file // its message quotes this field
 	}
-	return config, err
+	if err != nil {
+		return nil, err
+	}
+	config.ConnConfig.Tracer = timed{}
+	return config, nil
 }

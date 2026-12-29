@@ -131,12 +131,14 @@ nothing. `scripts/a2p.sh setup` writes a first one ([how](../how-to/run-the-serv
 | Field | Value |
 |---|---|
 | `listen` | Address and port, such as `127.0.0.1:8443`. Without `tls` it must be loopback |
+| `metrics_listen` | Address and port of the [metrics](metrics.md), such as `127.0.0.1:9443`: plain HTTP, without a credential. Optional: without it there are none |
 | `public_url` | `https://host[:port]`, without a path: what the profile announces |
 | `tls.certificate_file`, `tls.key_file` | PEM files. TLS 1.3 only. Optional on loopback, for development |
 | `gitlab.url` | `http[s]://host[:port]`, also the start of the addresses given to agents |
 | `gitlab.project_id` | The project that gets the merge requests |
 | `gitlab.username` | The server's own account. Merge requests of others are ignored |
 | `gitlab.token_file` | Its [token](#the-token-for-gitlab), read at each call: a rotation needs no restart |
+| `gitlab.token_expires_file` | The day on which that token ends, such as `2027-01-31`, for [the metric](metrics.md#what-the-database-says) and its alert. Optional. Whoever makes the token writes it: the token has no right to read its own end |
 | `database.url_file` | The [connection string](#connection-to-the-database) of the server's role, read at each new connection |
 | `kubernetes.url`, `kubernetes.ca_file` | The API server and its authority |
 | `kubernetes.token_file` | The token of the read-only service account, read at each call |
