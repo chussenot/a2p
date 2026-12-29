@@ -13,7 +13,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. Terraform (a2p-m5r.2)
 
-- [ ] 2.1 The two root modules, the backend, the provider in the image, the module `terraform-gcp`, the jobs with Google's federation
+- [x] 2.1 The two root modules, the backend, the provider in the image, the module `terraform-gcp`, the jobs with Google's federation
 - Files: `terraform/modules/gcp/`, `internal/runplane/terraform/`, `cmd/a2p-terraform/`, `templates/a2p-terraform.yml`
 - Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: Clouds are told apart where they differ
 - Depends on: add-object-storage-on-aws 4, add-object-storage-on-aws 5
