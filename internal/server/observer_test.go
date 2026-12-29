@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
+	"github.com/chussenot/a2p/internal/gitlab"
+	"github.com/chussenot/a2p/internal/kube"
 	"github.com/chussenot/a2p/internal/runplane"
+	"github.com/chussenot/a2p/internal/runplane/terraform"
 	"github.com/chussenot/a2p/internal/store/storetest"
 	"github.com/chussenot/a2p/internal/ucp"
 )
@@ -1168,4 +1171,58 @@ func TestDatabaseFailsInALook(t *testing.T) {
 	if got := w.query("SELECT coalesce(observation_error, '') FROM capacity"); got != "upstream_unavailable" {
 		t.Errorf("the database failed, recorded %q", got)
 	}
+}
+
+// madeModule has an engine that says when it made what a Capacity keeps.
+type madeModule struct {
+	runplane.Module
+	at *string
+}
+
+func (m madeModule) Observe(ctx context.Context, l runplane.Look) (runplane.Evidence, error) {
+	e, err := m.Module.Observe(ctx, l)
+	e.Made = *m.at
+	return e, err
+}
+
+// What somebody removed and the engine made again is ready, and empty: the agent is told until its next change.
+func TestMadeAgain(t *testing.T) {
+	made := "2026-12-29T04:57:06Z"
+	added = append(added, func(project *gitlab.Project, cluster *kube.Client) runplane.Module {
+		return madeModule{terraform.New(project, cluster), &made}
+	})
+	t.Cleanup(func() { added = nil })
+	w := newWorld(t)
+	w.ready()
+	w.follow()
+	look := func(what, recreated string, told bool) {
+		t.Helper()
+		w.wantPhase("ready observed")
+		w.observe() // it is not said twice
+		if n := w.query("SELECT count(*)::text FROM event WHERE type = 'capacity.observed' AND data->>'recreated' = 'true'"); n != recreated {
+			t.Errorf("%s: %s events, want %s", what, n, recreated)
+		}
+		message := w.get("alice", teamA).capacity()["conditions"].([]any)[2].(map[string]any)["message"].(string)
+		if strings.Contains(message, "made again") != told {
+			t.Errorf("%s: %s", what, message)
+		}
+	}
+	look("at first", "0", false)
+	made = ""
+	look("while it does not say", "0", false)
+	made = "2026-12-29T04:57:06Z"
+	look("the same", "0", false)
+	made = "2026-12-29T09:00:00Z"
+	look("another one", "1", true)
+	if history := fmt.Sprint(w.get("alice", teamA+"/history").body); !strings.Contains(history, "It was made again (2026-12-29T09:00:00Z)") {
+		t.Errorf("not in the history: %s", history)
+	}
+	made = ""
+	look("then nothing", "1", true)
+	made = "2026-12-29T09:00:00Z"
+	w.want(w.change("alice", 2), 202, "")
+	w.gitlab.merge(2)
+	w.follow()
+	w.kube.provision(w.id("alice"), "1", "1Gi", "5")
+	look("after a change", "1", false)
 }

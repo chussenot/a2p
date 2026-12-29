@@ -1,0 +1,139 @@
+[
+  {
+    "apiVersion": "s3.aws.m.upbound.io/v1beta1",
+    "kind": "Bucket",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "argocd.argoproj.io/tracking-id": "a2p-os-shop:s3.aws.m.upbound.io/Bucket:a2p-place-aws-eu/a2p-os-shop",
+        "crossplane.io/external-create-pending": "2026-12-29T04:57:06Z",
+        "crossplane.io/external-create-succeeded": "2026-12-29T04:57:06Z",
+        "crossplane.io/external-name": "a2p-os-shop-111111111111"
+      },
+      "deletionGracePeriodSeconds": 0,
+      "deletionTimestamp": "2026-12-29T05:02:28Z",
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io",
+        "foregroundDeletion"
+      ],
+      "generation": 3,
+      "name": "a2p-os-shop",
+      "namespace": "a2p-place-aws-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "region": "eu-west-1",
+        "tags": {
+          "a2p:capacity": "object-storage.shop",
+          "a2p:owner": "alice",
+          "a2p:placement": "aws-eu",
+          "a2p:uid": "cap-111111111111111111111",
+          "managed-by": "crossplane"
+        }
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update",
+        "Delete"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "accelerationStatus": "",
+        "arn": "arn:aws:s3:::a2p-os-shop-111111111111",
+        "bucketDomainName": "a2p-os-shop-111111111111.s3.amazonaws.com",
+        "bucketNamespace": "global",
+        "bucketRegion": "eu-west-1",
+        "bucketRegionalDomainName": "a2p-os-shop-111111111111.s3.eu-west-1.amazonaws.com",
+        "forceDestroy": false,
+        "grant": [
+          {
+            "id": "75aa57f09aa0c8caeab4f8c24e99d10f8e7faeebf76c078efc7c6caea54ba06a",
+            "permissions": [
+              "FULL_CONTROL"
+            ],
+            "type": "CanonicalUser",
+            "uri": ""
+          }
+        ],
+        "hostedZoneId": "Z1BKCTXD74EZPE",
+        "id": "a2p-os-shop-111111111111",
+        "lifecycleRule": [
+          {
+            "abortIncompleteMultipartUploadDays": 7,
+            "enabled": true,
+            "expiration": {
+              "date": "",
+              "days": 0,
+              "expiredObjectDeleteMarker": true
+            },
+            "id": "a2p",
+            "noncurrentVersionExpiration": {
+              "days": 30
+            },
+            "prefix": ""
+          }
+        ],
+        "objectLockEnabled": false,
+        "policy": "",
+        "region": "eu-west-1",
+        "requestPayer": "",
+        "serverSideEncryptionConfiguration": {
+          "rule": {
+            "applyServerSideEncryptionByDefault": {
+              "kmsMasterKeyId": "",
+              "sseAlgorithm": "AES256"
+            },
+            "bucketKeyEnabled": false
+          }
+        },
+        "tags": {
+          "a2p:capacity": "object-storage.shop",
+          "a2p:owner": "alice",
+          "a2p:placement": "aws-eu",
+          "a2p:uid": "cap-111111111111111111111",
+          "managed-by": "crossplane"
+        },
+        "tagsAll": {
+          "a2p:capacity": "object-storage.shop",
+          "a2p:owner": "alice",
+          "a2p:placement": "aws-eu",
+          "a2p:uid": "cap-111111111111111111111",
+          "managed-by": "crossplane"
+        },
+        "versioning": {
+          "enabled": true,
+          "mfaDelete": false
+        }
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T05:02:58Z",
+          "observedGeneration": 3,
+          "reason": "Deleting",
+          "status": "False",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T05:02:58Z",
+          "message": "delete failed: async delete failed: failed to delete the resource: [{0 deleting S3 Bucket (a2p-os-shop-111111111111): operation error S3: DeleteBucket, https response error StatusCode: 409, RequestID: Ia2ZMECvXxryYuEbGhT37DVVyZrnMGQRir1tccdRLS0GPpqsgGob, HostID: 9Gjjt1m+cjU4OPvX9O9/8RuvnG41MRb/18Oux2o5H5MY7ISNTlXN+Dz9IG62/ILVxhAGI0qyPfg=, api error BucketNotEmpty: The bucket you tried to delete is not empty  []}]",
+          "reason": "ReconcileError",
+          "status": "False",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T05:02:58Z",
+          "message": "async delete failed: failed to delete the resource: [{0 deleting S3 Bucket (a2p-os-shop-111111111111): operation error S3: DeleteBucket, https response error StatusCode: 409, RequestID: Ia2ZMECvXxryYuEbGhT37DVVyZrnMGQRir1tccdRLS0GPpqsgGob, HostID: 9Gjjt1m+cjU4OPvX9O9/8RuvnG41MRb/18Oux2o5H5MY7ISNTlXN+Dz9IG62/ILVxhAGI0qyPfg=, api error BucketNotEmpty: The bucket you tried to delete is not empty  []}]",
+          "reason": "AsyncDeleteFailure",
+          "status": "False",
+          "type": "LastAsyncOperation"
+        }
+      ]
+    }
+  }
+]

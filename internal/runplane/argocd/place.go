@@ -80,8 +80,13 @@ func (module) CheckOffering(o capacity.Offering, places []capacity.Placement) (f
 			faults = append(faults, fmt.Errorf("the setting %s must be a whole number from %d to %d", name, limits[name].least, limits[name].most))
 		}
 	}
+	return append(faults, CheckPlaces("argocd", places)...)
+}
+
+// CheckPlaces says what is wrong with the member of a module in each placement. Local need not have one.
+func CheckPlaces(module string, places []capacity.Placement) (faults []error) {
 	for _, placed := range places {
-		said := placed.Modules["argocd"]
+		said := placed.Modules[module]
 		if said == nil && placed.Name == capacity.Local {
 			continue
 		}
@@ -94,7 +99,7 @@ func (module) CheckOffering(o capacity.Offering, places []capacity.Placement) (f
 			reasons = []error{err}
 		}
 		for _, reason := range reasons {
-			faults = append(faults, fmt.Errorf("the member argocd of the placement %s: %w", placed.Name, reason))
+			faults = append(faults, fmt.Errorf("the member %s of the placement %s: %w", module, placed.Name, reason))
 		}
 	}
 	return faults

@@ -35,6 +35,10 @@ type Observation struct {
 	Mergeability string `json:"mergeability,omitempty"`
 	// EvidenceAt is when an engine wrote down what was read, nil when everything was read live.
 	EvidenceAt *time.Time `json:"evidence_at,omitempty"`
+	// Made is when that was made which holds what the Capacity keeps, as its engine said it last. MadeAgain says that it
+	// was another time before, and that the file did not change since: what it held is lost.
+	Made      string `json:"made,omitempty"`
+	MadeAgain bool   `json:"made_again,omitempty"`
 }
 
 // Observed is a Capacity as it was last seen.
@@ -174,6 +178,8 @@ func Unreadable(ctx context.Context, pool *pgxpool.Pool, ways capacity.Ways) ([]
 type Sight struct {
 	Phase, Reason string
 	Observation
+	// Recreated is a MadeAgain that nobody saw before.
+	Recreated bool
 	// The file has a commit that no request explains.
 	ByHand bool
 	// GitLab has a merge that the registry does not know yet: whose execution was seen is not sure.
@@ -300,6 +306,7 @@ func (r *Request) differences(ctx context.Context, tx pgx.Tx, before *Observatio
 		ObservedAt time.Time         `json:"observed_at"`
 		Conditions []conditionChange `json:"conditions,omitempty"`
 		Resources  []resourceChange  `json:"resources,omitempty"`
+		Recreated  bool              `json:"recreated,omitempty"`
 	}
 	if before == nil {
 		before = &Observation{}
@@ -318,12 +325,13 @@ func (r *Request) differences(ctx context.Context, tx pgx.Tx, before *Observatio
 		if i := slices.IndexFunc(before.Conditions, func(b capacity.Condition) bool { return b.Type == c.Type }); i >= 0 {
 			changed.PreviousStatus, changed.PreviousReason = before.Conditions[i].Status, before.Conditions[i].Reason
 		}
-		if changed.PreviousStatus != c.Status || changed.PreviousReason != c.Reason {
+		again := s.Recreated && c.Type == "Available" // its message says it to the agent
+		if changed.PreviousStatus != c.Status || changed.PreviousReason != c.Reason || again {
 			if message := []rune(c.Message); len(message) > 1000 {
 				changed.Message = string(message[:1000])
 			}
 			d := by(c.Source)
-			d.Conditions = append(d.Conditions, changed)
+			d.Conditions, d.Recreated = append(d.Conditions, changed), again || d.Recreated
 		}
 	}
 	for _, resource := range s.Resources {

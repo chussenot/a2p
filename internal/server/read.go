@@ -35,6 +35,7 @@ type target struct {
 	// From the facts: the last commit of the file, and the execution that was the evidence.
 	accepted   string
 	run        *runplane.Run
+	made       string
 	evidenceAt time.Time
 }
 
@@ -114,7 +115,7 @@ func (s *Server) facts(ctx context.Context, log *slog.Logger, t *target) (capaci
 		return f, err
 	}
 	t.run, f.Execution, f.ExecutionMessage, f.Resources = e.Run, e.Execution, e.Message, e.Resources
-	t.evidenceAt, f.EvidenceAt = e.At, e.At
+	t.evidenceAt, f.EvidenceAt, t.made = e.At, e.At, e.Made
 	f.EvidenceOld = !e.At.IsZero() && time.Since(e.At) > s.modules.Placements[t.way.Placement].MaxAge()
 	return f, nil
 }

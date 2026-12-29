@@ -851,7 +851,7 @@ var added []func(*gitlab.Project, *kube.Client) runplane.Module
 
 // modules are those of the program, which cmd/a2p names, and those that a test added.
 func modules(c *Config, project *gitlab.Project, cluster *kube.Client) (*runplane.Registry, error) {
-	all := []runplane.Module{argocd.New(project, cluster), crossplane.New(project, cluster), terraform.New(project, cluster), terraform.NewAWS(project, cluster)}
+	all := []runplane.Module{argocd.New(project, cluster), crossplane.New(project, cluster), crossplane.NewAWS(project, cluster), terraform.New(project, cluster), terraform.NewAWS(project, cluster)}
 	for _, module := range added {
 		m := module(project, cluster)
 		all = append(slices.DeleteFunc(all, func(other runplane.Module) bool { return other.Describe().Name == m.Describe().Name }), m)

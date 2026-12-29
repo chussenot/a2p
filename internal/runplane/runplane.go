@@ -81,6 +81,9 @@ type Evidence struct {
 	Message   string
 	Run       *Run // which one is meant, nil while there is none
 	Resources []capacity.Resource
+	// Made is when that was made which holds what the Capacity keeps, as its engine says it. It is empty while it does
+	// not work, and when nobody says. Another one later: somebody had removed it, and what it held is lost.
+	Made string
 	// At is when the oldest part was true that the module did not read for this Look, but that its engine wrote
 	// down. Zero when there is no such part, or when it says that the Capacity has ended, which stays true.
 	At time.Time

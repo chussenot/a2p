@@ -57,7 +57,8 @@ type liveApplication struct {
 // resources are the Application and the namespace it installs.
 func (m module) resources(ctx context.Context, s *runplane.Sight) []capacity.Resource {
 	name := s.ResourceName()
-	application, _, _ := m.observeApplication(ctx, s)
+	content, _ := m.Render(s.Order) // without one, nothing is as desired
+	application, _, _ := observeApplication(ctx, s, content)
 	var ns struct {
 		Status struct {
 			Phase string `json:"phase"`
@@ -69,18 +70,16 @@ func (m module) resources(ctx context.Context, s *runplane.Sight) []capacity.Res
 }
 
 // observeApplication reads the Application of a Capacity that is one, and judges it as a
-// cache's. The source that the Application must have is that of the file a2p writes for the
-// Capacity.
-func (m module) observeApplication(ctx context.Context, s *runplane.Sight) (application capacity.Resource, app liveApplication, desired any) {
+// cache's. The source that the Application must have is that of the content, the file a2p writes for
+// the Capacity.
+func observeApplication(ctx context.Context, s *runplane.Sight, content []byte) (application capacity.Resource, app liveApplication, desired any) {
 	name := s.ResourceName()
 	var file struct {
 		Spec struct {
 			Source any `json:"source"`
 		} `json:"spec"`
 	}
-	if content, err := m.Render(s.Order); err == nil {
-		_ = json.Unmarshal(content, &file) // of what was just written
-	}
+	_ = json.Unmarshal(content, &file) // of what was just written
 	desired = file.Spec.Source
 	application = s.Resource(ctx, "Application", name, applicationPath(name), &app, func() bool {
 		return app.Metadata.DeletionTimestamp == "" && reflect.DeepEqual(app.Spec.Source, desired) &&
@@ -121,7 +120,11 @@ func (a liveApplication) health(desired any, kind string) (capacity.Health, stri
 		}
 	}
 	if status.Health.Status == "Degraded" {
-		return capacity.Broken, "Argo CD reports the " + kind + " as Degraded: its pod did not start in time."
+		why := "its pod did not start in time."
+		if _, ours := formats[kind]; !ours { // what another module has in its chart
+			why = "something of it does not work."
+		}
+		return capacity.Broken, "Argo CD reports the " + kind + " as Degraded: " + why
 	}
 	return capacity.Pending, "Argo CD is installing the " + kind + ": " + status.Sync.Status + ", " + status.Health.Status + "."
 }

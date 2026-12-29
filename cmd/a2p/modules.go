@@ -18,6 +18,7 @@ func modules(c *server.Config, project *gitlab.Project, cluster *kube.Client) (*
 	return runplane.NewRegistry(capacity.Kinds(), c.Placements, c.Offerings,
 		argocd.New(project, cluster),
 		crossplane.New(project, cluster),
+		crossplane.NewAWS(project, cluster),
 		terraform.New(project, cluster),
 		terraform.NewAWS(project, cluster),
 	)

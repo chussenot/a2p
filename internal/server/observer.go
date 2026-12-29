@@ -171,6 +171,17 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 			sight.Commit = t.accepted
 		}
 	}
+	sight.Made = t.made
+	if o.Seen != nil && o.Seen.Made != "" {
+		sight.Recreated = t.made != "" && t.made != o.Seen.Made
+		sight.MadeAgain = sight.Recreated || o.Seen.MadeAgain && sight.Commit == o.Seen.Commit
+		if t.made == "" {
+			sight.Made = o.Seen.Made
+		}
+	}
+	if sight.MadeAgain && sight.Phase == capacity.Ready {
+		sight.Conditions[2].Message += " It was made again (" + sight.Made + "), because it had been removed: nothing that it held is left."
+	}
 	return sight, nil
 }
 
