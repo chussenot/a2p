@@ -68,7 +68,8 @@ From then on every merge request waits for a plan of this cluster too: while its
 ## When it is silent
 
 Its Capacities become `unknown`, with the reason that Kubernetes did not answer. Those of the other clusters are as before. `/readyz` answers 503 and names it, while `/servez` stays at 200, so
-agents are still served: their requests in that cluster are accepted, and executed once it is back.
+agents are still served. In that cluster they can change and release what they have, which is executed once it is back. Nothing new can be asked for there: a2p would not know whether the name
+is free, and answers 503 with a time to try again.
 
 ## Take it away
 

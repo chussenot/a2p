@@ -5343,6 +5343,9 @@ def clusters(stage):
             stage.reaches(identity, "unknown (kubernetes_unavailable)", 240)
         check("/readyz says which one", ready() == (503, ready()[1]) and ready()[1]["kubernetes"] == "ok" and ready()[1]["kubernetes/far"] != "ok", ready())
         check("the server still serves", ready("servez")[0] == 200, ready("servez"))
+        before = recorded()
+        found = stage.outcome("alice", "POST", path, wanted("redis.e2e-new", plan="tiny"))
+        check("nothing new can be asked for there", found == "upstream_unavailable" and recorded() == before, (found, before, recorded()))
         while time.monotonic() - begun < 300:
             c = stage.capacity(here)
             late = max(late, (datetime.now(timezone.utc) - datetime.fromisoformat(c["observed_at"])).total_seconds())

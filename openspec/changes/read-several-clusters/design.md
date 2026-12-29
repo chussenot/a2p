@@ -62,7 +62,8 @@ The metrics get no new label. In `a2p_upstream_call_duration_seconds`, the value
 | What | Seen as |
 |---|---|
 | Another cluster is silent | Its Capacities are `unknown` after three minutes; `/readyz` names it; the alert on the age of observations fires |
-| Its token was refused | The same, with *refused* in the log |
+| A creation in the silent cluster | 503 `upstream_unavailable`, as when the cluster of a2p is silent: nobody can say whether the name is free. A change or a release is accepted |
+| Its token was refused | The same as for a silent one, with *refused* in the log |
 | A cluster is taken out of the list while a placement names it | The server does not start |
 | The placement is taken out too, and Capacities live there | The server does not start, as today |
 
