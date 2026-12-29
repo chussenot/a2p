@@ -39,13 +39,15 @@ The cluster also saves the database [every night](run-the-database.md#back-up-an
 | GitLab, and its volume is there | [Start it, or repair it](run-platform.md#when-something-is-wrong) |
 | GitLab's volume | [Fill the new one from the backup](run-platform.md#save-and-restore-gitlabs-main), then [tell a2p](run-the-database.md#after-gitlab-was-made-again) |
 | The service of an attachment, for good | [End the attachment by hand](run-the-server.md#end-an-attachment-that-cannot-be-removed) once its release is merged |
+| A bucket in Google Cloud, or objects in it, deleted by somebody or by a release | [Bring it back](#a-bucket-that-was-deleted-in-google-cloud) within the days of soft delete of its plan |
 | The cluster | All of it, [below](#the-whole-cluster) |
 | [Another cluster](add-a-cluster.md) that a2p reads | It alone, [below](#another-cluster) |
 | A credential, to a thief | [What it could do, and how to end it](run-the-server.md#if-a-token-of-the-server-is-stolen) |
 
 ## The whole cluster
 
-1. Start the platform with the saved `main`. Argo CD and the pipeline make every resource again, empty: what was *in* a cache, a service or a namespace is gone. What is in AWS was not lost: Terraform has its states there, and Crossplane [takes it over](make-with-crossplane-on-aws.md#after-the-loss-of-the-cluster).
+1. Start the platform with the saved `main`. Argo CD and the pipeline make every resource again, empty: what was *in* a cache, a service or a namespace is gone. What is in AWS or Google Cloud was not lost:
+   Terraform has its states there, and Crossplane takes it over, [in AWS](make-with-crossplane-on-aws.md#after-the-loss-of-the-cluster) as [in Google Cloud](make-with-crossplane-on-gcp.md#after-the-loss-of-the-cluster).
 
    ```bash
    GITLAB_MAIN=main.bundle scripts/platform.sh up
@@ -81,9 +83,37 @@ The first cluster goes on, and what was in this one is `unknown` until it is bac
 3. [Correct its address, authority and token](add-a-cluster.md#change-it) under the same name.
 4. Compare, and repair each `degraded` attachment, as for [the whole cluster](#the-whole-cluster).
 
+## A bucket that was deleted in Google Cloud
+
+**Unproven**: no project has seen it. The commands are those of Google, for [buckets](https://docs.cloud.google.com/storage/docs/use-soft-deleted-buckets) and for
+[objects](https://docs.cloud.google.com/storage/docs/use-soft-deleted-objects). You need `roles/storage.admin` in the project.
+
+When only objects were deleted, an agent whose access is `read-write` [brings them back itself](use-object-storage.md#bring-back-what-was-deleted). For a bucket:
+
+1. Have the agent release the storage, if it lives, and request another one. Google brings back no bucket while there is one of its name, and Crossplane makes an empty one at once: the release removes that.
+2. Find the bucket, and bring it back with its number: the one that was deleted first, if there are two. It is empty as yet:
+
+   ```bash
+   gcloud storage ls --buckets --soft-deleted --full --project=example-a2p-dev
+   gcloud storage restore "gs://a2p-os-stems-3f9a1c20b7e4#1798502400000000"
+   ```
+
+3. Bring back the objects, each with its number:
+
+   ```bash
+   gcloud storage ls --soft-deleted "gs://a2p-os-stems-3f9a1c20b7e4/**"
+   gcloud storage restore "gs://a2p-os-stems-3f9a1c20b7e4/greeting#1798502400000000"
+   ```
+
+4. Copy what is wanted into the bucket of the new storage. Then delete this one, which a2p does not know any more:
+
+   ```bash
+   gcloud storage rm --recursive gs://a2p-os-stems-3f9a1c20b7e4
+   ```
+
 ## What nobody can bring back
 
-- What was in a cache, a service or a bucket of an agent: a2p backs up none.
+- What was in a cache, a service or a bucket of an agent: a2p backs up none. Google Cloud keeps [what was deleted there](#a-bucket-that-was-deleted-in-google-cloud) for some days.
 - Requests that were neither merged nor in a backup of the database. The agents ask again.
 - Merge requests and their comments, once GitLab's volume is lost. Their numbers, times and authors are in the database.
 - The history since the last backup of the database, except each Capacity's last request, which is on `main`.

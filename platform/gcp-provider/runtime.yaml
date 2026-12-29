@@ -1,0 +1,50 @@
+# How the providers run. The ServiceAccounts have fixed names, else each version has another: the projects of the placements
+# trust provider-gcp-storage by its name (terraform/bootstrap/gcp).
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-family-gcp
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-family-gcp
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              resources:
+                requests: {cpu: 10m, memory: 400Mi}
+                limits: {memory: 1Gi}
+---
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-gcp-storage
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-gcp-storage
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              # No configuration names a Secret, so it need not have all of the cluster in memory.
+              args: [--no-enable-secret-cache]
+              resources:
+                requests: {cpu: 10m, memory: 400Mi}
+                limits: {memory: 1Gi}
+              volumeMounts:
+                - {name: places, mountPath: /var/run/a2p/gcp, readOnly: true}
+          volumes:
+            # The files of places.yaml, and the token that they exchange. One token does for all: each project asks for this audience.
+            - name: places
+              projected:
+                sources:
+                  - configMap: {name: gcp-places}
+                  - serviceAccountToken: {audience: a2p-crossplane, path: token}

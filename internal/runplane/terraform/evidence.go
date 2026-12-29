@@ -214,5 +214,5 @@ func (s said) withoutPlace(l runplane.Look) string {
 		return message
 	}
 	l.Log.Warn("terraform", "capacity", capacity.ID(l.Kind.Name, l.Name), "pipeline", s.ID, "message", message)
-	return "the owner has its message."
+	return runplane.InsteadOf(message)
 }

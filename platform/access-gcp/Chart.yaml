@@ -1,0 +1,4 @@
+apiVersion: v2
+name: a2p-access-gcp
+description: What lets the pods of one ServiceAccount use one bucket in a project of Google Cloud, made by Crossplane.
+version: 0.1.0

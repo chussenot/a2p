@@ -79,6 +79,7 @@ kubectl --context kind-a2p -n a2p-place-aws-dev-eu describe buckets.s3.aws.m.upb
 | `degraded`, with an error of `AssumeRoleWithWebIdentity` | AWS does not trust the cluster: compare the issuer, the audience and the ServiceAccount with the role `a2p-crossplane`. Crossplane tries again by itself |
 | `degraded`, with `AccessDenied` | The role lacks a right |
 | `degraded`, and `paused by the platform` | Remove the annotation `crossplane.io/paused` from the object |
+| `failed` with `partially_applied` | Argo CD made nothing in AWS. When its job `a2p-begin-…` refused the file, that job says why, in the namespace `a2p-jobs-aws-dev-eu`: the storage or the namespace of an access is not that of its agent, or the account of the placement is another one |
 | `ready`, and `It was made again` | Somebody deleted the bucket, and Crossplane made an empty one. What it held is lost |
 | `failed` with `release_failed`, and `BucketNotEmpty` | Wait until the former versions have expired, or [empty the bucket](empty-a-bucket.md). The release then ends by itself. Until then the bucket keeps its settings |
 | `failed` with `release_failed`, and two accounts or `the owner has its message` | The placement has the role of another account than the file: correct `account` in `platform/apps/placement-aws-dev-eu.yaml` |

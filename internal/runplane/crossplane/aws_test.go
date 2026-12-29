@@ -1,11 +1,9 @@
 package crossplane
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"maps"
-	"os"
 	"strings"
 	"testing"
 
@@ -48,128 +46,6 @@ func onAWS(kind, name, uid string, onMain bool) runplane.Look {
 	return l
 }
 
-// cluster has objects by their path in the API.
-type cluster map[string]map[string]any
-
-func (c cluster) Get(_ context.Context, path string, into any) (bool, error) {
-	object, there := c[path]
-	if !there {
-		return false, nil
-	}
-	content, err := json.Marshal(object)
-	if err != nil {
-		return false, err
-	}
-	return true, json.Unmarshal(content, into)
-}
-
-// of is the managed resource of a kind, for a test to change.
-func (c cluster) of(kind string) map[string]any {
-	for _, object := range c {
-		if object["kind"] == kind {
-			return object
-		}
-	}
-	return nil
-}
-
-// at is a member inside of objects.
-func at(object any, names ...string) map[string]any {
-	for _, name := range names {
-		object = object.(map[string]any)[name]
-	}
-	return object.(map[string]any)
-}
-
-// condition sets one of an object of Crossplane.
-func condition(object map[string]any, kind, status string, change map[string]any) {
-	all, _ := at(object, "status")["conditions"].([]any)
-	for _, c := range all {
-		if c := c.(map[string]any); c["type"] == kind {
-			c["status"] = status
-			maps.Copy(c, change)
-		}
-	}
-}
-
-// recorded is a cluster with what the providers 2.11.0 said of a simulated AWS (design, "What was tried"), and with what
-// Argo CD would say of the same. The ids were shorter there.
-func recorded(t *testing.T, file string, l runplane.Look) cluster {
-	t.Helper()
-	content, err := os.ReadFile("testdata/" + file + ".json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, digit := range []string{"1", "2", "6"} {
-		content = []byte(strings.ReplaceAll(string(content), `"cap-`+strings.Repeat(digit, 21)+`"`, `"cap-`+strings.Repeat(digit, 32)+`"`))
-	}
-	var objects []map[string]any
-	if err := json.Unmarshal(content, &objects); err != nil {
-		t.Fatal(err)
-	}
-	c := argo(t, l, l.OnMain)
-	for _, object := range objects {
-		kind := object["kind"].(string)
-		c[wanted{kind: kind, group: strings.Split(object["apiVersion"].(string), ".")[0]}.path(l.Order)] = object
-	}
-	return c
-}
-
-// argo is a cluster in which Argo CD has applied main, with or without the Application of the Capacity.
-func argo(t *testing.T, l runplane.Look, application bool) cluster {
-	t.Helper()
-	const applications = "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/"
-	content, err := aws{}.Render(l.Order)
-	var file map[string]any
-	if err != nil || json.Unmarshal(content, &file) != nil {
-		t.Fatalf("%s, %v", content, err)
-	}
-	of := []any{}
-	c := cluster{}
-	if application {
-		of = append(of, map[string]any{"kind": "Application", "namespace": "argocd", "name": l.ResourceName(), "status": "Synced"})
-		file["status"] = map[string]any{
-			"sync": map[string]any{"status": "Synced", "comparedTo": map[string]any{"source": at(file, "spec", "source")}}, "health": map[string]any{"status": "Healthy"},
-		}
-		c[applications+l.ResourceName()] = file
-	}
-	c[applications+"a2p-placement-aws-eu"] = map[string]any{"status": map[string]any{
-		"sync": map[string]any{"revision": l.Accepted}, "resources": of,
-		"operationState": map[string]any{"phase": "Succeeded", "startedAt": "2026-12-29T04:53:00Z", "finishedAt": "2026-12-29T04:54:00Z", "syncResult": map[string]any{"revision": l.Accepted}},
-	}}
-	if l.Kind.Name == "access" {
-		c["/api/v1/namespaces/a2p-ns-team-a"] = map[string]any{"metadata": map[string]any{"annotations": map[string]any{capacity.OwnerAnnotation: "alice"}}}
-	}
-	return c
-}
-
-// judged is what a2p says of a Capacity in a cluster.
-func judged(t *testing.T, l runplane.Look, c cluster) (runplane.Evidence, capacity.Status) {
-	t.Helper()
-	e, err := NewAWS(&runplanetest.GitLab{}).Observe(t.Context(), runplanetest.In(c, l))
-	if err != nil {
-		t.Fatal(err)
-	}
-	action := capacity.Create
-	if !l.OnMain {
-		action = capacity.Release
-	}
-	s, _ := capacity.Decide(capacity.Facts{OnMain: l.OnMain, Action: action, State: capacity.Merged, Execution: e.Execution, ExecutionMessage: e.Message, Resources: e.Resources})
-	return e, s
-}
-
-// says has all that a2p says for a status.
-func says(e runplane.Evidence, s capacity.Status) string {
-	all := e.Message
-	for _, c := range s.Conditions {
-		all += "\n" + c.Message
-	}
-	for _, r := range e.Resources {
-		all += "\n" + r.Kind + ": " + r.Message
-	}
-	return all
-}
-
 // read has the error of moto away, which gave the same resource another account from one look to the next.
 func read(c cluster) {
 	condition(c.of("BucketLifecycleConfiguration"), "Synced", "True", map[string]any{"message": "", "reason": "ReconcileSuccess"})
@@ -190,7 +66,9 @@ func TestEvidenceOnAWS(t *testing.T) {
 		"one has an error":         {"working-storage", func(cluster) {}, "degraded provider_error", "BucketLifecycleConfiguration: Crossplane: the owner has its message."},
 		"begins":                   {"new-storage", func(cluster) {}, "reconciling awaiting_provider", "It waits for the Bucket."},
 		"AWS refuses all":          {"refused-storage", func(cluster) {}, "degraded provider_error", "Bucket: Crossplane: create failed"},
-		"no resource yet":          {"", func(cluster) {}, "drifted differs_from_main", ""},
+		"no resource yet":          {"", installing("Running"), "provisioning executing", "Argo CD is installing"},
+		"no resource, for good":    {"", installing("Failed"), "failed partially_applied", "Argo CD: the job begin failed"},
+		"no resource any more":     {"", installing("Succeeded"), "drifted differs_from_main", ""},
 		"paused":                   {"working-storage", bucket(func(b map[string]any) { at(b, "metadata", "annotations")["crossplane.io/paused"] = "true" }), "degraded provider_error", "paused by the platform"},
 		"an error of a former one": {"working-storage", bucket(func(b map[string]any) { condition(b, "Synced", "False", map[string]any{"observedGeneration": 1}) }), "reconciling awaiting_provider", "has not reported the Bucket"},
 		"not ready":                {"working-storage", bucket(func(b map[string]any) { condition(b, "Ready", "False", nil) }), "reconciling awaiting_provider", "has not reported the Bucket"},

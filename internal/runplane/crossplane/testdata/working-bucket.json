@@ -1,0 +1,179 @@
+[
+  {
+    "apiVersion": "storage.gcp.m.upbound.io/v1beta2",
+    "kind": "Bucket",
+    "metadata": {
+      "annotations": {
+        "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+        "crossplane.io/external-create-succeeded": "2026-12-29T06:40:00Z",
+        "crossplane.io/external-name": "a2p-os-shop-111111111111"
+      },
+      "finalizers": [
+        "finalizer.managedresource.crossplane.io"
+      ],
+      "generation": 2,
+      "name": "a2p-os-shop",
+      "namespace": "a2p-place-gcp-eu"
+    },
+    "spec": {
+      "forProvider": {
+        "forceDestroy": false,
+        "labels": {
+          "a2p-kind": "object-storage",
+          "a2p-name": "shop",
+          "a2p-owner": "alice",
+          "a2p-placement": "gcp-eu",
+          "a2p-uid": "cap-11111111111111111111111111111111",
+          "managed-by": "crossplane"
+        },
+        "lifecycleRule": [
+          {
+            "action": {
+              "type": "Delete"
+            },
+            "condition": {
+              "daysSinceNoncurrentTime": 30,
+              "withState": "ARCHIVED"
+            }
+          },
+          {
+            "action": {
+              "type": "AbortIncompleteMultipartUpload"
+            },
+            "condition": {
+              "age": 7
+            }
+          }
+        ],
+        "location": "EUROPE-WEST1",
+        "project": "a2p-dev",
+        "publicAccessPrevention": "enforced",
+        "softDeletePolicy": {
+          "retentionDurationSeconds": 604800
+        },
+        "uniformBucketLevelAccess": true,
+        "versioning": {
+          "enabled": true
+        }
+      },
+      "managementPolicies": [
+        "Observe",
+        "Create",
+        "Update",
+        "Delete"
+      ],
+      "providerConfigRef": {
+        "kind": "ProviderConfig",
+        "name": "place"
+      }
+    },
+    "status": {
+      "atProvider": {
+        "defaultEventBasedHold": false,
+        "deletionPolicy": "DELETE",
+        "effectiveLabels": {
+          "a2p-kind": "object-storage",
+          "a2p-name": "shop",
+          "a2p-owner": "alice",
+          "a2p-placement": "gcp-eu",
+          "a2p-uid": "cap-11111111111111111111111111111111",
+          "goog-terraform-provisioned": "true",
+          "managed-by": "crossplane"
+        },
+        "enableObjectRetention": false,
+        "forceDestroy": false,
+        "hierarchicalNamespace": {
+          "enabled": false
+        },
+        "id": "a2p-os-shop-111111111111",
+        "labels": {
+          "a2p-kind": "object-storage",
+          "a2p-name": "shop",
+          "a2p-owner": "alice",
+          "a2p-placement": "gcp-eu",
+          "a2p-uid": "cap-11111111111111111111111111111111",
+          "managed-by": "crossplane"
+        },
+        "lifecycleRule": [
+          {
+            "action": {
+              "storageClass": "",
+              "type": "Delete"
+            },
+            "condition": {
+              "createdBefore": "",
+              "customTimeBefore": "",
+              "daysSinceNoncurrentTime": 30,
+              "noncurrentTimeBefore": "",
+              "withState": "ARCHIVED"
+            }
+          },
+          {
+            "action": {
+              "storageClass": "",
+              "type": "AbortIncompleteMultipartUpload"
+            },
+            "condition": {
+              "age": 7,
+              "createdBefore": "",
+              "customTimeBefore": "",
+              "daysSinceCustomTime": 0,
+              "daysSinceNoncurrentTime": 0,
+              "noncurrentTimeBefore": "",
+              "numNewerVersions": 0,
+              "sendAgeIfZero": false,
+              "sendDaysSinceCustomTimeIfZero": false,
+              "sendDaysSinceNoncurrentTimeIfZero": false,
+              "sendNumNewerVersionsIfZero": false,
+              "sizeAboveBytes": 0,
+              "sizeBelowBytes": 0,
+              "withState": "ANY"
+            }
+          }
+        ],
+        "location": "EUROPE-WEST1",
+        "project": "a2p-dev",
+        "projectNumber": 210987654321,
+        "publicAccessPrevention": "enforced",
+        "requesterPays": false,
+        "selfLink": "http://x/b/a2p-os-shop-111111111111",
+        "softDeletePolicy": {
+          "effectiveTime": "2026-12-29T00:00:00Z",
+          "retentionDurationSeconds": 604800
+        },
+        "storageClass": "STANDARD",
+        "terraformLabels": {
+          "a2p-kind": "object-storage",
+          "a2p-name": "shop",
+          "a2p-owner": "alice",
+          "a2p-placement": "gcp-eu",
+          "a2p-uid": "cap-11111111111111111111111111111111",
+          "goog-terraform-provisioned": "true",
+          "managed-by": "crossplane"
+        },
+        "timeCreated": "2026-12-29T00:00:00Z",
+        "uniformBucketLevelAccess": true,
+        "updated": "2026-12-29T00:00:00Z",
+        "url": "gs://a2p-os-shop-111111111111",
+        "versioning": {
+          "enabled": true
+        }
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-29T06:40:00Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-29T06:40:00Z",
+          "observedGeneration": 2,
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        }
+      ]
+    }
+  }
+]

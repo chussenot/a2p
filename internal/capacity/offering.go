@@ -168,22 +168,30 @@ func (o *Offers) Plans(k *Kind) (names []string) {
 // Choose returns the offering of what an agent asks for, and the first of its placements that the
 // policy lists. There is no other criterion. It returns false when the policy opens none.
 func (o *Offers) Choose(k *Kind, plan string, policy *Policy) (Offering, Placement, bool) {
-	limits, named := policy.Kinds[k.Name]
-	if !named {
-		return Offering{}, Placement{}, false
-	}
-	allowed, listed := limits.Values[planName]
 	for _, offering := range o.Offerings {
-		if offering.Kind != k.Name || offering.Plan != plan || plan != "" && !slices.Contains(allowed, plan) && (listed || offering.Declared) {
+		if offering.Kind != k.Name || offering.Plan != plan {
 			continue
 		}
-		for _, name := range offering.Placements {
-			if slices.Contains(policy.Opened(), name) {
-				return offering, o.Placements[name], true
-			}
+		if placement, open := o.open(offering, policy); open {
+			return offering, placement, true
 		}
 	}
 	return Offering{}, Placement{}, false
+}
+
+// open returns the first placement in which an agent with this policy can have an offering.
+func (o *Offers) open(offering Offering, policy *Policy) (Placement, bool) {
+	limits, named := policy.Kinds[offering.Kind]
+	allowed, listed := limits.Values[planName]
+	if !named || offering.Plan != "" && !slices.Contains(allowed, offering.Plan) && (listed || offering.Declared) {
+		return Placement{}, false
+	}
+	for _, name := range offering.Placements {
+		if slices.Contains(policy.Opened(), name) {
+			return o.Placements[name], true
+		}
+	}
+	return Placement{}, false
 }
 
 // At returns the offering of a kind that connects, for a service that this module made in this placement: it is
@@ -243,6 +251,22 @@ type OfferedPlan struct {
 	Description string `json:"description"`
 	Region      string `json:"region,omitempty"`
 	Residency   string `json:"residency,omitempty"`
+	// Interface is that of the connection which a Capacity of this plan would have.
+	Interface string `json:"-"`
+}
+
+// Clouds are what a kind is where an agent with this policy can get it, each interface once.
+func (o *Offers) Clouds(k *Kind, policy *Policy) (clouds []Cloud) {
+	for _, offering := range o.Offerings {
+		if offering.Kind != k.Name {
+			continue
+		}
+		placement, open := o.open(offering, policy)
+		if c := k.On(placement.Provider); open && !slices.ContainsFunc(clouds, func(other Cloud) bool { return other.Interface == c.Interface }) {
+			clouds = append(clouds, c)
+		}
+	}
+	return clouds
 }
 
 // OfferedPlans are those of a kind that an agent with this policy can have, where a request would be made now.
@@ -259,7 +283,10 @@ func (o *Offers) OfferedPlans(k *Kind, policy *Policy) (plans []OfferedPlan) {
 		if i := slices.IndexFunc(k.Plans, func(p Plan) bool { return p.Name == offering.Plan }); i >= 0 {
 			description = k.Plans[i].size()
 		}
-		plans = append(plans, OfferedPlan{offering.Plan, description, placement.Region, placement.Residency})
+		if more := k.On(placement.Provider).Plans; more != "" {
+			description += " " + with(more, offering.Settings)
+		}
+		plans = append(plans, OfferedPlan{offering.Plan, description, placement.Region, placement.Residency, k.On(placement.Provider).Interface})
 	}
 	return plans
 }

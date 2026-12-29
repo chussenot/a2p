@@ -2,6 +2,7 @@ package argocd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"slices"
@@ -63,7 +64,11 @@ func withoutPlace(s *runplane.Sight, message string) string {
 	if s.Format == 1 || message == "" {
 		return message
 	}
-	if p, err := placeOf(s.Settings); err == nil && !slices.ContainsFunc([][2]string{
+	p, err := placeOf(s.Settings)
+	if err != nil && s.Settings != nil { // that of another module, whose placement says more: it looks for the rest itself
+		err = json.Unmarshal(s.Settings.Placement, &p)
+	}
+	if err == nil && !slices.ContainsFunc([][2]string{
 		{s.Placement.Name, capacity.Local}, {p.Project, ofTheCode.Project}, {p.Repository, ""}, {p.Revision, ofTheCode.Revision},
 	}, func(of [2]string) bool { return of[0] != of[1] && strings.Contains(message, of[0]) }) {
 		return message

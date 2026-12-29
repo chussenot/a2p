@@ -122,7 +122,9 @@ control plane makes the phase from the evidence by the same rules for every engi
 |---|---|---|---|
 | `terraform` | `namespace` | The pipeline of `main` | GitLab, with what the job published of the Capacity, and Kubernetes |
 | `terraform-aws` | `object-storage`, `access`: unproven | The pipeline of `main` | What the jobs published, which is as old as the last of them. Kubernetes for the namespace of an `access` |
+| `terraform-gcp` | `object-storage`, `access`: unproven | The pipeline of `main` | As `terraform-aws` |
 | `crossplane-aws` | `object-storage`, `access`: unproven | Argo CD, then Crossplane | Kubernetes, where Crossplane says what it last read in AWS, and GitLab for the history of `main` |
+| `crossplane-gcp` | `object-storage`, `access`: unproven | Argo CD, then Crossplane | As `crossplane-aws` |
 | `crossplane` | `gitlab-group` | Argo CD, then Crossplane | Kubernetes, and GitLab for the history of `main` |
 | `argocd` | `cache`, `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` | Argo CD | Kubernetes, and GitLab for the history of `main` |
 
@@ -144,7 +146,7 @@ can make only kinds that those versions do not have.
 **Module, format and placement are recorded with each Capacity**, when its request is accepted, and every later step uses what was recorded, not what the configuration says by then. A *format* is a number for the
 content of a module's file: other bytes for the same Capacity are a new format. A module reads every format it ever wrote, and no file is rewritten because a newer
 format exists. The modules `argocd` and `terraform` have two: format 1 for what a2p offers itself, and format 2 for what the operator offers, from which the settings can be read back.
-`crossplane` has the first only, and `terraform-aws` and `crossplane-aws` the second only. A server does not start without the module, the format and the placement of every living Capacity, because it could neither
+`crossplane` has the first only, and `terraform-aws`, `terraform-gcp`, `crossplane-aws` and `crossplane-gcp` the second only. A server does not start without the module, the format and the placement of every living Capacity, because it could neither
 observe, change nor release it. One that runs already, beside a newer server, would look for a file where it is not and take the Capacity for released: so it leaves alone what it cannot read.
 
 **An execution is what an engine did for a commit of `main`**: a pipeline, or an operation of Argo CD. It counts for a request when its commit contains that of the

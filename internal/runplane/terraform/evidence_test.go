@@ -234,16 +234,18 @@ func TestRunOfAnExecution(t *testing.T) {
 	if want := (runplane.Run{ID: "1", URL: "https://gitlab.example/1", Revision: sha(11), Began: at(1), Ended: at(3)}); err != nil || e.Run == nil || *e.Run != want {
 		t.Errorf("the run is %+v, %v, want %+v", e.Run, err, want)
 	}
-	for message, shown := range map[string]bool{
-		"exceeded quota":                     true,
-		"no identity for eu-aws":             false,
-		"arn:aws:sts::123456789012:x failed": false,
-		"":                                   false,
+	const instead = "the owner has its message."
+	for message, want := range map[string]string{
+		"exceeded quota":                     "exceeded quota",
+		"no identity for eu-aws":             instead,
+		"arn:aws:sts::123456789012:x failed": instead,
+		"":                                   instead,
+		"could not delete non-empty bucket due to error when listing contents: 123456789012": "could not delete non-empty bucket. The owner has its message.",
 	} {
 		l := lookAt(true)
 		l.Placement = capacity.Placement{Name: "eu-aws", Provider: "aws", Account: "123456789012", Region: "eu-west-3"}
 		got := said{document: &Document{Message: message}}.withoutPlace(l)
-		if want := map[bool]string{true: message, false: "the owner has its message."}[shown]; got != want {
+		if got != want {
 			t.Errorf("%q is told as %q", message, got)
 		}
 	}

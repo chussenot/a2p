@@ -150,7 +150,7 @@ func (w *world) former(agent, action, name, parameters string, n, k int) int {
 	number := 0
 	w.gitlab.edit(func() {
 		w.gitlab.branches[c.branch] = c
-		body, _ := json.Marshal(map[string]string{"source_branch": c.branch, "description": r.Description()})
+		body, _ := json.Marshal(map[string]string{"source_branch": c.branch, "description": r.Description("")})
 		if status, _ := w.gitlab.open(body); status != 201 {
 			w.t.Fatalf("open: %d", status)
 		}

@@ -78,7 +78,9 @@ nav:
       - Provide resources with Terraform: how-to/provide-resources-with-terraform.md
       - Write a root module: how-to/write-a-root-module.md
       - Prepare an AWS account: how-to/prepare-an-aws-account.md
+      - Prepare a project of Google Cloud: how-to/prepare-a-gcp-project.md
       - Make Capacities in AWS with Crossplane: how-to/make-with-crossplane-on-aws.md
+      - Make Capacities in Google Cloud with Crossplane: how-to/make-with-crossplane-on-gcp.md
       - Repair a Capacity that Terraform makes: how-to/repair-a-terraform-capacity.md
       - Empty a bucket whose release waits: how-to/empty-a-bucket.md
       - Run the database: how-to/run-the-database.md

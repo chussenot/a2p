@@ -23,8 +23,11 @@ type place struct {
 	Provider string `json:"provider"`
 	Account  string `json:"account"`
 	Region   string `json:"region"`
-	// Roles are those of the account of AWS that a job takes with its identity token, for plan and for apply.
+	// Roles are those of the account of AWS, or the service accounts of the project of Google Cloud, that a job takes
+	// with its identity token, for plan and for apply.
 	Roles map[string]string `json:"roles"`
+	// Federation is what Google Cloud knows GitLab's tokens by: //iam.googleapis.com/ and the name of the provider of a pool.
+	Federation string `json:"federation"`
 	// Workloads is what a root module has to know of the pods that may use a Capacity, such as who issues their tokens.
 	Workloads object `json:"workloads"`
 	Terraform struct {
@@ -270,19 +273,23 @@ func (j *job) root(r terraform.Request) (m root, err error) {
 }
 
 // inPlace says whether the file means the place that the pipelines know. Elsewhere, nothing would seem to exist.
-func (j *job) inPlace(t *terraform.Target) error {
+func (j *job) inPlace(w *wish) error {
 	meant := terraform.Target{}
-	if t != nil {
-		meant = *t
+	if w.request.Target != nil {
+		meant = *w.request.Target
 	}
 	if meant.Account != j.place.Account || meant.Region != j.place.Region {
 		return fmt.Errorf("the file means the account %q and the region %q, and the placement %s is %q and %q here", meant.Account, meant.Region, j.placement, j.place.Account, j.place.Region)
+	}
+	// Whose pods get an access is for the pipelines to say. Those that a2p tells how to use it must be the same.
+	if pool, _ := j.place.Workloads["pool"].(string); meant.Audience != "" && w.request.Kind == "access" && !w.release && j.command != "refresh" && !meant.Trusts(pool) {
+		return fmt.Errorf("the file is for the pods that present %q, and the placement %s has the pool %q here", meant.Audience, j.placement, pool)
 	}
 	return nil
 }
 
 // backend is where the state of the Capacity is.
-func (j *job) backend(ctx context.Context, uid string) (object, error) {
+func (j *job) backend(ctx context.Context, m root, uid string) (object, error) {
 	text := strings.ReplaceAll(string(j.place.Terraform.Backend), "{uid}", uid)
 	if text == string(j.place.Terraform.Backend) {
 		return nil, errors.New("the backend of the placement has no {uid}: every Capacity would have the same state")
@@ -290,19 +297,24 @@ func (j *job) backend(ctx context.Context, uid string) (object, error) {
 	var backend map[string]struct {
 		Namespace string `json:"namespace"`
 		Suffix    string `json:"secret_suffix"`
+		Bucket    string `json:"bucket"`
+		Prefix    string `json:"prefix"`
 	}
 	if err := json.Unmarshal([]byte(text), &backend); err != nil {
 		return nil, fmt.Errorf("the backend of the placement: %w", err)
 	}
-	// Terraform writes an empty state into this backend as soon as it is asked for one that does not exist.
+	// Terraform writes an empty state into these two backends as soon as it is asked for one that does not exist.
+	exists, err := true, error(nil)
 	if at, kubernetes := backend["kubernetes"]; kubernetes && j.looks() {
-		exists, err := j.stateExists(ctx, at.Namespace, "tfstate-default-"+at.Suffix)
-		if err != nil {
-			return nil, err
-		}
-		if !exists {
-			return object{"local": object{}}, nil
-		}
+		exists, err = j.stateExists(ctx, at.Namespace, "tfstate-default-"+at.Suffix)
+	} else if at, google := backend["gcs"]; google && j.looks() {
+		exists, err = j.objectExists(ctx, m, at.Bucket, at.Prefix+"/default.tfstate")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return object{"local": object{}}, nil
 	}
 	var o object
 	return o, json.Unmarshal([]byte(text), &o)
@@ -391,6 +403,34 @@ func (j *job) find(ctx context.Context, m root, values object) (found map[string
 	return found, nil
 }
 
+// objectExists asks Cloud Storage, with the provider that the root module has.
+// shortcut: a plan more for each Capacity that is looked at. List the bucket once for a job when that takes too long.
+func (j *job) objectExists(ctx context.Context, m root, bucket, name string) (bool, error) {
+	w, done, err := j.workspace()
+	if err != nil {
+		return false, err
+	}
+	defer done()
+	config := object{
+		"provider": j.place.Terraform.Provider,
+		"data":     object{"google_storage_bucket_objects": object{"state": object{"bucket": "${var.capacity.bucket}", "prefix": "${var.capacity.name}"}}},
+		"output":   object{"names": object{"value": "${data.google_storage_bucket_objects.state.bucket_objects[*].name}"}},
+	}
+	if err := w.write(config, object{"bucket": bucket, "name": name}, m.lock()); err != nil {
+		return false, err
+	}
+	if err := w.init(ctx); err != nil {
+		return false, err
+	}
+	p, err := w.plan(ctx, "plan")
+	if err != nil {
+		return false, err
+	}
+	var names []string
+	err = p.Values.Outputs.read("names", &names)
+	return slices.Contains(names, name), err
+}
+
 func (j *job) workspace() (workspace, func(), error) {
 	dir, err := os.MkdirTemp("", "a2p-terraform-")
 	return workspace{dir, j.providers, j.jobLimit, j.lockWait, j.log, j.env}, func() { _ = os.RemoveAll(dir) }, err
@@ -408,6 +448,7 @@ type execution struct {
 	tainted []string // what of it Terraform would replace
 	lost    []string // what is of this Capacity and not in the state
 	foreign []string // what has a name of this Capacity and is not of it
+	gone    []string // what holds data, is in the state, and is not in the account
 	imports []object
 	ending  bool // a release has begun, and what the state lacks can be what it removed
 }
@@ -415,13 +456,13 @@ type execution struct {
 // carry brings one Capacity to what main says, or looks at it, and says what is there afterwards.
 func (j *job) carry(ctx context.Context, w *wish) (r result, err error) {
 	x := &execution{job: j, wish: w}
-	if err := j.inPlace(w.request.Target); err != nil {
+	if err := j.inPlace(w); err != nil {
 		return r, err
 	}
 	if x.module, err = j.root(w.request); err != nil {
 		return r, err
 	}
-	if x.backend, err = j.backend(ctx, w.request.UID); err != nil {
+	if x.backend, err = j.backend(ctx, x.module, w.request.UID); err != nil {
 		return r, err
 	}
 	x.values = object{
@@ -507,7 +548,14 @@ func (x *execution) look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	x.lost, x.foreign, x.imports = nil, nil, nil
+	x.lost, x.foreign, x.gone, x.imports = nil, nil, nil, nil
+	// Terraform reads by the name alone, and that can be somebody else's by now.
+	for _, address := range x.module.Data {
+		if _, ok := found[address]; !ok && slices.Contains(x.known, address) {
+			fmt.Fprintf(x.log, "%s is in the state, and no longer exists here.\n", address)
+			x.gone = append(x.gone, address)
+		}
+	}
 	for _, address := range slices.Sorted(maps.Keys(found)) {
 		switch ours, inState := found[address].of(x.wish.request), slices.Contains(x.known, address); {
 		case ours && !inState:
@@ -597,6 +645,9 @@ func (x *execution) keeps(p planned) error {
 		if slices.Contains(c.Change.Actions, "create") && (x.ending || slices.Contains(x.known, strings.TrimPrefix(c.Address, inModule))) {
 			return fmt.Errorf("%s held data and was deleted: it is not made again, that needs a release and a new request", c.Type+"."+c.Name)
 		}
+		if slices.Contains(x.gone, strings.TrimPrefix(c.Address, inModule)) {
+			return fmt.Errorf("%s was deleted, and somebody else has one of its name: it needs a release and a new request", c.Type+"."+c.Name)
+		}
 	}
 	return nil
 }
@@ -619,6 +670,9 @@ func (x *execution) compare(p planned) []terraform.DocumentResource {
 		case slices.Equal(actions, []string{"create"}):
 			r.State, r.Health = capacity.Absent, ""
 		}
+		if r.State != capacity.Absent && slices.Contains(x.gone, address) {
+			r.State = capacity.Different
+		}
 		if said := health[address]; said != "" && r.State != capacity.Absent {
 			r.Health = said
 		}
@@ -631,11 +685,21 @@ func (x *execution) compare(p planned) []terraform.DocumentResource {
 func (x *execution) remove(ctx context.Context) (r result, err error) {
 	if x.command == "plan" {
 		fmt.Fprintf(x.log, "%s will be released. %s\n", x.wish.id(), x.module.Loss)
-	} else if err := x.settle(ctx); err != nil {
-		return r, err
+	} else {
+		for tries := 1; len(x.gone) > 0 && tries < 5; tries++ { // what is let go must not be what a list lacks for a moment
+			if err := x.pause(ctx); err != nil {
+				return r, err
+			}
+			if err := x.look(ctx); err != nil {
+				return r, err
+			}
+		}
+		if err := x.settle(ctx); err != nil {
+			return r, err
+		}
 	}
 	var forget []object
-	for _, address := range x.module.Forget {
+	for _, address := range slices.Concat(x.module.Forget, x.gone) { // what has the name of the latter is not ours to remove
 		forget = append(forget, object{"from": inModule + address, "lifecycle": object{"destroy": false}})
 	}
 	rest := object{"ending": object{"value": true}}
@@ -666,11 +730,8 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 		if tries == 5 {
 			return r, fmt.Errorf("%s still exists", strings.Join(x.lost, ", "))
 		}
-		// A cloud can list for some seconds what it has removed: ten, of the ten minutes that a lock is waited for.
-		select {
-		case <-ctx.Done():
-			return r, ctx.Err()
-		case <-time.After(x.lockWait / 60):
+		if err := x.pause(ctx); err != nil {
+			return r, err
 		}
 	}
 	if err := x.configure(false, object{"ended": object{"value": true}}); err != nil {
@@ -683,6 +744,16 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 		return r, err
 	}
 	return result{ended: true}, nil
+}
+
+// pause waits because the list of a cloud can be some seconds late: ten, of the ten minutes that a lock is waited for.
+func (x *execution) pause(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(x.lockWait / 60):
+		return nil
+	}
 }
 
 // settle takes over what the state lacks and takes off the locks, so that the next step can remove everything.
@@ -698,6 +769,7 @@ func (x *execution) settle(ctx context.Context) error {
 	if x.module.Prepare {
 		settled = slices.Concat(x.known, x.lost)
 	}
+	settled = slices.DeleteFunc(settled, func(address string) bool { return slices.Contains(x.gone, address) })
 	var targets []string
 	for _, address := range settled {
 		targets = append(targets, "-target="+inModule+address)

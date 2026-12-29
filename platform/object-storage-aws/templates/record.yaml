@@ -1,26 +1,33 @@
-{{- /* The same file in each chart of managed resources of AWS, like files/record.sh: a link to that of object-storage-aws. */}}
+{{- /* The same file in each chart of managed resources of a cloud, like files/record.sh: a link to that of object-storage-aws. */}}
 {{- define "a2p.managed" }}
   namespace: a2p-place-{{ .placement }}
   annotations:
     crossplane.io/external-name: {{ .external | quote }}
     # A cluster that is being built may not know this kind yet: the job before the synchronization waits for it.
-    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true{{ with .options }},{{ . }}{{ end }}
   # Crossplane adds it once it has read the resource. Without it here, an object that it never read would go at once.
   finalizers: [finalizer.managedresource.crossplane.io]
 {{- end }}
 {{- $v := .Values }}
-{{- $kind := .Chart.Name | trimPrefix "a2p-" | trimSuffix "-aws" }}
-{{- $said := dict "KIND" $kind "NAME" $v.name "OWNER" $v.owner "CAPACITY" $v.uid "PLACEMENT" $v.placement "ACCOUNT" $v.account }}
-{{- $resources := list }}
+{{- $chart := .Chart.Name | trimPrefix "a2p-" }}
+{{- $cloud := splitList "-" $chart | last }}
+{{- $kind := $chart | trimSuffix (printf "-%s" $cloud) }}
+{{- $said := dict "KIND" $kind "NAME" $v.name "OWNER" $v.owner "CAPACITY" $v.uid "PLACEMENT" $v.placement "ACCOUNT" (required "account is required" $v.account) }}
+{{- $object := printf "a2p-os-%s" $v.name }}
+{{- if eq $cloud "gcp" }}
+{{- $said = merge $said (dict "NUMBER" (required "number is required" $v.number)) }}
+{{- end }}
 {{- if eq $kind "access" }}
 {{- $said = merge $said (dict "SERVICE" $v.service "SERVICE_UID" $v.serviceUid "NAMESPACE" $v.namespace) }}
-{{- range list "roles" "rolepolicies" }}
-{{- $resources = append $resources (printf "%s.iam.aws.m.upbound.io/a2p-acc-%s" . $v.name) }}
+{{- $object = printf "a2p-acc-%s" $v.name }}
 {{- end }}
-{{- else }}
-{{- range list "buckets" "bucketownershipcontrols" "bucketpublicaccessblocks" "bucketserversideencryptionconfigurations" "bucketversionings" "bucketlifecycleconfigurations" }}
-{{- $resources = append $resources (printf "%s.s3.aws.m.upbound.io/a2p-os-%s" . $v.name) }}
-{{- end }}
+{{- $resources := get (dict
+  "object-storage-aws" (list "buckets.s3" "bucketownershipcontrols.s3" "bucketpublicaccessblocks.s3" "bucketserversideencryptionconfigurations.s3" "bucketversionings.s3" "bucketlifecycleconfigurations.s3")
+  "access-aws" (list "roles.iam" "rolepolicies.iam")
+  "object-storage-gcp" (list "buckets.storage")
+  "access-gcp" (list "bucketiammembers.storage")) $chart }}
+{{- if eq $chart "access-gcp" }}
+{{- $object = printf "%s-%s" $object $v.role }}
 {{- end }}
 {{- range $command, $hook := dict "begin" "PreSync" "made" "Sync" "end" "PostDelete" }}
 ---
@@ -56,7 +63,7 @@ spec:
             - record.sh
             - {{ $command }}
             {{- range $resources }}
-            - {{ . }}
+            - {{ . }}.{{ $cloud }}.m.upbound.io/{{ $object }}
             {{- end }}
           env:
             {{- range $name, $value := $said }}

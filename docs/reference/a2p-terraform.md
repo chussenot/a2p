@@ -6,7 +6,7 @@ audience: contributors, maintainers
 
 # Terraform for each Capacity
 
-`a2p-terraform` runs Terraform in GitLab's jobs for the Capacities of the modules `terraform` and `terraform-aws` that an
+`a2p-terraform` runs Terraform in GitLab's jobs for the Capacities of the modules `terraform`, `terraform-aws` and `terraform-gcp` that an
 [offering](cli.md#offerings) made: each has a file, a state and a lock of its own
 ([why](../explanation/decisions/0020-terraform-per-capacity.md)). `a2p serve` never starts it.
 
@@ -71,6 +71,7 @@ Capacity again: 5 tries at most.
 | `<address> exists and is not of this Capacity: nothing is changed` | A resource with that name has another owner or `uid`, or none |
 | `<address> holds data, and this would remove it: that needs a release and a new request` | A change would replace or delete one of the `data` of the root module |
 | `<address> held data and was deleted: it is not made again, that needs a release and a new request` | By hand, or by a release that was reverted after it began. An empty one would hide the loss |
+| `<address> was deleted, and somebody else has one of its name: it needs a release and a new request` | Terraform finds one by the name, and it is not in the account of the placement. A release takes it out of the state and leaves it as it is |
 | `the image has no version <N> of the root module for a <kind>` | Also for a release |
 | `the file means the account … and the region …, and the placement … is … and … here` | The configuration of a2p and that of the pipelines disagree |
 | `the identity of the job is in the account …, and the placement … in …` | The runner has the identity of another account |
@@ -204,14 +205,15 @@ The project that includes the template is not the project of requests: [how the 
 
 | Member | Value |
 |---|---|
-| `provider` | The directory of the root modules: `kubernetes` or `aws` |
+| `provider` | The directory of the root modules: `kubernetes`, `aws` or `gcp` |
 | `account`, `region` | Of the cloud. Empty for a cluster |
-| `roles` | For `aws`, and needed there: `plan`, the role that `plan` and `refresh` take, and `apply`, the one for `apply` and `finish`. Both are in the account |
-| `workloads` | What a root module must know of the pods that use a Capacity. For `aws`: `issuer`, the address of who issues the tokens of the cluster. Absent when no root module needs it |
+| `roles` | For a cloud, and needed there: `plan`, the role that `plan` and `refresh` take, and `apply`, the one for `apply` and `finish`. Both are in the account. For `gcp`, the addresses of two service accounts |
+| `federation` | For `gcp`, and needed there: the provider of the workload identity pool that knows the jobs, `//iam.googleapis.com/projects/…/providers/…` |
+| `workloads` | What a root module must know of the pods that use a Capacity. For `aws`: `issuer`, the address of who issues the tokens of the cluster. For `gcp`: `pool`, the workload identity pool of the clusters. Absent when no root module needs it |
 | `terraform.backend` | A backend of Terraform. `{uid}` must be in it, and becomes the id of the Capacity |
 | `terraform.provider` | The settings of each provider of the root modules, by its name |
 
-An unknown member is an error. The variables `TF_*` and `AWS_*` of a job do not reach Terraform.
+An unknown member is an error. The variables `TF_*`, `AWS_*`, `GOOGLE_*`, `GCLOUD_*` and `CLOUDSDK_*` of a job do not reach Terraform.
 
 For an account of AWS, the state is an object in a bucket that its administrator made:
 
@@ -231,6 +233,9 @@ The job exchanges its token for a session of one hour of that role, called `a2p-
 does not start without a role, a token and the number of its pipeline.
 
 [How to prepare an account](../how-to/prepare-an-aws-account.md) gives this document as an output.
+
+For a project of Google Cloud, `backend` is `{"gcs": {"bucket": "…", "prefix": "capacity/{uid}"}}`, and `provider` is `{"google": {"project": "…", "region": "…"}}`. The job exchanges its token for a session of that service account.
+A plan writes no state there, not even an empty one: it asks first whether there is one. [How to prepare a project](../how-to/prepare-a-gcp-project.md) gives this document as an output.
 
 For the placement `local`, the state is the Secret `tfstate-default-<uid>-state` and its lock the Lease
 `lock-tfstate-default-<uid>-state`, both in the namespace `terraform`.
@@ -280,6 +285,8 @@ An unknown member is an error. The modules of today:
 | `namespace` | `kubernetes` | [`1`](../../terraform/modules/kubernetes/namespace/1/main.tf): the Namespace, its ResourceQuota `capacity`, its LimitRange `defaults` |
 | `object-storage` | `aws` | [`1`](../../terraform/modules/aws/object-storage/1/main.tf): a bucket `a2p-os-<name>-<12 digits of the uid>`: private, encrypted, with versions. Setting `expire_noncurrent_days`: after how many days a former version ends |
 | `access` | `aws` | [`1`](../../terraform/modules/aws/access/1/main.tf): a role `a2p-acc-<name>-<12 digits of the uid>` that one ServiceAccount can take, with one policy for one bucket |
+| `object-storage` | `gcp` | [`1`](../../terraform/modules/gcp/object-storage/1/main.tf): a bucket with the same name as in `aws`: private, with versions, in one region. Settings `expire_noncurrent_days`, and `soft_delete_days`: for how many days Google keeps what was deleted |
+| `access` | `gcp` | [`1`](../../terraform/modules/gcp/access/1/main.tf): a grant on one bucket, of one of two roles, to one ServiceAccount |
 
-Those for `aws` are unproven: no account of AWS has seen them. What they declare is compared with `terraform/tests/`, by a
+Those for `aws` and `gcp` are unproven: no account of AWS and no project of Google Cloud has seen them. What they declare is compared with `terraform/tests/`, by a
 provider that asks nobody.

@@ -178,8 +178,9 @@ func ParseCommitMessage(message string) (Record, bool) {
 
 const fence = "```"
 
-// Description is the text of the merge request, for whoever decides, with the record in it.
-func (r Record) Description() string {
+// Description is the text of the merge request, for whoever decides, with the record in it. A release can leave
+// something behind.
+func (r Record) Description(remains string) string {
 	var b strings.Builder
 	author := "agent"
 	if r.Administrator != "" {
@@ -190,6 +191,9 @@ func (r Record) Description() string {
 	}
 	if k := Lookup(r.Kind); r.Action == Release && k != nil {
 		fmt.Fprintf(&b, "\n**Merging destroys %s.**\n", k.Loss)
+		if remains != "" {
+			fmt.Fprintf(&b, "\n%s\n", remains)
+		}
 	}
 	fmt.Fprintf(&b, "\nNothing happens until this is merged. Merge without squashing: the commit names the %s.\n", author)
 	fmt.Fprintf(&b, "\nRecord of the request, to recover the registry from:\n\n%sjson\n%s\n%s\n", fence, r.json(), fence)

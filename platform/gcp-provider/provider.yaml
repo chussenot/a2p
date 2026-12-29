@@ -1,0 +1,21 @@
+# Crossplane's provider for Cloud Storage, and that of the family, which has its configurations. The first needs it, and
+# Crossplane would install it by itself under this name: stated here, it has a fixed version too. A new version comes with a
+# merged change. `revisionActivationPolicy: Manual` would not help: it stops the former one at once
+# (docs/explanation/run-plane/clouds.md).
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: crossplane-contrib-provider-family-gcp
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-family-gcp:v3.2.0
+  runtimeConfigRef:
+    name: provider-family-gcp
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-gcp-storage
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-gcp-storage:v3.2.0
+  runtimeConfigRef:
+    name: provider-gcp-storage

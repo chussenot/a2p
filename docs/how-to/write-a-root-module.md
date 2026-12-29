@@ -10,8 +10,8 @@ A namespace that an [offering](../reference/cli.md#offerings) made comes from a 
 [`terraform/modules/`](../../terraform/modules/). A version that is in use never changes: an improvement is the next version.
 What each file must have is in the [reference](../reference/a2p-terraform.md#root-module).
 
-This page gives containers a greater default limit of memory with version 2 of `kubernetes/namespace`. The modules `terraform` and `terraform-aws` of a2p make a
-`namespace` of the provider `kubernetes`, an `object-storage` and an `access` of `aws`, and nothing else: another kind or another provider needs code in
+This page gives containers a greater default limit of memory with version 2 of `kubernetes/namespace`. The modules `terraform`, `terraform-aws` and `terraform-gcp` of a2p make a
+`namespace` of the provider `kubernetes`, an `object-storage` and an `access` of `aws` and of `gcp`, and nothing else: another kind or another provider needs code in
 [`internal/runplane/terraform/`](../../internal/runplane/terraform/) first.
 
 ## Write the version

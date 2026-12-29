@@ -298,8 +298,8 @@ missing_requests() {
       ((.metadata.annotations // {})["argocd.argoproj.io/tracking-id"] // ":" | split(":")[0]) as $parent |
       (.spec.source.path // "" | ltrimstr("platform/")) as $chart | .spec.source.helm.valuesObject.name as $name |
       if ($parent | startswith("a2p-placement-")) then
-        (if $chart | endswith("-aws") then "crossplane-aws" else "argocd" end) as $module |
-        "capacity/\($module)/\($parent | ltrimstr("a2p-placement-"))/\($chart | rtrimstr("-aws"))/\($name)"
+        ($chart | capture("^(?<kind>.*)-(?<cloud>aws|gcp)$") // {kind: .}) as $what |
+        "capacity/\(if $what.cloud then "crossplane-\($what.cloud)" else "argocd" end)/\($parent | ltrimstr("a2p-placement-"))/\($what.kind)/\($name)"
       elif ($parent | startswith("a2p-")) then "platform/\($parent)/\($name)" else empty end')"
   fi
   if [[ "$crds" == *"/groups.groups.gitlab.m.crossplane.io"* ]]; then
