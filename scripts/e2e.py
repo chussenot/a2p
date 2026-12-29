@@ -5192,6 +5192,8 @@ def crossplane_aws_offline(stage):
 
         say("--- a cluster that was built again, with a release under way")
         uid, content = made(lost, plan="standard"), on_main(lost)
+        # As long as it tries again, its jobs write down once more what they made.
+        until("Argo CD has given up the creation", lambda phase: phase == "Failed", lambda: get("application", "a2p-os-e2e-l", "argocd")["status"]["operationState"]["phase"], 600)
         kubectl("delete", "configmap", f"a2p-{uid}", "-n", JOBS)  # all that a new cluster lacks beside what Git brings back
         stage.owner.merge(stage.submit("alice", "POST", f"{path}/{lost}/release"))
         until("nothing is in the cluster any more", lambda left: not left, lambda: gone_from_aws() or requested_in_aws(), 420)
