@@ -34,7 +34,7 @@ namespace `gitlab`, with the port 80, and an EndpointSlice with the address of G
     | `a2p-placement-far` | `capacity/argocd/far` | What agents requested. Make it, its project and its line [as for any placement](offer-a-plan.md#prepare-a-placement), but in this directory |
     | `gitlab-runner` | `platform/gitlab-runner` | Only when Terraform makes a `namespace` there |
 
-    Do not put them into `platform/apps/`: the first cluster would make everything a second time. `scripts/platform_test.sh` knows that directory only, and fails on the line of this placement.
+    Do not put them into `platform/apps/`: the first cluster would make everything a second time.
 
 4. Load the image of the attachments, `image:` in `platform/attachment/values.yaml`. It is built on this machine, and no registry has it. The cluster must be able to get the other images that `platform/` names.
 5. Apply `platform/root.yaml` there, with `path: platform/far`. Its name stays `platform`: the cluster lets no other Application deliver those of the platform.
