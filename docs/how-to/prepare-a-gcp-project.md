@@ -95,13 +95,13 @@ In the [configuration](../reference/cli.md#offerings) of every server, with the 
 ],
 "offerings": [
   {"kind": "object-storage", "plan": "gcs-standard", "module": "terraform-gcp", "placements": ["gcp-dev-eu"],
-   "description": "Interface gcs, not for clients of S3. Private; former and deleted versions stay for 30 days, and so does a released bucket",
+   "description": "Private, encrypted, former versions stay for 30 days",
    "settings": {"root_module": 1, "expire_noncurrent_days": 30, "soft_delete_days": 30}},
   {"kind": "access", "module": "terraform-gcp", "placements": ["gcp-dev-eu"], "settings": {"root_module": 1}}
 ]
 ```
 
-Another cloud is another plan, because a program for one interface cannot use the other. Then [open both kinds to an agent](offer-a-plan.md#open-it-to-an-agent).
+Another cloud is another plan, because a program for one interface cannot use the other. a2p adds to the description that it is not for clients of S3, and how long Google keeps what was deleted. Then [open both kinds to an agent](offer-a-plan.md#open-it-to-an-agent).
 
 ## Take it away
 
