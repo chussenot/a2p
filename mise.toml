@@ -111,9 +111,10 @@ echo "dist/a2p ($version)"
 
 [tasks.test]
 description = "Run the test suite with the race detector and a PostgreSQL in Docker, then check the answers of the server against the published schemas, and scripts/database.sh; then test and build backstage/"
-# -race needs cgo, so it is switched back on for this task alone.
+# -race needs cgo, so it is switched back on for this task alone. The tests of the server take six minutes with it, and
+# more than Go's limit of ten beside another build.
 env = { CGO_ENABLED = "1" }
-run = ["scripts/with-postgres.sh go test -race -count=1 ./...", "scripts/ucp_test.sh", "scripts/database_test.sh", "mise run backstage-install", "yarn --cwd backstage test", "yarn --cwd backstage build"]
+run = ["scripts/with-postgres.sh go test -race -count=1 -timeout=30m ./...", "scripts/ucp_test.sh", "scripts/database_test.sh", "mise run backstage-install", "yarn --cwd backstage test", "yarn --cwd backstage build"]
 
 [tasks.fmt]
 description = "Format the Go code"
