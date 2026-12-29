@@ -19,14 +19,15 @@ groups:
         annotations:
           summary: "Nobody looked at a Capacity of the module {{ $labels.module }} for {{ $value | humanizeDuration }}."
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pobservationstandsstill
+      # The refresh runs once a day, so evidence is a day old every day, and 26 hours are allowed.
       - alert: A2pEvidenceGetsOld
-        expr: max by (module, placement) (a2p_evidence_age_seconds) > on (placement) group_left 0.8 * max by (placement) (a2p_evidence_max_age_seconds)
+        expr: max by (module, placement) (a2p_evidence_age_seconds) > on (placement) group_left 0.95 * max by (placement) (a2p_evidence_max_age_seconds)
         labels: {severity: ticket}
         annotations:
           summary: "The evidence about a Capacity of {{ $labels.module }} in {{ $labels.placement }} is {{ $value | humanizeDuration }} old. Its phase becomes unknown soon."
           page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pevidencegetsold
       - alert: A2pCapacityIsStuck
-        expr: max by (kind, module, placement, phase) (a2p_oldest_seconds{phase="provisioning"} > 3600 or a2p_oldest_seconds{phase="releasing"} > 86400)
+        expr: max by (kind, module, placement, phase) (a2p_oldest_seconds{phase=~"provisioning|reconciling"} > 3600 or a2p_oldest_seconds{phase="releasing"} > 86400)
         labels: {severity: ticket}
         annotations:
           summary: "A {{ $labels.kind }} in {{ $labels.placement }} has been {{ $labels.phase }} for {{ $value | humanizeDuration }}."

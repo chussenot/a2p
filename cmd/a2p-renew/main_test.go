@@ -118,6 +118,9 @@ func (w *world) kube(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery == "" {
 			w.secrets[name] = next
 		}
+		if w.lost == call {
+			panic(http.ErrAbortHandler)
+		}
 	}
 	_ = json.MarshalWrite(rw, w.secrets[name])
 }
@@ -219,6 +222,36 @@ func TestSecretWrittenLate(t *testing.T) {
 	}
 	if n := len(slices.DeleteFunc(w.calls, func(c string) bool { return c != rotateServer })); n != 1 {
 		t.Errorf("rotated %d times", n)
+	}
+}
+
+// Somebody who does not wait makes a token by hand, which revokes the one that the job still has to write.
+func TestSecretOfSomebodyElse(t *testing.T) {
+	w, r := newWorld(t)
+	w.fails = func(call string) int {
+		if call != "PUT "+serverSecret {
+			return 0
+		}
+		w.secret("a2p-gitlab", "glpat-by-hand", "2027-02-09", "31", "40")
+		return 503
+	}
+	if err := r.run(t.Context()); err == nil || !strings.Contains(err.Error(), "another token") || w.has("a2p-gitlab") != "glpat-by-hand 2027-02-09 31 40" {
+		t.Errorf("%v, %s", err, w.has("a2p-gitlab"))
+	}
+	if slices.Contains(w.calls, rotateRenewer) {
+		t.Error("the renewal's own token was rotated after a failure")
+	}
+}
+
+// The answer to the write is lost: the next look finds the token.
+func TestSecretWrittenWithoutAnAnswer(t *testing.T) {
+	w, r := newWorld(t)
+	w.lost = "PUT " + serverSecret
+	if err := r.run(t.Context()); err != nil || w.has("a2p-gitlab") != "glpat-new-11 2027-02-09 31 11" {
+		t.Errorf("%v, %s", err, w.has("a2p-gitlab"))
+	}
+	if n := len(slices.DeleteFunc(w.calls, func(c string) bool { return c != "PUT "+serverSecret })); n != 1 {
+		t.Errorf("written %d times", n)
 	}
 }
 

@@ -239,6 +239,12 @@ CUT=3000 refused "a copy whose end is lost" "is not whole" fetch "$tmp/fetched.d
 docker exec --user postgres "$CONTAINER" bash -c 'cd /backups && rm a2p-*.dump && for d in {10..31}; do echo $d >a2p-202601${d}T011300Z.dump; done; touch a2p-20260901T011300Z.dump.new'
 night || fail "the nightly backup, with others"
 [ "$(copies | wc -l) $(copies | head -1)" = "14 a2p-20260119T011300Z.dump" ] || fail "other copies stay than the last 14: $(copies)"
+# After a loss the latest copy can be that of the new database, which is empty: the list is there, and a copy by its name.
+latest="$(copies | tail -1)"
+docker exec --user postgres "$CONTAINER" cp "/backups/$latest" /backups/a2p-20260131T011300Z.dump
+run fetch "$tmp/fetched.dump" a2p-20260131T011300Z.dump && grep -q '^a2p-20260131T011300Z.dump is in' "$tmp/out" || fail "fetch of an older copy"
+run fetch "$tmp/fetched.dump" && grep -q "^$latest is in" "$tmp/out" && grep -qx a2p-20260119T011300Z.dump "$tmp/out" || fail "fetch lists the copies"
+refused "a copy that does not exist" "there is no copy a2p-20200101T000000Z.dump" fetch "$tmp/fetched.dump" a2p-20200101T000000Z.dump
 # A night that fails leaves those of before, and no copy that looks whole.
 before="$(copies)"
 q postgres "ALTER ROLE a2p_backup NOLOGIN"

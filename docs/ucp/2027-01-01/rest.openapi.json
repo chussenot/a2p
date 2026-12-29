@@ -735,14 +735,7 @@
         }
       },
       "upstream_refused": {
-        "description": "upstream_refused. With Retry-After, the server's credential may be about to be renewed.",
-        "headers": {
-          "Retry-After": {
-            "schema": {
-              "type": "integer"
-            }
-          }
-        },
+        "description": "upstream_refused.",
         "content": {
           "application/json": {
             "schema": {
