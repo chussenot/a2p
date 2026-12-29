@@ -956,7 +956,7 @@ def states(stage):
     last = owner.applies()[0]["id"]
     with owner.paused():
         owner.merge(changed(p, 10))
-        stage.reaches(p, "reconciling (awaiting_execution)")
+        stage.reaches(p, "provisioning (awaiting_execution)")
         owner.merge(changed(p, 20))
         owner.merge(stage.submit("alice", "POST", path, namespace("e2e-r")))
         stage.reaches(r, "provisioning (awaiting_execution)")
