@@ -28,7 +28,7 @@ func TestPostgresqlSaysItsLimits(t *testing.T) {
 	}
 	release := record()
 	release.Capacity, release.Kind, release.Name, release.Action, release.Parameters = "postgresql.orders", "postgresql", "orders", Release, nil
-	description := release.Description()
+	description := release.Description("")
 	for _, lost := range []string{"**Merging destroys the postgresql", "its database, its volume and its roles", "nothing of them can be restored"} {
 		if !strings.Contains(description, lost) {
 			t.Errorf("the merge request of a release does not say %q: %s", lost, description)

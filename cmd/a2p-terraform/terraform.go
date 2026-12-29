@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -84,7 +85,7 @@ func (w workspace) run(ctx context.Context, args ...string) ([]byte, error) {
 	c.Cancel, c.WaitDelay = func() error { return c.Process.Signal(os.Interrupt) }, time.Minute
 	for _, variable := range os.Environ() {
 		// A key among the variables of a project would come before the role of the job.
-		if !strings.HasPrefix(variable, "TF_") && !strings.HasPrefix(variable, "AWS_") {
+		if !slices.ContainsFunc([]string{"TF_", "AWS_", "GOOGLE_", "GCLOUD_", "CLOUDSDK_"}, func(prefix string) bool { return strings.HasPrefix(variable, prefix) }) {
 			c.Env = append(c.Env, variable)
 		}
 	}

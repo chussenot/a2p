@@ -116,7 +116,7 @@ func (m aws) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
 		owner, at.Settings.Placement, err = argocd.ReadChart(content, &v)
 		at.UID, at.Settings.Service = v.UID, v.ServiceUID
 		parameters = capacity.Parameters{"service": capacity.ID(storages, v.Service), "namespace": v.Namespace, "service_account": v.ServiceAccount, "role": v.Role}
-		if runplane.NameOnAWS(at, v.ServiceUID) == "" {
+		if runplane.NameInCloud(at, v.ServiceUID) == "" {
 			err = errors.Join(err, errors.New("the file has no id of the storage"))
 		}
 	} else {
@@ -125,7 +125,7 @@ func (m aws) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
 		at.UID, at.Settings.Offering = v.UID, capacity.Parameters{expiry: v.ExpireNoncurrentDays}
 		parameters = capacity.Parameters{"plan": v.Plan}
 	}
-	if runplane.NameOnAWS(at, at.UID) == "" {
+	if runplane.NameInCloud(at, at.UID) == "" {
 		err = errors.Join(err, errors.New("the file has no id of a Capacity"))
 	}
 	if err = errors.Join(append(checkSettings(at.Kind.Name, at.Settings.Offering), err)...); err != nil {
@@ -308,7 +308,7 @@ type (
 // wantedOf are the managed resources of a Capacity. The others need the first. They say what the charts say: a test
 // compares them.
 func wantedOf(o runplane.Order) []wanted {
-	name := runplane.NameOnAWS(o, o.UID)
+	name := runplane.NameInCloud(o, o.UID)
 	if o.Kind.Name == "access" {
 		return wantedOfAnAccess(o, name)
 	}
@@ -334,7 +334,7 @@ func wantedOfAnAccess(o runplane.Order, name string) []wanted {
 	text := func(parameter string) string { value, _ := o.Parameters[parameter].(string); return value }
 	bucket := ""
 	if kind, storage := capacity.ParseID(text("service")); kind != nil && o.Settings != nil {
-		bucket = "arn:aws:s3:::" + runplane.NameOnAWS(runplane.Order{Kind: kind, Name: storage}, o.Settings.Service)
+		bucket = "arn:aws:s3:::" + runplane.NameInCloud(runplane.Order{Kind: kind, Name: storage}, o.Settings.Service)
 	}
 	account := "arn:aws:iam::" + o.Placement.Account
 	subject := "system:serviceaccount:" + capacity.Lookup("namespace").ResourceName(text("namespace")) + ":" + text("service_account")

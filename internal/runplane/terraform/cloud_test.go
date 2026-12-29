@@ -2,6 +2,7 @@ package terraform
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,6 +21,69 @@ const serviceUID = "cap-3f9a1c20b7e400000000000000000000"
 var settingsOnAWS = map[string]capacity.Settings{
 	"object-storage": {Offering: capacity.Parameters{"root_module": 1, "expire_noncurrent_days": 30}},
 	"access":         {Offering: capacity.Parameters{"root_module": 1}, Service: serviceUID},
+}
+
+// audience is that of a pool for the pods of a cluster that is not in Google Cloud.
+const audience = "//iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/a2p-clusters/providers/a2p-dev"
+
+var settingsOnGCP = map[string]capacity.Settings{
+	"object-storage": {Offering: capacity.Parameters{"root_module": 1, "expire_noncurrent_days": 30, "soft_delete_days": 7}, Placement: jsontext.Value(`{"audience":"` + audience + `"}`)},
+	"access":         {Offering: capacity.Parameters{"root_module": 1}, Service: serviceUID, Placement: jsontext.Value(`{"audience":"` + audience + `"}`)},
+}
+
+func TestConformanceOnGCP(t *testing.T) {
+	runplanetest.Run(t, func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module { return NewGCP(g, o) }, settingsOnGCP)
+}
+
+// onGoogle is onAWS in a project.
+func onGoogle(kind, name string) runplane.Look {
+	l, settings := onAWS(kind, name, true), settingsOnGCP[kind]
+	l.Placement, l.Settings = capacity.Placement{Name: "gcp-dev-eu", Provider: "gcp", Account: "a2p-dev", Region: "europe-west1"}, &settings
+	return l
+}
+
+func TestFilesOnGCP(t *testing.T) {
+	m, o := NewGCP(nil, nil), onGoogle("access", "encoder").Order
+	content, err := m.Render(o)
+	want := fmt.Sprintf(`{"format": 2, "kind": "access", "name": "encoder", "uid": %q, "owner": %q, "service_uid": %q,
+		"target": {"account": "a2p-dev", "region": "europe-west1", "audience": %q},
+		"parameters": {"service": "object-storage.stems", "namespace": "team-a", "service_account": "encoder", "role": "read-only"}, "settings": {"root_module": 1}}`,
+		runplanetest.UID, runplanetest.Owner, serviceUID, audience)
+	if err != nil || !runplanetest.SameJSON(content, []byte(want)) || m.File(o) != "capacity/terraform-gcp/gcp-dev-eu/access/encoder.json" {
+		t.Errorf("%s has %s, %v", m.File(o), content, err)
+	}
+	r, err := ReadRequest(Directory("terraform-gcp", "gcp-dev-eu"), m.File(o), content)
+	if err != nil || r.Target == nil {
+		t.Fatalf("read as %+v, %v", r, err)
+	}
+	for pool, trusted := range map[string]bool{
+		"projects/123456789012/locations/global/workloadIdentityPools/a2p-clusters": true,
+		"projects/123456789012/locations/global/workloadIdentityPools/a2p":          false,
+		"projects/999999999999/locations/global/workloadIdentityPools/a2p-clusters": false,
+		"": false,
+	} {
+		if r.Target.Trusts(pool) != trusted {
+			t.Errorf("the pool %q: %v", pool, !trusted)
+		}
+	}
+	gke := Target{Audience: "a2p-dev.svc.id.goog"}
+	if !gke.Trusts("projects/123456789012/locations/global/workloadIdentityPools/a2p-dev.svc.id.goog") || gke.Trusts("projects/1/locations/global/workloadIdentityPools/x-a2p-dev.svc.id.goog") || gke.Trusts("") {
+		t.Error("the pool of GKE is not told from others")
+	}
+	// Neither a file without the pool is one that a2p wrote, nor one for AWS with it.
+	at := o
+	at.Owner, at.UID, at.Parameters, at.Settings = "", "", nil, nil
+	for _, other := range []string{"", "https://example.com"} {
+		if _, err := m.Parse(at, []byte(strings.Replace(string(content), audience, other, 1))); err == nil {
+			t.Errorf("a file with the audience %q was read", other)
+		}
+	}
+	aws := onAWS("access", "encoder", true).Order
+	content, _ = NewAWS(nil, nil).Render(aws)
+	aws.Owner, aws.UID, aws.Parameters, aws.Settings = "", "", nil, nil
+	if _, err := NewAWS(nil, nil).Parse(aws, []byte(strings.Replace(string(content), `"region"`, `"audience": "`+audience+`", "region"`, 1))); err == nil {
+		t.Error("a file for AWS with an audience of Google Cloud was read")
+	}
 }
 
 func TestConformanceOnAWS(t *testing.T) {
@@ -79,6 +143,21 @@ func TestConnectionsOnAWS(t *testing.T) {
 			t.Errorf("%s, %v, want %s", got, err, tt.want)
 		}
 	}
+	m = NewGCP(nil, nil)
+	bucket, principal := onGoogle("object-storage", "stems").Order, onGoogle("access", "encoder").Order
+	bucket.UID = serviceUID
+	for want, order := range map[string]runplane.Order{
+		`{"interface": "gcs", "attributes": {"bucket": "a2p-os-stems-3f9a1c20b7e4"}}`:    bucket,
+		`{"interface": "gcp-principal", "attributes": {"audience": "` + audience + `"}}`: principal,
+	} {
+		if got, err := json.Marshal(m.Connection(order)); err != nil || !runplanetest.SameJSON(got, []byte(want)) {
+			t.Errorf("%s, %v, want %s", got, err, want)
+		}
+	}
+	if principal.Settings = nil; m.Connection(principal) != nil {
+		t.Error("an access whose pool nobody knows has a connection")
+	}
+	m = NewAWS(nil, nil)
 	if storage.UID = ""; m.Connection(storage) != nil {
 		t.Error("the bucket of a Capacity without an id has a name")
 	}
@@ -104,6 +183,33 @@ func TestOfferingOnAWS(t *testing.T) {
 		"a role to be taken": {"access", capacity.Parameters{"root_module": 1, "role_arn": "arn"}, "no setting role_arn"},
 	} {
 		faults := fmt.Sprint(NewAWS(nil, nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{place}))
+		if tt.want == "" && faults != "[]" || !strings.Contains(faults, tt.want) {
+			t.Errorf("%s: %s, want %q", name, faults, tt.want)
+		}
+	}
+}
+
+func TestOfferingOnGCP(t *testing.T) {
+	member := func(audience string) map[string]jsontext.Value {
+		return map[string]jsontext.Value{"terraform-gcp": jsontext.Value(`{"audience": "` + audience + `"}`)}
+	}
+	good := capacity.Parameters{"root_module": 1, "expire_noncurrent_days": 30, "soft_delete_days": 7}
+	for name, tt := range map[string]struct {
+		kind     string
+		settings capacity.Parameters
+		member   map[string]jsontext.Value
+		want     string
+	}{
+		"storage":            {"object-storage", good, member(audience), ""},
+		"access on GKE":      {"access", capacity.Parameters{"root_module": 1}, member("a2p-dev.svc.id.goog"), ""},
+		"no soft delete":     {"object-storage", capacity.Parameters{"root_module": 1, "expire_noncurrent_days": 30}, member(audience), "soft_delete_days must be a number of days from 7 to 90"},
+		"too little of it":   {"object-storage", capacity.Parameters{"root_module": 1, "expire_noncurrent_days": 30, "soft_delete_days": 6}, member(audience), "from 7 to 90"},
+		"no member":          {"access", capacity.Parameters{"root_module": 1}, nil, "the member terraform-gcp of the placement gcp-dev-eu: audience must be"},
+		"another audience":   {"access", capacity.Parameters{"root_module": 1}, member("sts.amazonaws.com"), "audience must be"},
+		"more in the member": {"access", capacity.Parameters{"root_module": 1}, map[string]jsontext.Value{"terraform-gcp": jsontext.Value(`{"audience": "a2p-dev.svc.id.goog", "role": "owner"}`)}, "audience must be"},
+	} {
+		place := capacity.Placement{Name: "gcp-dev-eu", Provider: "gcp", Account: "a2p-dev", Region: "europe-west1", Modules: tt.member}
+		faults := fmt.Sprint(NewGCP(nil, nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{place}))
 		if tt.want == "" && faults != "[]" || !strings.Contains(faults, tt.want) {
 			t.Errorf("%s: %s, want %q", name, faults, tt.want)
 		}

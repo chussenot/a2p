@@ -16,6 +16,13 @@ var objectStorage = &Kind{
 	ConnectsBy: "access",
 	Interface:  "s3",
 	Attributes: []string{"bucket", "region"},
+	Clouds: map[string]Cloud{"gcp": {
+		Interface:  "gcs",
+		Attributes: []string{"bucket"},
+		Remains:    "Google keeps the bucket and what was deleted in it for {soft_delete_days} days, and it is paid for until then.",
+		Plans: "It is Cloud Storage, which a client for S3 cannot use. " +
+			"Who can write can also delete former versions: Google keeps what was deleted for {soft_delete_days} days, in which the platform can bring it back.",
+	}},
 	Parameters: []Parameter{{
 		Name: planName, Type: "string", Required: true, Minimum: 1, Maximum: 32, Immutable: true,
 		Description: "What you get, which cannot be changed afterwards.",
@@ -39,6 +46,7 @@ var access = &Kind{
 		"After a release or a lower role, a session that exists can still be used for some time.",
 	Interface:  "aws-role",
 	Attributes: []string{"role_arn", "audience"},
+	Clouds:     map[string]Cloud{"gcp": {Interface: "gcp-principal", Attributes: []string{"audience"}}},
 	Once:       []string{"service", "namespace", "service_account"},
 	Taken:      "must not have this service by another access of yours, whose role you can change",
 	Parameters: []Parameter{

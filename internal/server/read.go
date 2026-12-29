@@ -67,6 +67,11 @@ func (s *Server) order(t *target) runplane.Order {
 	return o
 }
 
+// left says what a release leaves behind.
+func (s *Server) left(t *target) string {
+	return t.kind.Left(s.modules.Order(t.kind, t.name, t.way).Placement.Provider, t.settings)
+}
+
 // errUnreadable is the answer about a Capacity that a newer server made, or one with a newer configuration, in
 // a way that this one does not have: another server can answer, or this one once it is replaced.
 var errUnreadable = fmt.Errorf("the module, the format or the placement of the Capacity is of a newer a2p: %w", upstream.ErrUnavailable)
@@ -212,7 +217,7 @@ func (s *Server) listKinds(_ context.Context, r request) (answer, error) {
 		if !offered || !k.In(r.call.version) {
 			continue
 		}
-		kinds = append(kinds, kindIn(r.call.version, k, s.modules.Describe(k.Name).Engine, parameters, s.modules.OfferedPlans(k, r.agent.Policy)))
+		kinds = append(kinds, kindIn(r.call.version, k, s.modules.Describe(k.Name).Engine, parameters, s.modules.OfferedPlans(k, r.agent.Policy), s.modules.Clouds(k, r.agent.Policy)))
 	}
 	return answer{status: http.StatusOK, body: map[string]any{"kinds": kinds}}, nil
 }

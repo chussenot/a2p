@@ -28,7 +28,7 @@ func TestRegistryImport(t *testing.T) {
 		case "/merge_requests":
 			_ = json.NewEncoder(w).Encode([]any{
 				map[string]any{
-					"iid": 1, "state": "opened", "source_branch": "a2p/namespace/team-a/1", "target_branch": "main", "description": record.Description(),
+					"iid": 1, "state": "opened", "source_branch": "a2p/namespace/team-a/1", "target_branch": "main", "description": record.Description(""),
 					"author": map[string]any{"username": "a2p-server"}, "created_at": "2026-12-24T10:00:00Z", "updated_at": "2026-12-24T10:00:00Z",
 				},
 				map[string]any{"iid": 2, "target_branch": "other", "author": map[string]any{"username": "a2p-server"}},

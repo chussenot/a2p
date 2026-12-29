@@ -116,20 +116,20 @@ func TestRecord(t *testing.T) {
 		if got, ok := ParseCommitMessage(r.CommitMessage()); !ok || !reflect.DeepEqual(got, r) {
 			t.Errorf("from the commit: %+v, %v", got, ok)
 		}
-		if got, ok := ParseDescription(r.Description()); !ok || !reflect.DeepEqual(got, r) {
+		if got, ok := ParseDescription(r.Description("")); !ok || !reflect.DeepEqual(got, r) {
 			t.Errorf("from the description: %+v, %v", got, ok)
 		}
-		if got, ok := ParseDescription(strings.ReplaceAll(r.Description(), "\n", "\r\n")); !ok || got.Request != r.Request {
+		if got, ok := ParseDescription(strings.ReplaceAll(r.Description(""), "\n", "\r\n")); !ok || got.Request != r.Request {
 			t.Error("a description with CRLF is not read")
 		}
-		if strings.Contains(r.CommitMessage()+r.Description(), "0123456789012345678901") {
+		if strings.Contains(r.CommitMessage()+r.Description(""), "0123456789012345678901") {
 			t.Error("the key is recorded")
 		}
 	}
 	message := administrators.CommitMessage()
 	if !strings.HasSuffix(message, "\nA2P-Administrator: jane\n") || strings.Contains(message, "A2P-Request:") || !IsCommitOf(message, release.RequestID) ||
-		!strings.HasPrefix(administrators.Description(), "Administrator `jane` asks to release the Capacity `namespace.team-a` of the agent `alice`") {
-		t.Errorf("a release by an administrator: %s\n%s", message, administrators.Description())
+		!strings.HasPrefix(administrators.Description(""), "Administrator `jane` asks to release the Capacity `namespace.team-a` of the agent `alice`") {
+		t.Errorf("a release by an administrator: %s\n%s", message, administrators.Description(""))
 	}
 	for name, change := range map[string]func(*Record){
 		"no id":              func(r *Record) { r.AgentID, r.RequestID = "", "" },
@@ -181,7 +181,7 @@ func TestRecord(t *testing.T) {
 		IsCommitOf(former.CommitMessage(), other.ID()) || IsCommitOf(former.CommitMessage(), "") || IsCommitOf(message, former.ID()) {
 		t.Errorf("the former request has the id %s", former.ID())
 	}
-	if !strings.Contains(release.Description(), "Merging destroys the namespace") || strings.Contains(record().Description(), "destroys") {
+	if !strings.Contains(release.Description(""), "Merging destroys the namespace") || strings.Contains(record().Description(""), "destroys") {
 		t.Error("only a release says what it destroys")
 	}
 	if !strings.HasPrefix(record().CommitMessage(), "chore(capacity): create namespace team-a\n\n") {
@@ -215,7 +215,7 @@ func TestRecordThatIsNotOurs(t *testing.T) {
 	for name, edit := range edits {
 		r := record()
 		edit(&r)
-		if _, ok := ParseDescription(r.Description()); ok {
+		if _, ok := ParseDescription(r.Description("")); ok {
 			t.Errorf("%s: accepted in a description", name)
 		}
 		if _, ok := ParseCommitMessage(r.CommitMessage()); ok {
@@ -594,7 +594,7 @@ func TestRedisSaysItsLimits(t *testing.T) {
 	}
 	release := record()
 	release.Capacity, release.Kind, release.Name, release.Action, release.Parameters = "redis.orders", "redis", "orders", Release, nil
-	description := release.Description()
+	description := release.Description("")
 	for _, lost := range []string{"**Merging destroys the redis", "its keys, its volume and its users", "nothing of them can be restored"} {
 		if !strings.Contains(description, lost) {
 			t.Errorf("the merge request of a release does not say %q: %s", lost, description)

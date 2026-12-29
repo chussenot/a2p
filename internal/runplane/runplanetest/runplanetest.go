@@ -185,7 +185,7 @@ func checkFiles(k, second Kind, d runplane.Description, kinds []string, as func(
 		if err != nil || secretField.Match(content) || secretField.Match(connection) {
 			fail("%s: the file or the connection has a field for a credential (%v): %s", k.Name, err, connection)
 		}
-		if !agrees(k.Connection("x", p), k.Kind, p) {
+		if !agrees(k.Connection("x", p), k.Kind, k.Cloud, p) {
 			fail("%s: its connection is not what the table of kinds says of it: %s", k.Name, connection)
 		}
 
@@ -222,21 +222,22 @@ func checkFiles(k, second Kind, d runplane.Description, kinds []string, as func(
 
 // agrees says whether a connection has the interface and the attributes, or the keys, that the table of kinds
 // promises to agents.
-func agrees(c *runplane.Connection, k *capacity.Kind, p capacity.Parameters) bool {
+func agrees(c *runplane.Connection, k *capacity.Kind, provider string, p capacity.Parameters) bool {
 	if k == capacity.Attachment {
 		id, _ := p["service"].(string)
 		service, _ := capacity.ParseID(id)
 		return c != nil && c.Secret != nil && c.Attributes == nil && c.Interface == service.Interface && slices.Equal(c.Secret.Keys, service.SecretKeys)
 	}
-	if c == nil || k.Interface == "" {
-		return c == nil && k.Interface == ""
+	says := k.On(provider)
+	if c == nil || says.Interface == "" {
+		return c == nil && says.Interface == ""
 	}
 	for _, value := range c.Attributes {
 		if _, whole := value.(int); !whole && (reflect.TypeOf(value) != reflect.TypeFor[string]() || value == "") {
 			return false
 		}
 	}
-	return c.Interface == k.Interface && c.Secret == nil && slices.Equal(slices.Sorted(maps.Keys(c.Attributes)), slices.Sorted(slices.Values(k.Attributes)))
+	return c.Interface == says.Interface && c.Secret == nil && slices.Equal(slices.Sorted(maps.Keys(c.Attributes)), slices.Sorted(slices.Values(says.Attributes)))
 }
 
 // altered gives the same content with a field more, once for each object in it, and with another

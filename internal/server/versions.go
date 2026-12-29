@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/chussenot/a2p/internal/capacity"
@@ -18,8 +19,8 @@ import (
 // neutral says whether a version names no engine.
 func neutral(version string) bool { return version >= ucp.Version20270101 }
 
-// kindIn is a kind as an agent reads it. engine and plans are those that this agent would get.
-func kindIn(version string, k *capacity.Kind, engine string, parameters []capacity.Parameter, plans []capacity.OfferedPlan) map[string]any {
+// kindIn is a kind as an agent reads it. engine, plans and clouds are those that this agent would get.
+func kindIn(version string, k *capacity.Kind, engine string, parameters []capacity.Parameter, plans []capacity.OfferedPlan, clouds []capacity.Cloud) map[string]any {
 	if !neutral(version) {
 		// What 2026-12-25 added is absent from an answer of a former version.
 		added := version >= ucp.Version20261225
@@ -38,6 +39,11 @@ func kindIn(version string, k *capacity.Kind, engine string, parameters []capaci
 		capacity.Parameter
 		Plans []capacity.OfferedPlan `json:"plans,omitempty"`
 	}
+	if plans = slices.Clone(plans); len(clouds) > 1 { // else the description of the kind has it
+		for i := range plans {
+			plans[i].Description += " Its interface is " + plans[i].Interface + "."
+		}
+	}
 	described := make([]parameter, len(parameters))
 	for i, p := range parameters {
 		if described[i].Parameter = p; p.Name == "plan" {
@@ -45,8 +51,14 @@ func kindIn(version string, k *capacity.Kind, engine string, parameters []capaci
 		}
 	}
 	d := map[string]any{"kind": k.Name, "description": k.Description, "parameters": described}
-	if len(k.Attributes) > 0 {
-		d["description"] = fmt.Sprintf("%s Its connection has the interface %s and the attributes %s.", k.Description, k.Interface, listed(k.Attributes))
+	var connections []string
+	for _, c := range clouds {
+		if len(c.Attributes) > 0 {
+			connections = append(connections, fmt.Sprintf("the interface %s and the attributes %s", c.Interface, listed(c.Attributes)))
+		}
+	}
+	if connections != nil {
+		d["description"] = k.Description + " Its connection has " + strings.Join(connections, ", or ") + "."
 	}
 	if k.ConnectsBy != "" {
 		d["connects_by"] = k.ConnectsBy

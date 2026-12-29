@@ -115,8 +115,8 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 		}
 	}
 	status, _ := capacity.Decide(f)
-	if status.Phase == capacity.Released && k.Remains != "" {
-		status.Conditions[2].Message += " " + k.Remains
+	if left := s.left(t); status.Phase == capacity.Released && left != "" {
+		status.Conditions[2].Message += " " + left
 	}
 	for i := range status.Conditions { // PostgreSQL has no place for a NUL, which a provider's message could have
 		status.Conditions[i].Message = strings.ReplaceAll(status.Conditions[i].Message, "\x00", "")

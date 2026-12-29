@@ -31,7 +31,7 @@ func TestMysqlSaysItsLimits(t *testing.T) {
 	}
 	release := record()
 	release.Capacity, release.Kind, release.Name, release.Action, release.Parameters = "mysql.orders", "mysql", "orders", Release, nil
-	description := release.Description()
+	description := release.Description("")
 	for _, lost := range []string{"**Merging destroys the mysql", "its database, its volume and its accounts", "nothing of them can be restored"} {
 		if !strings.Contains(description, lost) {
 			t.Errorf("the merge request of a release does not say %q: %s", lost, description)

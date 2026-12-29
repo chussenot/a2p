@@ -117,6 +117,8 @@ type Kind struct {
 	// told: those of its connection, when it has one.
 	Interface  string
 	Attributes []string
+	// Clouds has, by the provider of a placement, what is not the same there.
+	Clouds     map[string]Cloud
 	Parameters []Parameter
 	// Loss says what a release destroys, for whoever merges it.
 	Loss string
@@ -130,6 +132,39 @@ type Kind struct {
 	// attachmentName is the most characters of the name of such an attachment, when the kind has
 	// a limit of its own.
 	attachmentName int
+}
+
+// Cloud is what a kind is with one provider: how its Capacities are used there, what a finished release leaves behind,
+// and what every plan has to say beside the description that a configuration gives it. A {setting} in these texts is
+// that of the offering.
+type Cloud struct {
+	Interface  string
+	Attributes []string
+	Remains    string
+	Plans      string
+}
+
+// On is what the kind is in the placements of a provider.
+func (k *Kind) On(provider string) Cloud {
+	if c, ok := k.Clouds[provider]; ok {
+		return c
+	}
+	return Cloud{Interface: k.Interface, Attributes: k.Attributes, Remains: k.Remains}
+}
+
+// Left says what the release of a Capacity leaves behind, if anything, with the settings that were decided for it.
+func (k *Kind) Left(provider string, s *Settings) string {
+	if text := k.On(provider).Remains; s != nil {
+		return with(text, s.Offering)
+	}
+	return k.On(provider).Remains
+}
+
+func with(text string, settings Parameters) string {
+	for name, value := range settings {
+		text = strings.ReplaceAll(text, "{"+name+"}", fmt.Sprint(value))
+	}
+	return text
 }
 
 // The table is filled when the package starts, not where it is declared: the file of an

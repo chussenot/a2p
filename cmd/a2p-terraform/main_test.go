@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/runplane/terraform"
@@ -39,7 +42,9 @@ func namespace(name, uid string, pods, version int) string {
 }
 
 // providers are those of the lock file, unpacked as in the image of the jobs. They are downloaded once.
-var providers = sync.OnceValues(func() (string, error) {
+var providers = sync.OnceValues(func() (string, error) { return unpacked("kubernetes/namespace/1") })
+
+func unpacked(module string) (string, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
@@ -48,14 +53,17 @@ var providers = sync.OnceValues(func() (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	module := filepath.Join(sources, "kubernetes/namespace/1")
-	c := exec.Command("terraform", "-chdir="+module, "init", "-backend=false", "-lockfile=readonly", "-no-color")
-	c.Env = append(os.Environ(), "TF_PLUGIN_CACHE_DIR="+dir, "TF_DATA_DIR="+filepath.Join(dir, ".data"))
+	data, err := os.MkdirTemp(dir, ".data-")
+	if err != nil {
+		return "", err
+	}
+	c := exec.Command("terraform", "-chdir="+filepath.Join(sources, module), "init", "-backend=false", "-lockfile=readonly", "-no-color")
+	c.Env = append(os.Environ(), "TF_PLUGIN_CACHE_DIR="+dir, "TF_DATA_DIR="+data)
 	if out, err := c.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("terraform init: %w: %s", err, out)
 	}
-	return dir, os.RemoveAll(filepath.Join(dir, ".data"))
-})
+	return dir, os.RemoveAll(data)
+}
 
 // project is the project of requests, with a cluster behind its jobs.
 type project struct {
@@ -902,8 +910,73 @@ func TestStateInACluster(t *testing.T) {
 		{"plan", uid(1), "kubernetes"}, {"refresh", uid(2), "local"}, {"plan", uid(2), "local"}, {"apply", uid(2), "kubernetes"}, {"finish", uid(2), "kubernetes"},
 	} {
 		j.command = c.command
-		if o, err := j.backend(t.Context(), c.uid); err != nil || o[c.want] == nil {
+		if o, err := j.backend(t.Context(), root{}, c.uid); err != nil || o[c.want] == nil {
 			t.Errorf("%s of %s: %v, %v", c.command, c.uid, o, err)
+		}
+	}
+}
+
+// So would that of one in a bucket of Google Cloud, which refuses the identity that only looks.
+func TestStateOnGCP(t *testing.T) {
+	t.Parallel()
+	dir, err := unpacked("gcp/object-storage/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := http.StatusOK
+	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		if r.URL.Path != "/storage/v1/b/a2p-state/o" || r.Header.Get("Authorization") != "Bearer of-the-job" {
+			t.Errorf("asked for %s", r.URL)
+		}
+		if r.URL.Query().Get("prefix") == uid(1)+"/default.tfstate" { // which is that of a former version of a backup too
+			fmt.Fprintf(w, `{"kind": "storage#objects", "items": [{"name": "%[1]s/default.tfstate", "bucket": "a2p-state"}, {"name": "%[1]s/default.tfstate.old", "bucket": "a2p-state"}]}`, uid(1))
+			return
+		}
+		fmt.Fprint(w, `{"kind": "storage#objects", "items": [{"name": "another/default.tfstate", "bucket": "a2p-state"}]}`)
+	}))
+	defer google.Close()
+	j := &job{providers: dir, log: t.Output(), jobLimit: time.Hour, lockWait: time.Second}
+	j.place.Terraform.Backend = []byte(`{"gcs": {"bucket": "a2p-state", "prefix": "{uid}"}}`)
+	j.place.Terraform.Provider = object{"google": object{"storage_custom_endpoint": google.URL + "/storage/v1/", "access_token": "of-the-job", "project": "a2p-dev"}}
+	module := root{dir: filepath.Join(sources, "gcp/object-storage/1")}
+	for _, c := range []struct{ command, uid, want string }{
+		{"plan", uid(1), "gcs"}, {"refresh", uid(2), "local"}, {"apply", uid(2), "gcs"},
+	} {
+		j.command = c.command
+		if o, err := j.backend(t.Context(), module, c.uid); err != nil || o[c.want] == nil {
+			t.Errorf("%s of %s: %v, %v", c.command, c.uid, o, err)
+		}
+	}
+	// Not to be asked is not to be absent.
+	status, j.command = http.StatusForbidden, "plan"
+	if o, err := j.backend(t.Context(), module, uid(1)); err == nil {
+		t.Errorf("without a right to list: %v", o)
+	}
+}
+
+// The pool of the pipelines says whose pods are meant. What a2p tells the pods has to be of the same.
+func TestPoolOfAnAccess(t *testing.T) {
+	const pools = "projects/123456789012/locations/global/workloadIdentityPools/"
+	for name, tt := range map[string]struct {
+		command, kind, pool string
+		release, refused    bool
+	}{
+		"the same":            {command: "apply", kind: "access", pool: pools + "a2p-clusters"},
+		"another":             {command: "apply", kind: "access", pool: pools + "a2p-others", refused: true},
+		"another, planned":    {command: "plan", kind: "access", pool: pools + "a2p-others", refused: true},
+		"none":                {command: "apply", kind: "access", refused: true},
+		"another, looked at":  {command: "refresh", kind: "access", pool: pools + "a2p-others"},
+		"another, released":   {command: "apply", kind: "access", pool: pools + "a2p-others", release: true},
+		"a storage, for none": {command: "apply", kind: "object-storage", pool: pools + "a2p-others"},
+	} {
+		j := &job{command: tt.command, place: place{Provider: "gcp", Account: "a2p-dev", Region: "europe-west1", Workloads: object{"pool": tt.pool}}}
+		w := &wish{release: tt.release, request: terraform.Request{Kind: tt.kind, Target: &terraform.Target{
+			Account: "a2p-dev", Region: "europe-west1", Audience: "//iam.googleapis.com/" + pools + "a2p-clusters/providers/a2p-dev",
+		}}}
+		if err := j.inPlace(w); (err != nil) != tt.refused {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
@@ -916,6 +989,7 @@ func TestEnvironmentOfTerraform(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("AWS_ACCESS_KEY_ID", "a-key-of-the-project")
+	t.Setenv("GOOGLE_CREDENTIALS", "a-key-of-the-project")
 	t.Setenv("TF_VAR_capacity", "another")
 	said, err := workspace{dir: bin, log: t.Output(), env: []string{"AWS_ROLE_ARN=arn"}}.run(t.Context(), "plan")
 	if err != nil || strings.Contains(string(said), "a-key-of-the-project") || strings.Contains(string(said), "TF_VAR_capacity") || !strings.Contains(string(said), "AWS_ROLE_ARN=arn\n") {
@@ -977,6 +1051,12 @@ func TestSession(t *testing.T) {
 		"of any account":     {place{Provider: "aws", Roles: roles}, "a.b.c", "42"},
 		"no token":           {place{Provider: "aws", Account: "111122223333", Roles: roles}, "", "42"},
 		"no pipeline":        {place{Provider: "aws", Account: "111122223333", Roles: roles}, "a.b.c", ""},
+		"another cloud":      {place{Provider: "azure", Account: "111122223333", Roles: roles}, "a.b.c", "42"},
+		"no role on GCP":     {place{Provider: "gcp", Account: "a2p-dev", Federation: gitlabOnGCP}, "a.b.c", "42"},
+		"another project":    {place{Provider: "gcp", Account: "a2p-dev", Federation: gitlabOnGCP, Roles: map[string]string{"apply": "a2p-apply@a2p-prod.iam.gserviceaccount.com"}}, "a.b.c", "42"},
+		"another address":    {place{Provider: "gcp", Account: "a2p-dev", Federation: gitlabOnGCP, Roles: map[string]string{"apply": "x/../y@a2p-dev.iam.gserviceaccount.com"}}, "a.b.c", "42"},
+		"no federation":      {place{Provider: "gcp", Account: "a2p-dev", Roles: map[string]string{"apply": "a2p-apply@a2p-dev.iam.gserviceaccount.com"}}, "a.b.c", "42"},
+		"no token on GCP":    {place{Provider: "gcp", Account: "a2p-dev", Federation: gitlabOnGCP, Roles: map[string]string{"apply": "a2p-apply@a2p-dev.iam.gserviceaccount.com"}}, "", "42"},
 	} {
 		j := &job{command: "apply", placement: "aws-dev-eu", place: tt.place}
 		if _, err := j.session(tt.token, tt.pipeline); err == nil || j.env != nil {
@@ -986,6 +1066,48 @@ func TestSession(t *testing.T) {
 	if j := (&job{command: "apply", place: place{Provider: "kubernetes"}}); true {
 		if _, err := j.session("", ""); err != nil || j.env != nil {
 			t.Errorf("in the cluster: %v, %v", j.env, err)
+		}
+	}
+}
+
+const gitlabOnGCP = "//iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/a2p-gitlab/providers/gitlab"
+
+// On Google Cloud a file says how to exchange the token, and which service account to be.
+func TestSessionOnGCP(t *testing.T) {
+	roles := map[string]string{"plan": "a2p-plan@a2p-dev.iam.gserviceaccount.com", "apply": "a2p-apply@a2p-dev.iam.gserviceaccount.com"}
+	for command, role := range map[string]string{"plan": "plan", "refresh": "plan", "apply": "apply", "finish": "apply"} {
+		j := &job{command: command, placement: "gcp-dev-eu", place: place{Provider: "gcp", Account: "a2p-dev", Roles: roles, Federation: gitlabOnGCP}}
+		end, err := j.session("a.b.c", "42")
+		if err != nil || len(j.env) != 1 {
+			t.Fatalf("%s: %v, %v", command, j.env, err)
+		}
+		file := strings.TrimPrefix(j.env[0], "GOOGLE_APPLICATION_CREDENTIALS=")
+		content, err := os.ReadFile(file)
+		var c struct {
+			Type     string `json:"type"`
+			Audience string `json:"audience"`
+			Token    string `json:"subject_token_type"`
+			STS      string `json:"token_url"`
+			Role     string `json:"service_account_impersonation_url"`
+			Source   struct {
+				File string `json:"file"`
+			} `json:"credential_source"`
+		}
+		if err := errors.Join(err, capacity.DecodeStrict(content, &c)); err != nil {
+			t.Fatal(err)
+		}
+		token, _ := os.ReadFile(c.Source.File)
+		if c.Type != "external_account" || c.Audience != gitlabOnGCP || c.STS != "https://sts.googleapis.com/v1/token" || string(token) != "a.b.c" ||
+			c.Role != "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"+roles[role]+":generateAccessToken" || strings.Contains(string(content), "a.b.c") {
+			t.Errorf("%s: %s, and the token %q", command, content, token)
+		}
+		for _, f := range []string{file, c.Source.File} {
+			if info, err := os.Stat(f); err != nil || info.Mode().Perm() != 0o600 {
+				t.Errorf("%s: %v, %v", command, info, err)
+			}
+		}
+		if end(); exec.Command("test", "-e", file).Run() == nil || exec.Command("test", "-e", c.Source.File).Run() == nil {
+			t.Errorf("%s: the token is left", command)
 		}
 	}
 }
@@ -1002,9 +1124,11 @@ func TestUsage(t *testing.T) {
 // used are the versions of root modules that Capacities can have. A file names its version, so that a new image
 // changes nothing: to improve a module, add the next version.
 var used = map[string]string{
-	// Nothing was made with these two before the scenario aws: until then they can change.
+	// Nothing was made with these before the scenarios aws and gcp: until then they can change.
 	"aws/access/1":           "2a1289511711b8185df3ec23fe7ed74b6c970d72ebccda56c92773f393ddb2e9",
 	"aws/object-storage/1":   "55e9bb8b0c4f755d279f235948975b8c2193779aa60dfdfae55e4cfae7e52839",
+	"gcp/access/1":           "06cefed1474ba05c2cc7cf7f0a406d8dfe9eebbdea41c607029456f9bb3b6884",
+	"gcp/object-storage/1":   "bca55870b29ac6ebc6e181d7b70854cd1d5c6aee97a3b5f390054b1c084839fe",
 	"kubernetes/namespace/1": "95f1a1acedae14c981d72c3c728f67fc54be6a448fb6af9492b54b7b31ea9296",
 }
 

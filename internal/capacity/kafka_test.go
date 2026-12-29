@@ -30,7 +30,7 @@ func TestKafkaSaysItsLimits(t *testing.T) {
 	}
 	release := record()
 	release.Capacity, release.Kind, release.Name, release.Action, release.Parameters = "kafka.orders", "kafka", "orders", Release, nil
-	description := release.Description()
+	description := release.Description("")
 	for _, lost := range []string{"**Merging destroys the kafka", "its topics, its messages, its volume and its users", "nothing of them can be restored"} {
 		if !strings.Contains(description, lost) {
 			t.Errorf("the merge request of a release does not say %q: %s", lost, description)

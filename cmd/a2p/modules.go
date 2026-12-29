@@ -21,5 +21,6 @@ func modules(c *server.Config, project *gitlab.Project, cluster *kube.Client) (*
 		crossplane.NewAWS(project, cluster),
 		terraform.New(project, cluster),
 		terraform.NewAWS(project, cluster),
+		terraform.NewGCP(project, cluster),
 	)
 }

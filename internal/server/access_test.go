@@ -240,6 +240,80 @@ func TestNamespaceThatAnAccessNames(t *testing.T) {
 	w.want(w.send("alice", http.MethodPost, capacities, again, 3), 202, "")
 }
 
+// A storage in Google Cloud is another plan. Both say how they are used, and the release what Google keeps.
+func TestStorageInTwoClouds(t *testing.T) {
+	const pool = "//iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/a2p-clusters/providers/a2p-dev"
+	w := newCloudWorld(t)
+	googles := `{"kind":"object-storage","plan":"standard-gcs","module":"terraform-gcp","placements":["gcp-eu"],"description":"Former versions stay for 30 days.","settings":{"root_module":1,"expire_noncurrent_days":30,"soft_delete_days":7}},` +
+		`{"kind":"access","module":"terraform-gcp","placements":["gcp-eu"],"settings":{"root_module":1}}`
+	w.offers(awsEU+`,{"name":"gcp-eu","provider":"gcp","account":"a2p-dev","region":"europe-west1","residency":"eu","environment":"development","terraform-gcp":{"audience":"`+pool+`"}}`,
+		storageEU+","+accessEU+","+googles)
+	says := func(kind string) string { return jsonText(kindOf(w.get("alice", "/v1/kinds"), kind)) }
+	if got := says("object-storage"); strings.Contains(got, "gcs") || strings.Contains(got, "Its interface is") {
+		t.Errorf("an agent reads of a cloud that it cannot have: %s", got)
+	}
+	w.policy("alice", strings.NewReplacer(`"aws-eu"`, `"aws-eu","gcp-eu"`, `["standard"]`, `["standard","standard-gcs"]`).Replace(mayStore))
+	storage := says("object-storage")
+	for _, part := range []string{
+		"Its connection has the interface s3 and the attributes bucket and region, or the interface gcs and the attributes bucket.",
+		"Former versions stay for 30 days Its interface is s3.",
+		"Former versions stay for 30 days. It is Cloud Storage, which a client for S3 cannot use. Who can write can also delete former versions: " +
+			"Google keeps what was deleted for 7 days, in which the platform can bring it back. Its interface is gcs.",
+	} {
+		if !strings.Contains(storage, part) {
+			t.Errorf("no agent reads %q in %s", part, storage)
+		}
+	}
+	if got := says("access"); !strings.Contains(got, "the interface aws-role and the attributes role_arn and audience, or the interface gcp-principal and the attributes audience.") {
+		t.Errorf("the access says %s", got)
+	}
+
+	w.want(w.send("alice", http.MethodPost, capacities, strings.NewReplacer("stems", "masters", "standard", "standard-gcs").Replace(createStorage), 1), 202, "")
+	w.gitlab.merge(1)
+	w.follow()
+	uid := w.query("SELECT uid FROM capacity WHERE name = 'masters'")
+	w.want(w.send("alice", http.MethodPost, capacities, grant("x", "object-storage.masters", "team-a", "encoder", "read-write"), 2), 202, "")
+	for path, want := range map[string]string{
+		capacities + "/object-storage.masters": `{"attributes":{"bucket":"a2p-os-masters-` + uid[4:16] + `"},"interface":"gcs"}`,
+		accessX:                                `{"attributes":{"audience":"` + pool + `"},"interface":"gcp-principal"}`,
+	} {
+		if got := jsonText(w.get("alice", path).capacity()["connection"]); got != want {
+			t.Errorf("%s has the connection %s", path, got)
+		}
+	}
+	w.gitlab.merge(2)
+	w.follow()
+	if file := w.gitlab.files["capacity/terraform-gcp/gcp-eu/access/x.json"]; !strings.Contains(file, `"service_uid": "`+uid+`"`) || !strings.Contains(file, pool) {
+		t.Errorf("the file of the access is %q", file)
+	}
+	w.want(w.send("alice", http.MethodPost, accessX+"/release", "", 3), 202, "")
+	w.gitlab.merge(3)
+	w.follow()
+	w.exec("UPDATE capacity SET ended_at = now() WHERE kind = 'access'")
+
+	const kept = "Google keeps the bucket and what was deleted in it for 7 days, and it is paid for until then."
+	w.want(w.send("alice", http.MethodPost, capacities+"/object-storage.masters/release", "", 4), 202, "")
+	var description string
+	w.gitlab.edit(func() { description = w.gitlab.requests[3].description })
+	if !strings.Contains(description, kept) {
+		t.Errorf("the merge request of the release says %s", description)
+	}
+	w.gitlab.merge(4)
+	w.gitlab.edit(func() {
+		p := &w.gitlab.pipelines[len(w.gitlab.pipelines)-1]
+		document, _ := json.Marshal(terraform.Document{
+			Schema: 1, UID: uid, Capacity: "object-storage.masters", Module: "terraform-gcp", Placement: "gcp-eu", Revision: sha(p.commit), Action: "apply",
+			Outcome: "succeeded", Ended: true, BeganAt: time.Now().Add(-time.Minute), EndedAt: time.Now(), Resources: []terraform.DocumentResource{},
+		})
+		p.job, p.name, p.uid, p.document = "success", "apply gcp-eu", uid, string(document)
+	})
+	w.follow()
+	w.observe()
+	if a := w.get("alice", capacities+"/object-storage.masters"); a.phase() != "released resources_gone" || !strings.Contains(a.raw, kept) {
+		t.Errorf("after the release: %s", a.raw)
+	}
+}
+
 // The catalog of v1 lists both kinds, without a connection that it has no form for.
 func TestCatalogOfAStorage(t *testing.T) {
 	w := newCloudWorld(t)
