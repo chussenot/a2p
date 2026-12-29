@@ -2099,11 +2099,13 @@ def placements(stage):
         said = tried(change)
         check(f"with {what} it is refused: {said}", message in said, said)
     for what, name, parent in ("one of the platform", "a2p-groups", "a2p-placement-local-b"), ("one of another placement", "a2p-redis-e2e-near", "a2p-placement-local-b"), \
-            ("one that nobody delivers", "a2p-redis-e2e-none", ""), ("one of an unknown parent", "a2p-redis-e2e-none", "platform"):
+            ("one that nobody delivers", "a2p-redis-e2e-none", ""), ("one of an unknown parent", "a2p-redis-e2e-none", "a2p-none"):
         said = tried(lambda *_: None, name, parent)
         check(f"{what} is refused: {said}", "is not one of an agent, or it is that of another placement" in said, said)
     forged = json.loads(json.dumps(there))
-    forged["metadata"] = {"name": "a2p-redis-e2e-forged", "namespace": "argocd", "annotations": {OWNER: there["metadata"]["annotations"][OWNER]}}
+    # It says that the root of the platform delivers it, whose Applications are not looked at: Argo CD writes over that.
+    forged["metadata"] = {"name": "a2p-redis-e2e-forged", "namespace": "argocd",
+                          "annotations": {OWNER: there["metadata"]["annotations"][OWNER], TRACKING: "platform:argoproj.io/Application:argocd/a2p-redis-e2e-forged"}}
     forged["spec"]["source"]["helm"]["valuesObject"] |= {"name": "e2e-forged", "image": "example.com/x"}
     file = f"projects/{stage.project['id']}/repository/files/{urllib.parse.quote('capacity/argocd/local-b/redis/e2e-forged.json', safe='')}"
     stage.api("POST", file, {"branch": "main", "content": json.dumps(forged, indent=2), "commit_message": "feat: by hand"})
