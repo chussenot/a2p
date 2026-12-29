@@ -42,7 +42,7 @@ Until then the phase becomes `unknown` with the reason `evidence_stale`. The res
 
 ## A2pCapacityIsStuck
 
-The request was merged, and its engine is not at its end. The labels name the kind, the module and the placement.
+The request was merged, and its engine is not at its end. In `reconciling` the resource was `ready` once and is being changed, or its engine does not say that it is well. The labels name the kind, the module and the placement.
 
 ```bash
 dist/a2p capacity list             # which one: the phase, and since when it was observed

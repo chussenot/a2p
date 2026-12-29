@@ -22,7 +22,7 @@ scripts/gitlab.sh backup main.bundle       # what must exist
 
 Take both together, in this order, regularly, and keep them elsewhere: what was merged in between is then on `main`, from where the import takes it. `scripts/platform.sh down` takes both; `scripts/kind.sh down` takes none.
 
-The cluster also saves the database [every night](run-the-database.md#back-up-and-restore), beside it: `scripts/database.sh fetch FILE`.
+The cluster also saves the database [every night](run-the-database.md#back-up-and-restore), beside it: `scripts/database.sh fetch FILE` takes the latest copy, and one from before the loss [by its name](run-the-database.md#back-up-and-restore).
 
 ## Which one is lost
 

@@ -91,7 +91,7 @@ branch that somebody changes later, without another merge, or give a chart anoth
 - **The admission policy `a2p-application`** looks at every new Application and at every change of what one says. The platform's own pass: those that its root Application delivered, which
   Argo CD notes itself, not those that have a name of the platform. Any other one must come from a listed directory of requests. Its project, repository, revision and chart must
   be together in the list for that directory. It has only the values that a2p gives this chart, each a whole number or one word, and the name that belongs to them. It installs into this
-  cluster, and has no member that a2p does not write. Nor can it take over the Application of another directory. When the list is missing, everything is refused.
+  cluster, and has no member that a2p does not write. One that is there keeps its `uid`: the file of another Capacity needs a release first. Nor can it take over the Application of another directory. When the list is missing, everything is refused.
 - **The project `a2p-requests`** holds these directories, and lets them have Applications only. In Argo CD's project `default`, where they were before, a merged file could hold a
   right for the whole cluster, which a policy on Applications does not see. The project `a2p-groups` does the same for the directory of the groups.
 - **A project for each declared placement**, such as `a2p-local-b`, limits what its Applications install: the kinds of object that the charts have, in the namespaces that they make

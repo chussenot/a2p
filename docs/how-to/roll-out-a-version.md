@@ -49,7 +49,7 @@ redis              3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b   4
 
 4. Merge it. When the Capacity is `ready` again in `dist/a2p capacity list`, give it to the others with the same command without `--first`.
 5. Write the new commit as the `revision` of the placement into the [configuration](../reference/cli.md#placements), so that new Capacities get it, and replace the servers.
-6. When `scripts/rollout.sh local-b` says that nobody has the former commit, take its line off the list. **Not before**: without it the cluster refuses every change of a Capacity that has it.
+6. Merge or close the creations that were open before step 5: they have the former commit, and the script reads only `main`. When `scripts/rollout.sh local-b` then says that nobody has it, take its line off the list. **Not before**: without it the cluster refuses every change of a Capacity that has it.
 
 In a placement of [Crossplane](make-with-crossplane-on-aws.md), the list has the charts, `object-storage-aws` and `access-aws`, and the command takes the kind, `object-storage` or `access`.
 
