@@ -142,6 +142,8 @@ type Cloud struct {
 	Attributes []string
 	Remains    string
 	Plans      string
+	// Refuses says what the provider does not take of a request that the kind accepts elsewhere.
+	Refuses func(name string, p Parameters) []Problem
 }
 
 // On is what the kind is in the placements of a provider.

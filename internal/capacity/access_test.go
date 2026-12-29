@@ -77,3 +77,34 @@ func TestParametersOfAnAccess(t *testing.T) {
 		t.Error("a storage can be attached")
 	}
 }
+
+// Google's limits are those of its cloud alone, and the longest names that fit are taken.
+func TestWhatAProviderRefuses(t *testing.T) {
+	refused := func(provider, kind, name string, p Parameters) string {
+		if refuses := Lookup(kind).On(provider).Refuses; refuses != nil {
+			return said(refuses(name, p))
+		}
+		return ""
+	}
+	for name, want := range map[string]bool{"google": true, "my-g00gle-files": true, "go0gle": true, "goggles": false, "goo-gle": false, "stems": false} {
+		if got := refused("gcp", "object-storage", name, nil); (got != "") != want || want && !strings.HasPrefix(got, "$.name ") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	names := func(namespace, account int) Parameters {
+		return Parameters{"namespace": strings.Repeat("n", namespace), "service_account": strings.Repeat("s", account)}
+	}
+	if got := refused("gcp", "access", "x", names(40, 57)); got != "" {
+		t.Errorf("97 characters: %s", got)
+	}
+	if got := refused("gcp", "access", "x", names(40, 58)); !strings.Contains(got, "at most 97 characters") {
+		t.Errorf("98 characters: %q", got)
+	}
+	if got := refused("aws", "object-storage", "google", nil) + refused("aws", "access", "x", names(40, 63)); got != "" {
+		t.Errorf("AWS has no such limits: %s", got)
+	}
+	// The number is what Google leaves of 127 for the names of a pool of its own.
+	if n := len("system:serviceaccount:" + Lookup("namespace").ResourceName("n") + ":s"); n-2 != 127-longestSubject {
+		t.Errorf("%d characters are not the names'", n-2)
+	}
+}

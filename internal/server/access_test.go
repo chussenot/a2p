@@ -268,6 +268,15 @@ func TestStorageInTwoClouds(t *testing.T) {
 		t.Errorf("the access says %s", got)
 	}
 
+	// What Google refuses by its names, an agent reads at once.
+	a := w.send("alice", http.MethodPost, capacities, strings.NewReplacer("stems", "my-g00gle-files", "standard", "standard-gcs").Replace(createStorage), 90)
+	if w.want(a, 200, "invalid_parameters"); a.message()["path"] != "$.name" {
+		t.Errorf("the agent does not read what is wrong: %s", a.raw)
+	}
+	if n := w.query("SELECT count(*)::text FROM capacity WHERE name = 'my-g00gle-files'"); n != "0" {
+		t.Error("what was refused is recorded")
+	}
+
 	w.want(w.send("alice", http.MethodPost, capacities, strings.NewReplacer("stems", "masters", "standard", "standard-gcs").Replace(createStorage), 1), 202, "")
 	w.gitlab.merge(1)
 	w.follow()

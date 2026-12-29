@@ -24,7 +24,7 @@ The member is the principal of the ServiceAccount:
 
 `principal://iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/subject/ns/<namespace>/sa/<name>` for GKE, and `…/subject/system:serviceaccount:<namespace>:<name>` for a pool that trusts another cluster.
 
-Google refuses a subject of more than 127 characters, and the longest names that a2p takes give 133. The root module and the chart refuse such a pair: a grant to it would look right, and no pod could ever use it.
+Google refuses a subject of more than 127 characters, and the longest names that a2p takes give 133. So the kind says what a provider refuses (`capacity.Cloud`), and a2p refuses it at the request: both names together have 97 characters at most, in GKE too, where 113 would do, since an agent does not see where it gets its access. The root module and the chart refuse such a pair in a file that a2p did not write: a grant to it would look right, and no pod could ever use it. In the same way a storage has no name with `google` in it, or the `g00gle` that Google names as an example. Of a name that is only similar, Google's own refusal is the answer.
 
 | Role | Roles of Cloud Storage |
 |---|---|

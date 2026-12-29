@@ -496,7 +496,7 @@ There is no key and no Secret: a pod exchanges the token of its ServiceAccount f
 | `read-write` allows | That, and to write and delete objects, in parts too | That, and to write and delete objects, in parts too, and to delete former versions |
 | Neither allows | To list or delete former versions, or to change the bucket | To read the settings of the bucket or to change them, or to [make a signed URL](https://docs.cloud.google.com/iam/docs/federated-identity-supported-services) |
 | A session lasts | One hour at most | In GKE, one hour [by default](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/workload-identity#token-lifetime) |
-| Names of the namespace and the ServiceAccount | Any | 97 characters together at most, outside GKE. a2p accepts longer ones, but no grant is made: the access never becomes `ready` |
+| Names of the namespace and the ServiceAccount | Any | 97 characters together at most: a request with longer ones is refused |
 
 **What it names.** Its `service` and its `namespace` follow the rules of an [attachment](#attachment), with the same refusals: each must be merged, be of the agent, and have no release under way.
 Both are `in_use` while the access lives. The ServiceAccount need not exist: a2p does not make it, and does not look for it. A second living access of the agent with the same service, namespace

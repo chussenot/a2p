@@ -44,3 +44,12 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 - Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: all
 - Depends on: 4, add-object-storage-on-aws 7
 - Proof: `mise run check-docs && mise run docs-build && openspec validate --all --strict`
+
+## 6. Names that Google refuses (a2p-m5r.6)
+
+- [x] 6.1 A kind says what a provider does not take of a request, and the server refuses it before anything is recorded: a storage with Google's name, an identity that is too long
+
+- Files: `internal/capacity/{kind,access}.go`, `internal/server/write.go`, `docs/reference/capacity-api.md`
+- Requirements: capacity-access: An identity that the cloud cannot take is refused; capacity-object-storage: A name that the provider refuses
+- Depends on: 2
+- Proof: `mise run check`
