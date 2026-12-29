@@ -20,9 +20,11 @@ import (
 
 // place is what the pipelines know of a placement. It is not in the project of requests, and has no secret.
 type place struct {
-	Provider  string `json:"provider"`
-	Account   string `json:"account"`
-	Region    string `json:"region"`
+	Provider string `json:"provider"`
+	Account  string `json:"account"`
+	Region   string `json:"region"`
+	// Workloads is what a root module has to know of the pods that may use a Capacity, such as who issues their tokens.
+	Workloads object `json:"workloads"`
 	Terraform struct {
 		// Backend keeps one state for each Capacity: {uid} in it becomes the id.
 		Backend json.RawMessage `json:"backend"`
@@ -49,6 +51,8 @@ type job struct {
 	command   string
 	placement string
 	place     place
+	module    string // of a2p, whose files these are
+	directory string // where they are
 	repo      repository
 	modules   string
 	providers string
@@ -102,7 +106,7 @@ func (j *job) wants(uid string) (w wish, err error) {
 	w.revision = j.tree.commit
 	file, err := j.tree.with(uid)
 	if err != nil {
-		w.request, _ = terraform.ReadRequest(j.placement, file.path, file.content)
+		w.request, _ = terraform.ReadRequest(j.directory, file.path, file.content)
 		return w, err
 	}
 	// The id of a Capacity has one path for ever: the first one that main had it at. A copy that came later, and was
@@ -118,7 +122,7 @@ func (j *job) wants(uid string) (w wish, err error) {
 		}
 	}
 	if file != nil {
-		if w.request, err = terraform.ReadRequest(j.placement, file.path, file.content); err != nil {
+		if w.request, err = terraform.ReadRequest(j.directory, file.path, file.content); err != nil {
 			return w, fmt.Errorf("%s: %w", file.path, err)
 		}
 		if origin != file.path {
@@ -139,14 +143,17 @@ func (j *job) wants(uid string) (w wish, err error) {
 		if owner != uid {
 			return w, fmt.Errorf("%s was the file of another Capacity: remove that one first", file.path)
 		}
-		return w, nil
+		if j.command == "refresh" { // it says what is there, whoever may have it
+			return w, nil
+		}
+		return w, j.tree.owns(w.request, j.directory)
 	}
 	if removed == nil {
 		return w, fmt.Errorf("main has no file of %s, and no commit that removed one: nothing is done", uid)
 	}
 	w.release = true
-	w.request, _ = terraform.ReadRequest(j.placement, origin, removed)
-	if err := w.request.Identified(j.placement, origin); err != nil {
+	w.request, _ = terraform.ReadRequest(j.directory, origin, removed)
+	if err := w.request.Identified(j.directory, origin); err != nil {
 		return w, fmt.Errorf("%s, which was removed: %w", origin, err)
 	}
 	if user := j.tree.user(uid, w.request.Kind, w.request.Name); user != "" {
@@ -210,7 +217,7 @@ func (j *job) handle(ctx context.Context, uid string) error {
 
 func (j *job) write(uid string, w wish, r result, began time.Time, fault error) error {
 	d := terraform.Document{
-		Schema: 1, UID: uid, Capacity: w.id(), Module: "terraform", Placement: j.placement, Revision: w.revision, Action: j.command,
+		Schema: 1, UID: uid, Capacity: w.id(), Module: j.module, Placement: j.placement, Revision: w.revision, Action: j.command,
 		Outcome: "succeeded", Ended: r.ended, BeganAt: began.UTC(), EndedAt: time.Now().UTC(), Resources: r.resources,
 	}
 	if d.Resources == nil {
@@ -297,23 +304,29 @@ type stateModule struct {
 	Resources []struct {
 		Address string `json:"address"`
 		Mode    string `json:"mode"`
+		Tainted bool   `json:"tainted"`
 	} `json:"resources"`
 	Children []stateModule `json:"child_modules"`
 }
 
 const inModule = "module.this."
 
-// addresses are those of what the state holds, in the root module.
-func (m stateModule) addresses() (all []string) {
+// addresses are those of what the state holds, in the root module. Tainted is what exists, though making it was
+// reported as a failure: Terraform would make another one in its place.
+func (m stateModule) addresses() (all, tainted []string) {
 	for _, r := range m.Resources {
-		if r.Mode == "managed" {
-			all = append(all, strings.TrimPrefix(r.Address, inModule))
+		if address := strings.TrimPrefix(r.Address, inModule); r.Mode == "managed" {
+			all = append(all, address)
+			if r.Tainted {
+				tainted = append(tainted, address)
+			}
 		}
 	}
 	for _, child := range m.Children {
-		all = append(all, child.addresses()...)
+		more, bad := child.addresses()
+		all, tainted = append(all, more...), append(tainted, bad...)
 	}
-	return all
+	return all, tainted
 }
 
 // existing is a resource that the provider has under a name of the root module.
@@ -376,6 +389,7 @@ type execution struct {
 	backend object
 	values  object   // of the variable of the root module
 	known   []string // what the state holds
+	tainted []string // what of it Terraform would replace
 	lost    []string // what is of this Capacity and not in the state
 	foreign []string // what has a name of this Capacity and is not of it
 	imports []object
@@ -398,6 +412,7 @@ func (j *job) carry(ctx context.Context, w *wish) (r result, err error) {
 		"resource_name": capacity.Lookup(w.request.Kind).ResourceName(w.request.Name),
 		"placement":     j.placement, "account": j.place.Account, "region": j.place.Region,
 		"parameters": w.request.Parameters, "settings": w.request.Settings, "releasing": false,
+		"service_uid": w.request.ServiceUID, "workloads": j.place.Workloads,
 	}
 	ws, done, err := j.workspace()
 	if err != nil {
@@ -457,7 +472,7 @@ func (x *execution) open(ctx context.Context) (ended bool, err error) {
 	if err := errors.Join(s.Values.Outputs.read("capacity", &of), s.Values.Outputs.read("ended", &ended)); err != nil {
 		return false, err
 	}
-	x.known = s.Values.Root.addresses()
+	x.known, x.tainted = s.Values.Root.addresses()
 	switch {
 	case of != "" && of != x.wish.identity():
 		return false, errors.New("the state of this uid belongs to another Capacity")
@@ -509,6 +524,14 @@ func (x *execution) bring(ctx context.Context) (r result, err error) {
 	if err := x.configure(true, nil); err != nil {
 		return r, err
 	}
+	for _, address := range x.tainted {
+		// What holds data is made once: the plan says what it lacks.
+		if slices.Contains(x.module.Data, address) && !x.looks() {
+			if _, err := x.ws.locked(ctx, "untaint", inModule+address); err != nil {
+				return r, err
+			}
+		}
+	}
 	p, err := x.plan(ctx)
 	if err != nil {
 		return r, err
@@ -541,7 +564,8 @@ func (x *execution) after(ctx context.Context, applied error) (r result, err err
 // keeps refuses a plan that would end what holds data, or make an empty one in its place.
 func (x *execution) keeps(p planned) error {
 	for _, c := range p.Changes {
-		if !slices.Contains(x.module.Data, c.Type+"."+c.Name) {
+		unmarked := x.command == "plan" && c.Reason == "replace_because_tainted" // as apply does it before it plans
+		if !slices.Contains(x.module.Data, c.Type+"."+c.Name) || unmarked {
 			continue
 		}
 		if slices.Contains(c.Change.Actions, "delete") {
@@ -612,11 +636,22 @@ func (x *execution) remove(ctx context.Context) (r result, err error) {
 	}
 	// Nothing in the state is no proof: the provider is asked for what has the names.
 	x.known = nil
-	if err := x.look(ctx); err != nil {
-		return r, err
-	}
-	if len(x.lost) > 0 {
-		return r, fmt.Errorf("%s still exists", strings.Join(x.lost, ", "))
+	for tries := 1; ; tries++ {
+		if err := x.look(ctx); err != nil {
+			return r, err
+		}
+		if len(x.lost) == 0 {
+			break
+		}
+		if tries == 5 {
+			return r, fmt.Errorf("%s still exists", strings.Join(x.lost, ", "))
+		}
+		// A cloud can list for some seconds what it has removed: ten, of the ten minutes that a lock is waited for.
+		select {
+		case <-ctx.Done():
+			return r, ctx.Err()
+		case <-time.After(x.lockWait / 60):
+		}
 	}
 	if err := x.configure(false, object{"ended": object{"value": true}}); err != nil {
 		return r, err

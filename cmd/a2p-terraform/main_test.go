@@ -274,6 +274,7 @@ func TestLife(t *testing.T) {
 	p.must(0, "finish") // nothing was released
 	p.pods("10")
 
+	p.lag = 2
 	log := p.push(0, team, "")
 	p.says(a, ended)
 	if p.get("a2p-ns-team-a") != nil {
@@ -317,6 +318,20 @@ func TestOneOfTwoFails(t *testing.T) {
 	p.says(uid(1), whole)
 }
 
+// What holds data exists, and Terraform was told that making it failed: it is not made again.
+func TestMadeAndReportedAsFailed(t *testing.T) {
+	p := newProject(t)
+	team, a := file("team-a"), uid(1)
+	p.push(0, team, namespace("team-a", a, 5, 1))
+	p.states[a] = bytes.ReplaceAll(p.states[a], []byte(`"schema_version"`), []byte(`"status": "tainted", "schema_version"`))
+	p.merge(0, 0, []string{team, namespace("team-a", a, 10, 1)})
+	p.says(a, whole)
+	p.pods("10")
+	if p.wrote("DELETE /api/v1/namespaces/a2p-ns-team-a") != 2 || p.wrote("POST /api/v1/namespaces") != 5 {
+		t.Errorf("what holds no data is made again, and the namespace is not: %q", p.writes)
+	}
+}
+
 // The table of releases in the design.
 func TestReleases(t *testing.T) {
 	team, a := file("team-a"), uid(1)
@@ -332,7 +347,11 @@ func TestReleases(t *testing.T) {
 		p.Setenv("TMPDIR", p.TempDir())
 		p.when(func(call string) int {
 			if call == "POST /api/v1/namespaces/a2p-ns-team-a/resourcequotas" {
-				_ = exec.Command("pkill", "-KILL", "-f", "--", "-chdir="+os.Getenv("TMPDIR")).Run()
+				// With its provider, which would live on.
+				found, _ := exec.Command("pgrep", "-f", "--", "-chdir="+os.Getenv("TMPDIR")).Output()
+				pids := strings.Fields(string(found))
+				children, _ := exec.Command("pgrep", "--parent", strings.Join(pids, ",")).Output()
+				_ = exec.Command("kill", append(append([]string{"-KILL"}, pids...), strings.Fields(string(children))...)...).Run()
 				return 403
 			}
 			return 0
@@ -928,6 +947,9 @@ func TestUsage(t *testing.T) {
 // used are the versions of root modules that Capacities can have. A file names its version, so that a new image
 // changes nothing: to improve a module, add the next version.
 var used = map[string]string{
+	// Nothing was made with these two before the scenario aws: until then they can change.
+	"aws/access/1":           "2a1289511711b8185df3ec23fe7ed74b6c970d72ebccda56c92773f393ddb2e9",
+	"aws/object-storage/1":   "55e9bb8b0c4f755d279f235948975b8c2193779aa60dfdfae55e4cfae7e52839",
 	"kubernetes/namespace/1": "95f1a1acedae14c981d72c3c728f67fc54be6a448fb6af9492b54b7b31ea9296",
 }
 

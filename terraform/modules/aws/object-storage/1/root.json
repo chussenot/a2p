@@ -1,0 +1,11 @@
+{
+  "data": ["aws_s3_bucket.this"],
+  "forget": [
+    "aws_s3_bucket_ownership_controls.this",
+    "aws_s3_bucket_public_access_block.this",
+    "aws_s3_bucket_server_side_encryption_configuration.this",
+    "aws_s3_bucket_versioning.this",
+    "aws_s3_bucket_lifecycle_configuration.this"
+  ],
+  "loss": "The bucket is removed once it is empty. No object is deleted: while it has one, or a former version, the release fails, and is tried again each day."
+}

@@ -22,8 +22,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 3. Root modules for AWS (a2p-45r.3)
 
-- [ ] 3.1 `object-storage` and `access`, with settings, tags and boundary; validated, tested with a mocked provider, policies as golden files
-- [ ] 3.2 The provider in the image of the jobs; the backend S3 the check of the owners of references, and the refusal to remove a service in use, in `a2p-terraform`
+- [x] 3.1 `object-storage` and `access`, with settings, tags and boundary; validated, tested with a mocked provider, policies as golden files
+- [x] 3.2 The provider in the image of the jobs; the backend S3; the check of the owners of references, and the refusal to remove a service in use, in `a2p-terraform`
 - Files: `terraform/modules/aws/`, `cmd/a2p-terraform/`, the image of the jobs
 - Requirements: capacity-object-storage: What object storage promises; Evidence for a ready object storage; A release loses no object; A storage never has the data of a former one; capacity-access: The engine checks the owner of a grant; A workload uses its own identity; An access is no more than its role; The end of an access; cloud-placement: Resources tell where they come from
 - Depends on: run-terraform-per-capacity 2

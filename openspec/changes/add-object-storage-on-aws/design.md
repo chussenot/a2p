@@ -40,6 +40,12 @@ Both are made from the order and the placement, so they are known before the res
 
 Settings of an offering: `expire_noncurrent_days` from 1 to 365.
 
+Both have the tags `a2p:uid`, `a2p:owner`, `a2p:capacity`, `a2p:placement` and `managed-by`. `find` lists buckets by the exact name and roles by the path of the placement and the exact name, reads the tags of the first with the tagging API, and compares the region of the provider with that of the placement. It does not look for the settings of a bucket or the policy of a role: they are made again with the same content when a state was lost.
+
+**Who issues the tokens of the pods** is in the pipeline's description of the placement, `"workloads": {"issuer": "https://…"}`, and reaches the root module from there. It is not in the file: a merge request to the requests' project must not choose whom a role trusts. The files are in `capacity/terraform-aws/<placement>/`.
+
+The order in which a cloud forgets is not certain: AWS may still list for a while a bucket that was removed. So after a removal `a2p-terraform` asks five times, ten seconds apart, before it says that something still exists.
+
 The policy of `read-only`: `s3:ListBucket`, `s3:GetBucketLocation` on the bucket, `s3:GetObject`, `s3:GetObjectVersion` on its objects. `read-write` adds `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`. Not `DeleteObjectVersion`: who can write can also delete, and versions are what
 an error can be undone with. Every statement has the conditions `aws:SecureTransport` and `aws:ResourceAccount`: no workload can use a bucket without TLS, or one of another account. That is why no bucket policy is needed, and a2p's roles do not get the right to write one.
 
@@ -129,6 +135,7 @@ New kinds in `2027-01-01` only. Nothing for others. Without an offering, no agen
 ## Tests
 
 - Without a cloud, on each change: `terraform validate`, and `terraform test` with a mocked provider for what the modules *declare*; the policies as golden files. This proves no behaviour of AWS.
+- By hand, while the modules were written: the program against [moto](https://docs.getmoto.org/), which imitates the API. It found four faults that the tests above cannot see. It proves no behaviour of AWS either: it checks no policy, takes no lock on names, and lost the tags that the provider sends with the creation of a bucket.
 - With a cloud, by hand: `scripts/e2e.sh aws`, which makes its own names, removes what it made, and ends with a list of what it left.
 
 ## Acceptance

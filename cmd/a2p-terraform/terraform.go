@@ -57,10 +57,13 @@ type diagnostic struct {
 }
 
 // trouble is what Terraform said when it failed. The message is the summary of the first error: a detail can
-// quote a configuration, so it goes to the log of the job only.
+// quote a configuration, so it goes to the log of the job only. The ids of a request to AWS do too: they stand before
+// the reason, which would no longer fit into a document.
 type trouble struct{ said []diagnostic }
 
-func (t trouble) Error() string { return t.said[0].Summary }
+var requestIDs = regexp.MustCompile(`(RequestID|HostID): [^,]*, `)
+
+func (t trouble) Error() string { return requestIDs.ReplaceAllString(t.said[0].Summary, "") }
 
 func (t trouble) has(text string) bool {
 	for _, d := range t.said {
@@ -122,6 +125,7 @@ type planned struct {
 		Mode    string `json:"mode"`
 		Type    string `json:"type"`
 		Name    string `json:"name"`
+		Reason  string `json:"action_reason"`
 		Change  struct {
 			Actions []string `json:"actions"`
 		} `json:"change"`

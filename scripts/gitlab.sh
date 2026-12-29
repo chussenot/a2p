@@ -146,7 +146,7 @@ prepare_main() {
 }
 
 # What the image of a2p-terraform is built from (scripts/platform.sh).
-built_from=(cmd/a2p-terraform internal go.mod go.sum mise.toml terraform/modules platform/terraform-image)
+built_from=(cmd/a2p-terraform internal go.mod go.sum mise.toml terraform/modules platform/terraform-image .gitlab-ci.yml)
 # pipeline_file COMMIT: its .gitlab-ci.yml with the name of that image, whose tag is a hash of those. There is no
 # registry here that would give it a digest.
 pipeline_file() {

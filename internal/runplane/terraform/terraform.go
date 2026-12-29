@@ -41,7 +41,7 @@ func New(p Pipelines, o runplane.Objects) runplane.Module { return module{p, o} 
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "terraform", Contract: 3, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
+		Name: name, Contract: 3, Format: 2, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
 		Providers: map[string][]string{"namespace": {"kubernetes"}},
 	}
 }
@@ -78,7 +78,7 @@ func checkSettings(s capacity.Parameters) (faults []error) {
 
 func (module) File(o runplane.Order) string {
 	if o.Format == 2 {
-		return pathOf(o.Placement.Name, o.Kind.Name, o.Name)
+		return Directory(name, o.Placement.Name) + o.Kind.Name + "/" + o.Name + ".json"
 	}
 	return "terraform/platform/capacity/" + o.Name + ".json"
 }
@@ -96,7 +96,7 @@ func (module) Render(o runplane.Order) ([]byte, error) {
 
 func (m module) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
 	if at.Format == 2 {
-		r, err := ReadRequest(at.Placement.Name, m.File(at), content)
+		r, err := ReadRequest(Directory(name, at.Placement.Name), m.File(at), content)
 		if err = errors.Join(append(checkSettings(r.Settings), err)...); err != nil {
 			return runplane.Order{}, err
 		}

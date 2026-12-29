@@ -21,8 +21,13 @@ import (
 	"github.com/chussenot/a2p/internal/runplane/terraform"
 )
 
-// requests are the files of this program, of every placement.
-const requests = runplane.Root + "/terraform/"
+// requests are the files of this program for git, of every provider and placement.
+const requests = ":(glob)" + runplane.Root + "/terraform*/**"
+
+func isRequest(file string) bool {
+	module, _, _ := strings.Cut(strings.TrimPrefix(file, runplane.Root+"/"), "/")
+	return strings.HasPrefix(file, runplane.Root+"/") && terraform.IsModule(module)
+}
 
 // repository is the clone of the project of requests that a job has, with its whole history.
 type repository struct{ dir string }
@@ -157,7 +162,7 @@ func (r repository) changes(ctx context.Context, args ...string) ([]change, erro
 	return all, nil
 }
 
-// history is every change of the files of the module terraform, the newest first. Only the first parents count: what
+// history is every change of the files for this program, the newest first. Only the first parents count: what
 // happened inside a merged branch was never on main. So GitLab must merge with a commit of its own, not by moving main
 // through the commits of a branch (scripts/gitlab.sh).
 func (r repository) history(ctx context.Context, tip string) ([]change, error) {
@@ -172,6 +177,7 @@ type entry struct {
 	kind    *capacity.Kind
 	name    string
 	uid     string // that of the Capacity, empty in format 1
+	owner   string
 	named   []capacity.Reference
 }
 
@@ -245,13 +251,13 @@ func (e *entry) read() {
 	}
 	var o runplane.Order
 	switch m := modules.Named(way.Module); {
-	case way.Format == 2 && way.Module == "terraform":
-		request, _ := terraform.ReadRequest(way.Placement, e.path, e.content)
-		o.UID, o.Parameters = request.UID, request.Parameters
+	case way.Format == 2 && terraform.IsModule(way.Module):
+		request, _ := terraform.ReadRequest(terraform.Directory(way.Module, way.Placement), e.path, e.content)
+		o.UID, o.Owner, o.Parameters = request.UID, request.Owner, request.Parameters
 	case m != nil:
 		o, _ = m.Parse(modules.Order(e.kind, e.name, way), e.content)
 	}
-	e.uid, e.named = o.UID, e.kind.References(o.Parameters)
+	e.uid, e.owner, e.named = o.UID, o.Owner, e.kind.References(o.Parameters)
 }
 
 // with is the file that has the id, and nil when there is none. That another one is for the same is an error.
@@ -287,6 +293,27 @@ func id(e entry) string {
 		return ""
 	}
 	return capacity.ID(e.kind.Name, e.name)
+}
+
+// owns refuses a file that names what does not belong to its owner. a2p looks at that when it accepts a request. A merge
+// request that somebody else made, or opened again, comes to main without it.
+func (t tree) owns(r terraform.Request, directory string) error {
+	for _, named := range capacity.Lookup(r.Kind).References(r.Parameters) {
+		found := false
+		for _, e := range t.entries {
+			if e.kind == nil || e.kind != named.Kind || e.name != named.Name {
+				continue
+			}
+			found = true
+			if e.owner != r.Owner || named.Parameter == "service" && (e.uid != r.ServiceUID || !strings.HasPrefix(e.path, directory)) {
+				return fmt.Errorf("%s names as its %s %s, which is not the one of its owner in this placement: nothing is granted", capacity.ID(r.Kind, r.Name), named.Parameter, id(e))
+			}
+		}
+		if !found {
+			return fmt.Errorf("%s names a %s that is not on main: nothing is granted", capacity.ID(r.Kind, r.Name), named.Parameter)
+		}
+	}
+	return nil
 }
 
 // user is a file that needs the Capacity: one with its id in it, wherever that is, or one that names it.

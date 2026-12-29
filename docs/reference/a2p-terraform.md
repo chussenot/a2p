@@ -56,6 +56,8 @@ Capacity again: 5 tries at most.
 | `<path> was the file of another Capacity: remove that one first` | A commit replaced the `uid`. The former Capacity would end without a release. A commit that puts the former `uid` back corrects it |
 | `<path> and <path> are both for <uid or id>` | Two files have one `uid`, or one kind and name, whatever the engine |
 | `<id> is in use by <path>: nothing is removed` | Another file names the Capacity that would be released |
+| `<id> names as its <parameter> <id>, which is not the one of its owner in this placement: nothing is granted` | What the file names belongs to another agent, or is a later Capacity of the same name. `refresh` does not look at this |
+| `<id> names a <parameter> that is not on main: nothing is granted` | The same, when nothing of that name is there |
 | `<id> has ended, and does not come back: it needs a new request` | The file of a released Capacity is there again |
 | `<address> exists and is not of this Capacity: nothing is changed` | A resource with that name has another owner or `uid`, or none |
 | `<address> holds data, and this would remove it: that needs a release and a new request` | A change would replace or delete one of the `data` of the root module |
@@ -67,7 +69,8 @@ Capacity again: 5 tries at most.
 
 ## Files it reads
 
-`capacity/terraform/<placement>/<kind>/<name>.json`, which a2p's merge requests write. An unknown member is an error.
+`capacity/<module>/<placement>/<kind>/<name>.json`, which a2p's merge requests write. The module is `terraform` for a
+placement in a cluster, and `terraform-<provider>` for one in a cloud. An unknown member is an error.
 
 ```json
 {
@@ -95,6 +98,7 @@ Capacity again: 5 tries at most.
 | `owner` | The id of the agent |
 | `target` | `account` and `region`, for a cloud. Absent for a cluster |
 | `parameters` | What the agent asked for |
+| `service_uid` | The `uid` of the Capacity that the parameter `service` names. Absent for a kind without that parameter |
 | `settings` | `root_module`: the [version](#root-module), from the offering |
 
 From the repository of requests the program reads only the JSON files of the directories of requests, as data. It runs nothing from there.
@@ -153,7 +157,7 @@ reads it there. An unknown member is an error, and so are more than 64 KiB.
 | `resources` | Each resource of the root module, by `type` and `name`, as found at the end |
 | `resources[].state` | `matching`, `different` (also when the one with that name is not of this Capacity) or `absent` |
 | `resources[].health` | `working`, `pending` or `broken`; empty for an absent one |
-| `message` | The first line of the error, 300 characters at most. The details are in the log only |
+| `message` | The first line of the error, without the ids of a request to AWS, 300 characters at most. The rest is in the log only |
 
 It has no attribute of a resource and no secret.
 
@@ -168,7 +172,7 @@ a `namespace` are read from Kubernetes instead ([phases](capacity-api.md#phases)
 | Job | Runs on | Command | Runner | Artifact |
 |---|---|---|---|---|
 | `plan <placement>` | A merge request that changes something in `capacity/` | `plan` | `plan_tags` | None |
-| `apply <placement>` | A push to the default branch that changes `capacity/terraform/<placement>/`. A pipeline that a person starts for that branch: every file | `apply` | `apply_tags` | `evidence/`, kept for ever |
+| `apply <placement>` | A push to the default branch that changes `capacity/terraform*/<placement>/`. A pipeline that a person starts for that branch: every file | `apply` | `apply_tags` | `evidence/`, kept for ever |
 | `finish <placement>` | A schedule of the default branch | `finish` | `apply_tags` | `evidence/`, 30 days |
 | `refresh <placement>` | A schedule of the default branch | `refresh` | `plan_tags` | `evidence/`, 30 days |
 
@@ -190,12 +194,26 @@ The project that includes the template is not the project of requests: [how the 
 
 | Member | Value |
 |---|---|
-| `provider` | The directory of the root modules: `kubernetes` |
+| `provider` | The directory of the root modules: `kubernetes` or `aws` |
 | `account`, `region` | Of the cloud. Empty for a cluster |
+| `workloads` | What a root module must know of the pods that use a Capacity. For `aws`: `issuer`, the address of who issues the tokens of the cluster. Absent when no root module needs it |
 | `terraform.backend` | A backend of Terraform. `{uid}` must be in it, and becomes the id of the Capacity |
 | `terraform.provider` | The settings of each provider of the root modules, by its name |
 
 An unknown member is an error. The variables `TF_*` of a job do not reach Terraform.
+
+For an account of AWS, the state is an object in a bucket that its administrator made:
+
+```json
+{
+  "provider": "aws", "account": "111122223333", "region": "eu-west-1",
+  "workloads": {"issuer": "https://oidc.example.com/id/a2p"},
+  "terraform": {
+    "backend": {"s3": {"bucket": "a2p-state", "key": "capacity/{uid}.tfstate", "region": "eu-west-1", "use_lockfile": true}},
+    "provider": {"aws": {"region": "eu-west-1"}}
+  }
+}
+```
 
 For the placement `local`, the state is the Secret `tfstate-default-<uid>-state` and its lock the Lease
 `lock-tfstate-default-<uid>-state`, both in the namespace `terraform`.
@@ -203,7 +221,8 @@ For the placement `local`, the state is the Secret `tfstate-default-<uid>-state`
 ## Root module
 
 A directory `terraform/modules/<provider>/<kind>/<version>/`. The versions count from 1, and a file on `main` names its own in
-`settings.root_module`. A version that is in use never changes. The image has all of them.
+`settings.root_module`. A version that is in use never changes. The image has all of them, of each provider that a
+placement of the pipeline has.
 
 | File | Has |
 |---|---|
@@ -218,7 +237,8 @@ Neither module configures a provider or a backend.
 |---|---|
 | `uid`, `owner`, `kind`, `name`, `parameters`, `settings` | As in the file |
 | `resource_name` | The name that a2p gives the Capacity in the cluster: `a2p-ns-team-a` |
-| `placement`, `account`, `region` | Of the placement |
+| `service_uid` | As in the file, empty without a service |
+| `placement`, `account`, `region`, `workloads` | Of the placement |
 | `releasing` | `true` only in the step before a release that `prepare` asks for |
 
 A module declares the members that it uses.
@@ -231,7 +251,7 @@ A module declares the members that it uses.
 
 | Member of `root.json` | Value | Default |
 |---|---|---|
-| `data` | Addresses of the resources that hold data. While the file is on `main` none is deleted, replaced, or made again after somebody deleted it | None |
+| `data` | Addresses of the resources that hold data. While the file is on `main` none is deleted, replaced, or made again after somebody deleted it. One that exists, though its creation was reported as failed, is kept and completed | None |
 | `loss` | What a release destroys, in a sentence for the plan of the merge request | Empty |
 | `prepare` | `true`: before a release, the module is applied once more with `releasing` set, to take off a protection | `false` |
 | `forget` | Addresses that a release leaves out of the state without deleting them: settings that end with their resource | None |
@@ -241,3 +261,8 @@ An unknown member is an error. The modules of today:
 | Kind | Provider | Versions |
 |---|---|---|
 | `namespace` | `kubernetes` | [`1`](../../terraform/modules/kubernetes/namespace/1/main.tf): the Namespace, its ResourceQuota `capacity`, its LimitRange `defaults` |
+| `object-storage` | `aws` | [`1`](../../terraform/modules/aws/object-storage/1/main.tf): a bucket `a2p-os-<name>-<12 digits of the uid>`: private, encrypted, with versions. Setting `expire_noncurrent_days`: after how many days a former version ends |
+| `access` | `aws` | [`1`](../../terraform/modules/aws/access/1/main.tf): a role `a2p-acc-<name>-<12 digits of the uid>` that one ServiceAccount can take, with one policy for one bucket |
+
+Those for `aws` are unproven: no account of AWS has seen them. What they declare is compared with `terraform/tests/`, by a
+provider that asks nobody.

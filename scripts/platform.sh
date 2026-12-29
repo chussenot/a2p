@@ -88,7 +88,7 @@ load_terraform_image() {
 # The image of the jobs of a2p-terraform: the program, the root modules and their providers. Its name has a hash of
 # what it is built from, which scripts/gitlab.sh writes into the file; a checkout says "unbuilt", and older ones nothing.
 load_a2p_terraform_image() {
-  local image arch context lock data cache="${XDG_CACHE_HOME:-$HOME/.cache}/a2p/terraform-providers"
+  local image arch context provider lock data cache="${XDG_CACHE_HOME:-$HOME/.cache}/a2p/terraform-providers"
   image="$(awk '$1 == "image:" && $2 ~ /^a2p\/a2p-terraform:/ {print $2; exit}' "$root/.gitlab-ci.yml")"
   case "$image" in "" | *:unbuilt) return ;; esac
   if docker exec "$name-control-plane" crictl inspecti "$image" >/dev/null 2>&1; then return; fi
@@ -96,14 +96,17 @@ load_a2p_terraform_image() {
   context="$(mktemp -d)"
   CGO_ENABLED=0 GOARCH="$arch" go -C "$root" build -trimpath -o "$context/a2p-terraform" ./cmd/a2p-terraform
   # As `terraform init` leaves them, and not packed: a job would unpack them again for each Capacity.
-  mkdir -p "$cache" "$context/providers"
-  for lock in "$root"/terraform/modules/*/*/*/.terraform.lock.hcl; do
-    data="$(mktemp -d)"
-    TF_PLUGIN_CACHE_DIR="$cache" TF_DATA_DIR="$data" terraform -chdir="$(dirname "$lock")" init -backend=false -input=false -lockfile=readonly >/dev/null
-    cp -RL "$data/providers/." "$context/providers"
-    rm -rf "$data"
+  mkdir -p "$cache" "$context/providers" "$context/modules"
+  # Only what the placements of the pipeline need: the provider of AWS alone has 780 MB.
+  for provider in $(grep -oE '"provider": *"[a-z]+"' "$root/.gitlab-ci.yml" | cut -d'"' -f4 | sort -u); do
+    for lock in "$root/terraform/modules/$provider"/*/*/.terraform.lock.hcl; do
+      data="$(mktemp -d)"
+      TF_PLUGIN_CACHE_DIR="$cache" TF_DATA_DIR="$data" terraform -chdir="$(dirname "$lock")" init -backend=false -input=false -lockfile=readonly >/dev/null
+      cp -RL "$data/providers/." "$context/providers"
+      rm -rf "$data"
+    done
+    cp -R "$root/terraform/modules/$provider" "$context/modules"
   done
-  cp -R "$root/terraform/modules" "$context/modules"
   find "$context/modules" -name .terraform -prune -exec rm -rf {} + # what a `terraform init` by hand left
   docker build --quiet --build-arg "TERRAFORM_VERSION=$(terraform version -json | jq -r .terraform_version)" --tag "$image" \
     --file "$platform/terraform-image/a2p-terraform.Dockerfile" "$context" >/dev/null

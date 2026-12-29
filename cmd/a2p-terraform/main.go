@@ -85,6 +85,8 @@ func (j *job) start(ctx context.Context, place, before, commit, shard string) (e
 	if err := capacity.DecodeStrict([]byte(place), &j.place); err != nil || j.placement == "" || j.place.Provider == "" {
 		return errors.Join(errors.New("the job does not say which placement it has, and where that is"), err)
 	}
+	j.module = terraform.Module(j.place.Provider)
+	j.directory = terraform.Directory(j.module, j.placement)
 	j.identity(os.Getenv("A2P_ID_TOKEN"))
 	// It can be in the repository, and what is in it is published as the word of this job.
 	if err := os.RemoveAll(j.evidence); err != nil {
@@ -150,7 +152,7 @@ func add(uids *[]string, content []byte) bool {
 
 // pushed are the Capacities whose files a push changed, each to be handled as it is on the newest main.
 func (j *job) pushed(ctx context.Context, before, commit string) (uids []string, faults, err error) {
-	dir := terraform.Directory(j.placement)
+	dir := j.directory
 	if strings.Trim(before, "0") == "" {
 		for _, e := range j.tree.entries {
 			if strings.HasPrefix(e.path, dir) && !add(&uids, e.content) {
@@ -177,7 +179,7 @@ func (j *job) pushed(ctx context.Context, before, commit string) (uids []string,
 
 // scheduled are the Capacities of main, for refresh, and those that were on main, for finish.
 func (j *job) scheduled(part, parts int) (uids []string) {
-	dir := terraform.Directory(j.placement)
+	dir := j.directory
 	var there, gone []string
 	for _, e := range j.tree.entries {
 		if strings.HasPrefix(e.path, dir) {
@@ -210,7 +212,7 @@ func (j *job) proposed(ctx context.Context, commit string) (uids []string, fault
 	if err != nil {
 		return nil, nil, err
 	}
-	dir := terraform.Directory(j.placement)
+	dir := j.directory
 	merged := tree{commit: j.tree.commit}
 	step := map[string]change{} // of main, by the path, once this is merged
 	for _, e := range j.tree.entries {
@@ -233,7 +235,7 @@ func (j *job) proposed(ctx context.Context, commit string) (uids []string, fault
 			faults = errors.Join(faults, fmt.Errorf("%s has no uid", e.path))
 		}
 	}
-	maps.DeleteFunc(step, func(file string, _ change) bool { return !strings.HasPrefix(file, requests) })
+	maps.DeleteFunc(step, func(file string, _ change) bool { return !isRequest(file) })
 	j.tree, j.history = merged, append(slices.Collect(maps.Values(step)), j.history...)
 	return uids, errors.Join(faults, merged.twice(changed)), nil
 }
