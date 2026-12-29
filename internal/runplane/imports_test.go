@@ -1,10 +1,12 @@
 package runplane_test
 
 import (
+	"errors"
 	"go/ast"
 	"go/build"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,6 +82,35 @@ func TestDirectionOfTheImports(t *testing.T) {
 		if ours && !slices.Contains(append([]string{"capacity", "gitlab", "kube", "runplane", "server", "store", "ucp"}, modules...), name) {
 			t.Errorf("cmd/a2p imports %s: a module is in internal/runplane", name)
 		}
+	}
+}
+
+// a2p has no identity in a cloud (openspec, agent-access), so no use for a library of one: its programs need no module but
+// those of the database.
+func TestNoLibraryOfACloud(t *testing.T) {
+	packages := 0
+	for _, root := range []string{"..", "../../cmd"} {
+		if err := filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
+			if err != nil || !d.IsDir() {
+				return err
+			}
+			p, err := build.ImportDir(dir, 0)
+			if _, none := errors.AsType[*build.NoGoError](err); none {
+				return nil
+			}
+			packages++
+			for _, path := range p.Imports {
+				if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") && !strings.HasPrefix(path, a2p) && !strings.HasPrefix(path, "github.com/jackc/pgx/v5") {
+					t.Errorf("%s imports %s", dir, path)
+				}
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if packages < 10 {
+		t.Errorf("only %d packages were looked at", packages)
 	}
 }
 

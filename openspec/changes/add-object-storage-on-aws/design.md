@@ -29,7 +29,7 @@ Connections:
 {"interface": "aws-role", "attributes": {"role_arn": "arn:aws:iam::111122223333:role/a2p/dev/a2p-acc-encoder-77b0e4159c2d", "audience": "sts.amazonaws.com"}}
 ```
 
-Both are made from the order and the placement, so they are known before the resource exists, as for every other kind. The number of the account is in the second: STS needs it, and it is no secret.
+Both are made from the order and the placement, so they are known before the resource exists, as for every other kind. The module `terraform-aws` makes them, and its resources are those of the newest document that counts: a scheduled look after a successful apply is newer than that, and a look that failed says nothing. After a release without any document, the bucket or the role is reported as still there, for nobody has said that it is gone. The number of the account is in the second: STS needs it, and it is no secret.
 
 ## Resources
 

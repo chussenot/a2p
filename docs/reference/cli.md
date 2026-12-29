@@ -202,7 +202,8 @@ The member `argocd` is needed for a placement that an offering of the module `ar
 | `revision` | The branch, the tag or the commit of the charts: 1 to 200 letters, digits, `.`, `_`, `/` and `-` |
 
 - **There is one cluster.** Every placement of the provider `kubernetes` is in the cluster of `kubernetes.url`, and no member names another one.
-- **Nothing can be made in `aws` or `gcp` yet.** Such a placement can be declared, but no module serves it, so an offering that names it is refused.
+- **What is made in `aws` is unproven.** The module `terraform-aws` can be configured, and no account of AWS has seen what it makes. Nothing can be made in `gcp` yet: an offering that names such a
+  placement is refused.
 - `local` is always there. Declare it, with the provider `kubernetes`, only to give it another `argocd`; without that it has the project `default`, this repository in the
   cluster's GitLab, and `main`.
 - A name stands for one place for ever. a2p records provider, account and region with the first Capacity in it, and does not start when the name gets others later, also when
@@ -214,11 +215,11 @@ An offering is one plan of a kind, or a kind without plans, with the module that
 
 | Member | Value |
 |---|---|
-| `kind` | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` or `namespace`. No other kind can be offered yet |
-| `plan` | A word, and none of the plans that a2p has itself. Not for an `attachment` or a `namespace` |
-| `module` | `terraform` for a `namespace`, `argocd` for the others |
+| `kind` | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` or `namespace`; in `aws`, `object-storage` or `access`. No other kind can be offered yet |
+| `plan` | A word, and none of the plans that a2p has itself. Not for an `attachment`, an `access` or a `namespace` |
+| `module` | `terraform` for a `namespace`, `terraform-aws` for what is made in `aws`, `argocd` for the others |
 | `placements` | Names of placements, at least one, in the order of preference |
-| `description` | What an agent reads of the plan. Not needed for an `attachment` or a `namespace` |
+| `description` | What an agent reads of the plan. Not needed for an `attachment`, an `access` or a `namespace` |
 | `settings` | Every setting of the kind, as below |
 
 | Setting | Value | Of |
@@ -226,16 +227,18 @@ An offering is one plan of a kind, or a kind without plans, with the module that
 | `memory_mib` | 32 to 131072 | `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka` |
 | `storage_mib` | 64 to 1048576 | The same |
 | `max_connections` | 10 to 1000 | `postgresql`, `mysql` |
-| `root_module` | The version of the [root module](a2p-terraform.md#root-module), from 1 on | `namespace` |
+| `root_module` | The version of the [root module](a2p-terraform.md#root-module), from 1 on | `namespace`, `object-storage`, `access` |
+| `expire_noncurrent_days` | 1 to 365: how long a former version of an object is kept | `object-storage` |
 
 They are whole numbers. These limits only stop a typing error: whether a service starts with little memory, or whether the pipeline has the root module, a2p does not check. An `attachment` has no setting.
 
 - A new Capacity is made in the first placement of its offering that the agent's [policy](#policy) lists. There is no other criterion. When none is open, the answer is
   `limit_exceeded`, and names no placement.
-- A plan is offered once for each kind, and a `namespace` once. An `attachment` can be offered once for each placement.
+- A plan is offered once for each kind, and a `namespace` once. An `attachment` or an `access` can be offered once for each placement.
 - The offering of a `namespace` takes the place of what a2p offers itself, in every placement: a namespace is then made in its placements only, each with a Terraform
   state of its own. Without one, it is made in `local`, in the state of `terraform/platform/`.
-- A placement with a service must have an offering of `attachment` too, or nobody could use the service. For `local`, a2p has it.
+- A placement with a service must have an offering of `attachment` too, or nobody could use the service. For `local`, a2p has it. One with an `object-storage` must have
+  an offering of `access`, by the same module.
 - What an offering and its placement say is recorded with the request and written into the file. A later configuration changes nothing that was accepted.
 
 ## Health

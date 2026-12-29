@@ -136,6 +136,7 @@ type fakePipeline struct {
 	job        string // its status
 	// Of a job of a2p-terraform: its name, and what it says of the Capacity with this id.
 	name, uid, document string
+	source              string // by default a push
 }
 
 type toldJob struct {
@@ -353,7 +354,7 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 				last = toldJob{p.job, time.Now()}
 				g.told[p.id] = last
 			}
-			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "source": "push", "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id),
+			list = append(list, map[string]any{"id": p.id, "sha": sha(p.commit), "source": cmp.Or(p.source, "push"), "web_url": fmt.Sprintf("http://gitlab.inside.cluster/root/a2p/-/pipelines/%d", p.id),
 				"status": cmp.Or(p.job, "success"), "updated_at": last.at})
 		}
 		if q.Get("sort") == "asc" {
@@ -850,7 +851,7 @@ var added []func(*gitlab.Project, *kube.Client) runplane.Module
 
 // modules are those of the program, which cmd/a2p names, and those that a test added.
 func modules(c *Config, project *gitlab.Project, cluster *kube.Client) (*runplane.Registry, error) {
-	all := []runplane.Module{argocd.New(project, cluster), crossplane.New(project, cluster), terraform.New(project, cluster)}
+	all := []runplane.Module{argocd.New(project, cluster), crossplane.New(project, cluster), terraform.New(project, cluster), terraform.NewAWS(project, cluster)}
 	for _, module := range added {
 		m := module(project, cluster)
 		all = append(slices.DeleteFunc(all, func(other runplane.Module) bool { return other.Describe().Name == m.Describe().Name }), m)

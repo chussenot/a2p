@@ -47,16 +47,22 @@ func Run(t *testing.T, build Build, decided map[string]capacity.Settings) {
 func Faults(build Build, decided map[string]capacity.Settings) (faults []string) {
 	fail := func(format string, args ...any) { faults = append(faults, fmt.Sprintf(format, args...)) }
 	d := build(nil, nil).Describe()
-	if d.Name == "" || d.Contract == 0 || d.Engine == "" || d.Applied == "" || d.Available == "" || d.Format < 1 || len(d.Kinds) == 0 {
+	if d.Name == "" || d.Contract == 0 || d.Engine == "" || d.Applied == "" || d.Available == "" || d.Format < 1 || len(d.Kinds)+len(d.Providers) == 0 {
 		fail("the description lacks something: %+v", d)
 	}
-	for _, name := range d.Kinds {
+	kinds := slices.Clone(d.Kinds)
+	for _, name := range slices.Sorted(maps.Keys(d.Providers)) { // what only a configuration offers has no first format
+		if !slices.Contains(kinds, name) {
+			kinds = append(kinds, name)
+		}
+	}
+	for _, name := range kinds {
 		if capacity.Lookup(name) == nil {
 			fail("the module names %s, which is no kind", name)
 			continue
 		}
 		for format := 1; format <= d.Format; format++ {
-			if format > 1 && len(d.Providers[name]) == 0 { // what the code offers has the first one
+			if !hasFormat(d, name, format) {
 				continue
 			}
 			as := func(m runplane.Module, kind string) Kind {
@@ -64,17 +70,29 @@ func Faults(build Build, decided map[string]capacity.Settings) (faults []string)
 				k.UID = UID
 				if k.Format = format; format > 1 {
 					k.Placement = "somewhere"
+					if in := d.Providers[kind]; len(in) > 0 && in[0] != "kubernetes" {
+						k.Cloud = in[0]
+					}
 					if s, ok := decided[kind]; ok {
 						k.Settings = &s
 					}
 				}
 				return k
 			}
-			checkFiles(as(build(nil, nil), name), as(build(nil, nil), name), d, as, fail)
-			checkEvidence(as, name, build, fail)
+			checkFiles(as(build(nil, nil), name), as(build(nil, nil), name), d, kinds, as, fail)
+			checkEvidence(as, name, d.Available == "gitlab", build, fail)
 		}
 	}
 	return faults
+}
+
+// hasFormat says whether the module has files of the kind in a format. What the code offers has the first one, and what a
+// configuration offers the others.
+func hasFormat(d runplane.Description, kind string, format int) bool {
+	if format == 1 {
+		return slices.Contains(d.Kinds, kind)
+	}
+	return len(d.Providers[kind]) > 0
 }
 
 // Examples has two Capacities of each kind, with the least and with the greatest it can ask for, and
@@ -118,7 +136,7 @@ func Examples() map[string][]capacity.Parameters {
 var secretField = regexp.MustCompile(`(?i)"[^"]*(password|passwd|token|secret_?key|private_?key|access_?key)[^"]*"\s*:`)
 
 // checkFiles has the module twice: what one of them remembers is not in the file.
-func checkFiles(k, second Kind, d runplane.Description, as func(runplane.Module, string) Kind, says func(string, ...any)) {
+func checkFiles(k, second Kind, d runplane.Description, kinds []string, as func(runplane.Module, string) Kind, says func(string, ...any)) {
 	fail := func(format string, args ...any) {
 		if d.Format > 1 {
 			format += fmt.Sprintf(" (format %d)", k.Format)
@@ -153,6 +171,9 @@ func checkFiles(k, second Kind, d runplane.Description, as func(runplane.Module,
 		}
 		// Where another format has its files, this one is that format, or it is none there.
 		for other := 1; other <= d.Format; other++ {
+			if !hasFormat(d, k.Name, other) {
+				continue
+			}
 			at := k.Order("x")
 			at.Format = other
 			found, err := k.Module.Parse(at, content)
@@ -179,8 +200,8 @@ func checkFiles(k, second Kind, d runplane.Description, as func(runplane.Module,
 		for at, file := range added {
 			foreign["a field added to "+at] = file
 		}
-		for _, sibling := range d.Kinds {
-			if other := capacity.Lookup(sibling); other != nil && sibling != k.Name && (k.Format == 1 || len(d.Providers[sibling]) > 0) {
+		for _, sibling := range kinds {
+			if other := capacity.Lookup(sibling); other != nil && sibling != k.Name && hasFormat(d, sibling, k.Format) {
 				foreign["what a "+sibling+" has"], _ = as(k.Module, sibling).Render("x", Owner, Examples()[sibling][0])
 			}
 		}
@@ -258,7 +279,9 @@ func altered(content []byte) (added, changed map[string][]byte) {
 
 const planted = "planted-credential"
 
-func checkEvidence(as func(runplane.Module, string) Kind, kind string, build Build, fail func(string, ...any)) {
+// checkEvidence takes from a module that names GitLab as the source of its resources that it asks no cluster: it knows
+// what its engine published, and the GitLab of this test has nothing.
+func checkEvidence(as func(runplane.Module, string) Kind, kind string, published bool, build Build, fail func(string, ...any)) {
 	look := runplane.Look{
 		Order:  as(nil, kind).Whole("x", Owner, Examples()[kind][0]),
 		OnMain: true, Accepted: strings.Repeat("a", 40), Log: slog.New(slog.DiscardHandler),
@@ -287,6 +310,12 @@ func checkEvidence(as func(runplane.Module, string) Kind, kind string, build Bui
 	for _, l := range []runplane.Look{look, released} {
 		o := &Objects{Err: upstream.ErrUnavailable}
 		e, status, err := observe(l, &GitLab{}, o)
+		if published && len(o.Asked) == 0 {
+			if err != nil || status.Phase == capacity.Ready || status.Phase == capacity.Released {
+				fail("%s: without any evidence, on main %v: %+v, %v", kind, l.OnMain, status, err)
+			}
+			continue
+		}
 		if err != nil || len(o.Asked) > 1 || status.Phase != capacity.Unknown || status.Conditions[2].Status != "Unknown" {
 			fail("%s: with a cluster that is silent, on main %v: %d calls, %+v, %v", kind, l.OnMain, len(o.Asked), status, err)
 		}
@@ -295,7 +324,8 @@ func checkEvidence(as func(runplane.Module, string) Kind, kind string, build Bui
 		}
 	}
 	for _, l := range []runplane.Look{look, released} {
-		if _, status, err := observe(l, &GitLab{}, &Objects{Err: upstream.ErrRefused}); err != nil || status.Phase != capacity.Unknown {
+		refusing := &Objects{Err: upstream.ErrRefused}
+		if _, status, err := observe(l, &GitLab{}, refusing); err != nil || status.Phase != capacity.Unknown && (!published || len(refusing.Asked) > 0) {
 			fail("%s: refused by the cluster, on main %v: %+v, %v", kind, l.OnMain, status, err)
 		}
 		// Without GitLab there is no evidence: the former observation stays.
@@ -318,12 +348,13 @@ func checkEvidence(as func(runplane.Module, string) Kind, kind string, build Bui
 		}
 	}()
 	// After a release, what is absent is said to be absent.
-	e, _, err := observe(released, &GitLab{}, &Objects{})
+	empty := &Objects{}
+	e, _, err := observe(released, &GitLab{}, empty)
 	if err != nil {
 		fail("%s: after a release: %v", kind, err)
 	}
 	for _, r := range e.Resources {
-		if r.State != capacity.Absent {
+		if r.State != capacity.Absent && (!published || len(empty.Asked) > 0) {
 			fail("%s: after a release %s %s is %s", kind, r.Kind, r.Name, r.State)
 		}
 	}

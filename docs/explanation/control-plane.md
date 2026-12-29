@@ -121,12 +121,13 @@ control plane makes the phase from the evidence by the same rules for every engi
 | Module | Kinds | Executed by | Read from |
 |---|---|---|---|
 | `terraform` | `namespace` | The pipeline of `main` | GitLab, with what the job published of the Capacity, and Kubernetes |
+| `terraform-aws` | `object-storage`, `access`: unproven | The pipeline of `main` | What the jobs published, which is as old as the last of them. Kubernetes for the namespace of an `access` |
 | `crossplane` | `gitlab-group` | Argo CD, then Crossplane | Kubernetes, and GitLab for the history of `main` |
 | `argocd` | `cache`, `redis`, `postgresql`, `mysql`, `rabbitmq`, `kafka`, `attachment` | Argo CD | Kubernetes, and GitLab for the history of `main` |
 
 An *offering* binds a plan of a kind to a module and to *placements*, the places where it can be made. a2p has its own for the placement `local`; the operator declares others in the
 [configuration](../reference/cli.md#offerings), and the policy of an agent opens them. The control plane takes the first placement that the policy lists. It weighs nothing, and takes no other one
-when that is down, for this would be a decision about data. The agent chooses the plan and never sees the placement. Every placement is in one cluster today
+when that is down, for this would be a decision about data. The agent chooses the plan and never sees the placement. Every placement that was proven is in one cluster
 ([ADR-0019](decisions/0019-offerings-and-placements.md)).
 
 The contract is the interface `Module` in `internal/runplane` ([what it says of a connection](run-plane/target.md#a-connection)). A kind is added in
@@ -141,7 +142,7 @@ can make only kinds that those versions do not have.
 **Module, format and placement are recorded with each Capacity**, when its request is accepted, and every later step uses what was recorded, not what the configuration says by then. A *format* is a number for the
 content of a module's file: other bytes for the same Capacity are a new format. A module reads every format it ever wrote, and no file is rewritten because a newer
 format exists. The modules `argocd` and `terraform` have two: format 1 for what a2p offers itself, and format 2 for what the operator offers, from which the settings can be read back.
-`crossplane` has one. A server does not start without the module, the format and the placement of every living Capacity, because it could neither
+`crossplane` has the first only, and `terraform-aws` the second only. A server does not start without the module, the format and the placement of every living Capacity, because it could neither
 observe, change nor release it. One that runs already, beside a newer server, would look for a file where it is not and take the Capacity for released: so it leaves alone what it cannot read.
 
 **An execution is what an engine did for a commit of `main`**: a pipeline, or an operation of Argo CD. It counts for a request when its commit contains that of the

@@ -153,12 +153,15 @@ const evidenceStale = "evidence_stale"
 
 func decide(f Facts) (phase, reason, message string) {
 	exists, matching, wanted, unread := 0, 0, 0, false
-	health, healthMessage, silence := Working, "", ""
+	health, healthMessage, silence, difference := Working, "", "", "The resources differ from what was applied."
 	for _, r := range f.Resources {
 		if f.OnMain && r.Owned {
 			continue
 		}
 		wanted++
+		if (r.State == Different || r.State == Absent) && r.Message != "" {
+			difference = r.Message
+		}
 		switch r.State {
 		case Unread:
 			unread, silence = true, r.Message
@@ -219,7 +222,7 @@ func decide(f Facts) (phase, reason, message string) {
 	case ended:
 		return Failed, execution, "The resources do not match."
 	case f.Execution == Executed:
-		return Drifted, "differs_from_main", "The resources differ from what was applied."
+		return Drifted, "differs_from_main", difference
 	default:
 		return Unknown, string(NotKnown), "The resources do not match, and whether main was applied is not known."
 	}
