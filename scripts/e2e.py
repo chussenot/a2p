@@ -3058,9 +3058,9 @@ def upgrade(stage):
     before, stage.tool = {i: show(i) for i in wanted}, this
     stage.a2p("migrate", command="database")
     now = {i: show(i) for i in wanted}
-    made_by = {i: (now[i].pop("module"), now[i].pop("format")) for i in wanted}
+    made_by = {i: tuple(now[i].pop(member) for member in ("module", "format", "placement")) for i in wanted}
     engines = {"namespace": "terraform", "gitlab-group": "crossplane"}
-    check(f"each has the module of its kind: {made_by}", made_by == {i: (engines.get(i.split(".")[0], "argocd"), 1) for i in wanted})
+    check(f"each has the module of its kind, in the only place there was: {made_by}", made_by == {i: (engines.get(i.split(".")[0], "argocd"), 1, "local") for i in wanted})
     check("nothing else has changed", all({**now[i], "observed_at": ""} == {**before[i], "observed_at": ""} for i in wanted), (before, now))
     wanted["cache.e2e-d"] = {"memory_mib": 32}
     create("cache.e2e-d")

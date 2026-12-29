@@ -6,7 +6,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 - [x] 1.1 Golden files of the nine kinds: for each, one Capacity with the least and one with the greatest parameters, and for `attachment` one per service, written by the code of `main`
 - [x] 1.2 For the rows of the tables of tests of `observe`, `cache`, `group`, `attachment` and `delivery`: check that each states phase, reason and message, and add what is missing
-- [ ] 1.3 The state of `scripts/e2e.sh all` on `main` before the move, group by group, in the notes of this bead; a fault found there gets a bead of its own
+- [x] 1.3 The state of `scripts/e2e.sh all` on `main` before the move, group by group, in the notes of this bead; a fault found there gets a bead of its own
 - Files: `internal/capacity/testdata/files/`, `internal/capacity/files_test.go`, `internal/server/*_test.go`
 - Requirements: run-plane: Existing Capacities do not notice modules
 - Depends on: none
@@ -54,8 +54,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 6. Proof on the cluster (a2p-4sb.6)
 
-- [ ] 6.1 Upgrade in place: living Capacities of each kind made with the version before, then this one: no event, same phases, a change and a release of each; then the version before again
-- [ ] 6.2 Every scenario, with no line of `scripts/e2e.py` removed or loosened
+- [x] 6.1 Upgrade in place: living Capacities of each kind made with the version before, then this one: no event, same phases, a change and a release of each; then the version before again
+- [x] 6.2 Every scenario, with no line of `scripts/e2e.py` removed or loosened
 - Files: `scripts/e2e.py` (the scenario `upgrade`, new)
 - Requirements: run-plane: Existing Capacities do not notice modules; An engine that is silent is unknown
 - Depends on: 5
@@ -63,8 +63,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 7. Documentation (a2p-4sb.7)
 
-- [ ] 7.1 `docs/explanation/control-plane.md`: the planes, and a diagram that shows all engines; how to add a kind or a module, in place of what is said of `kind.go`
-- [ ] 7.2 `docs-curator`
+- [x] 7.1 `docs/explanation/control-plane.md`: the planes, and a diagram that shows all engines; how to add a kind or a module, in place of what is said of `kind.go`
+- [x] 7.2 `docs-curator`
 - Files: `docs/`, `CLAUDE.md` (the overview of the packages)
 - Requirements: run-plane: Every module passes one conformance test
 - Depends on: 5

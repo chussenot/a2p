@@ -17,7 +17,7 @@ plan: harmless while it can only read this cluster, not once it has a role in a 
 
 - **GitLab CI stays the executor.** Reviewed plan, protected branch, two runners with two identities, logs, retries.
 - **One state per Capacity.** Its key is the `uid` of the Capacity, so that a name which had another owner leads to no state of theirs; it is in the backend of the placement: a bucket of that account or project, or, for `local`, a Secret of the cluster.
-- **A request is data**, once it has a state of its own. The repository that a2p writes to holds JSON. Root modules, providers and the program that runs Terraform are in an image, pinned by digest, and the jobs are defined in a file that a2p's token cannot
+- **A request is data**, once it has a state of its own. The repository that a2p writes to holds JSON. Root modules, providers and the program that runs Terraform are in an image whose tag is a hash of its sources, and the jobs are defined in a file that a2p's token cannot
   write: the protected branch `pipelines`, which GitLab's setting for the pipeline's file names. Pipeline variables cannot be overridden. The code in `terraform/platform` is an exception as long as it exists: written by the platform, for this cluster, and planned for no branch of a2p.
 - **A merge is one step of `main`**: GitLab makes a merge commit, and the program follows first parents. What a branch removed and put back on its way releases nothing.
 - **A job works on the Capacities that a push changed**, each on its own: init, apply, plan again, write its evidence. One that fails fails the job at its end, not the others.

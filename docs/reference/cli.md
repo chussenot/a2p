@@ -242,7 +242,8 @@ An offering is one plan of a kind, or a kind without plans, with the module that
 
 They are whole numbers. These limits only stop a typing error: whether a service starts with little memory, or whether the pipeline has the root module, a2p does not check. An `attachment` has no setting.
 
-- A new Capacity is made in the first placement of its offering that the agent's [policy](#policy) lists. There is no other criterion. When none is open, the answer is
+- A new Capacity is made in the first placement of its offering that the agent's [policy](#policy) lists. There is no other criterion.
+  When none is open, the answer is 403 `forbidden` for a kind without plans, such as `namespace`, and for the others
   `limit_exceeded`, and names no placement.
 - A plan is offered once for each kind, and a `namespace` once. An `attachment` or an `access` can be offered once for each placement.
 - The offering of a `namespace` takes the place of what a2p offers itself, in every placement: a namespace is then made in its placements only, each with a Terraform
