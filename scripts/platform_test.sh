@@ -1808,6 +1808,7 @@ case "$*" in
   *"get application a2p-placement-local-b "*) echo application.argoproj.io/a2p-placement-local-b ;;
   # Those of a placement end when they are named, unless one is stuck.
   *"delete application.argoproj.io/a2p-att-"*) if grep -q stuck "$T/placed"; then exit 1; fi; : >"$T/placed" ;;
+  *"get applications.argoproj.io -o json"*) cat "$T/sources" ;;
   *"get applications -o name"*) printf 'application.argoproj.io/%s\n' platform a2p-attachments a2p-redis; cat "$T/left" "$T/placed" ;;
   *"patch application.argoproj.io/a2p-att-"*) sed -i "\,^$4\$,d" "$T/left" "$T/placed" ;;
   *"get application "*sync.revision*) echo "Synced/Healthy http://gitlab.gitlab.svc/root/a2p.git $(head -1 "$T/revisions")"; sed -i '1{$!d}' "$T/revisions" ;;
@@ -1836,6 +1837,7 @@ reset() {
   echo found >"$tmp/database"
   echo persistentvolumeclaim/data-a2p-database-0 >"$tmp/records"
   echo new >"$tmp/revisions"
+  echo '{"items": [{"metadata": {"name": "a2p-redis-orders"}, "spec": {"source": {"path": "platform/redis"}}}, {"metadata": {"name": "own"}, "spec": {"sources": []}}]}' >"$tmp/sources"
   : >"$tmp/left"
   : >"$tmp/placed"
 }
@@ -1919,6 +1921,11 @@ for case in "the database could not be saved" "the backup failed" "GitLab's Depl
   case "$case" in *Deployment*) : >"$tmp/deployment" ;; *cluster*) touch "$tmp/down" ;; esac
   if platform down || called delete; then fail "down removed something although $case"; fi
 done
+# With its Application, Crossplane would delete it in AWS too.
+reset
+echo '{"items": [{"metadata": {"name": "a2p-acc-encoder"}, "spec": {"source": {"path": "platform/access-aws"}}}]}' >"$tmp/sources"
+if platform down --no-backup || called delete; then fail "down removed something although a Capacity in AWS lives"; fi
+grep -qx a2p-acc-encoder "$tmp/out" || fail "down does not name the Capacity in AWS: $(tail -3 "$tmp/out")"
 reset
 touch "$tmp/fail-backup" "$tmp/fail-database"
 platform down --no-backup || fail "down --no-backup: $(tail -3 "$tmp/out")"

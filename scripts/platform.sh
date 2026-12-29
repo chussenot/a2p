@@ -411,16 +411,14 @@ case "${1:-}" in
       "$here/gitlab.sh" backup "$state/gitlab-main-$(date -u +%Y%m%dT%H%M%SZ).bundle" ||
         { echo "nothing was removed: GitLab's main could not be saved. If GitLab does not run, scripts/platform.sh up starts it; --no-backup removes it all the same" >&2; exit 1; }
     fi
-    # What is in an account of AWS would go with its Application: a bucket that is empty, and every role.
-    if k get crd managedresourcedefinitions.apiextensions.crossplane.io >/dev/null 2>&1; then
+    # Applications first, while Argo CD runs: it removes what they installed.
+    if k get crd applications.argoproj.io >/dev/null 2>&1; then
+      # What is in an account of AWS would go with its Application: a bucket that is empty, and every role.
       left="$(k -n argocd get applications.argoproj.io -o json | jq -r '.items[] | select(.spec.source.path // "" | test("^platform/(object-storage|access)-aws$")) | .metadata.name')"
       if [ -n "$left" ]; then
         printf '%s\n' "nothing was removed: Crossplane would remove these from AWS too. Release them, or delete the cluster alone, which tells AWS nothing (scripts/kind.sh down):" "$left" >&2
         exit 1
       fi
-    fi
-    # Applications first, while Argo CD runs: it removes what they installed.
-    if k get crd applications.argoproj.io >/dev/null 2>&1; then
       # The root one before all, on its own: it would create the others again.
       if k -n argocd get application platform >/dev/null 2>&1; then
         k -n argocd patch application platform --type merge --patch '{"metadata":{"finalizers":null}}' >/dev/null
