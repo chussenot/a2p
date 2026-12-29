@@ -30,8 +30,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 4. Without a cloud (a2p-5rc.4)
 
-- [ ] 4.1 On the local cluster with a role that does not exist: `degraded`, a release, the `AppProject`'s refusals, no proof after a rebuilt cluster
-- [ ] 4.2 The procedure for a restore of GitLab, and the guard of `scripts/gitlab.sh` for `capacity/`
+- [x] 4.1 On the local cluster with a role that does not exist: `degraded`, a release, the `AppProject`'s refusals, no proof after a rebuilt cluster
+- [x] 4.2 The procedure for a restore of GitLab, and the guard of `scripts/gitlab.sh` for `capacity/`
 - Files: `scripts/{e2e.py,gitlab.sh}`, `docs/how-to/`
 - Requirements: crossplane-execution: The provider's word counts for the present object; One namespace, one configuration, one role per placement; A release ends when the cloud has deleted; Restoring Git deletes nothing by itself
 - Depends on: 3
