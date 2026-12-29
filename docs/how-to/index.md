@@ -25,6 +25,7 @@ audience: contributors
 - [Run a2p in the cluster](run-a2p-in-the-cluster.md)
 - [Manage agents](manage-agents.md)
 - [Offer a plan](offer-a-plan.md)
+- [Add a cluster](add-a-cluster.md)
 - [Roll out a version](roll-out-a-version.md)
 - [Manage readers](manage-readers.md)
 - [Request a Capacity](request-capacity.md)

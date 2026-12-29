@@ -41,6 +41,8 @@ redis              3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b   4
      a2p-local-b http://gitlab.gitlab.svc/root/a2p.git NEW redis postgresql mysql rabbitmq kafka attachment
    ```
 
+   The images are loaded into the cluster of a2p only. See that [another cluster](add-a-cluster.md) can get them.
+
 3. Give it to one Capacity. The command makes a merge request, and names who is in it:
 
    ```bash

@@ -22,9 +22,10 @@ A strangler, not a rewrite: each step ships, and each can be the last one for a 
 | D | `add-object-storage-on-gcp` | The same kinds on GCP, by both engines | The same proof in a GCP project |
 | E | `add-managed-postgresql` | Plans of `postgresql` on RDS and Cloud SQL | The same, with a restore |
 | F | `operate-control-plane` | Metrics and alerts, two servers in a cluster, credentials that renew, a limit on Capacities, new versions step by step, a rehearsed restore | A server is killed, a token rotated and a backup restored under load, on the local cluster |
+| F | `read-several-clusters` | A placement can be in another cluster, which a2p reads with a token of its own ([ADR-0025](../decisions/0025-several-clusters.md)) | On two local clusters: a service is used in the second one, and one that is silent holds up nothing in the other |
 | F | `prepare-production` | Two trust domains, cost by owner, rehearsals by other people, scenarios with teams | A record with evidence or the owner's written acceptance for each line |
 
-Phases A and B and `operate-control-plane` need nothing from outside. C and D need an account and a project; D waits for C's code, not for its proof. Order inside C: Terraform first, since its credentials exist only in a job, then Crossplane.
+Phases A and B, `operate-control-plane` and `read-several-clusters` need nothing from outside. C and D need an account and a project; D waits for C's code, not for its proof. Order inside C: Terraform first, since its credentials exist only in a job, then Crossplane.
 
 ### Which kinds move, and in which order
 

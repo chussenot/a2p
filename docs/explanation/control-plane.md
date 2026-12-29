@@ -72,7 +72,7 @@ A change and a release take the same way. An administrator has no other one eith
 |---|---|---|---|
 | Agent | A token of a2p, of which the database has the digest only | Ask for the kinds and plans in its policy, within its limits; see and release its own | See another agent's, or learn that they exist; choose or see a placement; reach GitLab |
 | Reader, such as Backstage | A token of a2p for the [catalog](../reference/catalog.md) only, of which the database has the digest | See the Capacities of every agent | Request, change or release one; see a policy, a request or the history; read a Secret |
-| Server | A GitLab account for one project; a database role; a Kubernetes identity that only reads | Create branches and merge requests; record | Merge, approve, close, write to `main`; change an agent, a policy or an event; read a Secret; write to the cluster |
+| Server | A GitLab account for one project; a database role; in each cluster, a Kubernetes identity that only reads | Create branches and merge requests; record | Merge, approve, close, write to `main`; change an agent, a policy or an event; read a Secret; write to a cluster |
 | Administrator of a2p | A database login of their own | Make, limit, suspend and revoke agents; make and revoke readers; read everything; ask for the release of any Capacity | Get around the merge request; change or remove an event, unless they first remove the trigger that refuses it |
 | Owner | The GitLab project | Accept or refuse; correct `main` | |
 | Argo CD, Terraform's runner | A token that reads; the runner's own rights | Apply `main` | Write to Git |
@@ -131,7 +131,8 @@ control plane makes the phase from the evidence by the same rules for every engi
 An *offering* binds a plan of a kind to a module and to *placements*, the places where it can be made. a2p has its own for the placement `local`; the operator declares others in the
 [configuration](../reference/cli.md#offerings), and the policy of an agent opens them. The control plane takes the first placement that the policy lists. It weighs nothing, and takes no other one
 when that is down, for this would be a decision about data. The agent chooses the plan and never sees the placement. A placement can be in
-another cluster than a2p ([ADR-0019](decisions/0019-offerings-and-placements.md), [ADR-0025](decisions/0025-several-clusters.md)).
+another cluster than a2p: the tools of that cluster make what is requested there, and a2p reads it. What is used together is in one cluster
+([ADR-0019](decisions/0019-offerings-and-placements.md), [ADR-0025](decisions/0025-several-clusters.md)).
 
 The contract is the interface `Module` in `internal/runplane` ([what it says of a connection](run-plane/target.md#a-connection)). A kind is added in
 `internal/capacity` and in the module that executes it. A new engine
@@ -166,8 +167,8 @@ The reasons are in [ADR-0018](decisions/0018-execution-modules.md), and what com
 | GitLab, for good | Run on | As above | Restore it, or make it again from its `main` |
 | The database, for a time | Run on | Refused with 503 | Nothing to do |
 | The database, for good | Run on | Refused | Restore a backup; `a2p registry import` takes the rest from GitLab |
-| Kubernetes' answer | | Accepted; the phase is `unknown` | Nothing to do |
-| The cluster | Lost | | Make it again: Argo CD and the pipeline apply `main` |
+| The answer of a cluster | Run on | A creation there is refused with 503, since nobody can say whether its name is free. The others are accepted; the phase is `unknown`. Other clusters are as before | Nothing to do |
+| A cluster | What is in it is lost | As above | Make it again: Argo CD and the pipeline apply `main` |
 
 The commands: [Recover from a loss](../how-to/recover.md).
 

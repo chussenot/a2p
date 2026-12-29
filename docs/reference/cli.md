@@ -143,7 +143,7 @@ nothing. `scripts/a2p.sh setup` writes a first one ([how](../how-to/run-the-serv
 | `database.url_file` | The [connection string](#connection-to-the-database) of the server's role, read at each new connection |
 | `kubernetes.url`, `kubernetes.ca_file` | The API server and its authority |
 | `kubernetes.token_file` | The token of the read-only service account, read at each call |
-| `clusters` | [Other clusters](../how-to/add-a-cluster.md) in which placements can be: an object with a word as the name of each, and the three members of `kubernetes` as its value. Optional |
+| `clusters` | [Other clusters](../how-to/add-a-cluster.md) in which placements can be: an object with a [word](#placements) as the name of each, and the three members of `kubernetes` as its value. Two names for one `url` are refused, and so is that of `kubernetes`. Optional |
 | `placements`, `offerings` | Lists, both optional: [where](#placements) something can be made, and [what](#offerings) is offered beside the plans that a2p has itself |
 | `log_level` | `debug`, `info` (default), `warn` or `error` |
 
@@ -198,7 +198,7 @@ hyphens, starts with a letter and does not end with a hyphen.
 | `name` | A word, once in the list |
 | `provider` | `kubernetes`, `aws` or `gcp` |
 | `environment` | A word for people, such as `development`. a2p does not use it |
-| `cluster` | One of `clusters`. Without it, the placement is in the cluster of `kubernetes`, as `local` always is. For a cloud, it is where Crossplane runs, and the pods that use what it makes |
+| `cluster` | One of [`clusters`](#configuration-of-serve). Without it, the placement is in the cluster of `kubernetes`, as `local` always is. For a cloud, it is where Crossplane runs, and the pods that use what it makes |
 | `account` | For `aws`, 12 digits. For `gcp`, the id of a project: 6 to 30 lower-case letters, digits and hyphens. Refused for `kubernetes` |
 | `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes`. Of a placement, [agents read](capacity-api.md#a-kind) these two only, with each plan that they would get there. The residency is what you call the region, and nothing checks it: another word is another promise to those who have something there |
 | `evidence_max_age` | How old the word of a job may be about what a2p cannot read itself: from `10m` to `168h`, `26h` by default. An older one makes the phase `unknown`, with the reason [`evidence_stale`](capacity-api.md#phases) |
@@ -269,6 +269,8 @@ They are whole numbers. These limits only stop a typing error: whether a service
 | `GET /healthz` | 200 while the process serves |
 | `GET /servez` | 200 while agents can be served: the server can write to its database, and does not stop. Else 503. For a balancer, since agents can read and get receipts while GitLab is away. A result is reused for a second |
 | `GET /readyz` | For people and monitoring. 200 when the database, GitLab, Kubernetes and each further cluster, as `kubernetes/<name>`, accept the server's credentials, else 503 with the one that does not. A result is reused for 5 seconds |
+
+None of them needs a credential: whoever reaches the server can read the names of the clusters.
 
 ## Logs
 

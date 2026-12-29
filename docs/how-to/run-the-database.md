@@ -170,6 +170,9 @@ go run ./cmd/a2p capacity list --json --database ~/.config/a2p/database/admin.ur
 Everything that was made with an [offering](offer-a-plan.md) has format 2. Remove `offerings` and `placements` from the configuration too: a program that needs a
 schema older than version 10 does not start with them. It also ignores `placements` in a policy, so an agent that you had closed `local` to can request there again.
 
+A program that needs a schema older than version 11 does not start with [`clusters`](add-a-cluster.md). Without them it does not notice that a placement was in another cluster, and takes
+what lives there for released. So have it released first.
+
 ## Bump PostgreSQL
 
 The tag is in `platform/a2p-database/postgresql.yaml` and in `scripts/with-postgres.sh`, which the

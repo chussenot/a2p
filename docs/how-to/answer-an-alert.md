@@ -29,14 +29,16 @@ Phases are old, and after 3 minutes agents see `unknown` with the reason `observ
 
 1. One module only: its engine is what the servers cannot read. The log line `observation` [says why](run-the-server.md#when-an-agent-sees-an-old-state).
 2. All of them: GitLab, which every observation reads, or the database, or no server has the time. Start another one if `observed_at` of all Capacities lags while calls are quick.
+3. Those of one placement only: its cluster answers slowly. That holds up nothing in another cluster.
 
 ## A2pCannotSee
 
 a2p looks, and cannot say what is there. The label names the placement, and `dist/a2p capacity list` the Capacities.
 
-1. `/readyz` names a cluster: it does not answer, or refuses the token. What is in it probably goes on. Nothing new can be asked for there until it is back.
+1. `/readyz` names a cluster: it does not answer, or [refuses the token](#a2pcredentialisrefused). What is in it probably goes on. [Until it is back](add-a-cluster.md#when-it-is-silent), nothing new can be asked for there.
 2. The reason is `evidence_stale`: [the daily pipeline](#a2pevidencegetsold) did not run.
-3. Another reason: [the history](read-the-history.md) has the message of the last observation.
+3. It was observed `never`: it is new, and [nobody has looked yet](#a2pobservationstandsstill), as while GitLab is away.
+4. Another reason: [the history](read-the-history.md) has the message of the last observation.
 
 ## A2pEvidenceGetsOld
 
@@ -90,7 +92,7 @@ A renewal of the GitLab token can take two minutes, in which GitLab refuses the 
 
 1. The label `system` says who refuses. The log line of the call has the status: 401 for a token that is not valid, 403 for a right that it lacks.
 2. If nobody changed anything, [a thief may have made you revoke it](run-the-server.md#if-a-token-of-the-server-is-stolen): find out first.
-3. [Rotate the tokens](run-the-server.md#rotate-the-tokens). They get [the rights that the server needs](../reference/cli.md#the-token-for-gitlab).
+3. [Rotate the tokens](run-the-server.md#rotate-the-tokens). They get [the rights that the server needs](../reference/cli.md#the-token-for-gitlab). For `kubernetes/<name>`, make a token [in that cluster](add-a-cluster.md#say-it-in-the-configuration).
 
 ## A2pGivesNoNumbers
 
