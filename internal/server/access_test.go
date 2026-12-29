@@ -136,6 +136,9 @@ func TestStorageByItsEvidence(t *testing.T) {
 	phase("provisioning awaiting_execution")
 	says("apply", "succeeded", capacity.Matching, capacity.Matching, 30*time.Hour)
 	phase("unknown evidence_stale") // the schedule has stopped
+	if age := w.numbers()[`a2p_evidence_age_seconds{module="terraform-aws",placement="aws-eu"}`]; !about(age, 30*3600) {
+		t.Errorf("the metric says that the evidence is %v s old", age)
+	}
 	says("refresh", "succeeded", capacity.Matching, capacity.Matching, 2*time.Hour)
 	phase("ready observed")
 	says("refresh", "succeeded", capacity.Matching, capacity.Different, time.Hour)

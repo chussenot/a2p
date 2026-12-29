@@ -19,7 +19,10 @@ cat >"$tmp/work/scripts/gitlab.sh" <<'SH'
 case "$1 ${2:-}" in
   "main ") git fetch --quiet gitlab main && git rev-parse FETCH_HEAD ;;
   "api projects/root%2Fa2p") echo '{"id": 7}' ;;
-  "api projects/7/merge_requests") printf '%s\n' "$@" >"$T/request"; echo '{"iid": 3, "title": "made", "web_url": "http://gitlab.example/3"}' ;;
+  "api projects/7/merge_requests")
+    if [ ! -e "$T/pushed" ]; then : >"$T/pushed"; exit 22; fi # GitLab does not know the branch yet
+    rm "$T/pushed"
+    printf '%s\n' "$@" >"$T/request"; echo '{"iid": 3, "title": "made", "web_url": "http://gitlab.example/3"}' ;;
   *) echo "gitlab.sh does not know: $*" >&2; exit 9 ;;
 esac
 SH
