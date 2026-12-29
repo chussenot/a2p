@@ -15,7 +15,7 @@ import (
 // attachment to it has.
 func TestService(t *testing.T) {
 	added := &capacity.Kind{
-		Name: "queue", Prefix: "q", Attachable: true, Interface: "amqp", SecretKeys: []string{"host", "vhost"},
+		Name: "queue", Prefix: "q", ConnectsBy: "attachment", Interface: "amqp", SecretKeys: []string{"host", "vhost"},
 		Plans:      []capacity.Plan{{Name: "tiny", MemoryMiB: 16, StorageMiB: 64, MaxConnections: 5}, {Name: "large", MemoryMiB: 512, StorageMiB: 4096, MaxConnections: 50}},
 		Parameters: []capacity.Parameter{{Name: "plan", Type: "string", Values: []string{"tiny", "large"}}},
 	}

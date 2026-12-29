@@ -350,7 +350,7 @@ func TestCapacityReleaseInUse(t *testing.T) {
 	for _, id := range []string{"redis.orders", "namespace.team-a"} {
 		before := rows(t, db)
 		code, stdout, stderr := a2p(t, db.AdminFile, "capacity", "release", id)
-		want := "a2p: " + id + " is in use: these attachments of its agent name it: attachment.x. Release them first. This is what the registry knows: GitLab was not asked\n"
+		want := "a2p: " + id + " is in use: these Capacities of its agent name it: attachment.x. Release them first. This is what the registry knows: GitLab was not asked\n"
 		if code != 1 || stdout != "" || stderr != want {
 			t.Errorf("release %s: exit %d, stdout %q, stderr %q", id, code, stdout, stderr)
 		}

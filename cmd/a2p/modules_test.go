@@ -17,6 +17,12 @@ func TestModules(t *testing.T) {
 	}
 	want := map[string]string{"namespace": "terraform gitlab kubernetes", "gitlab-group": "crossplane argocd crossplane"}
 	for _, k := range capacity.Kinds() {
+		if k.Declared {
+			if r.For(k.Name) != nil {
+				t.Errorf("%s is offered without a configuration", k.Name)
+			}
+			continue
+		}
 		d := r.For(k.Name).Describe()
 		said := want[k.Name]
 		if said == "" {

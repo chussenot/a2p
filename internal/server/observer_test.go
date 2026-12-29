@@ -406,6 +406,9 @@ func TestFileThatIsNoCapacity(t *testing.T) {
 	}
 	declare(t, ucp.Versions...)
 	for _, k := range capacity.Kinds() {
+		if k.Declared { // by nobody here
+			continue
+		}
 		w := newWorld(t)
 		w.policy("alice", fmt.Sprintf(`{"kinds":{%q:{}}}`, k.Name))
 		if k == capacity.Attachment { // what it names, which are of other kinds

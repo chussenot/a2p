@@ -4,7 +4,7 @@ import "regexp"
 
 var aliasPattern = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$`)
 
-// Reference is a Capacity that an attachment names in one of its parameters.
+// Reference is a Capacity that an attachment, or an access, names in one of its parameters.
 type Reference struct {
 	Parameter string
 	Kind      *Kind
@@ -12,10 +12,10 @@ type Reference struct {
 }
 
 // References are the Capacities that a Capacity of this kind names with these parameters, in
-// the order in which they are checked: for an attachment its service, then its namespace.
+// the order in which they are checked: for one that connects its service, then its namespace.
 // Both must be the requesting agent's, on main and in the registry.
 func (k *Kind) References(p Parameters) []Reference {
-	if k != Attachment {
+	if !k.Connects() {
 		return nil
 	}
 	id, _ := p["service"].(string)
@@ -24,7 +24,20 @@ func (k *Kind) References(p Parameters) []Reference {
 	return []Reference{{"service", service, name}, {"namespace", namespace, ns}}
 }
 
-// NamedBy returns what the parameters of an attachment have when it names this Capacity: as
+// Connects says that a Capacity of this kind gives the workloads of a namespace the use of a service.
+func (k *Kind) Connects() bool { return len(k.Once) > 0 }
+
+// Connecting are the names of the kinds that connect.
+func Connecting() (names []string) {
+	for _, k := range kinds {
+		if k.Connects() {
+			names = append(names, k.Name)
+		}
+	}
+	return names
+}
+
+// NamedBy returns what the parameters of one that connects have when it names this Capacity: as
 // its namespace, or as its service.
 func NamedBy(kind, name string) Parameters {
 	if kind == namespace.Name {
@@ -33,10 +46,29 @@ func NamedBy(kind, name string) Parameters {
 	return Parameters{"service": ID(kind, name)}
 }
 
-// SameSecret returns what the parameters of another attachment have when its Secret is the
-// one of these: one alias in one namespace is one Secret.
-func SameSecret(p Parameters) Parameters {
-	return Parameters{"namespace": p["namespace"], "alias": p["alias"]}
+// serviceOf is the parameter service of the kind with this name.
+func serviceOf(connector, description, wrong string) Parameter {
+	return Parameter{
+		Name: "service", Type: "string", Required: true, Minimum: 3, Maximum: 64, Immutable: true, Description: description,
+		valid: func(id, version string) string {
+			if k, _ := ParseID(id); k == nil || k.ConnectsBy != connector || version != "" && !k.In(version) {
+				return wrong
+			}
+			return ""
+		},
+	}
+}
+
+func namespaceParameter(description string) Parameter {
+	return Parameter{
+		Name: "namespace", Type: "string", Required: true, Minimum: 1, Maximum: 40, Immutable: true, Description: description,
+		valid: func(name, _ string) string {
+			if !ValidName(name) {
+				return "be the name of a namespace Capacity, as team-a"
+			}
+			return ""
+		},
+	}
 }
 
 // Attachment is the kind attachment: a user and a password of a service, for the pods of a
@@ -52,27 +84,12 @@ var Attachment = &Kind{
 		"A greater rotation makes another password: the former one is refused at once, logins fail for some seconds, and a pod that read the Secret at its start must start again. " +
 		"A degraded attachment whose service and namespace are there is repaired by a greater rotation. " +
 		"While it lives, its service and its namespace cannot be released.",
+	Once:  []string{"namespace", "alias"}, // which name one Secret
+	Taken: "must not be that of another attachment of yours in the same namespace",
 	Parameters: []Parameter{
-		{
-			Name: "service", Type: "string", Required: true, Minimum: 3, Maximum: 64, Immutable: true,
-			Description: "The id of the Capacity to attach, as redis.orders: one of yours, of a kind that can be attached. It cannot be changed afterwards.",
-			valid: func(id, version string) string {
-				if k, _ := ParseID(id); k == nil || !k.Attachable || version != "" && !k.In(version) {
-					return "be the id of a Capacity of a kind that can be attached, as redis.orders"
-				}
-				return ""
-			},
-		},
-		{
-			Name: "namespace", Type: "string", Required: true, Minimum: 1, Maximum: 40, Immutable: true,
-			Description: "The name of your namespace Capacity whose pods get the credential, as team-a. It cannot be changed afterwards.",
-			valid: func(name, _ string) string {
-				if !ValidName(name) {
-					return "be the name of a namespace Capacity, as team-a"
-				}
-				return ""
-			},
-		},
+		serviceOf("attachment", "The id of the Capacity to attach, as redis.orders: one of yours, of a kind that can be attached. It cannot be changed afterwards.",
+			"be the id of a Capacity of a kind that can be attached, as redis.orders"),
+		namespaceParameter("The name of your namespace Capacity whose pods get the credential, as team-a. It cannot be changed afterwards."),
 		{
 			Name: "alias", Type: "string", Required: true, Minimum: 1, Maximum: 20, Immutable: true,
 			Description: "The Secret is a2p-att-ALIAS: 1 to 20 lower-case letters, digits and hyphens, " +

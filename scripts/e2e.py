@@ -4161,7 +4161,7 @@ def attached(stage, pods, of):
     stage.declares("alice", VERSIONS[0], kinds=kinds)
     status, answer, text = stage.call("alice", "POST", f"/capacities/{a}/release")
     check("with a profile of 2026-12-24 only, alice gets 403 forbidden, which says why and names no attachment",
-          (status, answer.get("code")) == (403, "forbidden") and "Attachments name this Capacity" in answer["content"] and x not in text, text)
+          (status, answer.get("code")) == (403, "forbidden") and "Other Capacities name this one" in answer["content"] and x not in text, text)
     listed = [c["id"] for c in stage.call("alice", "GET", "/capacities")[1]["capacities"]]
     hidden, unknown = as_unknown("alice")
     check(f"and its {kind} and its attachment are hidden from it, as a kind that does not exist", listed == [a] and hidden == unknown, (listed, hidden, unknown))

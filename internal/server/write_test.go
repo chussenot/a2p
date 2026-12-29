@@ -871,7 +871,7 @@ func samples(t *testing.T, dir string, versions []string) {
 	for _, since := range ucp.Versions[1:] {
 		t.Run("beside a kind of "+since, func(t *testing.T) { besideLater(t, keep, since, versions) })
 	}
-	a := refusedInUse(versions[len(versions)-1], &logBuffer{}, namedByAttachments)
+	a := refusedInUse(versions[len(versions)-1], &logBuffer{}, namedByOthers)
 	if a.status == 200 {
 		outcome(a, "in_use")
 	} else {

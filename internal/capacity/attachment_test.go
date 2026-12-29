@@ -13,10 +13,10 @@ var attached = Parameters{"service": "redis.orders", "namespace": "team-a", "ali
 // can name it, and a file of main is read as one.
 func TestAttachmentIsInTheTable(t *testing.T) {
 	k := Attachment
-	if Lookup("attachment") != k || len(Kinds()) != 9 {
-		t.Fatalf("the table lacks the kind attachment: %d kinds", len(Kinds()))
+	if Lookup("attachment") != k {
+		t.Fatal("the table lacks the kind attachment")
 	}
-	if k.Since != "2026-12-25" || k.In("2026-12-24") || k.Attachable {
+	if k.Since != "2026-12-25" || k.In("2026-12-24") || k.ConnectsBy != "" {
 		t.Errorf("the kind attachment: %+v", k)
 	}
 	if k.ResourceName("x") != "a2p-att-x" {
@@ -27,7 +27,7 @@ func TestAttachmentIsInTheTable(t *testing.T) {
 	}
 }
 
-// An attachment names two Capacities, its service before its namespace; no other kind names
+// An attachment names two Capacities, its service before its namespace; no other kind but access names
 // any. What names a Capacity is the parameter that an attachment to it has.
 func TestReferences(t *testing.T) {
 	want := []Reference{{"service", redis, "orders"}, {"namespace", namespace, "team-a"}}
@@ -35,7 +35,7 @@ func TestReferences(t *testing.T) {
 		t.Errorf("an attachment names %+v", got)
 	}
 	for _, k := range Kinds() {
-		if k != Attachment && k.References(attached) != nil {
+		if k != Attachment && k != access && k.References(attached) != nil {
 			t.Errorf("a %s names Capacities", k.Name)
 		}
 	}

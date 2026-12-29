@@ -166,7 +166,7 @@ func TestMysqlConnection(t *testing.T) {
 // and its connection names the keys of the Secret, which has the database beside those of a redis.
 func TestAttachmentToAMysql(t *testing.T) {
 	k := kind("mysql")
-	if !k.Attachable || !strings.Contains(k.Description, "request an attachment to use it") {
+	if k.ConnectsBy != "attachment" || !strings.Contains(k.Description, "request an attachment to use it") {
 		t.Errorf("mysql is not attachable, or does not say how it is used: %s", k.Description)
 	}
 	asked := raw(t, `{"service": "mysql.orders", "namespace": "team-a", "alias": "db", "rotation": 1}`)

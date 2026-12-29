@@ -195,6 +195,9 @@ func (r repository) tree(ctx context.Context, commit string) (tree, error) {
 	kinds := map[string]*capacity.Kind{} // by the directory of format 1
 	below := []string{runplane.Root + "/"}
 	for _, k := range capacity.Kinds() {
+		if k.Declared { // it has no format 1
+			continue
+		}
 		dir := path.Dir(modules.For(k.Name).File(modules.Order(k, "x", capacity.Way{Format: 1, Placement: capacity.Local})))
 		kinds[dir] = k
 		below = append(below, dir+"/")

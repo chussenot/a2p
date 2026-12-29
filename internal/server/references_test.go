@@ -34,6 +34,8 @@ func (w *world) refusedAt(a reply, parameter, content string) {
 	}
 }
 
+const aliasOfX = "alias must not be that of another attachment of yours in the same namespace: attachment.x"
+
 // inUse fails unless the answer is in_use, recoverable, with this text.
 func (w *world) inUse(a reply, content string) {
 	w.t.Helper()
@@ -211,7 +213,7 @@ func TestSameAliasTwice(t *testing.T) {
 	w.gitlab.merge(1)
 	first := w.gitlab.files[attachmentFile]
 	second := w.send("alice", http.MethodPost, capacities, attach("y", "redis.orders", "team-a", "cache"), 2)
-	w.refusedAt(second, "alias", "alias must not be that of another attachment of yours in the same namespace")
+	w.refusedAt(second, "alias", aliasOfX)
 	if w.gitlab.files[attachmentFile] != first || len(w.gitlab.requests) != 1 {
 		t.Error("the refused attachment wrote something")
 	}
@@ -238,9 +240,9 @@ func TestSameAliasTwice(t *testing.T) {
 		if replies[0].status == replies[1].status {
 			t.Fatalf("two attachments with one alias, together: %s and %s", replies[0].raw, replies[1].raw)
 		}
-		for _, a := range replies {
+		for i, a := range replies {
 			if a.status != 202 {
-				w.refusedAt(a, "alias", "alias must not be that of another attachment of yours in the same namespace")
+				w.refusedAt(a, "alias", fmt.Sprintf("alias must not be that of another attachment of yours in the same namespace: attachment.r%d-%d", round, 1-i))
 			}
 		}
 		w.gitlab.merge(len(w.gitlab.requests)) // not to reach the limit of open changes
@@ -305,7 +307,7 @@ func TestInUseAmongTheRefusals(t *testing.T) {
 	// Two open changes, of two: in_use comes before too_many_changes, and the alias too.
 	w.inUse(w.send("alice", http.MethodPost, redisOrders+"/release", "", 4), inUseByX)
 	w.refusedAt(w.send("alice", http.MethodPost, capacities, attach("y", "redis.orders", "team-a", "cache"), 5), "alias",
-		"alias must not be that of another attachment of yours in the same namespace")
+		aliasOfX)
 	// The limit counts the open requests of every kind: an attachment and a namespace.
 	w.want(w.send("alice", http.MethodPost, capacities, attach("y", "redis.orders", "team-a", "other"), 5), 200, "too_many_changes")
 	// The creation of the attachment is rejected. GitLab is not asked for an in_use, which lasts
@@ -326,7 +328,7 @@ func TestInUseForAFormerVersion(t *testing.T) {
 	writes, before := w.writes(), w.requests()
 	a := w.release("alice", 2)
 	w.want(a, 403, "forbidden")
-	if a.body["content"] != "Attachments name this Capacity: release them first. A profile that declares 2026-12-25 sees them." ||
+	if a.body["content"] != namedByOthers ||
 		strings.Contains(a.raw, "attachment.") || a.body["ucp"] != nil {
 		t.Errorf("for a former version: %s", a.raw)
 	}
@@ -552,5 +554,5 @@ func TestImportRecordsAttachments(t *testing.T) {
 	}
 	// And the alias of one that was imported is taken.
 	w.refusedAt(w.send("alice", http.MethodPost, capacities, attach("z", "redis.orders", "team-a", "cache"), 8), "alias",
-		"alias must not be that of another attachment of yours in the same namespace")
+		aliasOfX)
 }

@@ -33,7 +33,7 @@ agent's token in the same way.
 | Operation | Gives | Answer |
 |---|---|---|
 | `GET /catalog/v1/capacities` | The living Capacities of every agent, in [pages](#pages) | 200 `{"capacities": [...], "next": "<cursor>"}` |
-| `GET /catalog/v1/kinds` | Every kind that the server has: `name`, `description`, `provisioner`, and `attachable`, `true` or `false` | 200 `{"kinds": [...]}` |
+| `GET /catalog/v1/kinds` | Every kind that is offered, whatever an agent may request: `name`, `description`, `provisioner`, and `attachable`, `true` or `false` | 200 `{"kinds": [...]}` |
 
 A query parameter that is not named on this page is ignored: `?kind=redis` gives every kind. Of one that is given twice, the first value counts.
 

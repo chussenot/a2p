@@ -78,11 +78,11 @@ func Faults(build Build, decided map[string]capacity.Settings) (faults []string)
 }
 
 // Examples has two Capacities of each kind, with the least and with the greatest it can ask for, and
-// for an attachment two for each kind of service.
+// for a kind that connects two for each kind of service.
 func Examples() map[string][]capacity.Parameters {
 	all := map[string][]capacity.Parameters{}
 	for _, k := range capacity.Kinds() {
-		if k == capacity.Attachment {
+		if k.Connects() {
 			continue
 		}
 		least, greatest := capacity.Parameters{}, capacity.Parameters{}
@@ -92,15 +92,22 @@ func Examples() map[string][]capacity.Parameters {
 				least[d.Name], greatest[d.Name] = d.Minimum, d.Maximum
 			case len(d.Values) > 0:
 				least[d.Name], greatest[d.Name] = d.Values[0], d.Values[len(d.Values)-1]
+			case d.Name == "plan": // of a configuration
+				least[d.Name], greatest[d.Name] = "p", strings.Repeat("p", d.Maximum)
 			default:
 				least[d.Name], greatest[d.Name] = strings.Repeat("é", d.Minimum), strings.Repeat("a (b), c.d'e_f-", d.Maximum)[:d.Maximum]
 			}
 		}
 		all[k.Name] = []capacity.Parameters{least, greatest}
-		if k.Attachable {
+		switch k.ConnectsBy {
+		case "attachment":
 			all["attachment"] = append(all["attachment"],
 				capacity.Parameters{"service": k.Name + ".s", "namespace": "n", "alias": "a", "rotation": 1},
 				capacity.Parameters{"service": k.Name + "." + strings.Repeat("s", 40), "namespace": strings.Repeat("n", 40), "alias": strings.Repeat("a", 20), "rotation": 1000000})
+		case "access":
+			all["access"] = append(all["access"],
+				capacity.Parameters{"service": k.Name + ".s", "namespace": "n", "service_account": "a", "role": "read-only"},
+				capacity.Parameters{"service": k.Name + "." + strings.Repeat("s", 40), "namespace": strings.Repeat("n", 40), "service_account": strings.Repeat("a", 63), "role": "read-write"})
 		}
 	}
 	return all

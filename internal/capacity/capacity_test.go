@@ -400,7 +400,7 @@ var laterPlans = []Plan{{Name: "tiny", MemoryMiB: 16, StorageMiB: 64}, {Name: "l
 func addLater(t *testing.T) *Kind {
 	t.Helper()
 	k := &Kind{
-		Name: "later", Prefix: "later", Since: "2026-12-25", Description: "A kind of the tests.", Attachable: true,
+		Name: "later", Prefix: "later", Since: "2026-12-25", Description: "A kind of the tests.", ConnectsBy: "attachment",
 		Parameters: []Parameter{
 			planParameter(laterPlans),
 			{Name: "size", Type: "integer", Required: true, Minimum: 1, Maximum: 9, Description: "Its size."},
@@ -412,12 +412,12 @@ func addLater(t *testing.T) *Kind {
 
 // A kind belongs to the version that introduced it: it exists from that version on.
 func TestKindBelongsToAVersion(t *testing.T) {
-	since := map[string]string{"namespace": "2026-12-24", "gitlab-group": "2026-12-24", "cache": "2026-12-24", "redis": "2026-12-25", "postgresql": "2026-12-25", "mysql": "2026-12-25", "rabbitmq": "2026-12-25", "kafka": "2026-12-25", "attachment": "2026-12-25"}
+	since := map[string]string{"namespace": "2026-12-24", "gitlab-group": "2026-12-24", "cache": "2026-12-24", "redis": "2026-12-25", "postgresql": "2026-12-25", "mysql": "2026-12-25", "rabbitmq": "2026-12-25", "kafka": "2026-12-25", "attachment": "2026-12-25", "object-storage": "2027-01-01", "access": "2027-01-01"}
 	for _, k := range Kinds() {
 		if k.Since != since[k.Name] {
 			t.Errorf("%s came with %q, want %q: a kind that a2p had before the versions is of the first one", k.Name, k.Since, since[k.Name])
 		}
-		if k.In("2026-12-24") != (k.Since == "2026-12-24") || !k.In("2026-12-25") {
+		if k.In("2026-12-24") != (k.Since == "2026-12-24") || k.In("2026-12-25") != (k.Since <= "2026-12-25") || !k.In("2027-01-01") {
 			t.Errorf("%s is missing from a version, or in one that is before its own", k.Name)
 		}
 	}
@@ -438,9 +438,10 @@ func TestKindBelongsToAVersion(t *testing.T) {
 }
 
 func TestAddedKindIsRemoved(t *testing.T) {
+	before := len(Kinds())
 	remove := Add(&Kind{Name: "passing"})
 	remove()
-	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != 9 {
+	if Lookup("passing") != nil || Lookup("later") != nil || len(Kinds()) != before {
 		t.Errorf("the table keeps a kind of a test: %d kinds", len(Kinds()))
 	}
 }
@@ -475,7 +476,7 @@ func TestPlanParameter(t *testing.T) {
 // can limit the connections.
 func TestService(t *testing.T) {
 	plans := []Plan{{Name: "tiny", MemoryMiB: 16, StorageMiB: 64, MaxConnections: 5}, {Name: "large", MemoryMiB: 512, StorageMiB: 4096, MaxConnections: 50}}
-	k := service(Kind{Name: "queue", Prefix: "q", Description: "A kind of the tests.", Attachable: true, SecretKeys: []string{"host", "vhost"}}, plans)
+	k := service(Kind{Name: "queue", Prefix: "q", Description: "A kind of the tests.", ConnectsBy: "attachment", SecretKeys: []string{"host", "vhost"}}, plans)
 	t.Cleanup(Add(k))
 	if k.Since != "2026-12-25" || !reflect.DeepEqual(k.Parameters, []Parameter{planParameter(plans)}) {
 		t.Fatalf("a service: %+v", k)
@@ -496,8 +497,8 @@ func TestParameterJSON(t *testing.T) {
 		t.Errorf("a parameter with listed values: %s", listed)
 	}
 	for _, k := range Kinds() {
-		if k.Attachable != slices.Contains([]string{"redis", "postgresql", "mysql", "rabbitmq", "kafka"}, k.Name) {
-			t.Errorf("%s is attachable: %v", k.Name, k.Attachable)
+		if (k.ConnectsBy == "attachment") != slices.Contains([]string{"redis", "postgresql", "mysql", "rabbitmq", "kafka"}, k.Name) {
+			t.Errorf("%s connects by %q", k.Name, k.ConnectsBy)
 		}
 	}
 }

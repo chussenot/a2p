@@ -78,7 +78,7 @@ func (p *Policy) Check() error {
 			}
 		}
 		for parameter, values := range limits.Values {
-			i := slices.IndexFunc(k.Parameters, func(p Parameter) bool { return p.Name == parameter && len(p.Values) > 0 })
+			i := slices.IndexFunc(k.Parameters, func(p Parameter) bool { return p.Name == parameter && (len(p.Values) > 0 || p.Name == planName) })
 			if i < 0 {
 				return fmt.Errorf("%s has no listed values for %q", name, parameter)
 			}

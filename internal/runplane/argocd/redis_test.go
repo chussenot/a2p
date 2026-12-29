@@ -13,7 +13,7 @@ import (
 // file states. Reading a file compares all of them.
 func TestRedis(t *testing.T) {
 	k := kind("redis")
-	if k.Kind == nil || k.Since != "2026-12-25" || !k.Attachable || len(k.Parameters) != 1 {
+	if k.Kind == nil || k.Since != "2026-12-25" || k.ConnectsBy != "attachment" || len(k.Parameters) != 1 {
 		t.Fatalf("the kind redis: %+v", k)
 	}
 	if k.ResourceName("orders") != "a2p-redis-orders" || k.Path("orders") != "platform/a2p-redis/orders.json" {
@@ -81,8 +81,8 @@ func TestConnection(t *testing.T) {
 	}
 	for name := range formats {
 		k := kind(name)
-		if c := k.Connection("orders", nil); (c != nil) != k.Attachable {
-			t.Errorf("%s, attachable %v, has the connection %v", k.Name, k.Attachable, c)
+		if c := k.Connection("orders", nil); (c != nil) != (k.ConnectsBy != "") {
+			t.Errorf("%s, connected by %q, has the connection %v", k.Name, k.ConnectsBy, c)
 		}
 	}
 }

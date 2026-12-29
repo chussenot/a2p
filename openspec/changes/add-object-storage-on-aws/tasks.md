@@ -13,8 +13,8 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 2. The two kinds (a2p-45r.2)
 
-- [ ] 2.1 `object-storage` and `access` in the domain: parameters, references, `in_use`, one grant per workload, the placement of a grant, a namespace that a grant names; both in the catalog
-- [ ] 2.2 Shared with attachments, not copied: the code of references and use
+- [x] 2.1 `object-storage` and `access` in the domain: parameters, references, `in_use`, one grant per workload, the placement of a grant, a namespace that a grant names; both in the catalog
+- [x] 2.2 Shared with attachments, not copied: the code of references and use
 - Files: `internal/capacity/`, `internal/server/write.go`, `internal/store/request.go`
 - Requirements: capacity-object-storage: Parameters of an object storage; What object storage promises; capacity-access: Parameters of an access; An access is made where its service is; A grant does not follow a namespace to another agent; capacity-lifecycle: Identity of a Capacity; catalog-access: Later connections in the catalog
 - Depends on: add-engine-neutral-capability 2, add-engine-neutral-capability 3, add-offerings-and-placements 3

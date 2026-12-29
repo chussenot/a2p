@@ -38,7 +38,7 @@ const (
 func addLater(t *testing.T, since string) *capacity.Kind {
 	t.Helper()
 	k := *capacity.Lookup("namespace")
-	k.Name, k.Prefix, k.Since, k.Attachable = "later", "later", since, true
+	k.Name, k.Prefix, k.Since, k.ConnectsBy = "later", "later", since, "attachment"
 	if since >= ucp.Version20270101 {
 		k.Interface, k.Attributes, k.SecretKeys = "s3", []string{"bucket", "region", "parts"}, []string{"token"}
 	}
@@ -333,9 +333,9 @@ func refusedInUse(version string, logs *logBuffer, former string) reply {
 func TestRefusalTheVersionCannotName(t *testing.T) {
 	w := &world{t: t}
 	logs := &logBuffer{}
-	former := refusedInUse("2026-12-24", logs, namedByAttachments)
+	former := refusedInUse("2026-12-24", logs, namedByOthers)
 	w.want(former, 403, "forbidden")
-	if former.body["content"] != namedByAttachments || strings.Contains(former.raw, "attachment.") || former.body["ucp"] != nil {
+	if former.body["content"] != namedByOthers || strings.Contains(former.raw, "attachment.") || former.body["ucp"] != nil {
 		t.Errorf("for a former version: %s", former.raw)
 	}
 	lines := logs.lines(t, "refused without a code of the negotiated version")
@@ -343,7 +343,7 @@ func TestRefusalTheVersionCannotName(t *testing.T) {
 		t.Errorf("the log: %v", lines)
 	}
 
-	later := refusedInUse("2026-12-25", logs, namedByAttachments)
+	later := refusedInUse("2026-12-25", logs, namedByOthers)
 	w.want(later, 200, "in_use")
 	if later.message()["severity"] != "recoverable" || versionOf(later) != "2026-12-25" || !strings.Contains(later.raw, "attachment.orders-team-a") {
 		t.Errorf("for the version that has the code: %s", later.raw)

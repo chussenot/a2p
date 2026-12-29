@@ -15,7 +15,7 @@ var kafka = service(Kind{
 		"Every pod of the cluster can reach its port and a2p does not encrypt the connection, so the password is the only protection. " +
 		"It is one pod with one volume and no backup, and a full volume stops the service until an operator enlarges or empties it. " +
 		"A pod that does not start shows as reconciling until it starts or the kafka is released.",
-	Attachable: true,
+	ConnectsBy: "attachment",
 	Interface:  "kafka",
 	SecretKeys: []string{"host", "port", "bootstrap", "username", "password", "mechanism", "protocol", "rotation"},
 	Loss:       "the kafka, its topics, its messages, its volume and its users: nothing of them can be restored",

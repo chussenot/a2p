@@ -50,13 +50,18 @@ func NewRegistry(kinds []*capacity.Kind, placements []capacity.Placement, declar
 		}
 	}
 	for _, k := range kinds {
-		if r.kinds[k.Name] == nil {
+		if r.kinds[k.Name] == nil && !k.Declared {
 			fail("%s has no module", k.Name)
 		}
 	}
 	var err error
 	if r.Offers, err = capacity.NewOffers(func(kind string) string { return r.Describe(kind).Name }, placements, declared); err != nil {
 		faults = append(faults, err)
+	}
+	for _, o := range r.Offerings {
+		if m := r.names[o.Module]; m != nil && r.kinds[o.Kind] == nil { // the first one that a configuration declares
+			r.kinds[o.Kind] = m
+		}
 	}
 	for _, p := range placements {
 		for _, name := range slices.Sorted(maps.Keys(p.Modules)) {
@@ -130,7 +135,8 @@ func (r *Registry) overlaps(kinds []*capacity.Kind) (faults []error) {
 	return faults
 }
 
-// For is the module that makes what the code offers of a kind, and nil when there is no such kind.
+// For is the module that makes what the code offers of a kind, else what a configuration does, and nil when
+// nobody offers it.
 func (r *Registry) For(kind string) Module { return r.kinds[kind] }
 
 // Named is the module of this name, or nil: that of a Capacity that exists.
@@ -190,7 +196,7 @@ func (r *Registry) Directories(k *capacity.Kind) (all []Directory) {
 		for format := 1; format <= m.Describe().Format; format++ {
 			for _, placement := range slices.Sorted(maps.Keys(r.Placements)) {
 				p := r.Placements[placement]
-				if format == 1 && (placement != capacity.Local || r.Describe(k.Name).Name != module) || format > 1 && !serves(m, k.Name, p) {
+				if format == 1 && (k.Declared || placement != capacity.Local || r.Describe(k.Name).Name != module) || format > 1 && !serves(m, k.Name, p) {
 					continue
 				}
 				own := Directory{path.Dir(m.File(r.Order(k, "x", capacity.Way{Module: module, Format: format, Placement: placement}))), capacity.Way{Module: module, Format: format, Placement: placement}}
@@ -207,7 +213,7 @@ func (r *Registry) Directories(k *capacity.Kind) (all []Directory) {
 	return all
 }
 
-// Describe is what the module of a kind says of itself, and nothing when there is no such kind.
+// Describe is what the module of a kind says of itself, and nothing when nobody offers such a kind.
 func (r *Registry) Describe(kind string) Description {
 	m := r.For(kind)
 	if m == nil {
