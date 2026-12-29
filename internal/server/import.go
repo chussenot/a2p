@@ -120,8 +120,8 @@ func (s *Server) takeover(ctx context.Context, admin *pgxpool.Pool) (t *store.Ta
 			left = append(left, fmt.Sprintf("merge request %d: its description has no record of a request for its branch", m.Number))
 			continue
 		}
-		if way := (capacity.Way{Module: record.Module, Format: record.Format, Placement: record.Placement}); record.Module != "" && !s.modules.Reads(way) {
-			left = append(left, fmt.Sprintf("merge request %d: %s has format %d of the module %s in the placement %s, which this program and its configuration do not have: it is not imported",
+		if way := (capacity.Way{Module: record.Module, Format: record.Format, Placement: record.Placement}); record.Module != "" && !(s.modules.Reads(way) && s.modules.Makes(capacity.Lookup(record.Kind), way)) {
+			left = append(left, fmt.Sprintf("merge request %d: %s has format %d of the module %s in the placement %s, which this program and its configuration do not have for this kind: it is not imported",
 				m.Number, record.Capacity, way.Format, way.Module, way.Placement))
 			continue
 		}

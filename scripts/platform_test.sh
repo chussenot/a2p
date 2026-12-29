@@ -184,7 +184,7 @@ jq -e '
   $p.failurePolicy == "Fail" and
   $p.matchConstraints.resourceRules == [{apiGroups: ["argoproj.io"], apiVersions: ["*"], operations: ["CREATE", "UPDATE"], resources: ["applications"]}] and
   ($p.matchConditions | map(.expression)) == ["oldObject == null || object.spec != oldObject.spec || " +
-      "[\u0027a2p.chussenot.github.io/owner\u0027, \u0027argocd.argoproj.io/tracking-id\u0027, \u0027kubectl.kubernetes.io/last-applied-configuration\u0027].exists(name, " +
+      "[\u0027a2p.chussenot.github.io/owner\u0027, \u0027argocd.argoproj.io/tracking-id\u0027, \u0027kubectl.kubernetes.io/last-applied-configuration\u0027, \u0027argocd.argoproj.io/sync-options\u0027].exists(name, " +
       "object.metadata.?annotations[?name].orValue(\u0027\u0027) != oldObject.metadata.?annotations[?name].orValue(\u0027\u0027))",
     "object.metadata.?annotations[?\u0027argocd.argoproj.io/tracking-id\u0027].orValue(\u0027\u0027) != " +
       "(object.metadata.name == \u0027platform\u0027 ? \u0027\u0027 : \u0027platform:argoproj.io/Application:argocd/\u0027 + object.metadata.name)"] and

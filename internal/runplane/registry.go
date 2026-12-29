@@ -168,6 +168,15 @@ func (r *Registry) Reads(w capacity.Way) bool {
 	return placed && r.has(w)
 }
 
+// Makes says whether a Capacity of the kind can have been made in this way.
+func (r *Registry) Makes(k *capacity.Kind, w capacity.Way) bool {
+	if w.Format == 1 { // which only what the code offers has
+		return !k.Declared && w.Placement == capacity.Local && r.Describe(k.Name).Name == w.Module
+	}
+	m := r.Named(w.Module)
+	return m != nil && serves(m, k.Name, r.Placements[w.Placement])
+}
+
 // has says whether a module has the format. The placement does not matter for what a module says of itself,
 // and an administrator's command does not know those of the configuration.
 func (r *Registry) has(w capacity.Way) bool {
@@ -195,11 +204,11 @@ func (r *Registry) Directories(k *capacity.Kind) (all []Directory) {
 		m := r.names[module]
 		for format := 1; format <= m.Describe().Format; format++ {
 			for _, placement := range slices.Sorted(maps.Keys(r.Placements)) {
-				p := r.Placements[placement]
-				if format == 1 && (k.Declared || placement != capacity.Local || r.Describe(k.Name).Name != module) || format > 1 && !serves(m, k.Name, p) {
+				way := capacity.Way{Module: module, Format: format, Placement: placement}
+				if !r.Makes(k, way) {
 					continue
 				}
-				own := Directory{path.Dir(m.File(r.Order(k, "x", capacity.Way{Module: module, Format: format, Placement: placement}))), capacity.Way{Module: module, Format: format, Placement: placement}}
+				own := Directory{path.Dir(m.File(r.Order(k, "x", way))), way}
 				if i := slices.IndexFunc(all, func(d Directory) bool {
 					return d.Path == own.Path && d.Module == module && d.Placement == placement
 				}); i >= 0 {

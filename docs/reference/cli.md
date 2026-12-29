@@ -97,7 +97,7 @@ succeeded or was superseded, another execution can take its place.
 |---|---|---|
 | `EXECUTION` | `run_id` | Of the module `terraform`: the number of the pipeline. Of `argocd` and `crossplane`: the commit and the start of Argo CD's operation, or the commit alone when Argo CD had nothing to change |
 | `COMMIT` | `run_revision` | The commit of `main` that it worked on. For a namespace with a [state of its own](a2p-terraform.md), the one that the job read, which can be newer than the one that started it |
-| `BEGAN`, `ENDED` | `run_began_at`, `run_ended_at` | Of the job, `apply <placement>` or `apply terraform/platform`, or of the operation. `-`, or no member, while the engine does not say |
+| `BEGAN`, `ENDED` | `run_began_at`, `run_ended_at` | Of the job, `apply <placement>` or `apply terraform/platform`, or of the operation. `-`, or no member, while the engine does not say. An end can stay unknown: when the request succeeded or was superseded while its execution still ran, and another one is the newest by the next observation |
 | `PAGE` | `run_url` | The address of the pipeline. An operation of Argo CD has none |
 
 The events `request.failed` and `request.succeeded` have the same members in `data`.
@@ -198,7 +198,7 @@ hyphens, starts with a letter and does not end with a hyphen.
 | `provider` | `kubernetes`, `aws` or `gcp` |
 | `environment` | A word for people, such as `development`. a2p does not use it |
 | `account` | For `aws`, 12 digits. For `gcp`, the id of a project: 6 to 30 lower-case letters, digits and hyphens. Refused for `kubernetes` |
-| `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes`. Of a placement, [agents read](capacity-api.md#a-kind) these two only, with each plan that they would get there |
+| `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes`. Of a placement, [agents read](capacity-api.md#a-kind) these two only, with each plan that they would get there. The residency is what you call the region, and nothing checks it: another word is another promise to those who have something there |
 | `evidence_max_age` | How old the word of a job may be about what a2p cannot read itself: from `10m` to `168h`, `26h` by default. An older one makes the phase `unknown`, with the reason [`evidence_stale`](capacity-api.md#phases) |
 | The name of a module | What that module needs to know of the place. Only `argocd` and `crossplane-aws` read their own |
 

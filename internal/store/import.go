@@ -396,7 +396,21 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 		}
 	}
 	uid, ended, reason := "", false, p.Reason
+	if p.Action == capacity.Create && p.UID != "" { // an import made it of a later request, when this one could not be read
+		made, err := collect[struct{ Same bool }](ctx, i.tx, "SELECT kind = $2 AND name = $3 AND agent_id = $4 AS same FROM capacity WHERE uid = $1", p.UID, p.Kind, p.Name, a.ID)
+		if err != nil {
+			return err
+		}
+		if len(made) > 0 && !made[0].Same {
+			i.left("%s: has the id of another Capacity, %s", p.source(), p.UID)
+			return nil
+		}
+		if len(made) > 0 {
+			uid = p.UID
+		}
+	}
 	switch {
+	case uid != "":
 	case p.Action == capacity.Create && living != nil && (newer || living.isOpen() && status == Rejected):
 		ended = true
 	case p.Action == capacity.Create && living != nil:

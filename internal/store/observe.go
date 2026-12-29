@@ -403,8 +403,8 @@ func (r *Request) conclude(ctx context.Context, tx pgx.Tx, s *Sight) error {
 	if r.Status != Merged && r.Status != Failed { // what comes later is of other requests too
 		return nil
 	}
-	if s.RunID != "" {
-		if _, err := tx.Exec(ctx, "UPDATE request SET run_id = $2, run_url = NULLIF($3, ''), run_revision = $4, run_began_at = $5, run_ended_at = $6 WHERE id = $1",
+	if s.RunID != "" || r.Status == Failed && s.Phase == done { // the one that failed did not do it, and nobody says which did
+		if _, err := tx.Exec(ctx, "UPDATE request SET run_id = NULLIF($2, ''), run_url = NULLIF($3, ''), run_revision = NULLIF($4, ''), run_began_at = $5, run_ended_at = $6 WHERE id = $1",
 			r.ID, s.RunID, s.RunURL, s.RunRevision, s.RunBeganAt, s.RunEndedAt); err != nil {
 			return err
 		}

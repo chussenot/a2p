@@ -325,7 +325,7 @@ func TestDecide(t *testing.T) {
 		}
 		for i, was := range []string{tt.applied, tt.available} {
 			c := s.Conditions[i+1]
-			if !onGitLab && (c.Status != "Unknown" || c.Reason != "evidence_stale" || !strings.HasPrefix(c.Message, "The last evidence is of 2026-12-24T10:06:00Z. It was "+was+" then, with the reason ")) {
+			if !onGitLab && (c.Status != "Unknown" || c.Reason != "evidence_stale" || !strings.HasPrefix(c.Message, "The last evidence is of 2026-12-24T10:06:00Z. It was "+was+" then: ")) {
 				t.Errorf("%s, with old evidence: %+v", tt.name, c)
 			}
 		}

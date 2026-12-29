@@ -141,7 +141,7 @@ func Decide(f Facts) (Status, bool) {
 		s.Phase, s.Reason = Unknown, evidenceStale
 		for i, c := range s.Conditions[1:] {
 			s.Conditions[i+1].Status, s.Conditions[i+1].Reason = "Unknown", evidenceStale
-			s.Conditions[i+1].Message = fmt.Sprintf("The last evidence is of %s. It was %s then, with the reason %s: %s", f.EvidenceAt.UTC().Format(time.RFC3339), c.Status, c.Reason, c.Message)
+			s.Conditions[i+1].Message = fmt.Sprintf("The last evidence is of %s. It was %s then: %s", f.EvidenceAt.UTC().Format(time.RFC3339), c.Status, c.Message)
 		}
 	}
 	return s, true
