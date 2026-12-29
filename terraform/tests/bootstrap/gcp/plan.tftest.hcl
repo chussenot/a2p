@@ -22,11 +22,11 @@ override_resource {
   values = { name = "projects/123456789012/locations/global/workloadIdentityPools/a2p-workloads/providers/cluster" }
 }
 override_resource {
-  target = google_service_account.job["plan"]
+  target = google_service_account.this["plan"]
   values = { name = "projects/a2p-dev/serviceAccounts/a2p-plan@a2p-dev.iam.gserviceaccount.com", email = "a2p-plan@a2p-dev.iam.gserviceaccount.com", member = "serviceAccount:a2p-plan@a2p-dev.iam.gserviceaccount.com" }
 }
 override_resource {
-  target = google_service_account.job["apply"]
+  target = google_service_account.this["apply"]
   values = { name = "projects/a2p-dev/serviceAccounts/a2p-apply@a2p-dev.iam.gserviceaccount.com", email = "a2p-apply@a2p-dev.iam.gserviceaccount.com", member = "serviceAccount:a2p-apply@a2p-dev.iam.gserviceaccount.com" }
 }
 override_resource {
@@ -79,7 +79,7 @@ run "declares" {
     error_message = "a pod outside the namespaces of a2p is known, or a token for somebody else is taken"
   }
   assert {
-    condition = jsonencode(jsondecode(file("rights.json"))) == jsonencode({
+    condition = jsonencode({ for command in ["plan", "apply"] : command => jsondecode(file("rights.json"))[command] }) == jsonencode({
       for command in ["plan", "apply"] : command => {
         project   = sort(google_project_iam_custom_role.project[command].permissions)
         buckets   = sort(google_project_iam_custom_role.buckets[command].permissions)
@@ -130,6 +130,10 @@ run "declares" {
     condition     = output.audience == "//iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/a2p-workloads/providers/cluster"
     error_message = "wrong audience"
   }
+  assert {
+    condition     = output.crossplane == null && keys(google_service_account.this) == ["apply", "plan"] && length(google_iam_workload_identity_pool_provider.crossplane) == 0
+    error_message = "a cluster is trusted that nobody asked for"
+  }
 }
 
 # The pool of GKE is that of its project, and is not made here.
@@ -146,6 +150,84 @@ run "declares_for_gke" {
   }
 }
 
+# With Crossplane, one ServiceAccount of its cluster has the rights of the jobs on what a2p made, and none on their states.
+run "declares_crossplane" {
+  variables {
+    crossplane = true
+  }
+  override_resource {
+    target = google_iam_workload_identity_pool.this["crossplane"]
+    values = { name = "projects/123456789012/locations/global/workloadIdentityPools/a2p-crossplane" }
+  }
+  override_resource {
+    target = google_iam_workload_identity_pool_provider.crossplane[0]
+    values = { name = "projects/123456789012/locations/global/workloadIdentityPools/a2p-crossplane/providers/cluster" }
+  }
+  override_resource {
+    target = google_service_account.this["crossplane"]
+    values = { name = "projects/a2p-dev/serviceAccounts/a2p-crossplane@a2p-dev.iam.gserviceaccount.com", email = "a2p-crossplane@a2p-dev.iam.gserviceaccount.com", member = "serviceAccount:a2p-crossplane@a2p-dev.iam.gserviceaccount.com" }
+  }
+  override_resource {
+    target = google_project_iam_custom_role.project["crossplane"]
+    values = { name = "projects/a2p-dev/roles/a2p_crossplane" }
+  }
+  override_resource {
+    target = google_project_iam_custom_role.buckets["crossplane"]
+    values = { name = "projects/a2p-dev/roles/a2p_crossplane_buckets" }
+  }
+  assert {
+    condition = (
+      google_iam_workload_identity_pool_provider.crossplane[0].attribute_condition == "assertion.sub == 'system:serviceaccount:crossplane-system:provider-gcp-storage'" &&
+      google_iam_workload_identity_pool_provider.crossplane[0].oidc[0].issuer_uri == "https://oidc.example.com/id/a2p" &&
+      google_iam_workload_identity_pool_provider.crossplane[0].oidc[0].allowed_audiences == tolist(["a2p-crossplane"]) &&
+      google_service_account_iam_member.crossplane[0].service_account_id == "projects/a2p-dev/serviceAccounts/a2p-crossplane@a2p-dev.iam.gserviceaccount.com" &&
+      "${google_service_account_iam_member.crossplane[0].role} ${google_service_account_iam_member.crossplane[0].member}" ==
+      "roles/iam.workloadIdentityUser principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/a2p-crossplane/subject/system:serviceaccount:crossplane-system:provider-gcp-storage"
+    )
+    error_message = "the account can be used by somebody else than Crossplane's provider"
+  }
+  assert {
+    condition = jsonencode(jsondecode(file("rights.json")).crossplane) == jsonencode({
+      project   = sort(google_project_iam_custom_role.project["crossplane"].permissions)
+      buckets   = sort(google_project_iam_custom_role.buckets["crossplane"].permissions)
+      condition = google_project_iam_member.buckets["crossplane"].condition[0].expression
+      }) && keys(google_storage_bucket_iam_member.state) == ["apply", "plan"] && keys(google_service_account_iam_member.job) == ["apply", "plan"] && (
+      google_project_iam_member.project["crossplane"].role == "projects/a2p-dev/roles/a2p_crossplane" && google_project_iam_member.buckets["crossplane"].role == "projects/a2p-dev/roles/a2p_crossplane_buckets" &&
+      alltrue([for one in [google_project_iam_member.project, google_project_iam_member.buckets] : one["crossplane"].member == "serviceAccount:a2p-crossplane@a2p-dev.iam.gserviceaccount.com"])
+    )
+    error_message = "Crossplane may do something else than rights.json says"
+  }
+  # scripts/placement_test.sh compares what scripts/placement.sh writes with the same file.
+  assert {
+    condition     = jsondecode(output.crossplane) == jsondecode(file("crossplane.json")) && keys(jsondecode(output.place).roles) == ["apply", "plan"]
+    error_message = "wrong credentials for Crossplane, or its account in the place of the jobs"
+  }
+}
+
+run "crossplane_on_gke_needs_its_issuer" {
+  command = plan
+  variables {
+    cluster_issuer = null
+    crossplane     = true
+  }
+  expect_failures = [var.crossplane]
+}
+
+run "crossplane_on_gke" {
+  variables {
+    cluster_issuer    = null
+    crossplane        = true
+    crossplane_issuer = "https://container.googleapis.com/v1/projects/a2p-dev/locations/europe-west1/clusters/a2p"
+  }
+  assert {
+    condition = (
+      google_iam_workload_identity_pool_provider.crossplane[0].oidc[0].issuer_uri == "https://container.googleapis.com/v1/projects/a2p-dev/locations/europe-west1/clusters/a2p" &&
+      keys(google_iam_workload_identity_pool.this) == ["crossplane", "jobs"] && output.audience == "a2p-dev.svc.id.goog"
+    )
+    error_message = "the cluster of GKE is not the one that is trusted"
+  }
+}
+
 # A quote or a pattern in one of these would be one in a condition.
 run "refuses" {
   command = plan
@@ -156,6 +238,8 @@ run "refuses" {
     placement      = "gcp' || true"
     gitlab_issuer  = "https://gitlab.example.com/"
     cluster_issuer = "https://*.example.com"
+
+    crossplane_issuer = "http://oidc.example.com"
   }
-  expect_failures = [var.account, var.organization, var.region, var.placement, var.gitlab_issuer, var.cluster_issuer]
+  expect_failures = [var.account, var.organization, var.region, var.placement, var.gitlab_issuer, var.cluster_issuer, var.crossplane_issuer]
 }

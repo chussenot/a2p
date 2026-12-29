@@ -1,6 +1,6 @@
 # What a project of Google Cloud gives to one placement of a2p (ADR-0022): whom it trusts, what these may do, and where the
 # states are. The administrator applies it, with their own rights: docs/how-to/prepare-a-gcp-project.md. No pipeline does,
-# and neither account below can change any of this.
+# and no account below can change any of this.
 # shortcut: one placement for each project. The names of buckets do not say whose they are, so a second placement in the
 # same project would need conditions that tell them apart.
 terraform {
@@ -86,6 +86,26 @@ variable "cluster_keys" {
   default     = null
 }
 
+variable "crossplane" {
+  description = "Whether Crossplane makes Capacities of this placement too, in the cluster with the issuer below, else with cluster_issuer."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.crossplane || var.crossplane_issuer != null || var.cluster_issuer != null
+    error_message = "Google must know the cluster where Crossplane runs: with GKE too, crossplane_issuer says which."
+  }
+}
+
+variable "crossplane_issuer" {
+  description = "The issuer of the tokens of ServiceAccounts in the cluster where Crossplane runs, when that is not cluster_issuer. Google reads its public keys there."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.crossplane_issuer == null || can(regex("^https://[^*?]*[^*?/]$", var.crossplane_issuer))
+    error_message = "An issuer is an https address without a slash at the end."
+  }
+}
+
 provider "google" {
   project = var.account
   region  = var.region
@@ -106,16 +126,22 @@ locals {
     "projects/${data.google_project.this.number}/locations/global/workloadIdentityPools", "${var.account}.svc.id.goog",
   ]) : google_iam_workload_identity_pool.this["workloads"].name
 
+  # Crossplane's provider, by the name that platform/gcp-provider gives it. Only it can be that ServiceAccount.
+  crossplane = "system:serviceaccount:crossplane-system:provider-gcp-storage"
+  accounts = merge(
+    { for command in keys(local.audience) : command => "The jobs of a2p that ${command}" },
+    var.crossplane ? { crossplane = "Crossplane, which makes Capacities of a2p" } : {},
+  )
   # What each account may do. No object of a bucket, and no policy but that of a bucket.
   permissions = {
-    # Of the whole project: these know no bucket. They give the names, the labels and the settings of all.
-    plan  = ["storage.buckets.list"]
-    apply = ["storage.buckets.create", "storage.buckets.list"]
+    # Of the whole project: these know no bucket. A list gives the names, the labels and the settings of all: a2p-terraform
+    # proves an end by it, and Crossplane has no use for it.
+    plan       = ["storage.buckets.list"]
+    apply      = ["storage.buckets.create", "storage.buckets.list"]
+    crossplane = ["storage.buckets.create"]
   }
-  bucket_permissions = {
-    plan  = ["storage.buckets.get", "storage.buckets.getIamPolicy"]
-    apply = ["storage.buckets.delete", "storage.buckets.get", "storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy", "storage.buckets.update"]
-  }
+  look    = ["storage.buckets.get", "storage.buckets.getIamPolicy"]
+  change  = concat(local.look, ["storage.buckets.delete", "storage.buckets.setIamPolicy", "storage.buckets.update"])
   buckets = "resource.type == 'storage.googleapis.com/Bucket' && resource.name.startsWith('projects/_/buckets/a2p-os-')"
   # Whatever grant of a bucket is changed, only these two roles can be given or taken.
   roles = "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/storage.objectUser', 'roles/storage.objectViewer'])"
@@ -133,9 +159,9 @@ resource "google_project_service" "this" {
 
 # One for each trust: what is in a pool is known by its subject alone.
 resource "google_iam_workload_identity_pool" "this" {
-  for_each                  = var.cluster_issuer == null ? toset(["jobs"]) : toset(["jobs", "workloads"])
+  for_each                  = toset(concat(["jobs"], var.cluster_issuer == null ? [] : ["workloads"], var.crossplane ? ["crossplane"] : []))
   workload_identity_pool_id = "a2p-${each.key}"
-  description               = { jobs = "The jobs of a2p's pipeline.", workloads = "The pods that use what a2p made." }[each.key]
+  description               = { jobs = "The jobs of a2p's pipeline.", workloads = "The pods that use what a2p made.", crossplane = "Crossplane's provider." }[each.key]
   depends_on                = [google_project_service.this]
 }
 
@@ -168,54 +194,75 @@ resource "google_iam_workload_identity_pool_provider" "cluster" {
   }
 }
 
-resource "google_service_account" "job" {
-  for_each     = local.audience
+# The token is not for this very provider, as that of a workload is: one token does for the projects of all placements.
+resource "google_iam_workload_identity_pool_provider" "crossplane" {
+  count                              = var.crossplane ? 1 : 0
+  workload_identity_pool_id          = google_iam_workload_identity_pool.this["crossplane"].workload_identity_pool_id
+  workload_identity_pool_provider_id = "cluster"
+  attribute_condition                = "assertion.sub == '${local.crossplane}'"
+  attribute_mapping                  = { "google.subject" = "assertion.sub" }
+  oidc {
+    issuer_uri        = coalesce(var.crossplane_issuer, var.cluster_issuer)
+    allowed_audiences = ["a2p-crossplane"]
+    jwks_json         = var.crossplane_issuer == null ? var.cluster_keys : null
+  }
+}
+
+resource "google_service_account" "this" {
+  for_each     = local.accounts
   account_id   = "a2p-${each.key}"
-  display_name = "The jobs of a2p that ${each.key}"
+  display_name = each.value
   depends_on   = [google_project_service.this]
 }
 
+resource "google_service_account_iam_member" "crossplane" {
+  count              = var.crossplane ? 1 : 0
+  service_account_id = google_service_account.this["crossplane"].name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.this["crossplane"].name}/subject/${local.crossplane}"
+}
+
 resource "google_service_account_iam_member" "job" {
-  for_each           = google_service_account.job
-  service_account_id = each.value.name
+  for_each           = local.audience
+  service_account_id = google_service_account.this[each.key].name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.this["jobs"].name}/attribute.grant/${each.key}"
 }
 
 resource "google_project_iam_custom_role" "project" {
-  for_each    = local.permissions
+  for_each    = local.accounts
   role_id     = "a2p_${each.key}"
   title       = "a2p ${each.key}"
-  description = "What the jobs of a2p that ${each.key} may do in the project."
-  permissions = each.value
+  description = "${each.value}: in the project."
+  permissions = local.permissions[each.key]
   depends_on  = [google_project_service.this]
 }
 
 resource "google_project_iam_custom_role" "buckets" {
-  for_each    = local.bucket_permissions
+  for_each    = local.accounts
   role_id     = "a2p_${each.key}_buckets"
   title       = "a2p ${each.key}, buckets"
-  description = "What the jobs of a2p that ${each.key} may do to the buckets that a2p made."
-  permissions = each.value
+  description = "${each.value}: the buckets that a2p made."
+  permissions = each.key == "plan" ? local.look : local.change
   depends_on  = [google_project_service.this]
 }
 
 resource "google_project_iam_member" "project" {
-  for_each = google_service_account.job
+  for_each = google_service_account.this
   project  = var.account
   role     = google_project_iam_custom_role.project[each.key].name
   member   = each.value.member
 }
 
 resource "google_project_iam_member" "buckets" {
-  for_each = google_service_account.job
+  for_each = google_service_account.this
   project  = var.account
   role     = google_project_iam_custom_role.buckets[each.key].name
   member   = each.value.member
   condition {
     title       = "Only buckets of a2p"
     description = "Two roles can be given on them, to use their objects."
-    expression  = each.key == "apply" ? "${local.buckets} && ${local.roles}" : local.buckets
+    expression  = each.key == "plan" ? local.buckets : "${local.buckets} && ${local.roles}"
   }
 }
 
@@ -248,7 +295,7 @@ resource "google_storage_bucket_iam_member" "state" {
   for_each = { plan = "roles/storage.objectViewer", apply = "roles/storage.objectUser" }
   bucket   = google_storage_bucket.state.name
   role     = each.value
-  member   = google_service_account.job[each.key].member
+  member   = google_service_account.this[each.key].member
 }
 
 # A right to make buckets knows no name, so this is what refuses another name or another region, to everyone in the project.
@@ -302,7 +349,7 @@ output "place" {
     provider   = "gcp"
     account    = var.account
     region     = var.region
-    roles      = { for command, account in google_service_account.job : command => account.email }
+    roles      = { for command in keys(local.audience) : command => google_service_account.this[command].email }
     federation = "//iam.googleapis.com/${google_iam_workload_identity_pool_provider.gitlab.name}"
     workloads  = { pool = local.pool }
     terraform = {
@@ -315,4 +362,16 @@ output "place" {
 output "audience" {
   description = "The member `terraform-gcp.audience` of the placement, in the configuration of a2p."
   value       = var.cluster_issuer == null ? "${var.account}.svc.id.goog" : "//iam.googleapis.com/${google_iam_workload_identity_pool_provider.cluster[0].name}"
+}
+
+output "crossplane" {
+  description = "How the token of Crossplane's provider becomes a2p-crossplane: what scripts/placement.sh writes into platform/gcp-provider/places.yaml. No secret."
+  value = var.crossplane ? jsonencode({
+    type                              = "external_account"
+    audience                          = "//iam.googleapis.com/${google_iam_workload_identity_pool_provider.crossplane[0].name}"
+    subject_token_type                = "urn:ietf:params:oauth:token-type:jwt"
+    token_url                         = "https://sts.googleapis.com/v1/token"
+    service_account_impersonation_url = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${google_service_account.this["crossplane"].email}:generateAccessToken"
+    credential_source                 = { file = "/var/run/a2p/gcp/token" }
+  }) : null
 }

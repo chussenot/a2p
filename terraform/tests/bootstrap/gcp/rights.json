@@ -16,5 +16,16 @@
     ],
     "condition": "resource.type == 'storage.googleapis.com/Bucket' && resource.name.startsWith('projects/_/buckets/a2p-os-') && api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/storage.objectUser', 'roles/storage.objectViewer'])",
     "states": "roles/storage.objectUser"
+  },
+  "crossplane": {
+    "project": ["storage.buckets.create"],
+    "buckets": [
+      "storage.buckets.delete",
+      "storage.buckets.get",
+      "storage.buckets.getIamPolicy",
+      "storage.buckets.setIamPolicy",
+      "storage.buckets.update"
+    ],
+    "condition": "resource.type == 'storage.googleapis.com/Bucket' && resource.name.startsWith('projects/_/buckets/a2p-os-') && api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/storage.objectUser', 'roles/storage.objectViewer'])"
   }
 }
