@@ -395,6 +395,7 @@ class Stage:
         self.server = self.profiles = None
         self.renamed, self.binary, self.tool = False, "dist/a2p", "dist/a2p"  # what serves, and what the administrator has
         self.keys, self.kills = [], 0  # kills: those that a call was waiting for
+        self.heard = threading.local()  # the headers of the latest answer, for the thread that asked
         self.database = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "a2p/database/e2e"
 
     def __enter__(self):
@@ -560,7 +561,7 @@ class Stage:
         if method != "GET":
             headers["Idempotency-Key"] = key or secrets.token_hex(16)
             self.keys.append(headers["Idempotency-Key"])
-        status, text, _ = request(method, f"{url or self.url}/v1{path}", headers, json.dumps(body).encode() if body is not None else None, self.trust)
+        status, text, self.heard.headers = request(method, f"{url or self.url}/v1{path}", headers, json.dumps(body).encode() if body is not None else None, self.trust)
         self.answers.append(text)
         return status, json.loads(text), text
 
@@ -2625,9 +2626,13 @@ class Load:
         began = time.monotonic()
         try:
             status, answer, _ = call()
+            code = answer.get("code", "")
+            if status in (502, 503) and not self.stage.heard.headers["Retry-After"]:
+                code += " without a time to try again"
         except OSError as error:
-            status, answer = 0, {"code": str(error)}
-        self.tries.setdefault(who, []).append((began, 0 < status < 500 or answer.get("code") == "outcome_unknown", f"{status} {answer.get('code', '')}"))
+            status, answer = 0, {}
+            code = str(error)
+        self.tries.setdefault(who, []).append((began, 0 < status < 500 or answer.get("code") == "outcome_unknown", f"{status} {code}"))
         return self.tries[who][-1]
 
     def read(self, agent):
@@ -2846,7 +2851,7 @@ def operation(stage):
             watched += [former["token"], now["token"]]
             check("agents read all the time", load.interrupted("reads") == (0, []), load.interrupted("reads"))
             longest, failed = load.interrupted("writes")
-            check(f"{len(failed)} new requests were refused, for {longest:.0f} s at most", longest <= 120 and {f.split(": ")[1] for f in failed} <= {"503 upstream_unavailable"}, (longest, failed))
+            check(f"{len(failed)} new requests were refused, for {longest:.0f} s at most", longest <= 120 and {f.split(": ")[1] for f in failed} <= {"502 upstream_refused", "503 upstream_unavailable"}, (longest, failed))
             load.kept()
 
         say("--- another chart")

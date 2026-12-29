@@ -513,7 +513,11 @@ func TestRefusedWhileChecked(t *testing.T) {
 	w := newWorld(t)
 	for status, want := range map[int]reply{401: {status: 502, raw: "upstream_refused"}, 403: {status: 502, raw: "upstream_refused"}, 500: {status: 503, raw: "upstream_unavailable"}} {
 		w.gitlab.set(func(*http.Request) int { return status }, nil)
-		w.want(w.create("alice", 1), want.status, want.raw)
+		a := w.create("alice", 1)
+		w.want(a, want.status, want.raw)
+		if a.header.Get("Retry-After") == "" {
+			t.Errorf("GitLab answers %d, and the agent is not told when to try again", status)
+		}
 	}
 	if n := w.query("SELECT count(*)::text FROM request"); n != "0" {
 		t.Errorf("%s requests were recorded", n)

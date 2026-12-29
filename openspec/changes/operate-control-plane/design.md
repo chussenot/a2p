@@ -69,7 +69,7 @@ A server that does not listen on loopback fetches profiles from public addresses
 can become a2p in GitLab, and is seen, since a2p is refused from then on.
 
 **The gap.** GitLab revokes the former token in the moment in which it makes the new one. Two tokens side by side would need an identity that can make tokens, which could do more than a2p itself. So there is a gap, until the Secret has reached the servers' files: about a minute, at most two. In it GitLab refuses a2p. That is a case which exists: accepted requests wait, agents read what is recorded, and new
-requests get `upstream_refused` or `upstream_unavailable` with a time to try again. a2p reads the file at each use, as today.
+requests get `upstream_refused`, or `upstream_unavailable`, each with a `Retry-After`: an agent cannot tell a renewal from a token that somebody revoked, and trying again is right in both. a2p reads the file at each use, as today.
 
 **What can go wrong.** The job checks that it can write the Secret before it rotates, and tries for as long as it lives. It never repeats a rotation whose answer it did not get: the token it knows is revoked by then. If the new one is lost, the alert fires, and `scripts/a2p.sh cluster` makes another.
 
