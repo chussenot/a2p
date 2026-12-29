@@ -2464,6 +2464,11 @@ def placements(stage):
     forged["operation"] = {"sync": {"revision": "a2p/redis/e2e-far"}}
     said = applied(forged)
     check(f"with an operation that a server-side apply brings it is refused: {said}", member in said, said)
+    forged = json.loads(json.dumps(there))
+    values = forged["spec"]["source"]["helm"]["valuesObject"]
+    values["uid"] = values["uid"][:-1] + ("0" if values["uid"][-1] != "0" else "1")
+    said = applied(forged)
+    check(f"with another uid it is refused: {said}", "is the file of another Capacity" in said, said)
     for what, name, parent in ("one of the platform", "a2p-groups", "a2p-placement-local-b"), ("one of another placement", "a2p-redis-e2e-near", "a2p-placement-local-b"), \
             ("one that nobody delivers", "a2p-redis-e2e-none", ""), ("one of an unknown parent", "a2p-redis-e2e-none", "a2p-none"):
         said = tried(lambda *_: None, name, parent)

@@ -44,7 +44,7 @@ A Capacity SHALL be `released` only when its Application and its managed resourc
 
 #### Scenario: Owner changed in the file
 - **WHEN** a merged commit gives the file of a storage another owner
-- **THEN** nothing is applied, and a grant for the new owner is refused
+- **THEN** nothing is applied, and a grant for the new owner is refused, also when the file has another `uid` too
 
 #### Scenario: Never made
 - **WHEN** AWS refused to make the bucket, and the Capacity is released

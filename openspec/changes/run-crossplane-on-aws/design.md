@@ -147,7 +147,8 @@ Beside the table of `add-object-storage-on-aws`, which this engine must pass too
 |---|---|
 | A requested Application with a `ProviderConfig`, a `Secret` or another namespace | `AppProject` |
 | A managed resource that names the `ProviderConfig` of another placement | It is namespaced |
-| A merged file has the `uid` of another Capacity, and another owner | For one that this cluster made, the ConfigMap. For one that Terraform made, only the check of all files in the merge request (`run-terraform-per-capacity`) and the review: Crossplane takes over what has the name and compares no owner. The documentation says so |
+| A merged file has the `uid` of another Capacity, and another owner | For one that this cluster made, the ConfigMap. For one that Terraform made, only the check of all files in the merge request (`run-terraform-per-capacity`), which refuses a file that a2p did not write, and the review: Crossplane takes over what has the name and compares no owner. The documentation says so |
+| A merged commit changes the `uid` in the file of a Capacity, all of it or the end that is in no name of AWS | The admission policy: an Application keeps its `uid` |
 | a2p reads a connection Secret | It has `get` on the managed kinds, and on ConfigMaps in the namespaces for jobs, only |
 | A pod of the cluster asks for the placement's ServiceAccount token | RBAC: only the provider may, by name |
 
