@@ -79,20 +79,48 @@ kubectl --context kind-a2p -n a2p-place-gcp-dev-eu describe bucketiammembers.sto
 | It says | Do |
 |---|---|
 | `degraded`, and an error about a token or credentials | Google does not trust the provider: compare the issuer of the cluster, and `platform/gcp-provider/places.yaml`, with the output `crossplane` of the bootstrap |
-| `degraded`, with an error 403 | The account lacks a right, or somebody else has a bucket of this name and it cannot be read. The row below is about one that can |
-| `degraded`, and in the log that the bucket is `in the project` of another number | Somebody made a bucket of this name before. Names are those of the whole world. Nobody gets an access to it. Release the Capacity, and request another one |
-| `degraded`, and `with the labels of something else` | The bucket in the project belongs to another Capacity. Look at the ids in both files |
+| `degraded`, with an error 403 | The account lacks a right, or [somebody else has a bucket of this name](#a-bucket-of-somebody-else) and it cannot be read. The row below is about one that can |
+| `degraded`, and in the log that the bucket is `in the project` of another number | Somebody made a bucket of this name before. Names are those of the whole world. Nobody gets an access to it. [Release the Capacity, and end the release yourself](#a-bucket-of-somebody-else) |
+| `degraded`, and `with the labels of something else` | A file has the name and the id of a bucket that another file made. You see this for a moment only: Crossplane writes the labels of the file on the bucket, and then counts it as that of the file. Find the commit that added the file. Do not simply remove it: Crossplane would delete the bucket if it is empty |
 | `drifted` after a change of the role, for more than some minutes | The grant of the former role is still there: read what its object says, `a2p-acc-encoder-read-write` |
 | `unknown` for every storage | The provider does not run. It translates between the versions of a `Bucket`, so the cluster cannot read one without it |
 | `failed` with `release_failed`, and that the bucket is not empty | Empty it, with all versions, as an administrator of the project. The release then ends by itself |
 | `failed` with `release_failed`, and `never had it whole` | [Put it back](make-with-crossplane-on-aws.md#a-release-without-a-proof), as on AWS |
+
+Nothing in a2p tells you of these:
+
+- **A change by hand that Crossplane set back between two looks of a2p**, as [on AWS](make-with-crossplane-on-aws.md#when-something-is-wrong).
+- **A file with the name and the id of a bucket that Terraform made, or that another file had.** Crossplane takes the bucket over and writes its own labels on it, so the message above is gone before most people look. Look at the `uid` in a merge request that a2p did not make.
+- **Another grant on a bucket**, which somebody gave by hand or with a stolen identity. Crossplane looks only at its own. [See who has rights on the buckets](prepare-a-gcp-project.md#see-who-has-rights-on-the-buckets).
+
+### A bucket of somebody else
+
+Release the Capacity, and request another one: its bucket gets another name. The release does not end by itself. Google does not let Crossplane delete the bucket, and the finalizer keeps the object, so the phase stays `failed` with `release_failed`.
+
+Look once more whose the bucket is. This must print nothing, because a bucket of your own would stay at Google for ever:
+
+```bash
+gcloud storage buckets list --project=example-a2p-dev --format='value(name)' | grep -x a2p-os-stems-3f9a1c20b7e4
+```
+
+Then let the object go. The release ends, and nothing happens to the bucket. What a2p says about the days that Google keeps it is not true of this one.
+
+```bash
+kubectl --context kind-a2p -n a2p-place-gcp-dev-eu patch buckets.storage.gcp.m.upbound.io a2p-os-stems \
+  --type merge --patch '{"metadata":{"finalizers":null}}'
+```
 
 ## Upgrade the provider
 
 Change the version of both packages in [`platform/gcp-provider/provider.yaml`](../../platform/gcp-provider/provider.yaml) together, as [on AWS](make-with-crossplane-on-aws.md#upgrade-the-providers). Read
 [the release notes](https://github.com/crossplane-contrib/provider-upjet-gcp/releases).
 
-After the loss of the cluster, everything is as [on AWS](make-with-crossplane-on-aws.md#after-the-loss-of-the-cluster).
+## After the loss of the cluster
+
+Everything is as [on AWS](make-with-crossplane-on-aws.md#after-the-loss-of-the-cluster), except for an access whose role was being changed. Only the lost cluster knew of the grant of the former role. The new one makes that of the new role, and the access is `ready` while
+its pods still have the former rights too.
+
+So once every Capacity is `ready` again, [compare the rights on each bucket with `main`](prepare-a-gcp-project.md#see-who-has-rights-on-the-buckets), and take off what is too much.
 
 ## Take it away
 
