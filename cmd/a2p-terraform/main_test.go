@@ -717,9 +717,9 @@ func TestNewestMain(t *testing.T) {
 			p.pods("10")
 		}},
 		{"names of two lines", func(p *project) {
-			// git reads what it is asked for line by line, so that such a name could hide the files after it.
+			// git reads what it is asked for line by line, so that such a name could hide the files after it. The plan refuses it.
 			p.push(0, team, namespace("team-a", a, 5, 1))
-			p.merge(0, 0, []string{team, ""}, []string{team, namespace("team-a", a, 5, 1), "capacity/a\n0\n0.json", "{}"})
+			p.merge(1, 0, []string{team, ""}, []string{team, namespace("team-a", a, 5, 1), "capacity/a\n0\n0.json", "{}"})
 			p.must(0, "finish")
 			p.pods("5")
 		}},
