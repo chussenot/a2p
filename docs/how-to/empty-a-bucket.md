@@ -14,7 +14,7 @@ its settings and stays closed. Its message says:
 | In | Message |
 |---|---|
 | AWS | `BucketNotEmpty` |
-| Google Cloud | `could not delete non-empty bucket`, with an error 403, because a2p's jobs and Crossplane may not list objects. It names the project, so `capacity show` says `the owner has its message`: read it in the log of the server |
+| Google Cloud | `could not delete non-empty bucket`, with an error 403, because a2p's jobs and Crossplane may not list objects. The rest names the project, and is only in the log of the server |
 
 No identity of a2p can delete an object: this is for an administrator of the account, or of the project with `roles/storage.admin`.
 

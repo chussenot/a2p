@@ -45,7 +45,7 @@ resource "google_storage_bucket" "this" {
   name     = "${var.capacity.resource_name}-${substr(var.capacity.uid, 4, 12)}"
   project  = var.capacity.account
   location = upper(var.capacity.region) # without one, Google takes all of the United States
-  # So the provider refuses to delete a bucket that has an object or a former version.
+  # So the provider does not empty the bucket before it deletes it, and Google refuses while it has an object or a former version.
   force_destroy = false
 
   uniform_bucket_level_access = true # no object has rights of its own

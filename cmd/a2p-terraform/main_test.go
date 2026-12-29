@@ -1337,7 +1337,7 @@ var used = map[string]string{
 	"aws/access/1":           "2a1289511711b8185df3ec23fe7ed74b6c970d72ebccda56c92773f393ddb2e9",
 	"aws/object-storage/1":   "55e9bb8b0c4f755d279f235948975b8c2193779aa60dfdfae55e4cfae7e52839",
 	"gcp/access/1":           "f38cd184be66a70a3105d2a0152cbb3754e07eb35d6b5c4715f8d8757ba1d2e2",
-	"gcp/object-storage/1":   "596fcc7f4edc3c1c66b68642532f2336886353848b8427a8d533c7578f99110b",
+	"gcp/object-storage/1":   "1a8efefff42fbf3470cde0c4462229532cf05a9c4f6ba288153e6c846a9c2392",
 	"kubernetes/namespace/1": "95f1a1acedae14c981d72c3c728f67fc54be6a448fb6af9492b54b7b31ea9296",
 }
 

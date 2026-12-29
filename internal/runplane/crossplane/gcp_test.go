@@ -223,8 +223,10 @@ func TestReleaseOnGCP(t *testing.T) {
 		"a new cluster":    {storage, "", func(cluster) {}, "failed release_failed", "nothing says that Google Cloud removed it"},
 		"full": {storage, "working-bucket", func(c cluster) {
 			at(c.of("Bucket"), "metadata")["deletionTimestamp"] = "2026-12-29T07:00:00Z"
-			condition(c.of("Bucket"), "Synced", "False", map[string]any{"message": "delete failed: Error 409: The bucket you tried to delete is not empty"})
-		}, "failed release_failed", "not empty"},
+			condition(c.of("Bucket"), "Synced", "False", map[string]any{"message": "delete failed: async delete failed: failed to delete the resource: " +
+				"[{0 could not delete non-empty bucket due to error when listing contents: googleapi: Error 403: a2p-crossplane@a2p-dev.iam.gserviceaccount.com " +
+				"does not have storage.objects.list access to the Google Cloud Storage bucket., forbidden  []}]"})
+		}, "failed release_failed", "Crossplane: could not delete non-empty bucket. The owner has its message."},
 		"the grant of the former role is still there": {access, "working-grant", func(c cluster) {
 			record("access", "web", "ended")(c)
 			const objects = "/apis/storage.gcp.m.upbound.io/v1beta1/namespaces/a2p-place-gcp-eu/bucketiammembers/a2p-acc-web-"

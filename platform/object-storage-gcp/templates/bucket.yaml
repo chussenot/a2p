@@ -21,7 +21,7 @@ spec:
   forProvider:
     project: {{ required "account is required" .Values.account | quote }}
     location: {{ required "region is required" .Values.region | upper }} # without one, Google takes all of the United States
-    # So the provider refuses to delete a bucket that has an object or a former version.
+    # So the provider does not empty the bucket before it deletes it, and Google refuses while it has an object or a former version.
     forceDestroy: false
     uniformBucketLevelAccess: true # no object has rights of its own
     publicAccessPrevention: enforced

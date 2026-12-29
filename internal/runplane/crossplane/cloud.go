@@ -238,7 +238,7 @@ func (c cloud) withoutPlace(s *runplane.Sight, message string) string {
 		return message
 	}
 	s.Log.Warn("crossplane", "capacity", capacity.ID(s.Kind.Name, s.Name), "message", message)
-	return "Crossplane: the owner has its message."
+	return "Crossplane: " + runplane.InsteadOf(message)
 }
 
 // wanted is one managed resource of a chart. It looks for what carries a promise: the rest is Argo CD's to compare.

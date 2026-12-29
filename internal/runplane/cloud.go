@@ -21,6 +21,18 @@ func NameInCloud(o Order, uid string) string {
 	return o.ResourceName() + "-" + strings.TrimPrefix(uid, "cap-")[:12]
 }
 
+// notEmpty is what Google's provider says of a bucket that it cannot delete. An error with the name of the project
+// follows, because no identity of a2p may list the objects.
+const notEmpty = "could not delete non-empty bucket"
+
+// InsteadOf is what an agent reads instead of a message that says where its Capacity is: that is for the log.
+func InsteadOf(message string) string {
+	if strings.Contains(message, notEmpty) {
+		return notEmpty + ". The owner has its message."
+	}
+	return "the owner has its message."
+}
+
 // ConnectionOnAWS is what a storage or an access in an account is used with.
 func ConnectionOnAWS(o Order) *Connection {
 	name := NameInCloud(o, o.UID)

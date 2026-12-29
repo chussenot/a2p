@@ -258,7 +258,7 @@ func TestStorageInTwoClouds(t *testing.T) {
 		"Its connection has the interface s3 and the attributes bucket and region, or the interface gcs and the attributes bucket.",
 		"Former versions stay for 30 days Its interface is s3.",
 		"Former versions stay for 30 days. It is Cloud Storage, which a client for S3 cannot use. Google refuses a name with google in it. Who can write can also delete former versions: " +
-			"Google keeps what was deleted for 7 days, in which the platform can bring it back. Its interface is gcs.",
+			"Google keeps what was deleted for 7 days, in which it can be brought back. Its interface is gcs.",
 	} {
 		if !strings.Contains(storage, part) {
 			t.Errorf("no agent reads %q in %s", part, storage)
