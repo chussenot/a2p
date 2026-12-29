@@ -143,13 +143,22 @@ func (r *renewal) renew(ctx context.Context, name, by string) error {
 	if err := r.write(ctx, name, "?dryRun=All", secret); err != nil {
 		return fmt.Errorf("nothing was renewed: %w", err)
 	}
+	former := c.id
 	c, err = r.rotate(ctx, c, by)
 	if err != nil {
 		return err
 	}
 	r.log.Info("renewed", "secret", name, "expires", c.expires)
 	for {
-		if secret, _, err = r.read(ctx, name); err == nil {
+		var there credential
+		if secret, there, err = r.read(ctx, name); err == nil {
+			switch there.id {
+			case c.id: // written, and the answer was lost
+				return nil
+			case former:
+			default: // whoever made this one has revoked ours
+				return fmt.Errorf("somebody put another token into the Secret while this one was on its way, and it stays")
+			}
 			if err = r.write(ctx, name, "", c.in(secret)); err == nil {
 				return nil
 			}

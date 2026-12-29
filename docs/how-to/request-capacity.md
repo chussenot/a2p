@@ -8,7 +8,7 @@ audience: users
 
 For the author of an agent. The same calls, against the real cluster, are in
 `scripts/e2e.py`. Every field, phase and code: [Capacity API](../reference/capacity-api.md).
-For a redis, postgresql, mysql, rabbitmq or kafka and its password: [Use a service from a pod](use-a-service.md).
+For a redis, postgresql, mysql, rabbitmq or kafka and its password: [Use a service from a pod](use-a-service.md). For a bucket: [Use object storage from a pod](use-object-storage.md).
 
 ## Before you start
 
@@ -78,7 +78,7 @@ decides.
 Look at the status and at the code, not at one of them: a refusal by a rule, such as
 `limit_exceeded` or `name_unavailable`, is a 200 whose `ucp.status` is `error`.
 
-If no answer comes, or a 503, send the same request again with the same key: it gives the same
+If no answer comes, or a 503, or a 502 with `Retry-After`, send the same request again with the same key: it gives the same
 receipt and there is still one merge request. `outcome_unknown` can also mean that the request is recorded and on its way: a new key
 would get `change_in_progress`. Take a new key only for a new request.
 
@@ -128,4 +128,4 @@ call --request POST "$a2p/v1/capacities/namespace.team-a/release" --header "Idem
 Everything in it is destroyed when the owner merges. It is over at `released`, for a cache sometimes only after 5 minutes: nothing is
 left, and any agent can take the name. You still see `released` when another one has done so.
 
-`in_use` means that attachments name it: [release them first](use-a-service.md#release-it).
+`in_use` means that attachments or accesses name it: [release them first](use-a-service.md#release-it).

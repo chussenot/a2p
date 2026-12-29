@@ -22,7 +22,7 @@ Terraform SHALL keep one state for each Capacity of format 2, in the backend of 
 - **THEN** its execution touches nothing of the first one, and fails when a resource of the first one is in its way
 
 ### Requirement: A request brings data and no code
-A job for Capacities SHALL read from the repository of requests only their JSON files. Root modules, providers and the program SHALL come from its image, pinned by digest. A file SHALL be checked before Terraform starts, and its values SHALL reach Terraform as values of variables only.
+A job for Capacities SHALL read from the repository of requests only their JSON files. Root modules, providers and the program SHALL come from its image, whose name in the definition of the jobs has a hash of its content. A file SHALL be checked before Terraform starts, and its values SHALL reach Terraform as values of variables only.
 
 #### Scenario: Branch with other jobs
 - **WHEN** a branch made with a2p's token has another pipeline file, or a Terraform file beside the request
@@ -110,7 +110,7 @@ An execution SHALL bring a Capacity to what the newest `main` says, whatever com
 - **THEN** nothing is made
 
 ### Requirement: The plan is on the merge request
-A merge request that adds, changes or removes a Capacity of Terraform SHALL have a job that shows Terraform's plan for it, with an identity that can write nothing. The job SHALL compare `main` with what merging would make of it, whatever files GitLab says are changed. Its state SHALL be reported as the plan of the change, and GitLab SHALL merge nothing whose plan did not succeed.
+A merge request that adds, changes or removes a Capacity of Terraform SHALL have a job that shows Terraform's plan for it, with an identity that can write nothing. The job SHALL compare `main` with what merging would make of it, whatever files GitLab says are changed. It SHALL refuse a file of another engine that a2p did not write. Its state SHALL be reported as the plan of the change, and GitLab SHALL merge nothing whose plan did not succeed.
 
 #### Scenario: Creation
 - **WHEN** a merge request adds the first file of a Capacity in the placement `local`
@@ -123,6 +123,10 @@ A merge request that adds, changes or removes a Capacity of Terraform SHALL have
 #### Scenario: Removal that GitLab does not show
 - **WHEN** the history of a branch says that it knows the file of another agent's Capacity and lacks it, so that its merge would remove the file though no commit and no diff does
 - **THEN** the plan names that Capacity, fails, and the request cannot be merged
+
+#### Scenario: File that another engine would take over with
+- **WHEN** a merge request adds a manifest below `capacity/` whose name, place or content is not what a2p writes, and in it the `uid` of a Capacity of Terraform
+- **THEN** the job names the file and fails
 
 #### Scenario: Title that asks for no pipeline
 - **WHEN** a merge request with `[skip ci]` in its title is merged

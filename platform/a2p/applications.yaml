@@ -113,6 +113,11 @@ spec:
       message: this project, repository, revision and path are not listed for this placement
     - expression: "object.spec.destination == {'server': 'https://kubernetes.default.svc'}"
       message: an Application of an agent is for this cluster, and its chart knows the namespace
+    # The name of the Application is that of the Capacity, and not its id, from which the names in a cloud are.
+    - expression: >-
+        oldObject == null || string(variables.values.?uid.orValue('')) ==
+        string(oldObject.spec.?source.?helm.?valuesObject.?uid.orValue(variables.values.?uid.orValue('')))
+      message: this is the file of another Capacity, which must be removed first
     # The text of a value goes into the manifests of the chart: it is one word.
     - expression: >-
         object.metadata.name == variables.known[0] + string(variables.values.?name.orValue('')) &&

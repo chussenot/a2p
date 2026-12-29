@@ -62,11 +62,13 @@ Then [open both kinds to an agent](offer-a-plan.md#open-it-to-an-agent).
 
 A later chart reaches the Capacities that exist [when you give it to them](roll-out-a-version.md#a-chart), and so do other settings.
 
-An offering has one module. When you change it from `terraform-aws`, new Capacities are made by Crossplane, and those that exist stay with Terraform until they are released.
+An offering has one module. When you change that of a storage from `terraform-aws`, new ones are made by Crossplane, and those that exist stay with Terraform until they are released. Keep the offering of `access` by `terraform-aws` until then, beside
+the new one: an access is made by the module of its storage.
 
 ## When something is wrong
 
-`dist/a2p capacity show` has the message of Crossplane. An agent does not read one that names the account or the placement. What Crossplane knows, for a storage called `stems`:
+`dist/a2p capacity show` has the message of Crossplane, as the agent reads it. One of a storage that names the account or the placement is replaced by `the owner has its message`: it is in the log of the server, in the line `crossplane`. What Crossplane knows, for a
+storage called `stems`:
 
 ```bash
 kubectl --context kind-a2p -n a2p-place-aws-dev-eu describe buckets.s3.aws.m.upbound.io a2p-os-stems
@@ -78,9 +80,16 @@ kubectl --context kind-a2p -n a2p-place-aws-dev-eu describe buckets.s3.aws.m.upb
 | `degraded`, with `AccessDenied` | The role lacks a right |
 | `degraded`, and `paused by the platform` | Remove the annotation `crossplane.io/paused` from the object |
 | `ready`, and `It was made again` | Somebody deleted the bucket, and Crossplane made an empty one. What it held is lost |
-| `failed` with `release_failed`, and `BucketNotEmpty` | Empty the bucket, with all versions, as an administrator of the account. The release then ends by itself. Until then its settings protect it |
+| `failed` with `release_failed`, and `BucketNotEmpty` | Wait until the former versions have expired, or [empty the bucket](empty-a-bucket.md). The release then ends by itself. Until then the bucket keeps its settings |
 | `failed` with `release_failed`, and two accounts or `the owner has its message` | The placement has the role of another account than the file: correct `account` in `platform/apps/placement-aws-dev-eu.yaml` |
 | `failed` with `release_failed`, and `never had it whole` | [Put it back](#a-release-without-a-proof) |
+| `drifted`, of an access whose namespace `is gone or belongs to another agent` | Have its agent release the access at once, or [release it yourself](read-the-history.md#release-the-capacity-of-an-agent-that-is-gone): the pods of the other agent could use the bucket |
+
+Nothing in a2p tells you of these:
+
+- **A change by hand that Crossplane set back between two looks of a2p.** It is in no phase and no event, only in the audit log of the account.
+- **A second policy that somebody gave to a role by hand.** Crossplane leaves it there. Terraform would find it and take it away.
+- **A file with the `uid` of another Capacity.** Crossplane takes over the bucket or the role that has the name, and does not compare its owner. Look at the `uid` in a merge request that a2p did not make.
 
 ## A release without a proof
 
@@ -104,8 +113,28 @@ kubectl --context kind-a2p -n a2p-jobs-aws-dev-eu create configmap a2p-UID \
 
 ## Upgrade the providers
 
-Change the version of the three packages in [`platform/aws-provider/provider.yaml`](../../platform/aws-provider/provider.yaml) together, and send the commit. The new version replaces the former one at once, and minor versions rename fields: try
-it first in the cluster of a placement whose loss does not matter, and read [the release notes](https://github.com/crossplane-contrib/provider-upjet-aws/releases).
+The new version replaces the former one at once, for every placement of the cluster, and minor versions rename fields. Do it first in the cluster of a placement whose loss does not matter.
+
+1. Read [the release notes](https://github.com/crossplane-contrib/provider-upjet-aws/releases) for the kinds that the charts use, which [`activation.yaml`](../../platform/aws-provider/activation.yaml) lists.
+2. Change the version of the three packages in [`platform/aws-provider/provider.yaml`](../../platform/aws-provider/provider.yaml) together, and check it:
+
+   ```bash
+   scripts/platform_test.sh && scripts/placement_test.sh
+   ```
+
+3. [Merge and send it](run-platform.md#change-what-runs). The packages are loaded with the push. The three of AWS must say `True` twice, with the new version:
+
+   ```bash
+   kubectl --context kind-a2p get providers.pkg.crossplane.io
+   ```
+
+4. See that what exists still works: each is `ready`, observed after the upgrade.
+
+   ```bash
+   dist/a2p capacity list
+   ```
+
+A field that the charts use has another name: change the charts, and [roll the new commit out](roll-out-a-version.md#a-chart). To go back, revert the commit and send it.
 
 ## After the loss of the cluster
 

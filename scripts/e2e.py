@@ -395,6 +395,7 @@ class Stage:
         self.server = self.profiles = None
         self.renamed, self.binary, self.tool = False, "dist/a2p", "dist/a2p"  # what serves, and what the administrator has
         self.keys, self.kills = [], 0  # kills: those that a call was waiting for
+        self.heard = threading.local()  # the headers of the latest answer, for the thread that asked
         self.database = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "a2p/database/e2e"
 
     def __enter__(self):
@@ -560,7 +561,7 @@ class Stage:
         if method != "GET":
             headers["Idempotency-Key"] = key or secrets.token_hex(16)
             self.keys.append(headers["Idempotency-Key"])
-        status, text, _ = request(method, f"{url or self.url}/v1{path}", headers, json.dumps(body).encode() if body is not None else None, self.trust)
+        status, text, self.heard.headers = request(method, f"{url or self.url}/v1{path}", headers, json.dumps(body).encode() if body is not None else None, self.trust)
         self.answers.append(text)
         return status, json.loads(text), text
 
@@ -2463,6 +2464,11 @@ def placements(stage):
     forged["operation"] = {"sync": {"revision": "a2p/redis/e2e-far"}}
     said = applied(forged)
     check(f"with an operation that a server-side apply brings it is refused: {said}", member in said, said)
+    forged = json.loads(json.dumps(there))
+    values = forged["spec"]["source"]["helm"]["valuesObject"]
+    values["uid"] = values["uid"][:-1] + ("0" if values["uid"][-1] != "0" else "1")
+    said = applied(forged)
+    check(f"with another uid it is refused: {said}", "is the file of another Capacity" in said, said)
     for what, name, parent in ("one of the platform", "a2p-groups", "a2p-placement-local-b"), ("one of another placement", "a2p-redis-e2e-near", "a2p-placement-local-b"), \
             ("one that nobody delivers", "a2p-redis-e2e-none", ""), ("one of an unknown parent", "a2p-redis-e2e-none", "a2p-none"):
         said = tried(lambda *_: None, name, parent)
@@ -2625,9 +2631,13 @@ class Load:
         began = time.monotonic()
         try:
             status, answer, _ = call()
+            code = answer.get("code", "")
+            if status in (502, 503) and not self.stage.heard.headers["Retry-After"]:
+                code += " without a time to try again"
         except OSError as error:
-            status, answer = 0, {"code": str(error)}
-        self.tries.setdefault(who, []).append((began, 0 < status < 500 or answer.get("code") == "outcome_unknown", f"{status} {answer.get('code', '')}"))
+            status, answer = 0, {}
+            code = str(error)
+        self.tries.setdefault(who, []).append((began, 0 < status < 500 or answer.get("code") == "outcome_unknown", f"{status} {code}"))
         return self.tries[who][-1]
 
     def read(self, agent):
@@ -2846,7 +2856,7 @@ def operation(stage):
             watched += [former["token"], now["token"]]
             check("agents read all the time", load.interrupted("reads") == (0, []), load.interrupted("reads"))
             longest, failed = load.interrupted("writes")
-            check(f"{len(failed)} new requests were refused, for {longest:.0f} s at most", longest <= 120 and {f.split(": ")[1] for f in failed} <= {"503 upstream_unavailable"}, (longest, failed))
+            check(f"{len(failed)} new requests were refused, for {longest:.0f} s at most", longest <= 120 and {f.split(": ")[1] for f in failed} <= {"502 upstream_refused", "503 upstream_unavailable"}, (longest, failed))
             load.kept()
 
         say("--- another chart")
@@ -3058,9 +3068,9 @@ def upgrade(stage):
     before, stage.tool = {i: show(i) for i in wanted}, this
     stage.a2p("migrate", command="database")
     now = {i: show(i) for i in wanted}
-    made_by = {i: (now[i].pop("module"), now[i].pop("format")) for i in wanted}
+    made_by = {i: tuple(now[i].pop(member) for member in ("module", "format", "placement")) for i in wanted}
     engines = {"namespace": "terraform", "gitlab-group": "crossplane"}
-    check(f"each has the module of its kind: {made_by}", made_by == {i: (engines.get(i.split(".")[0], "argocd"), 1) for i in wanted})
+    check(f"each has the module of its kind, in the only place there was: {made_by}", made_by == {i: (engines.get(i.split(".")[0], "argocd"), 1, "local") for i in wanted})
     check("nothing else has changed", all({**now[i], "observed_at": ""} == {**before[i], "observed_at": ""} for i in wanted), (before, now))
     wanted["cache.e2e-d"] = {"memory_mib": 32}
     create("cache.e2e-d")
@@ -5074,8 +5084,10 @@ def crossplane_aws_offline(stage):
         say("--- a place in an account")
         active = [name for name in installed_by("aws.m.upbound.io") if re.search(r"\.(s3|iam)\.", name)]
         check("only what the charts make is active", active == sorted(sum(MANAGED.values(), [])), active)
-        gitlab = installed_by("gitlab.m.crossplane.io")
-        check(f"nor is all of GitLab: {len(gitlab)} kinds", GROUPS in gitlab and "projects.projects.gitlab.m.crossplane.io" not in gitlab, gitlab)
+        # Not the definitions of GitLab: a kind that was active once stays so, as in a cluster from before these policies.
+        policies = json.loads(kubectl("get", "managedresourceactivationpolicies", "-o", "json"))["items"]
+        named = sorted(name for policy in policies for name in policy["spec"]["activate"])
+        check("and no policy activates anything else, of any provider", named == sorted([GROUPS, *active]), named)
 
         def refusal(*command, typed=None):
             done = subprocess.run(["kubectl", "--context", CONTEXT, *command], input=typed, text=True, capture_output=True)

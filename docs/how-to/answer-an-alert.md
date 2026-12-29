@@ -42,7 +42,7 @@ Until then the phase becomes `unknown` with the reason `evidence_stale`. The res
 
 ## A2pCapacityIsStuck
 
-The request was merged, and its engine is not at its end. The labels name the kind, the module and the placement.
+The request was merged, and its engine is not at its end. In `reconciling` the resource was `ready` once and is being changed, or its engine does not say that it is well. The labels name the kind, the module and the placement.
 
 ```bash
 dist/a2p capacity list             # which one: the phase, and since when it was observed
@@ -56,6 +56,8 @@ dist/a2p capacity list             # which one: the phase, and since when it was
 | `argocd` | [Its Application](run-the-server.md#repair-a-capacity-that-failed): a pod that is not scheduled, a volume that is not made |
 | `crossplane` | The conditions of its managed resource, and [Crossplane's token](run-platform.md#renew-the-tokens) |
 | `crossplane-aws` | [What AWS answered](make-with-crossplane-on-aws.md#when-something-is-wrong) |
+
+A release that failed does not raise this alert, for example of [a bucket that is not empty](empty-a-bucket.md). Look for `release_failed` in `dist/a2p capacity list` from time to time.
 
 A release that takes days usually waits for something in the namespace that somebody else made, or for a [service that an attachment still needs](run-the-server.md#end-an-attachment-that-cannot-be-removed).
 

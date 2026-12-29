@@ -22,7 +22,7 @@ scripts/gitlab.sh backup main.bundle       # what must exist
 
 Take both together, in this order, regularly, and keep them elsewhere: what was merged in between is then on `main`, from where the import takes it. `scripts/platform.sh down` takes both; `scripts/kind.sh down` takes none.
 
-The cluster also saves the database [every night](run-the-database.md#back-up-and-restore), beside it: `scripts/database.sh fetch FILE`.
+The cluster also saves the database [every night](run-the-database.md#back-up-and-restore), beside it: `scripts/database.sh fetch FILE` takes the latest copy, and one from before the loss [by its name](run-the-database.md#back-up-and-restore).
 
 ## Which one is lost
 
@@ -44,7 +44,7 @@ The cluster also saves the database [every night](run-the-database.md#back-up-an
 
 ## The whole cluster
 
-1. Start the platform with the saved `main`. Argo CD and the pipeline make every resource again, empty: what was *in* a cache, a service or a namespace is gone.
+1. Start the platform with the saved `main`. Argo CD and the pipeline make every resource again, empty: what was *in* a cache, a service or a namespace is gone. What is in AWS was not lost: Terraform has its states there, and Crossplane [takes it over](make-with-crossplane-on-aws.md#after-the-loss-of-the-cluster).
 
    ```bash
    GITLAB_MAIN=main.bundle scripts/platform.sh up
@@ -72,7 +72,7 @@ The cluster also saves the database [every night](run-the-database.md#back-up-an
 
 ## What nobody can bring back
 
-- What was in a cache or a service of an agent: a2p backs up none.
+- What was in a cache, a service or a bucket of an agent: a2p backs up none.
 - Requests that were neither merged nor in a backup of the database. The agents ask again.
 - Merge requests and their comments, once GitLab's volume is lost. Their numbers, times and authors are in the database.
 - The history since the last backup of the database, except each Capacity's last request, which is on `main`.

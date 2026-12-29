@@ -1,6 +1,7 @@
 package crossplane
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -105,6 +106,8 @@ func (aws) Render(o runplane.Order) ([]byte, error) {
 	return argocd.RenderChart(o, "access-aws", v)
 }
 
+// Parse takes the account and the region from the file for who does not know the placement, as the program that compares all
+// files of a merge request.
 func (m aws) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
 	var owner string
 	var parameters capacity.Parameters
@@ -113,7 +116,7 @@ func (m aws) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
 	if at.Kind.Name == "access" {
 		var v accessValues
 		owner, at.Settings.Placement, err = argocd.ReadChart(content, &v)
-		at.UID, at.Settings.Service = v.UID, v.ServiceUID
+		at.UID, at.Settings.Service, at.Placement.Account = v.UID, v.ServiceUID, cmp.Or(at.Placement.Account, v.Account)
 		parameters = capacity.Parameters{"service": capacity.ID(storages, v.Service), "namespace": v.Namespace, "service_account": v.ServiceAccount, "role": v.Role}
 		if runplane.NameOnAWS(at, v.ServiceUID) == "" {
 			err = errors.Join(err, errors.New("the file has no id of the storage"))
@@ -122,6 +125,7 @@ func (m aws) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
 		var v storageValues
 		owner, at.Settings.Placement, err = argocd.ReadChart(content, &v)
 		at.UID, at.Settings.Offering = v.UID, capacity.Parameters{expiry: v.ExpireNoncurrentDays}
+		at.Placement.Account, at.Placement.Region = cmp.Or(at.Placement.Account, v.Account), cmp.Or(at.Placement.Region, v.Region)
 		parameters = capacity.Parameters{"plan": v.Plan}
 	}
 	if runplane.NameOnAWS(at, at.UID) == "" {

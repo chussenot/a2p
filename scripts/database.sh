@@ -15,8 +15,8 @@
 #   scripts/database.sh drop NAME   remove it with its files, or one that a restore replaced;
 #                               never `a2p`
 #   scripts/database.sh backup FILE   write a copy of the database to FILE, while servers work
-#   scripts/database.sh fetch FILE   write the latest copy that the cluster made by itself, every night,
-#                               to FILE (platform/a2p-database/backup.yaml)
+#   scripts/database.sh fetch FILE [COPY]   write a copy that the cluster made by itself, every night, to
+#                               FILE (platform/a2p-database/backup.yaml): the latest, or the one named COPY
 #   scripts/database.sh restore FILE   replace the database by the copy, and keep the former one as
 #                               NAME_before_TIME until it is dropped. Refused while anyone is
 #                               connected: stop the servers first
@@ -220,7 +220,7 @@ case "${1:-}" in
     echo "the database $name is in $file"
     ;;
   fetch)
-    file="${2:?usage: scripts/database.sh fetch FILE}"
+    file="${2:?usage: scripts/database.sh fetch FILE [COPY]}"
     name="${A2P_DATABASE:-a2p}"
     check_database "$name"
     k delete pod a2p-fetch --ignore-not-found >/dev/null # of one that was interrupted
@@ -247,13 +247,16 @@ spec:
   volumes: [{name: backups, persistentVolumeClaim: {claimName: a2p-backups}}]
 YAML
     k wait --for=condition=Ready pod/a2p-fetch --timeout=2m >/dev/null
-    latest="$(k exec a2p-fetch -- find /backups -name "$name-2*.dump" | sort | tail -n 1)"
-    [ -n "$latest" ] || fail "the cluster made no copy of $name yet"
-    k exec a2p-fetch -- cat "$latest" >"$file.new"
+    copies="$(k exec a2p-fetch -- find /backups -name "$name-2*.dump" | sed 's,.*/,,' | sort)"
+    [ -n "$copies" ] || fail "the cluster made no copy of $name yet"
+    copy="${3:-$(tail -n 1 <<<"$copies")}"
+    grep -qxF -- "$copy" <<<"$copies" || fail "there is no copy $copy. The cluster has:"$'\n'"$copies"
+    k exec a2p-fetch -- cat "/backups/$copy" >"$file.new"
     # Read to its end, as above. Not in the database's pod, which may be what is lost.
-    k exec -i a2p-fetch -- pg_restore --file=/dev/null <"$file.new" || fail "what came of $latest is not whole: $file was not written"
+    k exec -i a2p-fetch -- pg_restore --file=/dev/null <"$file.new" || fail "what came of $copy is not whole: $file was not written"
     mv -f "$file.new" "$file"
-    echo "${latest##*/} is in $file"
+    echo "$copy is in $file. The cluster has:"
+    echo "$copies"
     ;;
   restore)
     file="${2:?usage: scripts/database.sh restore FILE}"

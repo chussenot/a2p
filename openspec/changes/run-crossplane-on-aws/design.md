@@ -111,7 +111,7 @@ A full bucket keeps `Bucket` in deletion with `Synced=False`. That is a refusal 
 | A line of `platform/a2p/applications.yaml` | The charts, the project and the revision that a requested Application may name |
 | `platform/access-aws/files/issuers/NAME` | Whose tokens the roles trust |
 
-- **Activation.** Crossplane's chart activates every kind of every provider, by a policy called `default`, and policies add up. So the chart activates none, and each provider's directory has a policy: `platform/gitlab-provider/activation.yaml` keeps the name `default`, which Argo CD then takes over, and `platform/aws-provider/activation.yaml` has the eight.
+- **Activation.** Crossplane's chart activates every kind of every provider, by a policy called `default`, and policies add up. So the chart activates none, and each provider's directory has a policy: `platform/gitlab-provider/activation.yaml` keeps the name `default`, which Argo CD then takes over, and `platform/aws-provider/activation.yaml` has the eight. A kind that was active once stays so (`state cannot be changed once it becomes Active`): a cluster from before keeps the definitions of GitLab that it has, and a new one gets the one that is used.
 - **Nothing runs in `a2p-place-NAME`.** A quota of no pod, no job and no Secret holds also for whoever has rights in every namespace, as Argo CD has.
 - **Both namespaces stay** when their Application goes: what is in them stands for what is in the cloud, or proves that it is gone.
 - **`scripts/platform.sh down`** removes every Application, and with them what they made. As long as one is in an account of AWS, it stops before it removes anything.
@@ -147,7 +147,8 @@ Beside the table of `add-object-storage-on-aws`, which this engine must pass too
 |---|---|
 | A requested Application with a `ProviderConfig`, a `Secret` or another namespace | `AppProject` |
 | A managed resource that names the `ProviderConfig` of another placement | It is namespaced |
-| A merged file has the `uid` of another Capacity, and another owner | For one that this cluster made, the ConfigMap. For one that Terraform made, only the check of all files in the merge request (`run-terraform-per-capacity`) and the review: Crossplane takes over what has the name and compares no owner. The documentation says so |
+| A merged file has the `uid` of another Capacity, and another owner | For one that this cluster made, the ConfigMap. For one that Terraform made, only the check of all files in the merge request (`run-terraform-per-capacity`), which refuses a file that a2p did not write, and the review: Crossplane takes over what has the name and compares no owner. The documentation says so |
+| A merged commit changes the `uid` in the file of a Capacity, all of it or the end that is in no name of AWS | The admission policy: an Application keeps its `uid` |
 | a2p reads a connection Secret | It has `get` on the managed kinds, and on ConfigMaps in the namespaces for jobs, only |
 | A pod of the cluster asks for the placement's ServiceAccount token | RBAC: only the provider may, by name |
 

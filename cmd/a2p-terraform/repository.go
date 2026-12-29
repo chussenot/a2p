@@ -184,7 +184,7 @@ type tree struct {
 
 // modules are those whose files can name a Capacity. They read here and ask nobody.
 var modules = func() *runplane.Registry {
-	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil), crossplane.New(nil), terraform.New(nil))
+	r, err := runplane.NewRegistry(capacity.Kinds(), nil, nil, argocd.New(nil), crossplane.New(nil), crossplane.NewAWS(nil), terraform.New(nil))
 	if err != nil {
 		panic(err) // the same for every start: a test finds it
 	}
@@ -281,6 +281,23 @@ func (t tree) twice(paths []string) (faults error) {
 		}
 	}
 	return faults
+}
+
+// foreign says which files of the other engines, among these, a2p did not write. An engine can apply more than this program
+// reads: Argo CD takes every manifest below its directory, whatever its name is.
+func (t tree) foreign(ctx context.Context, r repository, commit string, paths []string) (faults, err error) {
+	out, err := r.git(ctx, "", "ls-tree", "-r", "-z", "--name-only", commit, "--", runplane.Root+"/")
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range split(out) {
+		if !slices.Contains(paths, file) || path.Base(file) == "README.md" || terraform.IsModule(strings.Split(file, "/")[1]) ||
+			slices.ContainsFunc(t.entries, func(e entry) bool { return e.path == file && e.uid != "" }) {
+			continue
+		}
+		faults = errors.Join(faults, fmt.Errorf("%s is not a file that a2p writes, and its engine could apply it", file))
+	}
+	return faults, nil
 }
 
 func id(e entry) string {

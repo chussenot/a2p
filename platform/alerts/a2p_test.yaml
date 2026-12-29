@@ -31,6 +31,14 @@ tests:
               summary: Nobody looked at a Capacity of the module terraform for 7m 0s.
               page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pobservationstandsstill
 
+  # Every day a pipeline makes new evidence, which is 24 hours and 40 minutes old before the next one has its own.
+  - interval: 20m
+    input_series:
+      - {series: 'a2p_evidence_age_seconds{module="terraform-aws", placement="cloud"}', values: '0+1200x74 2400+1200x72 2400+1200x72'}
+      - {series: 'a2p_evidence_max_age_seconds{placement="cloud"}', values: '93600x230'}
+    promql_expr_test:
+      - {expr: 'count_over_time(ALERTS{alertname="A2pEvidenceGetsOld"}[70h])', eval_time: 70h, exp_samples: []}
+
   # Each placement has its own age: that of cloud allows a week, that of local 26 hours.
   - interval: 1h
     input_series:
@@ -39,19 +47,20 @@ tests:
       - {series: 'a2p_evidence_max_age_seconds{placement="local"}', values: '93600x30'}
       - {series: 'a2p_evidence_max_age_seconds{placement="cloud"}', values: '604800x30'}
     alert_rule_test:
-      - {alertname: A2pEvidenceGetsOld, eval_time: 20h, exp_alerts: []}
+      - {alertname: A2pEvidenceGetsOld, eval_time: 24h, exp_alerts: []}
       - alertname: A2pEvidenceGetsOld
-        eval_time: 21h
+        eval_time: 25h
         exp_alerts:
           - exp_labels: {severity: ticket, module: terraform, placement: local}
             exp_annotations:
-              summary: The evidence about a Capacity of terraform in local is 21h 0m 0s old. Its phase becomes unknown soon.
+              summary: The evidence about a Capacity of terraform in local is 1d 1h 0m 0s old. Its phase becomes unknown soon.
               page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pevidencegetsold
 
   # An owner may take days to merge, and an agent may leave a failure as it is.
   - interval: 1h
     input_series:
       - {series: 'a2p_oldest_seconds{kind="redis", module="argocd", placement="local", phase="provisioning"}', values: '0+3600x30'}
+      - {series: 'a2p_oldest_seconds{kind="redis", module="argocd", placement="local", phase="reconciling"}', values: '0+3600x30'}
       - {series: 'a2p_oldest_seconds{kind="redis", module="argocd", placement="local", phase="releasing"}', values: '0+3600x30'}
       - {series: 'a2p_oldest_seconds{kind="redis", module="argocd", placement="local", phase="requested"}', values: '0+3600x30'}
       - {series: 'a2p_oldest_seconds{kind="redis", module="argocd", placement="local", phase="failed"}', values: '0+3600x30'}
@@ -59,13 +68,13 @@ tests:
       - {expr: 'ALERTS{alertname="A2pCapacityIsStuck"}', eval_time: 1h, exp_samples: []}
       - expr: count(ALERTS{alertname="A2pCapacityIsStuck"}) by (phase)
         eval_time: 2h
-        exp_samples: [{labels: '{phase="provisioning"}', value: 1}]
+        exp_samples: [{labels: '{phase="provisioning"}', value: 1}, {labels: '{phase="reconciling"}', value: 1}]
       - expr: count(ALERTS{alertname="A2pCapacityIsStuck"}) by (phase)
         eval_time: 24h
-        exp_samples: [{labels: '{phase="provisioning"}', value: 1}]
+        exp_samples: [{labels: '{phase="provisioning"}', value: 1}, {labels: '{phase="reconciling"}', value: 1}]
       - expr: count(ALERTS{alertname="A2pCapacityIsStuck"}) by (phase)
         eval_time: 25h
-        exp_samples: [{labels: '{phase="provisioning"}', value: 1}, {labels: '{phase="releasing"}', value: 1}]
+        exp_samples: [{labels: '{phase="provisioning"}', value: 1}, {labels: '{phase="reconciling"}', value: 1}, {labels: '{phase="releasing"}', value: 1}]
 
   # A projected token has an hour at most, and is not renewed 7 days before.
   - interval: 1m
