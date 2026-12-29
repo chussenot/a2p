@@ -63,10 +63,14 @@ func listed(words []string) string {
 	return strings.Join(words[:last], ", ") + " and " + words[last]
 }
 
-// reasonIn translates the one reason that names a system.
+// reasonIn translates the reasons that name a system.
 func reasonIn(version, reason string) string {
-	if neutral(version) && reason == "kubernetes_unavailable" {
+	switch {
+	case !neutral(version):
+	case reason == "kubernetes_unavailable":
 		return "provider_unavailable"
+	case reason == gitlabRefused:
+		return "change_refused"
 	}
 	return reason
 }
@@ -133,9 +137,10 @@ func executionIn(version string, r *store.Request) any {
 	return map[string]any{"pipeline": r.PipelineID, "url": r.PipelineURL}
 }
 
-// eventIn is an event of the history. Its data has more than the agent may read.
-func eventIn(version string, e *store.Event) pastEvent {
-	past := pastEvent{ID: e.ID, At: timestamp(e.At), Type: e.Type, Request: e.RequestID, From: e.PreviousState, To: e.NewState}
+// eventIn is an event of the history, and whether it has something to say in this version. Its data has more than the
+// agent may read.
+func eventIn(version string, e *store.Event) (past pastEvent, says bool) {
+	past = pastEvent{ID: e.ID, At: timestamp(e.At), Type: e.Type, Request: e.RequestID, From: e.PreviousState, To: e.NewState}
 	var data struct {
 		Reason     string               `json:"reason"`
 		Conditions []capacity.Condition `json:"conditions"`
@@ -146,8 +151,9 @@ func eventIn(version string, e *store.Event) pastEvent {
 	if len(data.Conditions) > 0 {
 		past.Conditions = conditionsIn(version, data.Conditions)
 	}
-	if !neutral(version) {
-		past.Source, past.Resources = &e.Source, data.Resources
+	if neutral(version) {
+		return past, len(data.Resources) == 0 || e.PreviousState != nil || e.NewState != nil || past.Reason != "" || past.Conditions != nil
 	}
-	return past
+	past.Source, past.Resources = &e.Source, data.Resources
+	return past, true
 }

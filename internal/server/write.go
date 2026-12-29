@@ -492,10 +492,9 @@ func (s *Server) checkPolicy(w *write, latest *store.Request) error {
 	if !ok {
 		return errForbidden
 	}
-	version := "" // a change can keep a service of a later kind
+	version := w.call.version
 	plans, values := s.modules.Plans(w.kind), policy.Values
 	if w.action == capacity.Create {
-		version = w.call.version
 		values = map[string][]string{}
 		maps.Copy(values, policy.Values)
 		offered, _ := s.modules.Parameters(w.kind, w.agent.Policy)
@@ -505,8 +504,13 @@ func (s *Server) checkPolicy(w *write, latest *store.Request) error {
 			}
 		}
 	} else if latest != nil && latest.AgentID == w.agent.ID { // a plan that nobody offers any more is still that of what exists
-		plan, _ := targetOf(w.kind, w.name, latest).parameters["plan"].(string)
+		former := targetOf(w.kind, w.name, latest).parameters
+		plan, _ := former["plan"].(string)
 		plans = append(plans, plan)
+		var service string
+		if json.Unmarshal(w.raw["service"], &service) == nil && former["service"] == service {
+			version = "" // it keeps its service, though that can be of a later kind
+		}
 	}
 	parameters, problems := w.kind.Check(version, w.raw, plans...)
 	if len(problems) == 0 && w.action == capacity.Create {

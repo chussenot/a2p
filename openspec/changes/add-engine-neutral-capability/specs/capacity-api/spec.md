@@ -7,10 +7,14 @@ In `2027-01-01`, no member of an answer SHALL name an engine, a module, a placem
 
 #### Scenario: Execution of any engine
 - **WHEN** the owner reads in `2027-01-01` the history of a Capacity that Argo CD made, and of one that a pipeline made
-- **THEN** the request of each has an `execution` with an `id`, `began_at` and `ended_at`
+- **THEN** the request of each has an `execution` with an `id`, and with `began_at` and `ended_at` once its engine told them
+
+#### Scenario: Event with resources alone
+- **WHEN** an observation found another state of a resource and nothing else, and the history is read in `2027-01-01`
+- **THEN** its event is left out, as it would say nothing, and `next` is as in the former versions
 
 ### Requirement: One state in every version
-Phases, conditions and outcomes SHALL be the same in every version. So SHALL the reasons, but for the one that names a system: `kubernetes_unavailable` is `provider_unavailable` in `2027-01-01`.
+Phases, conditions and outcomes SHALL be the same in every version. So SHALL the reasons, but for those that name a system: in `2027-01-01`, `kubernetes_unavailable` is `provider_unavailable`, and `gitlab_refused` is `change_refused`. What another requirement says of `2026-12-25` SHALL hold in `2027-01-01` too, unless one says otherwise.
 
 #### Scenario: Three clients
 - **WHEN** three agents whose profiles declare one version each inspect Capacities of the same kind and state
@@ -20,19 +24,23 @@ Phases, conditions and outcomes SHALL be the same in every version. So SHALL the
 - **WHEN** the Kubernetes API does not answer, and three agents whose profiles declare one version each inspect a Capacity
 - **THEN** the phase is `unknown` for each, with the reason `kubernetes_unavailable` in the two former versions and `provider_unavailable` in `2027-01-01`, there, in its condition and in its history
 
+#### Scenario: Request that GitLab refused for good
+- **WHEN** a request was given up because GitLab refused it, and its history is read in `2026-12-25` and in `2027-01-01`
+- **THEN** the reason of the request and of its event is `gitlab_refused` in the first and `change_refused` in the second
+
 #### Scenario: Former versions
 - **WHEN** the operations are used in `2026-12-24` and `2026-12-25` as before this version existed
 - **THEN** the answers have the same members and values
 
 ### Requirement: Plans are described
-In `2027-01-01`, the parameter `plan` of a kind SHALL have, for each value the agent may use, a description of what it promises, and the region and the residency of its data when its placement has them. They SHALL be those of the placement that a request of this agent would get now.
+In `2027-01-01`, the parameter `plan` of a kind SHALL have, for each value the agent may use, a description of what it promises, and the region and the residency of its data when its placement has them. They SHALL be those of the placement that a request of this agent would get now. What other requirements ask of the description of `plan` SHALL be in the descriptions of the plans and of the kind.
 
 #### Scenario: Two agents, two regions
 - **WHEN** an offering has two placements and the policies of two agents allow one each
 - **THEN** each agent sees the region of its own, and nothing of the other
 
 ### Requirement: One form for a connection
-In `2027-01-01`, a `connection` SHALL have an `interface`, and `attributes` with strings and whole numbers, or for an attachment the reference `secret`. The description of the kind SHALL name the interface and the attributes. A kind SHALL say with `connects_by` whether it is used through an `attachment` or through `access`, or have no such member. There SHALL be no credential in a connection.
+In `2027-01-01`, a `connection` SHALL have an `interface`, and `attributes` with strings and whole numbers, or for an attachment the reference `secret`. The description of a kind whose connection has attributes SHALL name them and the interface; that of an attachment is the interface of its service. A kind SHALL say with `connects_by` whether it is used through an `attachment` or through `access`, or have no such member. There SHALL be no credential in a connection.
 
 #### Scenario: Service
 - **WHEN** the owner inspects `redis.orders`

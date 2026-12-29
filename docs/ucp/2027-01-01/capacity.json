@@ -573,7 +573,7 @@
           }
         }
       },
-      "anyOf": [{ "required": ["attributes"] }, { "required": ["secret"] }],
+      "oneOf": [{ "required": ["attributes"] }, { "required": ["secret"] }],
       "examples": [
         { "interface": "redis", "attributes": { "host": "redis.a2p-redis-orders.svc", "port": 6379 } },
         {
@@ -716,7 +716,7 @@
           "items": { "$ref": "#/$defs/past_request" }
         },
         "events": {
-          "description": "One page, the newest first.",
+          "description": "One page, the newest first. It can have fewer than the limit, or none, and next all the same.",
           "type": "array",
           "maxItems": 100,
           "items": { "$ref": "#/$defs/past_event" }

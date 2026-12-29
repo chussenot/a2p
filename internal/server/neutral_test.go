@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chussenot/a2p/internal/ucp"
 )
@@ -188,6 +190,48 @@ func TestNeutralAnswers(t *testing.T) {
 	if a := read(ucp.Version20270101, teamA+"/history"); !strings.Contains(a.raw, "provider_unavailable") {
 		t.Errorf("its history does not say why: %s", a.raw)
 	}
+
+	// The begin and the end of an execution, and an event that only former versions can tell.
+	w.exec("UPDATE request SET run_began_at = '2026-12-24T10:01:00Z', run_ended_at = '2026-12-24T10:01:30Z' WHERE run_id = $1", jsonText(former[0].(map[string]any)["pipeline"]))
+	count := func(version string) int {
+		return len(read(version, teamA+"/history").body["history"].(map[string]any)["events"].([]any))
+	}
+	before, beforeLater := count(ucp.Version20261225), count(ucp.Version20270101)
+	w.exec(`INSERT INTO event (actor_type, actor_id, recorded_by, agent_id, capacity_uid, type, category, source, data)
+		SELECT 'system', 'a2p', 'a2p', agent_id, uid, 'capacity.observed', 'provider_observation', 'kubernetes', '{"resources":[{"kind":"Namespace","name":"x","state":"absent"}]}' FROM capacity WHERE name = 'team-a' AND agent_id = $1`, w.id("alice"))
+	if after, afterLater := count(ucp.Version20261225), count(ucp.Version20270101); after != before+1 || afterLater != beforeLater {
+		t.Errorf("with an event of resources alone, the history has %d events, before %d, and %d in 2027-01-01, before %d", after, before, afterLater, beforeLater)
+	}
+	_, later = compared(teamA+"/history", "execution", "events")
+	said(later[len(later)-1], `{"began_at":"2026-12-24T10:01:00Z","ended_at":"2026-12-24T10:01:30Z","id":`+jsonText(jsonText(former[0].(map[string]any)["pipeline"]))+`}`)
+
+	// Nobody has looked for long: a former reason in a message is of the version too.
+	w.exec("UPDATE capacity SET observed_at = now() - interval '190 seconds'")
+	for version, reason := range map[string]string{ucp.Version20261225: "kubernetes_unavailable", ucp.Version20270101: "provider_unavailable"} {
+		if a := read(version, teamA); a.phase() != "unknown observation_stale" || !strings.Contains(a.raw, "with the reason "+reason) {
+			t.Errorf("%s says of an old observation: %s", version, a.raw)
+		}
+	}
+}
+
+// GitLab refuses a request for good: each version has its own word for it, in the request and in its event.
+func TestRefusedInEachVersion(t *testing.T) {
+	w := newWorld(t)
+	w.gitlab.set(on(http.MethodPost, mergeRequestCall, 400), nil)
+	w.server.requestLimit = 450 * time.Millisecond
+	w.want(w.create("alice", 1), 503, "outcome_unknown")
+	w.exec("UPDATE request SET refused_since = now() - interval '5 minutes', refusals = 5")
+	w.server.requestLimit = 45 * time.Second
+	w.deliver(1)
+	w.wantRequest("not_submitted gitlab_refused merge_request_refused")
+	for version, reason := range map[string]string{ucp.Version20261224: "gitlab_refused", ucp.Version20261225: "gitlab_refused", ucp.Version20270101: "change_refused"} {
+		declare(t, version)
+		w.server = w.start()
+		requests, events := w.past("alice", "")
+		if said := fmt.Sprint(events); requests[0]["reason"] != reason || !strings.Contains(said, "reason:"+reason) {
+			t.Errorf("%s has the request %v and the events %s", version, requests[0], said)
+		}
+	}
 }
 
 func jsonText(v any) string {
@@ -233,6 +277,12 @@ func TestKindAfterTheNeutralVersion(t *testing.T) {
 	w.want(hidden, 200, "invalid_parameters")
 	if hidden.raw != unknown.raw || hidden.message()["path"] != "$.parameters.service" {
 		t.Errorf("a service of a later kind is answered\n%s\nand one of no kind\n%s", hidden.raw, unknown.raw)
+	}
+	other := func(service string) reply {
+		return w.send("alice", http.MethodPut, capacities+"/attachment.y", strings.Replace(rotation(2), "redis.orders", service, 1), 14)
+	}
+	if hidden, unknown := other("later.z"), other("nosuchkind.z"); hidden.code() != "invalid_parameters" || hidden.raw != unknown.raw {
+		t.Errorf("a change to a service of a later kind is answered\n%s\nand one to one of no kind\n%s", hidden.raw, unknown.raw)
 	}
 	// Its credential can still be replaced.
 	w.want(w.send("alice", http.MethodPut, capacities+"/attachment.y", strings.Replace(rotation(2), "redis.orders", "later.x", 1), 13), 202, "")

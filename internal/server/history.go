@@ -84,7 +84,9 @@ func (s *Server) history(ctx context.Context, r request) (answer, error) {
 		requests = append(requests, describeRequest(r.call.version, &asked[i]))
 	}
 	for i := range happened {
-		events = append(events, eventIn(r.call.version, &happened[i]))
+		if e, says := eventIn(r.call.version, &happened[i]); says {
+			events = append(events, e)
+		}
 	}
 	body["requests"], body["events"] = requests, events
 	return answer{status: http.StatusOK, body: map[string]any{"history": body}}, nil

@@ -19,7 +19,7 @@ A kind:
 A Capacity:
 
 ```json
-{"id": "redis.orders", "kind": "redis", "name": "orders", "owner": "alice", "phase": "ready", "reason": "ready",
+{"id": "redis.orders", "kind": "redis", "name": "orders", "owner": "alice", "phase": "ready", "reason": "observed",
  "parameters": {"plan": "small"},
  "conditions": [{"type": "Accepted", "status": "True", "reason": "on_main", "message": "…"}, …],
  "connection": {"interface": "redis", "attributes": {"host": "redis.a2p-redis-orders.svc", "port": 6379}},
@@ -33,6 +33,7 @@ An attachment to it has `{"interface": "redis", "secret": {"namespace": "…", "
 | Kinds | 3 | 9 | 9, and each later one |
 | `provisioner`, `source`, `resources` | yes | yes | no |
 | Kubernetes does not answer | `kubernetes_unavailable` | the same | `provider_unavailable` |
+| GitLab refused a request for good, in the history | `gitlab_refused` | the same | `change_refused` |
 | `values`, `immutable` | no | yes | yes |
 | Way to connect | – | `attachable` | `connects_by` |
 | `connection` | – | two closed forms | one open form |

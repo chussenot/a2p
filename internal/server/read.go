@@ -298,7 +298,7 @@ func (s *Server) inspect(ctx context.Context, r request) (answer, error) {
 	if o.Stale() {
 		for i, c := range conditions {
 			conditions[i].Status, conditions[i].Reason = "Unknown", reason
-			conditions[i].Message = fmt.Sprintf("Not observed since %s. It was %s then, with the reason %s: %s", timestamp(o.ObservedAt), c.Status, c.Reason, c.Message)
+			conditions[i].Message = fmt.Sprintf("Not observed since %s. It was %s then, with the reason %s: %s", timestamp(o.ObservedAt), c.Status, reasonIn(r.call.version, c.Reason), c.Message)
 		}
 	}
 	body := map[string]any{

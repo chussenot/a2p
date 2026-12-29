@@ -83,6 +83,13 @@ func TestPlansOfTwoAgents(t *testing.T) {
 	if alice, bob := fmt.Sprint(plans("alice")), fmt.Sprint(plans("bob")); alice != "[small tiny]" || bob != "[small medium]" {
 		t.Errorf("alice reads %s, and bob %s", alice, bob)
 	}
+	w.want(w.send("alice", http.MethodPost, capacities, createTiny, 1), 202, "")
+	w.follow()
+	for _, path := range []string{capacities, capacities + "/redis.x", capacities + "/redis.x/history"} {
+		if a := w.get("alice", path); a.status != http.StatusOK || strings.Contains(a.raw, "local") {
+			t.Errorf("%s says where it is: %s", path, a.raw)
+		}
+	}
 }
 
 func TestPlacementIsChosen(t *testing.T) {

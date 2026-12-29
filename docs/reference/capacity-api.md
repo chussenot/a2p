@@ -69,6 +69,7 @@ What you send, the operations, the phases, the types and statuses of the conditi
 | `source` of a condition and of an event | Yes | Yes | No |
 | `resources` of a Capacity and of an event | Yes | Yes | No |
 | Kubernetes does not answer | `kubernetes_unavailable` | `kubernetes_unavailable` | `provider_unavailable` |
+| GitLab refused a request for good, in the history | `gitlab_refused` | `gitlab_refused` | `change_refused` |
 | [`execution`](#a-past-request-and-an-event) of a past request | `pipeline` and `url`, when it was a pipeline | The same | `id`, `began_at`, `ended_at`, whatever it was |
 | A release that attachments prevent | 403 `forbidden` | `in_use` | `in_use` |
 
@@ -120,7 +121,8 @@ expire.
 
 `requests` has the latest 100 requests of this agent for the id, `events` what happened to them and to the Capacity, both the
 newest first and also after the end of the Capacity. `limit` (1 to 100, 50 when absent) is the number of events. When there
-are more, `next` is there: repeat with `before=<next>`.
+are more, `next` is there: repeat with `before=<next>`. In
+`2027-01-01` a page can have fewer events than `limit`, or none, and still a `next`: what changed in the resources alone is left out.
 
 It has nothing of another agent that had the same name, and does not say who decided in GitLab: an administrator can.
 
@@ -456,8 +458,8 @@ Three conditions carry the evidence:
 
 Before `2027-01-01`, each condition also has its `source`, and `resources` of the Capacity lists each resource as `matching`, `different`, `absent` or `unknown`.
 
-In the history, a request that was given up is `not_submitted`, with the reason `main_changed`, `agent_inactive`, `branch_altered` or `gitlab_refused`
-([what they mean](../how-to/run-the-server.md#when-a-request-does-not-reach-gitlab)). An event has other reasons too, such as why a Capacity ended.
+In the history, a request that was given up is `not_submitted`, with the reason `main_changed`, `agent_inactive`, `branch_altered` or `change_refused`,
+which is `gitlab_refused` before `2027-01-01` ([what they mean](../how-to/run-the-server.md#when-a-request-does-not-reach-gitlab)). An event has other reasons too, such as why a Capacity ended.
 
 `change` is the latest merge request: its state,
 its `plan` (`none`, `running`, `passed` or `failed`) and, while it is open, its `mergeability`
