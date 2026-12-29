@@ -22,10 +22,11 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 ## 3. Crossplane (a2p-m5r.3)
 
 - [ ] 3.1 The two charts, the packages, the placement's namespace and configuration, the module `crossplane-gcp`; the same names as Terraform's
-- Files: `platform/{object-storage-gcp,access-gcp,gcp-provider,placement-gcp}/`, `internal/runplane/crossplane/`, `scripts/placement.sh`, `terraform/bootstrap/gcp/`
+- [ ] 3.2 On the local cluster with a project that nobody has: the scenario of `crossplane-aws-offline` for both clouds, and no grant before Google has said whose the bucket is
+- Files: `platform/{object-storage-gcp,access-gcp,gcp-provider,placement-gcp}/`, `internal/runplane/crossplane/`, `scripts/{placement.sh,e2e.py,e2e.sh}`, `terraform/bootstrap/gcp/`
 - Requirements: capacity-object-storage: all; capacity-access: all; cloud-placement: A name proves nothing; cloud-placement: What an engine takes over is stated; cloud-placement: Another role replaces the former one
 - Depends on: 2, run-crossplane-on-aws 4
-- Proof: `mise run check`
+- Proof: `mise run check && scripts/e2e.sh crossplane-gcp-offline`
 
 ## 4. Proof on GCP, per engine (a2p-m5r.4)
 

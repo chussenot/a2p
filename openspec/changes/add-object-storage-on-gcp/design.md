@@ -128,7 +128,7 @@ New modules and one offering. Nothing that exists changes. The requirement about
 
 ## Tests
 
-As for AWS: validation, mocked `terraform test`, golden manifests, conformance; then the scenario `gcp`, for each engine, with the comparison.
+As for AWS: validation, mocked `terraform test`, golden manifests, conformance, and for Crossplane the scenario `crossplane-gcp-offline` on the local cluster, without an answer of Google. That scenario writes the state of a bucket by hand, because an access waits for it. Then the scenario `gcp`, for each engine, with the comparison.
 
 ## Acceptance
 

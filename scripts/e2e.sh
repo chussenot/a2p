@@ -33,11 +33,13 @@
 #   scripts/e2e.sh crossplane-aws-offline   a placement in an account of AWS that nobody has: who may do what in the cluster, and
 #                               that a2p calls nothing ready or gone without an answer of AWS. Proves nothing about AWS.
 #                               Downloads 850 MB
+#   scripts/e2e.sh crossplane-gcp-offline   likewise in a project of Google Cloud, where in addition no grant is made
+#                               before Google has said whose the bucket is. Downloads 180 MB
 #   scripts/e2e.sh clusters     a second kind cluster with an Argo CD and a runner of its own: each Capacity is made and observed in its
 #                               cluster, and one that is silent takes nothing from the other. Needs 2 GB of memory and 4 GB of disk
 #   scripts/e2e.sh upgrade      the version before makes a Capacity of each kind, and this one goes on with them; then
 #                               the version before comes back. A2P_FORMER names another commit than the usual one
-#   scripts/e2e.sh all          all of the above, in fourteen runs: about 7 hours
+#   scripts/e2e.sh all          all of the above, in fifteen runs: about 7 and a half hours
 #   scripts/e2e.sh rebuild      deletes the cluster with GitLab and all it has, and makes it
 #                               again; then takes GitLab's volume away. Alone
 #
@@ -55,18 +57,18 @@
 # Capacity exists. Needs scripts/platform.sh up; tests what is committed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -gt 0 ] || usage
 # Some scenarios end by revoking bob or by losing the database, so not all can follow another one.
 if [ "$*" = all ]; then
-  for scenarios in "terraform crossplane argocd agents" "gitops catalog backstage attribution" recovery observe redis postgresql mysql rabbitmq kafka placements operation crossplane-aws-offline clusters upgrade; do
+  for scenarios in "terraform crossplane argocd agents" "gitops catalog backstage attribution" recovery observe redis postgresql mysql rabbitmq kafka placements operation crossplane-aws-offline crossplane-gcp-offline clusters upgrade; do
     # shellcheck disable=SC2086 # several words
     scripts/e2e.sh $scenarios
   done
   exit
 fi
 [ "$*" = rebuild ] || for scenario in "$@"; do
-  case "$scenario" in terraform | crossplane | argocd | gitops | agents | recovery | observe | attribution | catalog | backstage | redis | postgresql | mysql | rabbitmq | kafka | placements | operation | crossplane-aws-offline | clusters | upgrade) ;; *) usage ;; esac
+  case "$scenario" in terraform | crossplane | argocd | gitops | agents | recovery | observe | attribution | catalog | backstage | redis | postgresql | mysql | rabbitmq | kafka | placements | operation | crossplane-aws-offline | crossplane-gcp-offline | clusters | upgrade) ;; *) usage ;; esac
 done
 
 if [ -n "$(git status --porcelain -- cmd internal go.mod scripts terraform platform capacity templates backstage .gitlab-ci.yml)" ]; then

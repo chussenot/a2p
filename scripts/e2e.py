@@ -23,6 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -4952,15 +4953,55 @@ def attached(stage, pods, of):
         check(f"the {len(answers)} answers of this scenario in {version} are valid against its schemas", not wrong, wrong[:2000])
 
 
-AWS, ACCOUNT = "aws-e2e", "123456789012"
-PLACE, JOBS = f"a2p-place-{AWS}", f"a2p-jobs-{AWS}"
-# What the charts for AWS make, by the names that Kubernetes has for them. The first one is what the others need.
-MANAGED = {"object-storage": [f"{plural}.s3.aws.m.upbound.io" for plural in (
-               "buckets", "bucketownershipcontrols", "bucketpublicaccessblocks", "bucketserversideencryptionconfigurations", "bucketversionings", "bucketlifecycleconfigurations")],
-           "access": [f"{plural}.iam.aws.m.upbound.io" for plural in ("roles", "rolepolicies")]}
+@dataclass(frozen=True)
+class Cloud:
+    """What a module of Crossplane has of its own cloud, with a placement in an account there that is nobody's."""
+    key: str
+    name: str
+    account: str
+    region: str
+    arguments: tuple  # of scripts/placement.sh, after the account
+    member: dict  # what the placement says to the module, beside the charts
+    settings: dict  # of a storage
+    kinds: dict  # what the charts make, by the names that Kubernetes has for them. The first one is what the others need
+    access: str  # the name of what an access makes, which only reads
+    identity: tuple  # the ServiceAccount that the cloud trusts, its namespace, and who can make a token of it
+
+    @property
+    def placement(self):
+        return f"{self.key}-e2e"
+
+    @property
+    def place(self):
+        return f"a2p-place-{self.placement}"
+
+    @property
+    def jobs(self):
+        return f"a2p-jobs-{self.placement}"
+
+    @property
+    def group(self):
+        return f"{self.key}.m.upbound.io"
+
+    @property
+    def every(self):
+        return sorted(sum(self.kinds.values(), []))
 
 
-def requested_in_aws():
+AWS = Cloud("aws", "AWS", "123456789012", "eu-west-1", ("https://oidc.example.com/a2p",), {}, {"expire_noncurrent_days": 30}, {
+    "object-storage": [f"{plural}.s3.aws.m.upbound.io" for plural in (
+        "buckets", "bucketownershipcontrols", "bucketpublicaccessblocks", "bucketserversideencryptionconfigurations", "bucketversionings", "bucketlifecycleconfigurations")],
+    "access": [f"{plural}.iam.aws.m.upbound.io" for plural in ("roles", "rolepolicies")],
+}, "a2p-acc-{}", ("a2p-crossplane", "a2p-place-aws-e2e", ["crossplane-system:provider-aws-s3", "crossplane-system:provider-aws-iam"]))
+NUMBER = "123456789012"  # of the project, which is all that a bucket of Google says of it
+PODS = f"//iam.googleapis.com/projects/{NUMBER}/locations/global/workloadIdentityPools/a2p-workloads/providers/cluster"
+# Here the provider is trusted itself, whose token comes with its pod: nobody makes one.
+GOOGLE = Cloud("gcp", "Google", "a2p-e2e-nobody", "europe-west1", (NUMBER, PODS), {"number": NUMBER, "audience": PODS}, {"expire_noncurrent_days": 30, "soft_delete_days": 7}, {
+    "object-storage": ["buckets.storage.gcp.m.upbound.io"], "access": ["bucketiammembers.storage.gcp.m.upbound.io"],
+}, "a2p-acc-{}-read-only", ("provider-gcp-storage", "crossplane-system", []))
+
+
+def requested_in_a_cloud():
     """The Applications of the Capacities that are in an account."""
     return [name for name in kubectl("get", "applications.argoproj.io", "-n", "argocd", "-o", "name").split() if re.search(r"/a2p-(os|acc)-", name)]
 
@@ -4969,21 +5010,20 @@ def installed_by(provider):
     return sorted(name.removeprefix("customresourcedefinition.apiextensions.k8s.io/") for name in kubectl("get", "crd", "-o", "name").split() if name.endswith(provider))
 
 
-def gone_from_aws(only=""):
-    """Takes the finalizer off what is being deleted, as Crossplane does once AWS says that it has it no more. Here nobody says so."""
-    kinds = ",".join(kind for kinds in MANAGED.values() for kind in kinds)
-    for one in json.loads(kubectl("get", kinds, "-n", PLACE, "-o", "json"))["items"]:
-        if "deletionTimestamp" in one["metadata"] and one["metadata"]["name"].endswith(only):
+def gone_from(cloud, name=""):
+    """Takes the finalizer off what is being deleted, as Crossplane does once the cloud says that it has it no more. Here nobody says so."""
+    for one in json.loads(kubectl("get", ",".join(cloud.every), "-n", cloud.place, "-o", "json"))["items"]:
+        if "deletionTimestamp" in one["metadata"] and name in one["metadata"]["name"]:
             group = one["apiVersion"].split("/")[0]
-            kubectl("patch", f"{one['kind'].lower()}.{group}", one["metadata"]["name"], "-n", PLACE, "--type=merge", "-p", '{"metadata":{"finalizers":null}}')
+            kubectl("patch", f"{one['kind'].lower()}.{group}", one["metadata"]["name"], "-n", cloud.place, "--type=merge", "-p", '{"metadata":{"finalizers":null}}')
 
 
 @contextlib.contextmanager
-def placement_in_aws(stage):
-    """A placement of the module crossplane-aws, added and taken away by commits on main as an operator does it. Its account is nobody's.
+def placement_in(stage, cloud):
+    """A placement of Crossplane's module for a cloud, added and taken away by commits on main as an operator does it. Its account is nobody's.
     Gives commit(message, files), and the commit whose charts it has."""
-    check("the platform has nothing of AWS", installed_by("aws.m.upbound.io") == [] and get("namespace", PLACE) is None, installed_by("aws.m.upbound.io"))
-    tree = stage.dir / "tree"
+    check(f"the platform has nothing of {cloud.name}", installed_by(cloud.group) == [] and get("namespace", cloud.place) is None, installed_by(cloud.group))
+    tree = stage.dir / cloud.key
     run("git", "clone", "--quiet", "--shared", "--no-checkout", ".", str(tree))
 
     def newest():
@@ -5000,49 +5040,49 @@ def placement_in_aws(stage):
         return found and (found.get("status", {}).get("sync", {}).get("status"), found.get("status", {}).get("health", {}).get("status"))
 
     def written():
-        run("scripts/placement.sh", "crossplane-aws", AWS, ACCOUNT, "https://oidc.example.com/a2p", env=os.environ | {"A2P_ROOT": str(tree)})
+        run("scripts/placement.sh", f"crossplane-{cloud.key}", cloud.placement, cloud.account, *cloud.arguments, env=os.environ | {"A2P_ROOT": str(tree)})
         return {path: content for path, content in files().items() if before.get(path) != content}
     newest()
     before = files()
     stage.commit("feat: trust the pods of the cluster", written())
     charts = newest()
     added = written()
-    packages = [p for p in run(str(tree / "scripts/platform.sh"), "packages").split() if "aws" in p]
-    applications = ("aws-provider", f"placement-{AWS}", f"a2p-placement-{AWS}")
+    packages = [p for p in run(str(tree / "scripts/platform.sh"), "packages").split() if cloud.key in p]
+    applications = (f"{cloud.key}-provider", f"placement-{cloud.placement}", f"a2p-placement-{cloud.placement}")
     try:
         run("scripts/platform.sh", "load", str(tree))
         say(f"    the {len(packages)} packages are served")
-        stage.commit(f"feat: add the placement {AWS}", added)
+        stage.commit(f"feat: add the placement {cloud.placement}", added)
         for name in applications:
             until(f"{name} is synced and healthy", lambda s: s == ("Synced", "Healthy"), lambda: there(name), 900, 5)
         yield stage.commit, charts
     finally:
         # In this order: Argo CD cannot remove what a chart made without the project, nor the configuration of a provider without the provider.
         listed = stage.api("GET", f"projects/{stage.project['id']}/repository/tree?ref=main&recursive=true&per_page=100&path=capacity")
-        stage.commit("chore: end what is left", {f["path"]: None for f in listed if f["path"].startswith(f"capacity/crossplane-aws/{AWS}/") and f["path"].endswith(".json")})
+        stage.commit("chore: end what is left", {f["path"]: None for f in listed if f["path"].startswith(f"capacity/crossplane-{cloud.key}/{cloud.placement}/") and f["path"].endswith(".json")})
 
         def left():
-            if installed_by("s3.aws.m.upbound.io") and installed_by("iam.aws.m.upbound.io"):
-                gone_from_aws()
-            return requested_in_aws()
+            if set(cloud.every) <= set(installed_by(cloud.group)):
+                gone_from(cloud)
+            return requested_in_a_cloud()
         until("nothing is left in the placement", lambda names: not names, left, 600)
-        provider = "platform/apps/aws-provider.yaml"
-        stage.commit(f"revert: take the placement {AWS} away", {path: before.get(path) for path in added if path != provider})
+        provider = f"platform/apps/{cloud.key}-provider.yaml"
+        stage.commit(f"revert: take the placement {cloud.placement} away", {path: before.get(path) for path in added if path != provider})
         until("its Applications are gone", lambda found: found == [None, None], lambda: [there(name) for name in applications[1:]], 300)
-        stage.commit("revert: take the providers for AWS away", {provider: None})
-        until("the providers are gone", lambda found: found == (None, []), lambda: (there("aws-provider"), installed_by("aws.m.upbound.io")), 600, 5)
+        stage.commit(f"revert: take what is for {cloud.name} away", {provider: None})
+        until("the providers are gone", lambda found: found == (None, []), lambda: (there(applications[0]), installed_by(cloud.group)), 600, 5)
         # No commit removes these: what is in them stands for what is in the cloud, or proves that it is gone.
-        kubectl("delete", "namespace", PLACE, JOBS, "--ignore-not-found", "--timeout=120s")
+        kubectl("delete", "namespace", cloud.place, cloud.jobs, "--ignore-not-found", "--timeout=120s")
         address = re.search(r"rewriteImage:\s+prefix: (\S+)/", (tree / "platform/gitlab-provider/imageconfig.yaml").read_text())[1]
         for package in packages:
             here = package.replace("xpkg.crossplane.io", address)
             for command in ("docker", "rmi", package, here), ("docker", "exec", f"{CONTEXT.removeprefix('kind-')}-control-plane", "crictl", "rmi", here):
-                subprocess.run(command, capture_output=True)  # 850 MB in three places; one that is not there is no failure
+                subprocess.run(command, capture_output=True)  # hundreds of MB in three places; one that is not there is no failure
 
 
-def crossplane_aws_offline(stage):
-    """Crossplane's providers for AWS, and no AWS: the role of the placement does not exist, and a pod of the local cluster reaches nothing outside. What the cluster
-    does by itself is real: who may do what, what is written down, and what a2p says when the cloud does not answer. What AWS would do, this does not show."""
+def crossplane_offline(stage, cloud):
+    """Crossplane's providers for a cloud, and no cloud: the account of the placement does not exist, and a pod of the local cluster reaches nothing outside. What the
+    cluster does by itself is real: who may do what, what is written down, and what a2p says when the cloud does not answer. What the cloud would do, this does not show."""
     path, storage, lost, access = "/capacities", "object-storage.e2e-s", "object-storage.e2e-l", "access.e2e-a"
 
     def wanted(identity, **parameters):
@@ -5053,45 +5093,61 @@ def crossplane_aws_offline(stage):
         return [json.loads(line) for line in stage.a2p("show", identity, "--json", command="capacity").splitlines()][-1]
 
     def file_of(identity):
-        return f"capacity/crossplane-aws/{AWS}/{identity.replace('.', '/')}.json"
+        return f"capacity/crossplane-{cloud.key}/{cloud.placement}/{identity.replace('.', '/')}.json"
 
     def on_main(identity):
         return stage.api.status("GET", f"projects/{stage.project['id']}/repository/files/{urllib.parse.quote(file_of(identity), safe='')}/raw?ref=main")[1]
 
     def written(uid):
         """What the cluster wrote down of a Capacity."""
-        return (get("configmap", f"a2p-{uid}", JOBS) or {"data": {}})["data"].get("state")
+        return (get("configmap", f"a2p-{uid}", cloud.jobs) or {"data": {}})["data"].get("state")
 
     def managed(identity):
         kind, name = identity.split(".")
-        return [get(plural, {"access": "a2p-acc-"}.get(kind, "a2p-os-") + name, PLACE) for plural in MANAGED[kind]]
+        return [get(plural, (cloud.access if kind == "access" else "a2p-os-{}").format(name), cloud.place) for plural in cloud.kinds[kind]]
+
+    def first_job(name):
+        """The job before the synchronization of an Application, and what became of it."""
+        operation = (get("application", name, "argocd") or {}).get("status", {}).get("operationState", {})
+        return [(r["name"], r.get("hookPhase")) for r in operation.get("syncResult", {}).get("resources", []) if r.get("hookType") == "PreSync"]
 
     def made(identity, **parameters):
-        """It is on main and in the cluster, and AWS does not answer."""
+        """It is on main and in the cluster, and the cloud does not answer."""
         number = stage.submit("alice", "POST", path, wanted(identity, **parameters))
         files = [f["new_path"] for f in stage.diff(number)]
         check(f"the merge request has the file {file_of(identity)} alone", files == [file_of(identity)], files)
         stage.owner.merge(number)
+        uid = shown(identity)["uid"]
+        if cloud is GOOGLE and identity == access:
+            # Names of buckets are those of the whole world: a grant could be on that of a stranger.
+            job = f"a2p-acc-{identity.split('.')[1]}", [(f"a2p-begin-{uid}", "Running")]
+            until("the job before the synchronization runs", lambda jobs: jobs == job[1], lambda: first_job(job[0]), 300)
+            time.sleep(20)  # it looks every 5 seconds
+            check("no grant is made while Google has not said whose the bucket is", first_job(job[0]) == job[1] and not any(managed(identity)), (first_job(job[0]), managed(identity)))
+            bucket = managed(storage)[0]
+            read = {"projectNumber": int(NUMBER), "labels": bucket["spec"]["forProvider"]["labels"]}
+            kubectl("patch", cloud.kinds["object-storage"][0], bucket["metadata"]["name"], "-n", cloud.place, "--subresource=status", "--type=merge", "-p", json.dumps({"status": {"atProvider": read}}))
+            say("    the provider has read the bucket: written by hand, as nobody answers it")
         stage.reaches(identity, "degraded (provider_error)", 420)
-        found, uid = managed(identity), shown(identity)["uid"]
-        check(f"Crossplane has the {len(found)} resources of {identity}, none of which it can end without an answer of AWS",
+        found = managed(identity)
+        check(f"Crossplane has {identity} whole, {len(found)} in number, and can end nothing of it without an answer of {cloud.name}",
               all(one and one["metadata"]["finalizers"] == ["finalizer.managedresource.crossplane.io"] for one in found), found)
         synced = next(c for c in found[0]["status"]["conditions"] if c["type"] == "Synced")
-        check(f"because AWS does not answer: {synced['message'][:160]}", synced["status"] == "False", synced)
-        check("the cluster wrote down that it has it", written(uid) == "made", written(uid))
+        check(f"because {cloud.name} does not answer: {synced['message'][:160]}", synced["status"] == "False", synced)
+        until("the cluster wrote down that it has it", lambda state: state == "made", lambda: written(uid), 120)  # a job does, and the provider can fail before
         return uid
 
     def released(identity, uid):
-        """The merge alone is no end, and neither is an execution that went well: AWS has to say so."""
+        """The merge alone is no end, and neither is an execution that went well: the cloud has to say so."""
         stage.owner.merge(stage.submit("alice", "POST", f"{path}/{identity}/release"))
         stage.reaches(identity, "failed (release_failed)", 420)
-        check(f"{identity} waits for AWS", all(one and "deletionTimestamp" in one["metadata"] for one in managed(identity)[:1]) and written(uid) == "made", (managed(identity), written(uid)))
-        until("nothing is in the cluster any more", lambda left: not left, lambda: gone_from_aws(identity.split(".")[1]) or [n for n in requested_in_aws() if n.endswith(identity.split(".")[1])], 300)
+        check(f"{identity} waits for {cloud.name}", all(one and "deletionTimestamp" in one["metadata"] for one in managed(identity)[:1]) and written(uid) == "made", (managed(identity), written(uid)))
+        until("nothing is in the cluster any more", lambda left: not left, lambda: gone_from(cloud, identity.split(".")[1]) or [n for n in requested_in_a_cloud() if n.endswith(identity.split(".")[1])], 300)
 
-    with placement_in_aws(stage) as (commit, charts):
+    with placement_in(stage, cloud) as (commit, charts):
         say("--- a place in an account")
-        active = [name for name in installed_by("aws.m.upbound.io") if re.search(r"\.(s3|iam)\.", name)]
-        check("only what the charts make is active", active == sorted(sum(MANAGED.values(), [])), active)
+        active = [name for name in installed_by(cloud.group) if name.split(".", 1)[1] != cloud.group]  # those are the configurations
+        check("only what the charts make is active", active == cloud.every, active)
         # Not the definitions of GitLab: a kind that was active once stays so, as in a cluster from before these policies.
         policies = json.loads(kubectl("get", "managedresourceactivationpolicies", "-o", "json"))["items"]
         named = sorted(name for policy in policies for name in policy["spec"]["activate"])
@@ -5100,44 +5156,54 @@ def crossplane_aws_offline(stage):
         def refusal(*command, typed=None):
             done = subprocess.run(["kubectl", "--context", CONTEXT, *command], input=typed, text=True, capture_output=True)
             return (done.stderr or done.stdout).strip() if done.returncode else ""  # can-i says no on its output
-        may = {who: not refusal("auth", "can-i", "create", "serviceaccounts/a2p-crossplane", "--subresource=token", "-n", PLACE, "--as", f"system:serviceaccount:{who}")
-               for who in ("crossplane-system:provider-aws-s3", "crossplane-system:provider-aws-iam", "a2p:server", f"{JOBS}:record", "gitlab-runner:default")}
-        check("the two providers get a token of the placement, and nobody else", [who for who, can in may.items() if can] == ["crossplane-system:provider-aws-s3", "crossplane-system:provider-aws-iam"], may)
-        pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "thief", "namespace": PLACE}, "spec": {"serviceAccountName": "a2p-crossplane", "containers": [{"name": "x", "image": "x"}]}}
+        account, home, makers = cloud.identity
+        providers = [name.removeprefix("serviceaccount/") for name in kubectl("get", "serviceaccounts", "-n", "crossplane-system", "-o", "name").split() if cloud.key in name]
+        them = [*(f"crossplane-system:{name}" for name in providers), "a2p:server", f"{cloud.jobs}:record", "gitlab-runner:default"]
+
+        def may(*what):
+            return [who for who in them if not refusal("auth", "can-i", *what, "-n", home, "--as", f"system:serviceaccount:{who}")]
+        can = may("create", f"serviceaccounts/{account}", "--subresource=token")
+        check(f"a token of {account}, whom {cloud.name} trusts, is made by {' and '.join(makers) or 'nobody'}", len(them) > 4 and sorted(can) == sorted(makers), (them, can))
+        can = may("create", "pods")
+        check("and nobody runs a pod that has one", not can, can)
+        pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "thief", "namespace": cloud.place},
+               "spec": {"serviceAccountName": account if home == cloud.place else "default", "containers": [{"name": "x", "image": "x"}]}}
         said = refusal("create", "--dry-run=server", "-f", "-", typed=json.dumps(pod))
-        check(f"no pod can run there and take the role: {said[-120:]}", "exceeded quota: nothing-runs" in said, said)
-        for who in "a2p:server", f"{JOBS}:record":
-            can = [what for what in ("get secrets", "create secrets", "patch buckets.s3.aws.m.upbound.io", "delete roles.iam.aws.m.upbound.io", "patch providerconfigs.aws.m.upbound.io")
-                   if not refusal("auth", "can-i", *what.split(), "-n", PLACE, "--as", f"system:serviceaccount:{who}")]
+        check(f"no pod at all can run in the place: {said[-120:]}", "exceeded quota: nothing-runs" in said, said)
+        for who in "a2p:server", f"{cloud.jobs}:record":
+            can = [what for what in ("get secrets", "create secrets", f"patch {cloud.kinds['object-storage'][0]}", f"delete {cloud.kinds['access'][0]}", f"patch providerconfigs.{cloud.group}")
+                   if not refusal("auth", "can-i", *what.split(), "-n", cloud.place, "--as", f"system:serviceaccount:{who}")]
             check(f"{who} changes nothing there and reads no Secret", not can, can)
 
         # The policy on Applications pins the charts. Behind it is the project: this one is of the platform, so that no policy looks at it.
         forged = {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application", "metadata": {"name": "e2e-forged", "namespace": "argocd"}, "spec": {
-            "project": f"a2p-{AWS}", "destination": {"server": "https://kubernetes.default.svc"}, "syncPolicy": {"automated": {}},
-            "source": {"repoURL": SOURCE, "targetRevision": "main", "path": "platform/placement-aws", "helm": {"valuesObject": {"placement": AWS, "account": "999999999999"}}}}}
-        commit("feat: give the placement another role", {"platform/apps/e2e-forged.yaml": json.dumps(forged, indent=2)})
+            "project": f"a2p-{cloud.placement}", "destination": {"server": "https://kubernetes.default.svc"}, "syncPolicy": {"automated": {}},
+            "source": {"repoURL": SOURCE, "targetRevision": "main", "path": f"platform/placement-{cloud.key}", "helm": {"valuesObject": {"placement": cloud.placement, "account": "999999999999"}}}}}
+        configuration = get(f"providerconfigs.{cloud.group}", "place", cloud.place)["spec"]
+        commit("feat: give the placement another account", {"platform/apps/e2e-forged.yaml": json.dumps(forged, indent=2)})
 
         def said_of_it():
             status = (get("application", "e2e-forged", "argocd") or {}).get("status", {})
             return sorted({r["kind"] for r in status.get("operationState", {}).get("syncResult", {}).get("resources", []) if "not permitted in project" in r.get("message", "")})
         refused = until("the project refuses the configuration of a provider", lambda kinds: "ProviderConfig" in kinds, said_of_it, 300)[-1]
-        role = get("providerconfigs.aws.m.upbound.io", "place", PLACE)["spec"]["credentials"]["webIdentity"]["roleARN"]
-        check(f"the project of the placement refuses {', '.join(refused)}, and the role is the same", role == f"arn:aws:iam::{ACCOUNT}:role/a2p-crossplane", role)
-        commit("revert: give the placement another role", {"platform/apps/e2e-forged.yaml": None})
+        now = get(f"providerconfigs.{cloud.group}", "place", cloud.place)["spec"]
+        check(f"the project of the placement refuses {', '.join(refused)}, and the account is the same", now == configuration and cloud.account in json.dumps(now), (configuration, now))
+        commit("revert: give the placement another account", {"platform/apps/e2e-forged.yaml": None})
 
-        say("--- what is requested there, without an answer of AWS")
+        say(f"--- what is requested there, without an answer of {cloud.name}")
+        module = f"crossplane-{cloud.key}"
         stage.config |= {
-            "placements": [{"name": AWS, "provider": "aws", "account": ACCOUNT, "region": "eu-west-1", "residency": "eu", "environment": "development",
-                            "crossplane-aws": {"project": f"a2p-{AWS}", "repository": SOURCE, "revision": charts}}],
-            "offerings": [{"kind": "object-storage", "plan": "standard", "module": "crossplane-aws", "placements": [AWS], "description": "Private, encrypted", "settings": {"expire_noncurrent_days": 30}},
-                          {"kind": "access", "module": "crossplane-aws", "placements": [AWS], "description": "For workloads"}]}
+            "placements": [{"name": cloud.placement, "provider": cloud.key, "account": cloud.account, "region": cloud.region, "residency": "eu", "environment": "development",
+                            module: {"project": f"a2p-{cloud.placement}", "repository": SOURCE, "revision": charts} | cloud.member}],
+            "offerings": [{"kind": "object-storage", "plan": "standard", "module": module, "placements": [cloud.placement], "description": "Private, encrypted", "settings": cloud.settings},
+                          {"kind": "access", "module": module, "placements": [cloud.placement], "description": "For workloads"}]}
         stage.restart()
-        stage.declares("alice", VERSIONS[-1], placements=["local", AWS], kinds={"namespace": {}, "object-storage": {"values": {"plan": ["standard"]}}, "access": {}})
+        stage.declares("alice", VERSIONS[-1], placements=["local", cloud.placement], kinds={"namespace": {}, "object-storage": {"values": {"plan": ["standard"]}}, "access": {}})
         bob = next(a["id"] for a in map(json.loads, stage.a2p("list", "--json").splitlines()) if a["name"] == "bob")
         stage.owner.merge(stage.submit("alice", "POST", path, wanted("namespace.e2e-p", cpu_millicores=500, memory_mib=512, pods=5)))
         uid = made(storage, plan="standard")
         text = stage.call("alice", "GET", f"{path}/{storage}")[2]
-        check("alice does not read where it is", AWS not in text and ACCOUNT not in text, text)
+        check("alice does not read where it is", not any(word in text for word in (cloud.placement, cloud.account, *cloud.member.values())), text)
         stage.reaches("namespace.e2e-p", "ready")
         grant = made(access, service=storage, namespace="e2e-p", service_account="app", role="read-only")
 
@@ -5157,7 +5223,7 @@ def crossplane_aws_offline(stage):
         commit("fix: put back what the older main lacks", {file_of(i): json.dumps(content, indent=2) for i, content in back.items()})
         kubectl("scale", "statefulset", "argocd-application-controller", "-n", "argocd", "--replicas=1")
         main = stage.main()
-        until("Argo CD runs again and has read main", lambda revision: revision == main, lambda: argo(f"a2p-placement-{AWS}")[0], 300)
+        until("Argo CD runs again and has read main", lambda revision: revision == main, lambda: argo(f"a2p-placement-{cloud.placement}")[0], 300)
         for i, name in names.items():
             after = get("application", name, "argocd")["metadata"]
             check(f"{i} is the same", after["uid"] == before[i][1]["metadata"]["uid"] and "deletionTimestamp" not in after, after)
@@ -5170,14 +5236,10 @@ def crossplane_aws_offline(stage):
         forged["metadata"]["annotations"][OWNER] = bob
         forged["spec"]["source"]["helm"]["valuesObject"] |= {"name": "e2e-f", "uid": other, "owner": bob}
         commit("feat: an access of bob to the storage of alice", {file_of("access.e2e-f"): json.dumps(forged, indent=2)})
-
-        def first_job():
-            operation = (get("application", "a2p-acc-e2e-f", "argocd") or {}).get("status", {}).get("operationState", {})
-            return [(r["name"], r.get("hookPhase")) for r in operation.get("syncResult", {}).get("resources", []) if r.get("hookType") == "PreSync"]
-        until("the job before the synchronization refuses it", lambda jobs: jobs == [(f"a2p-begin-{other}", "Failed")], first_job, 300)
-        check("there is no role, and nothing is written down", managed("access.e2e-f") == [None, None] and written(other) is None, managed("access.e2e-f"))
+        until("the job before the synchronization refuses it", lambda jobs: jobs == [(f"a2p-begin-{other}", "Failed")], lambda: first_job("a2p-acc-e2e-f"), 300)
+        check("it makes nothing, and nothing is written down", not any(managed("access.e2e-f")) and written(other) is None, managed("access.e2e-f"))
         commit("revert: an access of bob to the storage of alice", {file_of("access.e2e-f"): None})
-        until("Argo CD has removed its Application", lambda names: "application.argoproj.io/a2p-acc-e2e-f" not in names, requested_in_aws, 600)
+        until("Argo CD has removed its Application", lambda names: "application.argoproj.io/a2p-acc-e2e-f" not in names, requested_in_a_cloud, 600)
         check("nor is an end", written(other) is None)
 
         say("--- the releases")
@@ -5190,16 +5252,16 @@ def crossplane_aws_offline(stage):
 
         say("--- a cluster that was built again, with a release under way")
         uid, content = made(lost, plan="standard"), on_main(lost)
-        kubectl("delete", "configmap", f"a2p-{uid}", "-n", JOBS)  # all that a new cluster lacks beside what Git brings back
+        kubectl("delete", "configmap", f"a2p-{uid}", "-n", cloud.jobs)  # all that a new cluster lacks beside what Git brings back
         stage.owner.merge(stage.submit("alice", "POST", f"{path}/{lost}/release"))
-        until("nothing is in the cluster any more", lambda left: not left, lambda: gone_from_aws() or requested_in_aws(), 420)
+        until("nothing is in the cluster any more", lambda left: not left, lambda: gone_from(cloud) or requested_in_a_cloud(), 420)
         stage.reaches(lost, "failed (release_failed)")
         said = [c["message"] for c in stage.capacity(lost)["conditions"]]
         check("that nothing is there is no proof", any("never had it whole" in message for message in said) and written(uid) is None, said)
         commit("fix: put the storage back, so that its release can be carried out", {file_of(lost): content})
         until("the cluster has it again", lambda state: state == "made", lambda: written(uid), 300)
         commit("fix: release the storage", {file_of(lost): None})
-        until("nothing is in the cluster any more", lambda left: not left, lambda: gone_from_aws() or requested_in_aws(), 420)
+        until("nothing is in the cluster any more", lambda left: not left, lambda: gone_from(cloud) or requested_in_a_cloud(), 420)
         stage.reaches(lost, "released")
         stage.owner.merge(stage.submit("alice", "POST", f"{path}/namespace.e2e-p/release"))
         stage.reaches("namespace.e2e-p", "released")
@@ -5379,7 +5441,8 @@ def clusters(stage):
 
 SCENARIOS = {"terraform": terraform, "crossplane": crossplane, "argocd": argocd, "gitops": gitops, "agents": agents, "recovery": recovery, "observe": observe,
              "attribution": attribution, "redis": redis, "postgresql": postgresql, "mysql": mysql, "rabbitmq": rabbitmq, "kafka": kafka, "catalog": catalog, "backstage": backstage, "placements": placements,
-             "operation": operation, "crossplane-aws-offline": crossplane_aws_offline, "clusters": clusters, "upgrade": upgrade}
+             "operation": operation, "crossplane-aws-offline": lambda stage: crossplane_offline(stage, AWS),
+             "crossplane-gcp-offline": lambda stage: crossplane_offline(stage, GOOGLE), "clusters": clusters, "upgrade": upgrade}
 
 
 def main():
