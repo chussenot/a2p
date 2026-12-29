@@ -3065,8 +3065,8 @@ def upgrade(stage):
     finally:
         run("git", "worktree", "remove", "--force", str(stage.dir / "former"))
     check("the server stops with 0", stage.stop() == 0)
-    # It knows no offerings, and goes on with what it made without them.
-    del stage.config["offerings"]
+    # It refuses a member of the configuration that it does not know, and goes on with what it made without offerings.
+    del stage.config["offerings"], stage.config["metrics_listen"], stage.config["gitlab"]["token_expires_file"]
     (stage.dir / "config.json").write_text(json.dumps(stage.config))
     # The database is the one of that version too, and so are its agents.
     kubectl("exec", "a2p-database-0", "-n", "a2p-database", "--", "psql", "-U", "postgres", "-d", "e2e", "-q", "-v", "ON_ERROR_STOP=1", "-c",

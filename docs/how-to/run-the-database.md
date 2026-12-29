@@ -153,7 +153,8 @@ Migrate before you start a newer server: it refuses an older schema. The server 
 works on the schema of the next release.
 
 **To go back**, stop the newer servers and start the former program. The schema stays as it is, and you need no restore: a migration only adds,
-and the former program ignores what it does not know. It cannot work on a Capacity whose module or format it does not have, and does not start
+and the former program ignores what it does not know in the database. In the configuration it refuses a member that it does not know: start it with
+the file that it had. It cannot work on a Capacity whose module or format it does not have, and does not start
 while one lives:
 
 ```text
