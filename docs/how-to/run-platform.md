@@ -281,13 +281,13 @@ scripts/platform.sh up
 The groups and the runners are made again. What people put in GitLab by hand is not: projects, members, issues, merge requests.
 
 If the backup is older than a request, `push` names the files it lacks. Either send a commit that adds them on top of the backup, or give up those
-resources with `scripts/gitlab.sh push --accept-removal`. Users, merge requests and their comments are not in the backup.
+resources with `scripts/gitlab.sh push --accept-removal`. It looks in this cluster only, and does not name what [another one](add-a-cluster.md) has. Users, merge requests and their comments are not in the backup.
 
 ### A GitLab that was restored to an earlier time
 
 Argo CD removes what `main` does not have, with its data, also from an account of AWS. So before a GitLab with an older `main` answers under the address of the former one:
 
-1. Stop Argo CD:
+1. Stop Argo CD, in [each cluster](add-a-cluster.md) that reads this GitLab:
 
    ```bash
    kubectl --context kind-a2p -n argocd scale statefulset argocd-application-controller --replicas=0
@@ -305,6 +305,8 @@ Argo CD removes what `main` does not have, with its data, also from an account o
    kubectl --context kind-a2p -n argocd get application a2p-os-stems -o json |
      jq '.metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"] | fromjson | del(.metadata.annotations["argocd.argoproj.io/tracking-id"])'
    ```
+
+   For another cluster, compare by hand: `missing` looks in this one only.
 
 4. When `missing` prints nothing, start Argo CD again: the same command as in step 1, with `--replicas=1`.
 
