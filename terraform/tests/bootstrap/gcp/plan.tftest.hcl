@@ -103,11 +103,11 @@ run "declares" {
       sort([for one in google_org_policy_policy.enforced : one.name if one.spec[0].rules[0].enforce == "TRUE"]) == sort([
         for rule in [
           google_org_policy_custom_constraint.buckets.name, "iam.disableServiceAccountKeyCreation", "storage.publicAccessPrevention", "storage.secureHttpTransport",
-          "storage.uniformBucketLevelAccess",
+          "storage.uniformBucketLevelAccess", "iam.disableServiceAccountKeyUpload", "iam.automaticIamGrantsForDefaultServiceAccounts",
         ] : "projects/a2p-dev/policies/${rule}"
       ])
     )
-    error_message = "the project allows a bucket of another name or in another region, a public one, plain HTTP, or a key"
+    error_message = "the project allows a bucket of another name or in another region, a public one, plain HTTP, a key, or rights that nobody gave"
   }
   assert {
     condition     = can(regex("^custom\\.[A-Za-z0-9]{1,70}$", google_org_policy_custom_constraint.buckets.name))

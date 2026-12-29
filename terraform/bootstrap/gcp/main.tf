@@ -314,7 +314,9 @@ resource "google_org_policy_custom_constraint" "buckets" {
 resource "google_org_policy_policy" "enforced" {
   for_each = toset([
     google_org_policy_custom_constraint.buckets.name,
+    "iam.automaticIamGrantsForDefaultServiceAccounts", # a default account would be Editor, and so have rights on each bucket
     "iam.disableServiceAccountKeyCreation",
+    "iam.disableServiceAccountKeyUpload",
     "storage.publicAccessPrevention",
     "storage.secureHttpTransport", # Cloud Storage answers plain HTTP without it
     "storage.uniformBucketLevelAccess",
