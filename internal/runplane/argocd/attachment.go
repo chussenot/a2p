@@ -2,6 +2,7 @@ package argocd
 
 import (
 	"context"
+	"maps"
 	"reflect"
 
 	"github.com/chussenot/a2p/internal/capacity"
@@ -28,7 +29,8 @@ func (m module) attachmentResources(ctx context.Context, s *runplane.Sight) []ca
 // delivered applies the rules of the design of add-redis-service that come after those of a
 // cache, first match first, to an Application that Argo CD reports as synchronised and
 // healthy: it is so while the job that delivers the credential runs, and after a repair that
-// ran none. Only a whole operation that succeeded for the desired source is the evidence.
+// ran none. Only a whole operation that succeeded for the desired source is the evidence. Its
+// chart can be of another commit: where that changes nothing, Argo CD begins no operation.
 func (a liveApplication) delivered(desired any) (capacity.Health, string) {
 	operation := a.Status.OperationState
 	sync := operation.Operation.Sync
@@ -40,8 +42,16 @@ func (a liveApplication) delivered(desired any) (capacity.Health, string) {
 		return capacity.Broken, attachmentRepaired
 	case operation.Phase == "Failed" || operation.Phase == "Error":
 		return capacity.Broken, said
-	case operation.Phase == "Succeeded" && reflect.DeepEqual(operation.SyncResult.Source, desired):
+	case operation.Phase == "Succeeded" && reflect.DeepEqual(ofAnyCommit(operation.SyncResult.Source), ofAnyCommit(desired)):
 		return capacity.Working, ""
 	}
 	return capacity.Pending, "Argo CD has not delivered the credential of this rotation yet."
+}
+
+// ofAnyCommit is a source without the commit of its chart.
+func ofAnyCommit(source any) map[string]any {
+	object, _ := source.(map[string]any)
+	object = maps.Clone(object)
+	delete(object, "targetRevision")
+	return object
 }
