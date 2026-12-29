@@ -1632,13 +1632,13 @@ def agents(stage):
 
 def systems(at, said):
     """Where an answer names a system in what is for programs: not in a message, a description, an address or the name of the kind gitlab-group."""
-    word = re.compile("argo|crossplane|terraform|kubernetes|gitlab", re.IGNORECASE)
+    word = re.compile("argo|crossplane|terraform|kubernetes|gitlab(?!-group)", re.IGNORECASE)
     if isinstance(said, dict):
         return [f"{at}.{member}" for member in said if word.search(member)] + [
             found for member, value in said.items() if member not in ("message", "description", "url") for found in systems(f"{at}.{member}", value)]
     if isinstance(said, list):
         return [found for value in said for found in systems(f"{at}[]", value)]
-    return [f"{at} = {said}"] if isinstance(said, str) and word.search(said.replace("gitlab-group", "")) else []
+    return [f"{at} = {said}"] if isinstance(said, str) and word.search(said) else []
 
 
 def neutral(stage):
