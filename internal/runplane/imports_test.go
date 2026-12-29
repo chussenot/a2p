@@ -85,7 +85,7 @@ func TestDirectionOfTheImports(t *testing.T) {
 
 // harmless are the packages of Go that a module may import: they reach nothing, and say the same at
 // any time.
-var harmless = []string{"cmp", "context", "encoding/json", "errors", "fmt", "maps", "math/big", "path", "reflect", "regexp", "slices", "strconv", "strings"}
+var harmless = []string{"cmp", "context", "encoding/json", "errors", "fmt", "maps", "math/big", "path", "reflect", "regexp", "slices", "strconv", "strings", "time"}
 
 func imports(t *testing.T, pkg string) []string {
 	t.Helper()
@@ -113,8 +113,8 @@ func beyond(file *ast.File) (faults []string) {
 		switch n := n.(type) {
 		case *ast.SelectorExpr:
 			from, _ := n.X.(*ast.Ident)
-			if from != nil && (clients[from.Name] && !strings.HasPrefix(n.Sel.Name, "Err") && n.Sel.Name != "Pipeline" ||
-				from.Name == "reflect" && n.Sel.Name != "DeepEqual") {
+			if from != nil && (clients[from.Name] && !strings.HasPrefix(n.Sel.Name, "Err") && n.Sel.Name != "Pipeline" && n.Sel.Name != "Job" ||
+				from.Name == "reflect" && n.Sel.Name != "DeepEqual" || from.Name == "time" && n.Sel.Name != "Time" && n.Sel.Name != "RFC3339") {
 				faults = append(faults, "uses "+from.Name+"."+n.Sel.Name)
 			}
 		case *ast.TypeAssertExpr:
@@ -163,9 +163,11 @@ func TestAWayAround(t *testing.T) {
 		"import \"github.com/chussenot/a2p/internal/upstream\"\nvar c = upstream.HTTPClient": "uses upstream.HTTPClient",
 		`var w = m.(interface{ CreateCommit() })`:                                            "asserts a type that is no plain value",
 		`var w = reflect.ValueOf(m).MethodByName("CreateCommit")`:                            "uses reflect.ValueOf",
+		"import \"time\"\nvar now = time.Now()":                                              "uses time.Now",
+		"import \"time\"\nvar at = time.Time{}.Format(time.RFC3339)":                         "",
 		`var w = m.(writer)`:              "asserts a type that is no plain value",
 		`func f() { switch m.(type) {} }`: "asserts a type that is no plain value",
-		"import \"github.com/chussenot/a2p/internal/gitlab\"\nvar e, p, s = gitlab.ErrUnknownCommit, gitlab.Pipeline{}, v.(string)": "",
+		"import \"github.com/chussenot/a2p/internal/gitlab\"\nvar e, p, s = gitlab.ErrUnknownCommit, gitlab.Pipeline{}, v.(string)\nvar j gitlab.Job": "",
 	} {
 		if got := strings.Join(beyond(parse(body)), "\n"); got != want {
 			t.Errorf("%s: %q, want %q", body, got, want)

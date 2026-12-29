@@ -25,6 +25,9 @@ type Takeover struct {
 	// Files has the files on main by the id of their Capacity, with the request that brought them,
 	// or nil while nobody looked.
 	Files map[string]*Past
+	// Ways has how each of these files was made. A Capacity without one is recorded without a way: its merge
+	// request names none, so it is from before the ways were recorded.
+	Ways map[string]capacity.Way
 	// Owners has whom each of these files names, by id or by name, or "" when it cannot be read.
 	Owners map[string]string
 	// Looked is the Unexplained for which Files was filled: what was recorded since is newer than Files.
@@ -128,7 +131,7 @@ type importer struct {
 	tx     pgx.Tx
 	taken  Taken
 	agents map[string]Agent // by the id of a record, else by its name
-	made   map[string]bool  // the ids of those that were unknown
+	made   map[string]bool  // the ids of those that were unknown, and of the Capacities that were
 }
 
 func (i *importer) recorded(format string, args ...any) {
@@ -177,6 +180,13 @@ func (i *importer) run(ctx context.Context) error {
 	for _, id := range slices.Sorted(maps.Keys(i.Files)) {
 		if err := i.file(ctx, id); err != nil {
 			return fmt.Errorf("%s on main: %w", id, err)
+		}
+	}
+	for id, way := range i.Ways {
+		k, name := capacity.ParseID(id)
+		if _, err := i.tx.Exec(ctx, "UPDATE capacity SET module = $1, format = $2 WHERE kind = $3 AND name = $4 AND ended_at IS NULL AND uid = ANY ($5)",
+			way.Module, way.Format, k.Name, name, slices.Collect(maps.Keys(i.made))); err != nil {
+			return err
 		}
 	}
 	// Also back: what changes from now on is read again.
@@ -445,6 +455,7 @@ func (i *importer) add(ctx context.Context, p *Past) error {
 			uid, p.Kind, p.Name, a.ID, p.SubmittedAt, end); err != nil {
 			return err
 		}
+		i.made[uid] = true
 	}
 	key, err := hex.DecodeString(p.Request)
 	if err != nil {

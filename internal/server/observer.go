@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,7 +55,7 @@ func (s *Server) observeNext(ctx context.Context) (found bool, err error) {
 	// From before the lease, so that the work ends before the lease does.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.requestLimit)
 	defer cancel()
-	o, err := store.LeaseObservation(ctx, s.database)
+	o, err := store.LeaseObservation(ctx, s.database, s.modules.Formats())
 	if o == nil || err != nil {
 		return o != nil, databaseError(err)
 	}
@@ -97,7 +98,7 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 		t.merged = merged.MergedSHA
 	}
 	f := capacity.Facts{Action: t.action, State: t.state}
-	f.ExecutionSource, f.AvailableSource = s.modules.Sources(k.Name)
+	f.ExecutionSource, f.AvailableSource, _ = s.modules.Sources(o.Way)
 	if o.EndedAt != nil {
 		// Its name, its file and its resources can be another's by now. Whoever took the name found it free,
 		// or the last word was said already.
@@ -124,7 +125,13 @@ func (s *Server) look(ctx context.Context, log *slog.Logger, o *store.Observed) 
 	sight.OnMain, sight.Parameters = t.onMain, t.parameters
 	sight.Resources = append(sight.Resources, f.Resources...)
 	if t.run != nil {
-		sight.PipelineID, sight.PipelineURL = t.run.ID, s.reachable(t.run.URL)
+		sight.Run = store.Run{RunID: t.run.ID, RunRevision: t.run.Revision, RunBeganAt: known(t.run.Began), RunEndedAt: known(t.run.Ended)}
+		if t.run.URL != "" {
+			sight.RunURL = s.reachable(t.run.URL)
+		}
+		if f.ExecutionSource == "gitlab" { // what GitLab executes is a pipeline
+			sight.PipelineID, _ = strconv.Atoi(t.run.ID)
+		}
 	}
 
 	answered := t.onMain || t.accepted != ""
@@ -194,4 +201,12 @@ func (s *Server) cameWith(ctx context.Context, o *store.Observed, commit string)
 		}
 	}
 	return recorded, unrecorded, nil
+}
+
+// known is nil for a time that nobody said.
+func known(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }

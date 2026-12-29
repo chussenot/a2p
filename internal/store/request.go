@@ -80,6 +80,7 @@ type Request struct {
 	Kind               string              `json:"-"` // of the Capacity, like the next two
 	Name               string              `json:"-"`
 	EndedAt            *time.Time          `json:"-"`
+	capacity.Way       `json:"-"`          // of the Capacity too
 	AgentID            string              `json:"-"` // the owner of the Capacity
 	AgentName          string              `json:"-"` // as it is now, like the next one
 	AgentStatus        string              `json:"-"`
@@ -106,21 +107,36 @@ type Request struct {
 	MergedSHA          string              `json:"merged_sha,omitzero"`
 	PipelineID         int                 `json:"pipeline_id,omitzero"` // whose job made or removed the resources, when Terraform does
 	PipelineURL        string              `json:"pipeline_url,omitzero"`
-	Attempts           int                 `json:"-"` // of delivery, and the proof of the lease
-	Refusals           int                 `json:"-"` // of the merge request
-	RefusedSince       *time.Time          `json:"-"`
-	LastError          string              `json:"last_error,omitzero"`
-	CreatedAt          time.Time           `json:"created_at"`
+	Run
+	Attempts     int        `json:"-"` // of delivery, and the proof of the lease
+	Refusals     int        `json:"-"` // of the merge request
+	RefusedSince *time.Time `json:"-"`
+	LastError    string     `json:"last_error,omitzero"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+// madeBy is the module that made a Capacity. One without it was recorded by a server from before the
+// record, which has a module for each kind: this list of its kinds is complete, and is never changed.
+const madeBy = `coalesce(c.module, CASE c.kind WHEN 'namespace' THEN 'terraform' WHEN 'gitlab-group' THEN 'crossplane' ELSE 'argocd' END)`
+
+const wayColumns = madeBy + ` AS module, coalesce(c.format, 1) AS format`
+
+// readable is the condition that a program can read a Capacity whose newest format of each module are in
+// this parameter of the statement. Work on another one is left to a server that can: this one would look
+// where the file is not, and take the Capacity for released.
+func readable(parameter int) string {
+	return fmt.Sprintf(`coalesce(c.format, 1) <= ($%d::jsonb ->> %s)::integer`, parameter, madeBy)
 }
 
 const (
-	requestColumns = `r.id, r.capacity_uid, c.kind, c.name, c.ended_at, r.agent_id, a.name AS agent_name, a.status AS agent_status,
+	requestColumns = `r.id, r.capacity_uid, c.kind, c.name, c.ended_at, ` + wayColumns + `, r.agent_id, a.name AS agent_name, a.status AS agent_status,
 		r.actor_type, r.actor_id, r.action, r.parameters, r.previous_parameters, coalesce(r.policy_version, 0) AS policy_version,
 		coalesce(r.correlation_id, '') AS correlation_id, r.key_digest, r.fingerprint, r.status, coalesce(r.reason, '') AS reason, coalesce(r.project_id, 0) AS project_id,
 		r.branch, coalesce(r.commit_sha, '') AS commit_sha, coalesce(r.merge_request, 0) AS merge_request,
 		coalesce(r.merge_request_url, '') AS merge_request_url, r.submitted_at, r.gitlab_updated_at, r.decided_at,
 		coalesce(r.decided_by, '') AS decided_by, coalesce(r.merged_sha, '') AS merged_sha,
-		coalesce(r.pipeline_id, 0) AS pipeline_id, coalesce(r.pipeline_url, '') AS pipeline_url, r.attempts, r.refusals, r.refused_since,
+		coalesce(r.pipeline_id, 0) AS pipeline_id, coalesce(r.pipeline_url, '') AS pipeline_url,
+		coalesce(r.run_id, '') AS run_id, coalesce(r.run_url, '') AS run_url, coalesce(r.run_revision, '') AS run_revision, r.run_began_at, r.run_ended_at, r.attempts, r.refusals, r.refused_since,
 		coalesce(r.last_error, '') AS last_error, r.created_at`
 	requestTables = `request r JOIN capacity c ON c.uid = r.capacity_uid JOIN agent a ON a.id = r.agent_id`
 	requestIsOpen = `r.status IN ('queued', 'submitted')`
@@ -189,8 +205,9 @@ type Acceptance struct {
 	Fingerprint          []byte
 	CorrelationID        string
 	ProjectID            int64
-	Seen                 *Request // what LatestRequest said before GitLab and the provider were read
-	NameIsFree           bool     // what these said then, for a creation
+	Way                  capacity.Way // of what a creation makes
+	Seen                 *Request     // what LatestRequest said before GitLab and the provider were read
+	NameIsFree           bool         // what these said then, for a creation
 }
 
 // Accept records a request as queued, leased to the caller, before GitLab is asked for anything.
@@ -292,7 +309,8 @@ func (a *Acceptance) capacity(ctx context.Context, tx pgx.Tx) (string, error) {
 		}
 	}
 	uid := newID(capacityPrefix)
-	_, err = tx.Exec(ctx, "INSERT INTO capacity (uid, kind, name, agent_id) VALUES ($1, $2, $3, $4)", uid, a.Kind, a.Name, a.Agent.ID)
+	_, err = tx.Exec(ctx, "INSERT INTO capacity (uid, kind, name, agent_id, module, format) VALUES ($1, $2, $3, $4, $5, $6)",
+		uid, a.Kind, a.Name, a.Agent.ID, a.Way.Module, a.Way.Format)
 	return uid, err
 }
 
@@ -463,18 +481,20 @@ const lease = 60 * time.Second
 
 // Lease takes a queued request for one attempt to deliver it, or returns nil when there is none to
 // take: with an id that one, as soon as nobody has it, otherwise the one that is due first. Only
-// those of this project are taken, and those without one, which get it.
-func Lease(ctx context.Context, pool *pgxpool.Pool, projectID int64, id string) (*Request, error) {
+// those of this project are taken, and those without one, which get it, and only when the formats that
+// the program reads, the newest of each module, have that of the Capacity.
+func Lease(ctx context.Context, pool *pgxpool.Pool, projectID int64, id string, formats map[string]int) (*Request, error) {
 	taken, err := collect[Request](ctx, pool, `
 		UPDATE request r SET lease_until = now() + $3::interval, attempts = r.attempts + 1, project_id = $1, updated_at = now()
 		  FROM capacity c, agent a
 		 WHERE c.uid = r.capacity_uid AND a.id = r.agent_id AND r.id = (
-		       SELECT q.id FROM request q
-		        WHERE q.status = 'queued' AND q.attempts < 1000000000 AND (q.project_id = $1 OR q.project_id IS NULL)
+		       SELECT q.id FROM request q JOIN capacity c ON c.uid = q.capacity_uid
+		        WHERE q.status = 'queued' AND `+readable(4)+`
+		          AND q.attempts < 1000000000 AND (q.project_id = $1 OR q.project_id IS NULL)
 		          AND (q.lease_until IS NULL OR q.lease_until <= now())
 		          AND (q.id = $2 OR $2 = '' AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now()))
-		        ORDER BY coalesce(q.next_attempt_at, q.created_at) LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING `+requestColumns, projectID, id, lease)
+		        ORDER BY coalesce(q.next_attempt_at, q.created_at) LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
+		RETURNING `+requestColumns, projectID, id, lease, formats)
 	if err != nil || len(taken) == 0 {
 		return nil, err
 	}

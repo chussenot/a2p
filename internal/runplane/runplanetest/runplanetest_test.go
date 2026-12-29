@@ -2,6 +2,7 @@ package runplanetest_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -81,6 +82,76 @@ func goneWhen(so bool, e runplane.Evidence) runplane.Evidence {
 	return e
 }
 
+// twoFormats is Terraform with a format 2, whose files have a member more and a directory of their own,
+// or the one of format 1.
+type twoFormats struct {
+	runplane.Module
+	directory string
+	reads     func(at runplane.Order, content []byte) int // which format a file is
+}
+
+func (m twoFormats) Describe() runplane.Description {
+	d := m.Module.Describe()
+	d.Format = 2
+	return d
+}
+
+func (m twoFormats) File(o runplane.Order) string {
+	if o.Format == 2 {
+		return m.directory + "/" + o.Name + ".json"
+	}
+	return m.Module.File(o)
+}
+
+func (m twoFormats) Render(o runplane.Order) ([]byte, error) {
+	content, err := m.Module.Render(o)
+	if o.Format == 2 {
+		content = withChart(o, content)
+	}
+	return content, err
+}
+
+func (m twoFormats) Parse(at runplane.Order, content []byte) (runplane.Order, error) {
+	at.Format = m.reads(at, content)
+	if at.Format == 2 {
+		if string(content) != string(withChart(at, chart.ReplaceAll(content, []byte("{")))) {
+			return runplane.Order{}, errors.New("not the chart of this Capacity")
+		}
+		content = chart.ReplaceAll(content, []byte("{"))
+	}
+	return m.Module.Parse(at, content)
+}
+
+// A module with two formats passes when it knows them apart, by their places or by their contents.
+func TestTwoFormats(t *testing.T) {
+	byPlace := func(at runplane.Order, _ []byte) int { return at.Format }
+	byContent := func(_ runplane.Order, content []byte) int {
+		if chart.Match(content) {
+			return 2
+		}
+		return 1
+	}
+	const former = "terraform/platform/capacity"
+	for name, tt := range map[string]struct {
+		directory string
+		reads     func(runplane.Order, []byte) int
+		want      string
+	}{
+		"two places":                       {"capacity/terraform", byPlace, ""},
+		"one place":                        {former, byContent, ""},
+		"one place, content not looked at": {former, byPlace, "its file, where format 2 has its own, is read as format 0"},
+		"two places, place not looked at":  {"capacity/terraform", byContent, "its file, where format 1 has its own, is read as format 2, <nil> (format 2)"},
+		"always the first":                 {former, func(runplane.Order, []byte) int { return 1 }, "(format 2)"},
+	} {
+		faults := strings.Join(runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
+			return twoFormats{terraform.New(g, o), tt.directory, tt.reads}
+		}), "\n")
+		if tt.want == "" && faults != "" || !strings.Contains(faults, tt.want) {
+			t.Errorf("%s: %q, want %q", name, faults, tt.want)
+		}
+	}
+}
+
 // Each rule of the conformance test, broken once: a test that finds nothing proves nothing.
 func TestARuleBroken(t *testing.T) {
 	if faults := runplanetest.Faults(func(g *runplanetest.GitLab, o *runplanetest.Objects) runplane.Module {
@@ -96,7 +167,7 @@ func TestARuleBroken(t *testing.T) {
 		"names nosuchkind, which is no kind": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.describe = func(d runplane.Description) runplane.Description { d.Kinds = append(d.Kinds, "nosuchkind"); return d }
 		},
-		"from the kind and the name alone": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+		"from the kind, the name and the format alone": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
 			m.file = func(o runplane.Order) string { return "platform/" + o.Owner + "/" + o.Name + ".json" }
 		},
 		"the path platform/x.json is not": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
@@ -198,6 +269,20 @@ func TestARuleBroken(t *testing.T) {
 			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
 				if e.Run != nil {
 					e.Run.URL += o.Answer
+				}
+				return e, err
+			}
+		},
+		"the execution executed has the run <nil>": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				e.Run = nil
+				return e, err
+			}
+		},
+		"the execution executed has the run &{ID:1 URL: Revision: ": func(m *altered, _ *runplanetest.GitLab, _ *runplanetest.Objects) {
+			m.observe = func(_ context.Context, _ runplane.Look, e runplane.Evidence, err error) (runplane.Evidence, error) {
+				if e.Run != nil {
+					e.Run.Revision = ""
 				}
 				return e, err
 			}

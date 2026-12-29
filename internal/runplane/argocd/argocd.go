@@ -23,7 +23,7 @@ func New(c runplane.Commits, o runplane.Objects) runplane.Module { return module
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "argocd", Contract: 1, Engine: "argocd", Applied: "argocd", Available: "argocd",
+		Name: "argocd", Contract: 1, Format: 1, Engine: "argocd", Applied: "argocd", Available: "argocd",
 		Kinds: []string{"cache", "redis", "postgresql", "mysql", "rabbitmq", "kafka", "attachment"},
 	}
 }
@@ -57,7 +57,7 @@ func (m module) Connection(o runplane.Order) any {
 func (m module) Observe(ctx context.Context, l runplane.Look) (e runplane.Evidence, err error) {
 	s := runplane.NewSight(l, m.objects)
 	if l.Accepted != "" {
-		if e.Execution, e.Message, err = Delivered(ctx, s, m.commits, path.Base(m.formats[l.Kind.Name].directory), "Application", "argocd"); err != nil {
+		if e, err = Delivered(ctx, s, m.commits, path.Base(m.formats[l.Kind.Name].directory), "Application", "argocd"); err != nil {
 			return e, err
 		}
 	}

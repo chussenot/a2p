@@ -41,7 +41,7 @@ func Run(t *testing.T, build Build) {
 func Faults(build Build) (faults []string) {
 	fail := func(format string, args ...any) { faults = append(faults, fmt.Sprintf(format, args...)) }
 	d := build(nil, nil).Describe()
-	if d.Name == "" || d.Contract == 0 || d.Engine == "" || d.Applied == "" || d.Available == "" || len(d.Kinds) == 0 {
+	if d.Name == "" || d.Contract == 0 || d.Engine == "" || d.Applied == "" || d.Available == "" || d.Format < 1 || len(d.Kinds) == 0 {
 		fail("the description lacks something: %+v", d)
 	}
 	for _, name := range d.Kinds {
@@ -49,8 +49,12 @@ func Faults(build Build) (faults []string) {
 			fail("the module names %s, which is no kind", name)
 			continue
 		}
-		checkFiles(Of(build(nil, nil), name), Of(build(nil, nil), name), d.Kinds, fail)
-		checkEvidence(name, build, fail)
+		for format := 1; format <= d.Format; format++ {
+			k, second := Of(build(nil, nil), name), Of(build(nil, nil), name)
+			k.Format, second.Format = format, format
+			checkFiles(k, second, d, fail)
+			checkEvidence(name, format, build, fail)
+		}
 	}
 	return faults
 }
@@ -89,11 +93,17 @@ func Examples() map[string][]capacity.Parameters {
 var secretField = regexp.MustCompile(`(?i)"[^"]*(password|passwd|token|secret_?key|private_?key|access_?key)[^"]*"\s*:`)
 
 // checkFiles has the module twice: what one of them remembers is not in the file.
-func checkFiles(k, second Kind, siblings []string, fail func(string, ...any)) {
+func checkFiles(k, second Kind, d runplane.Description, says func(string, ...any)) {
+	fail := func(format string, args ...any) {
+		if d.Format > 1 {
+			format += fmt.Sprintf(" (format %d)", k.Format)
+		}
+		says(format, args...)
+	}
 	long := strings.Repeat("x", 39)
 	if at := k.Path("x"); at != path.Clean(at) || path.IsAbs(at) || strings.HasPrefix(at, "..") || path.Base(at) != "x.json" ||
-		at != k.Module.File(runplane.Order{Kind: k.Kind, Name: "x", Owner: Owner, Parameters: Examples()[k.Name][0]}) || k.Path(long+"x") == k.Path(long+"y") {
-		fail("%s: the path %s is not <directory>/<name>.json, from the kind and the name alone", k.Name, at)
+		at != k.Module.File(runplane.Order{Kind: k.Kind, Name: "x", Format: k.Format, Owner: Owner, Parameters: Examples()[k.Name][0]}) || k.Path(long+"x") == k.Path(long+"y") {
+		fail("%s: the path %s is not <directory>/<name>.json, from the kind, the name and the format alone", k.Name, at)
 	}
 	for _, p := range Examples()[k.Name] {
 		content, err := k.Render("x", Owner, p)
@@ -104,6 +114,14 @@ func checkFiles(k, second Kind, siblings []string, fail func(string, ...any)) {
 		}
 		if owner, back, err := k.Parse("x", content); err != nil || owner != Owner || !reflect.DeepEqual(back, p) {
 			fail("%s: the file of %v is read as %s %v, %v", k.Name, p, owner, back, err)
+		}
+		// Where another format has its files, this one is that format, or it is none there.
+		for other := 1; other <= d.Format; other++ {
+			at := runplane.Order{Kind: k.Kind, Name: "x", Format: other}
+			found, err := k.Module.Parse(at, content)
+			if same := k.Module.File(at) == k.Path("x"); same && (err != nil || found.Format != k.Format) || !same && err == nil {
+				fail("%s: its file, where format %d has its own, is read as format %d, %v", k.Name, other, found.Format, err)
+			}
 		}
 		connection, err := json.Marshal(k.Connection("x", p))
 		if err != nil || secretField.Match(content) || secretField.Match(connection) {
@@ -121,7 +139,7 @@ func checkFiles(k, second Kind, siblings []string, fail func(string, ...any)) {
 		for at, file := range added {
 			foreign["a field added to "+at] = file
 		}
-		for _, sibling := range siblings {
+		for _, sibling := range d.Kinds {
 			if other := capacity.Lookup(sibling); other != nil && sibling != k.Name {
 				foreign["what a "+sibling+" has"], _ = Of(k.Module, sibling).Render("x", Owner, Examples()[sibling][0])
 			}
@@ -181,9 +199,9 @@ func altered(content []byte) (added, changed map[string][]byte) {
 
 const planted = "planted-credential"
 
-func checkEvidence(kind string, build Build, fail func(string, ...any)) {
+func checkEvidence(kind string, format int, build Build, fail func(string, ...any)) {
 	look := runplane.Look{
-		Order:  runplane.Order{Kind: capacity.Lookup(kind), Name: "x", Owner: Owner, Parameters: Examples()[kind][0]},
+		Order:  runplane.Order{Kind: capacity.Lookup(kind), Name: "x", Format: format, Owner: Owner, Parameters: Examples()[kind][0]},
 		OnMain: true, Accepted: strings.Repeat("a", 40), Log: slog.New(slog.DiscardHandler),
 	}
 	released := look
@@ -193,6 +211,9 @@ func checkEvidence(kind string, build Build, fail func(string, ...any)) {
 		action := capacity.Create
 		if !l.OnMain {
 			action = capacity.Release
+		}
+		if e.Execution == capacity.Executed && e.Run == nil || e.Run != nil && (e.Run.ID == "" || e.Run.Revision == "") {
+			fail("%s: the execution %s has the run %+v", kind, e.Execution, e.Run)
 		}
 		status, _ := capacity.Decide(capacity.Facts{
 			OnMain: l.OnMain, Action: action, State: capacity.Merged, Execution: e.Execution, ExecutionMessage: e.Message, Resources: e.Resources,
@@ -289,10 +310,10 @@ func (g *GitLab) Pipelines(context.Context) ([]gitlab.Pipeline, error) {
 	return []gitlab.Pipeline{{ID: 1, SHA: strings.Repeat("a", 40)}}, g.Err
 }
 
-// JobStatus is that of a job that ended well.
-func (g *GitLab) JobStatus(context.Context, gitlab.Pipeline, string) (string, error) {
+// Job ended well.
+func (g *GitLab) Job(context.Context, gitlab.Pipeline, string) (gitlab.Job, error) {
 	g.Asked++
-	return "success", g.Err
+	return gitlab.Job{Status: "success"}, g.Err
 }
 
 // Objects answers a module with the same Answer for every path, and says that there is none without

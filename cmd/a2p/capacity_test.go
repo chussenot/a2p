@@ -75,7 +75,7 @@ func TestCapacityCommands(t *testing.T) {
 		}
 		r, _, err := store.Accept(t.Context(), server, store.Acceptance{
 			Agent: agents[owner], Kind: "namespace", Name: "team-a", Action: action, Parameters: parameters, Previous: previous,
-			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), CorrelationID: fmt.Sprint("ticket-", n), ProjectID: 7, Seen: seen, NameIsFree: true,
+			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), CorrelationID: fmt.Sprint("ticket-", n), ProjectID: 7, Seen: seen, NameIsFree: true, Way: capacity.Way{Module: "terraform", Format: 1},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -93,15 +93,16 @@ func TestCapacityCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	began := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
 	observe := func(phase, reason string) {
 		t.Helper()
 		storetest.Exec(t, db.URL, "UPDATE capacity SET next_observation_at = now() WHERE ended_at IS NULL")
-		o, err := store.LeaseObservation(t.Context(), server)
+		o, err := store.LeaseObservation(t.Context(), server, formats(t))
 		if err != nil || o == nil {
 			t.Fatal(o, err)
 		}
 		latest := o.LatestMerged()
-		if err := store.RecordObservation(t.Context(), server, o, &store.Sight{Phase: phase, Reason: reason, PipelineID: 20 + n, PipelineURL: "https://gitlab.example/p", Observation: store.Observation{
+		if err := store.RecordObservation(t.Context(), server, o, &store.Sight{Phase: phase, Reason: reason, PipelineID: 20 + n, Run: store.Run{RunID: fmt.Sprint(20 + n), RunURL: "https://gitlab.example/p", RunRevision: "sha-of-main", RunBeganAt: &began}, Observation: store.Observation{
 			OnMain: latest.Action != capacity.Release, Parameters: latest.Parameters,
 			Conditions: []capacity.Condition{{Type: "Accepted", Source: "gitlab"}, {Type: "Applied", Source: "gitlab"}, {Type: "Available", Source: "kubernetes"}}, Resources: []capacity.Resource{},
 		}}); err != nil {
@@ -138,7 +139,7 @@ func TestCapacityCommands(t *testing.T) {
 	if out := ok("capacity", "list", "--json"); !strings.Contains(out, `"open_request":"`+request+`"`) || strings.Count(out, "\n") != 1 {
 		t.Errorf("list --json = %s", out)
 	}
-	release, err := store.Lease(t.Context(), server, 7, "")
+	release, err := store.Lease(t.Context(), server, 7, "", formats(t))
 	if err != nil || release == nil || release.ID != request {
 		t.Fatal(release, err)
 	}
@@ -189,8 +190,11 @@ func TestCapacityCommands(t *testing.T) {
 		"which merge request, commit": first.MergeRequest == 11 && first.MergeRequestURL == "https://gitlab.example/11" && first.MergedSHA == "sha-1" && second.MergeRequest == 12,
 		"who decided":                 first.DecidedBy == "jane" && first.DecidedAt.Equal(day.Add(time.Hour)) && third.DecidedBy == "jane",
 		"which pipeline":              first.PipelineID == 21 && first.PipelineURL != "" && second.PipelineID == 22,
-		"when it was ready":           len(reached(capacity.Ready)) == 2,
-		"degraded or drifted":         len(reached(capacity.Degraded)) == 1 && len(reached(capacity.Drifted)) == 1,
+		"which execution": first.RunID == "21" && first.RunURL == "https://gitlab.example/p" && first.RunRevision == "sha-of-main" && first.RunBeganAt.Equal(began) &&
+			first.RunEndedAt == nil && second.RunID == "22",
+		"how it is made":      c.Module == "terraform" && c.Format == 1,
+		"when it was ready":   len(reached(capacity.Ready)) == 2,
+		"degraded or drifted": len(reached(capacity.Degraded)) == 1 && len(reached(capacity.Drifted)) == 1,
 		"who released it": third.Action == capacity.Release && third.ActorType == "administrator" && third.ActorID == db.AdminName && third.ID == request &&
 			third.Policy == nil && third.PreviousParameters["pods"] == 9,
 		"whether the removal succeeded": third.Status == store.Succeeded && c.Phase == capacity.Released && c.EndedAt != nil,
@@ -200,7 +204,7 @@ func TestCapacityCommands(t *testing.T) {
 		}
 	}
 	out = ok("capacity", "show", "namespace.team-a")
-	for _, want := range []string{"Team alice", "administrator " + db.AdminName, `{"pods":9}`, "jane", "sha-3", "resources_gone", "request.accepted", all[1].UID} {
+	for _, want := range []string{"Team alice", "administrator " + db.AdminName, `{"pods":9}`, "jane", "sha-3", "resources_gone", "request.accepted", all[1].UID, "terraform, format 1", "sha-of-main", "https://gitlab.example/p"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show has no %q:\n%s", want, out)
 		}
@@ -322,7 +326,7 @@ func TestCapacityReleaseInUse(t *testing.T) {
 		n++
 		r, _, err := store.Accept(t.Context(), server, store.Acceptance{
 			Agent: &agents[0], Kind: kind, Name: name, Action: capacity.Create, Parameters: p,
-			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), ProjectID: 7, NameIsFree: true,
+			Keys: [][]byte{[]byte(fmt.Sprintf("%032d", n))}, Fingerprint: make([]byte, 32), ProjectID: 7, NameIsFree: true, Way: capacity.Way{Module: "terraform", Format: 1},
 		})
 		if err != nil {
 			t.Fatal(err)

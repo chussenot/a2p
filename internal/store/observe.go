@@ -41,18 +41,19 @@ type Observed struct {
 	AgentID, AgentName string
 	Kind, Name         string
 	EndedAt            *time.Time
-	Phase, Reason      string
-	Seen               *Observation // nil before the first one
-	ObservedAt         time.Time    // when it began, or when the Capacity was made
-	Error              string       // of the last attempt, if it failed
-	Number             int64        // of the observation, and the proof of its lease
-	Now                time.Time    // when this was read
+	capacity.Way
+	Phase, Reason string
+	Seen          *Observation // nil before the first one
+	ObservedAt    time.Time    // when it began, or when the Capacity was made
+	Error         string       // of the last attempt, if it failed
+	Number        int64        // of the observation, and the proof of its lease
+	Now           time.Time    // when this was read
 	// Requests has the open one first, then the latest. What was never submitted counts as never
 	// asked for.
 	Requests []Request `db:"-"`
 }
 
-const observedColumns = `c.uid, c.agent_id, a.name AS agent_name, c.kind, c.name, c.ended_at, coalesce(c.phase, '') AS phase,
+const observedColumns = `c.uid, c.agent_id, a.name AS agent_name, c.kind, c.name, c.ended_at, ` + wayColumns + `, coalesce(c.phase, '') AS phase,
 	coalesce(c.reason, '') AS reason, c.observation AS seen, coalesce(c.observed_at, c.created_at) AS observed_at,
 	coalesce(c.observation_error, '') AS error, c.observation_number AS number, now() AS now`
 
@@ -138,21 +139,33 @@ func LivingCapacities(ctx context.Context, pool *pgxpool.Pool, agentID string) (
 }
 
 // LeaseObservation takes the Capacity that is due first for one observation, or returns nil when
-// none is. Its requests are read after the observation began.
-func LeaseObservation(ctx context.Context, pool *pgxpool.Pool) (*Observed, error) {
+// none is that the program can read, as for Lease. Its requests are read after the observation began.
+func LeaseObservation(ctx context.Context, pool *pgxpool.Pool, formats map[string]int) (*Observed, error) {
 	taken, err := collect[Observed](ctx, pool, `
 		WITH c AS (
 		  UPDATE capacity SET observation_lease_until = now() + $1::interval, observation_number = observation_number + 1
-		   WHERE uid = (SELECT uid FROM capacity
-		                 WHERE next_observation_at <= now() AND (observation_lease_until IS NULL OR observation_lease_until <= now())
+		   WHERE uid = (SELECT uid FROM capacity c
+		                 WHERE `+readable(2)+` AND next_observation_at <= now() AND (observation_lease_until IS NULL OR observation_lease_until <= now())
 		                   AND observation_number < 1000000000000 -- as in the CHECK
 		                 ORDER BY next_observation_at LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED)
 		  RETURNING *)
-		SELECT `+observedColumns+` FROM c JOIN agent a ON a.id = c.agent_id`, lease)
+		SELECT `+observedColumns+` FROM c JOIN agent a ON a.id = c.agent_id`, lease, formats)
 	if err != nil || len(taken) == 0 {
 		return nil, err
 	}
 	return &taken[0], taken[0].readRequests(ctx, pool)
+}
+
+// Unread counts the living Capacities of a module and a format.
+type Unread struct {
+	capacity.Way
+	Capacities int
+}
+
+// Unreadable returns those that a program with these formats, the newest of each module, cannot read.
+func Unreadable(ctx context.Context, pool *pgxpool.Pool, formats map[string]int) ([]Unread, error) {
+	return collect[Unread](ctx, pool, "SELECT "+wayColumns+", count(*) AS capacities FROM capacity c WHERE c.ended_at IS NULL AND ("+readable(1)+
+		") IS NOT TRUE GROUP BY 1, 2 ORDER BY 1, 2", formats)
 }
 
 // Sight is what an observation found.
@@ -163,9 +176,18 @@ type Sight struct {
 	ByHand bool
 	// GitLab has a merge that the registry does not know yet: whose execution was seen is not sure.
 	Unrecorded bool
-	// The pipeline whose job was the evidence, for a kind that Terraform provides.
-	PipelineID  int
-	PipelineURL string
+	// The execution that was the evidence, and the pipeline when it is one.
+	Run
+	PipelineID int
+}
+
+// Run is an execution of a request, as its engine says it. A time that is not known is nil.
+type Run struct {
+	RunID       string     `json:"run_id,omitzero"`
+	RunURL      string     `json:"run_url,omitzero"`
+	RunRevision string     `json:"run_revision,omitzero"` // the commit it worked on
+	RunBeganAt  *time.Time `json:"run_began_at,omitzero"`
+	RunEndedAt  *time.Time `json:"run_ended_at,omitzero"`
 }
 
 // RecordObservation records what a leased observation found, with an event for each difference, and
@@ -355,30 +377,42 @@ func (r *Request) setPhase(ctx context.Context, tx pgx.Tx, s capacity.Status, be
 func (r *Request) conclude(ctx context.Context, tx pgx.Tx, s *Sight) error {
 	done := map[string]string{capacity.Create: capacity.Ready, capacity.Change: capacity.Ready, capacity.Release: capacity.Released}[r.Action]
 	e, status, reason := RequestSucceeded, Succeeded, ""
-	switch {
-	case r.Status != Merged && r.Status != Failed:
+	if r.Status != Merged && r.Status != Failed { // what comes later is of other requests too
 		return nil
+	}
+	if s.RunID != "" {
+		if _, err := tx.Exec(ctx, "UPDATE request SET run_id = $2, run_url = NULLIF($3, ''), run_revision = $4, run_began_at = $5, run_ended_at = $6 WHERE id = $1",
+			r.ID, s.RunID, s.RunURL, s.RunRevision, s.RunBeganAt, s.RunEndedAt); err != nil {
+			return err
+		}
+	}
+	switch {
 	case s.Phase == capacity.Failed:
 		e, status, reason = RequestFailed, Failed, s.Reason
 	case s.Phase != done:
 		return nil
 	}
+	pipelineURL := ""
+	if s.PipelineID != 0 {
+		pipelineURL = s.RunURL
+	}
 	if _, err := tx.Exec(ctx, "UPDATE request SET reason = NULLIF($2, ''), pipeline_id = NULLIF($3, 0), pipeline_url = NULLIF($4, '') WHERE id = $1",
-		r.ID, reason, s.PipelineID, s.PipelineURL); err != nil || r.Status == status {
+		r.ID, reason, s.PipelineID, pipelineURL); err != nil || r.Status == status {
 		return err
 	}
 	return r.move(ctx, tx, status, act{eventType: e, category: lifecycle, data: struct {
 		Reason   string `json:"reason,omitempty"`
 		Pipeline int    `json:"pipeline,omitempty"`
 		URL      string `json:"url,omitempty"`
-	}{reason, s.PipelineID, s.PipelineURL}})
+		Run
+	}{reason, s.PipelineID, pipelineURL, s.Run}})
 }
 
 // project records what follows of an act on a creation without a look: that it waits for the owner,
 // or that the owner refused it.
 func (r *Request) project(ctx context.Context, tx pgx.Tx, state capacity.ChangeState) error {
 	f := capacity.Facts{Action: capacity.Create, State: state}
-	f.ExecutionSource, f.AvailableSource = sourcesOf(tx, r.Kind)
+	f.ExecutionSource, f.AvailableSource, _ = sourcesOf(tx, r.Way)
 	s, _ := capacity.Decide(f)
 	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
 		return err
@@ -414,7 +448,10 @@ func (r *Request) projectMerge(ctx context.Context, tx pgx.Tx) error {
 		return nil
 	}
 	f := capacity.Facts{OnMain: onMain, Action: r.Action, State: capacity.Merged, Execution: capacity.Awaiting, ExecutionMessage: "It was merged. Nobody has looked at its execution yet."}
-	f.ExecutionSource, f.AvailableSource = sourcesOf(tx, r.Kind)
+	var readable bool
+	if f.ExecutionSource, f.AvailableSource, readable = sourcesOf(tx, r.Way); !readable {
+		return nil // a server that can read it says what follows
+	}
 	s, _ := capacity.Decide(f)
 	s.Conditions[2].Message = "Nobody has looked at the resources since the merge."
 	if err := r.setPhase(ctx, tx, s, time.Time{}); err != nil {
@@ -427,7 +464,7 @@ func (r *Request) projectMerge(ctx context.Context, tx pgx.Tx) error {
 // leaveName says how a Capacity ended whose name was found free: nothing is left of it.
 func (r *Request) leaveName(ctx context.Context, tx pgx.Tx) error {
 	f := capacity.Facts{Action: r.Action, State: capacity.Merged, Execution: capacity.Executed, ExecutionMessage: "Its name was found free."}
-	f.ExecutionSource, f.AvailableSource = sourcesOf(tx, r.Kind)
+	f.ExecutionSource, f.AvailableSource, _ = sourcesOf(tx, r.Way)
 	s, _ := capacity.Decide(f)
 	return r.lastWord(ctx, tx, s)
 }
@@ -441,7 +478,7 @@ func (r *Request) losePlace(ctx context.Context, tx pgx.Tx) error {
 		{Type: "Applied", Status: "Unknown", Reason: placeTaken, Message: nobody + "at the execution of its removal."},
 		{Type: "Available", Status: "Unknown", Reason: placeTaken, Message: nobody + "for what is left of its resources."},
 	}}
-	s.Conditions[1].Source, s.Conditions[2].Source = sourcesOf(tx, r.Kind)
+	s.Conditions[1].Source, s.Conditions[2].Source, _ = sourcesOf(tx, r.Way)
 	return r.lastWord(ctx, tx, s)
 }
 

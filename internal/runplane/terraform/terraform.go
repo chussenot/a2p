@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math/big"
 	"regexp"
+	"strconv"
 
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
@@ -20,8 +21,8 @@ type Pipelines interface {
 	runplane.Commits
 	// Pipelines are those of main, the newest first.
 	Pipelines(context.Context) ([]gitlab.Pipeline, error)
-	// JobStatus is empty when the pipeline has no such job.
-	JobStatus(ctx context.Context, p gitlab.Pipeline, job string) (string, error)
+	// Job has no status when the pipeline has no such job.
+	Job(ctx context.Context, p gitlab.Pipeline, name string) (gitlab.Job, error)
 }
 
 type module struct {
@@ -34,7 +35,7 @@ func New(p Pipelines, o runplane.Objects) runplane.Module { return module{p, o} 
 
 func (module) Describe() runplane.Description {
 	return runplane.Description{
-		Name: "terraform", Contract: 1, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
+		Name: "terraform", Contract: 1, Format: 1, Engine: "terraform", Applied: "gitlab", Available: "kubernetes", Kinds: []string{"namespace"},
 	}
 }
 
@@ -96,16 +97,17 @@ func (m module) execution(ctx context.Context, accepted string) (runplane.Eviden
 		if !contains {
 			break
 		}
-		status, err := m.gitlab.JobStatus(ctx, p, applyJob)
+		job, err := m.gitlab.Job(ctx, p, applyJob)
 		if err != nil {
 			return runplane.Evidence{}, err
 		}
 		e, rank := capacity.Awaiting, 2
-		switch status {
+		run := &runplane.Run{ID: strconv.Itoa(p.ID), URL: p.WebURL, Revision: p.SHA, Began: job.Started, Ended: job.Finished}
+		switch job.Status {
 		case "":
 			continue // this push did not touch Terraform
 		case "success":
-			return runplane.Evidence{Execution: capacity.Executed, Message: fmt.Sprintf("Pipeline %d applied it.", p.ID), Run: run(p)}, nil
+			return runplane.Evidence{Execution: capacity.Executed, Message: fmt.Sprintf("Pipeline %d applied it.", p.ID), Run: run}, nil
 		case "running", "canceling":
 			e, rank = capacity.Executing, 3
 		case "failed":
@@ -115,13 +117,11 @@ func (m module) execution(ctx context.Context, accepted string) (runplane.Eviden
 		}
 		if rank > found {
 			found = rank
-			best = runplane.Evidence{Execution: e, Message: fmt.Sprintf("The job \"%s\" of pipeline %d is %s.", applyJob, p.ID, status), Run: run(p)}
+			best = runplane.Evidence{Execution: e, Message: fmt.Sprintf("The job \"%s\" of pipeline %d is %s.", applyJob, p.ID, job.Status), Run: run}
 		}
 	}
 	return best, nil
 }
-
-func run(p gitlab.Pipeline) *runplane.Run { return &runplane.Run{ID: p.ID, URL: p.WebURL} }
 
 // object is what the module looks at in any resource.
 type object struct {

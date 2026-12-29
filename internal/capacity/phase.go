@@ -15,6 +15,12 @@ const (
 	Unknown      = "unknown"
 )
 
+// Way is how a Capacity is made: by which module of the run plane, and in which format of its file.
+type Way struct {
+	Module string
+	Format int
+}
+
 // Execution is what the system that applies main did with the accepted revision. Its values
 // are the reasons that are reported.
 type Execution string

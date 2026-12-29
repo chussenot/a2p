@@ -356,7 +356,12 @@ func (g *fakeGitLab) handle(r *http.Request, body []byte) (int, any) {
 	case strings.HasSuffix(path, "/jobs"):
 		for _, p := range g.pipelines {
 			if path == fmt.Sprintf("/pipelines/%d/jobs", p.id) && p.job != "" {
-				return 200, []any{map[string]any{"name": "apply terraform/platform", "status": p.job}}
+				// It began a minute after that of the pipeline before, and took 30 seconds.
+				job := map[string]any{"name": "apply terraform/platform", "status": p.job, "started_at": fmt.Sprintf("2026-12-24T10:%02d:00.5Z", p.id), "finished_at": nil}
+				if p.job != "running" {
+					job["finished_at"] = fmt.Sprintf("2026-12-24T10:%02d:30Z", p.id)
+				}
+				return 200, []any{job}
 			}
 		}
 		return 200, []any{}
@@ -802,14 +807,15 @@ func (w *world) start() *Server {
 	return New(c, project, cluster, registry, pool, w.logs)
 }
 
-// added are the modules that a test has beside those of the program.
+// added are the modules that a test has beside those of the program, or in the place of one of the same name.
 var added []func(*gitlab.Project, *kube.Client) runplane.Module
 
 // modules are those of the program, which cmd/a2p names, and those that a test added.
 func modules(project *gitlab.Project, cluster *kube.Client) *runplane.Registry {
 	all := []runplane.Module{argocd.New(project, cluster), crossplane.New(project, cluster), terraform.New(project, cluster)}
 	for _, module := range added {
-		all = append(all, module(project, cluster))
+		m := module(project, cluster)
+		all = append(slices.DeleteFunc(all, func(other runplane.Module) bool { return other.Describe().Name == m.Describe().Name }), m)
 	}
 	r, err := runplane.NewRegistry(capacity.Kinds(), all...)
 	if err != nil {
@@ -818,7 +824,9 @@ func modules(project *gitlab.Project, cluster *kube.Client) *runplane.Registry {
 	return r
 }
 
-func sources(kind string) (applied, available string) { return modules(nil, nil).Sources(kind) }
+func sources(w capacity.Way) (applied, available string, readable bool) {
+	return modules(nil, nil).Sources(w)
+}
 
 // withModule is a kind whose files a test asks for.
 func withModule(kind string) runplanetest.Kind {

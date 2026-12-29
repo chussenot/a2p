@@ -13,10 +13,17 @@ import (
 
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/store/storetest"
+
+	"github.com/chussenot/a2p/internal/capacity"
 )
 
 // sources stands for the modules: any two systems.
-func sources(string) (applied, available string) { return "gitlab", "kubernetes" }
+// formats are those of the program that these tests are.
+var formats = map[string]int{"argocd": 1, "crossplane": 1, "terraform": 1}
+
+func sources(capacity.Way) (applied, available string, readable bool) {
+	return "gitlab", "kubernetes", true
+}
 
 func open(t *testing.T, file string) *pgxpool.Pool {
 	t.Helper()

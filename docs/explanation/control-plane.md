@@ -60,7 +60,7 @@ The database is therefore not a second description of the platform. Nothing is p
 3. It creates one branch with one commit in the agent's name, and one merge request. If GitLab or the server fails, any server goes on later.
 4. The owner reads the change, for a namespace also Terraform's plan, and merges or closes.
 5. Argo CD or the pipeline of `main` applies the file. a2p has no part in it.
-6. The server notices the decision, looks at the execution and at the resources, and records each difference until the phase is `ready`. Then it looks once a minute.
+6. The server notices the decision, looks at the execution and at the resources, and records which execution it was and each difference until the phase is `ready`. Then it looks once a minute.
 
 A change and a release take the same way. An administrator has no other one either.
 
@@ -101,7 +101,19 @@ control plane makes the phase from the evidence by the same rules for every engi
 The contract is the interface `Module` in `internal/runplane`. A kind is added in `internal/capacity` and in the module that executes it. A new engine
 is a new package, one line in `cmd/a2p/modules.go`, and a call of `runplanetest.Run`, the test that every module passes. An engine with a new name also needs a
 version of the capability: the published ones allow only these three as `provisioner` ([ADR-0023](decisions/0023-engine-neutral-capability.md)). The program does not start with
-a kind that has no module or two. The reasons are in [ADR-0018](decisions/0018-execution-modules.md), and what comes next in the
+a kind that has no module or two.
+
+**Module and format are recorded with each Capacity**, when its request is accepted, and every later step uses what was recorded. A *format* is a number for the
+content of a module's file: other bytes for the same Capacity are a new format. A module reads every format it ever wrote, and no file is rewritten because a newer
+format exists. Each module has one today. A server does not start without the module and the format of every living Capacity, because it could neither
+observe, change nor release it. One that runs already, beside a newer server, would look for a file where it is not and take the Capacity for released: so it leaves alone what it cannot read.
+
+**An execution is what an engine did for a commit of `main`**: a pipeline, or an operation of Argo CD. It counts for a request when its commit contains that of the
+request. So an engine knows nothing of requests, one execution can count for several, and a request can have several, one after the other. The one that counts is
+recorded with the request until that has succeeded, and stays then: every later commit is executed too, and contains the request's. a2p starts, cancels and
+repeats none. The owner does, in the engine. An administrator [reads all of this](../how-to/read-the-history.md); an agent reads the name of the engine, and in its history the pipeline.
+
+The reasons are in [ADR-0018](decisions/0018-execution-modules.md), and what comes next in the
 [study](run-plane/index.md).
 
 ## What still holds when something is lost

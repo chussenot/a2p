@@ -19,7 +19,7 @@ type Order struct { /* … */ Format int }          // 1 in this change; an offe
 
 type Run struct {
     ID       string    // unique inside its engine
-    URL      string    // empty when it has no page; kept for pipelines, in pipeline_url
+    URL      string    // empty when it has no page
     Revision string    // the commit it worked on
     Began, Ended time.Time // zero while unknown
 }
@@ -37,24 +37,24 @@ An Argo CD operation has no id of its own; revision and start are unique for an 
 Migration `0009_execution_records.sql` only adds, because the former server works on it during a rollout (`database`, "Previous program on a new schema"):
 
 ```sql
-ALTER TABLE capacity ADD module text, ADD format integer CHECK (format > 0);
-ALTER TABLE request ADD run_id text, ADD run_revision text, ADD run_began_at timestamptz, ADD run_ended_at timestamptz;
+ALTER TABLE capacity ADD module text, ADD format integer CHECK (format > 0); -- both, or none
+ALTER TABLE request ADD run_id text, ADD run_url text, ADD run_revision text, ADD run_began_at timestamptz, ADD run_ended_at timestamptz;
 GRANT INSERT (module, format) ON capacity TO a2p_server;
-GRANT UPDATE (module, format) ON capacity TO a2p_server;
-GRANT UPDATE (run_id, run_revision, run_began_at, run_ended_at) ON request TO a2p_server;
+GRANT UPDATE (run_id, run_url, run_revision, run_began_at, run_ended_at) ON request TO a2p_server;
 ```
 
-- A Capacity without a module is one of the time when each kind had one: it has the module of its kind in the code, in format 1. The former server inserts such rows during a rollout, and the import does for a merge request that it cannot read. So neither column can be NOT NULL, and nothing needs to be filled in: the rule is one expression, in the query that reads a Capacity.
-- `pipeline_id` and `pipeline_url` stay, and are written for pipelines as today: the API of agents shows them, and the former server writes them.
+- A Capacity without a module is one of the time when each kind had one: it has the module that made its kind then, in format 1. The former server inserts such rows during a rollout, and the import does for a merge request without a file on `main`, whose record names no module. So neither column can be NOT NULL, and nothing needs to be filled in: the rule is one expression in SQL, in every query that reads a Capacity. It lists the kinds of that time and never changes. It does not ask the registry, so that a program without a module can still name what it lacks.
+- `pipeline_id` and `pipeline_url` stay, and are written for pipelines as today, when the request is concluded: the API of agents shows them, and the former server writes them. The `run_*` are written as soon as the execution is seen, so the address has a column of its own.
 
-Module and format of a Capacity change only when a merged request rewrote its file in another format. This change makes no such request.
+Module and format of a Capacity change only when a merged request rewrote its file in another format. This change makes no such request, so the server gets no right to do it.
 
 ## Rules
 
 - The execution of a request is written by the observation that sees it, in its transaction, *while the request is merged or failed*, as today for the pipeline. Once it has succeeded or was superseded, its execution stays: every later commit on `main` is executed too and contains the request's, and would otherwise replace the execution of every Capacity.
-- Among executions whose revision contains the request's commit, the module says which counts: the one that did it, else the newest.
+- Among executions whose revision contains the request's commit, the module says which counts: the one that did it, else the newest. Argo CD synchronises a whole Application, so its last operation can be about others: when that one failed or has not ended and the object is synchronised, the last of the Application's history that contains the commit did it.
 - No new event. `request.failed` and `request.succeeded` have the pipeline in their data today; they get the run of every engine. So a failure and the retry that succeeded name both executions. Agents do not read this part of the data, as today.
 - At the start, every living Capacity must have its module, and that module must read its format. Checked once, by one query of distinct pairs; a server that lacks one exits. A rollout that removes a module must therefore end its Capacities first.
+- When an agent changes or releases a Capacity that this server cannot read, or asks for its name, the answer is 503 with a time to try again. The same holds for an attachment that refers to it.
 - A server that runs already meets what a newer one accepted. So the two queries that hand out work, deliveries and observations, ask only for modules and formats that this server's registry has. Without that, an old server would look for a file at the path it knows, find none, and end the Capacity as released.
 
 ## What is asked of an execution, and where it is

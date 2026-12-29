@@ -271,8 +271,8 @@ func TestReads(t *testing.T) {
 	if ps, err := p.Pipelines(ctx); err != nil || len(ps) != 2 || ps[0].SHA != "b" {
 		t.Errorf("Pipelines: %v, %v", ps, err)
 	}
-	if s, err := p.JobStatus(ctx, Pipeline{ID: 2}, "apply"); err != nil || s != "success" {
-		t.Errorf("JobStatus: %q, %v", s, err)
+	if j, err := p.Job(ctx, Pipeline{ID: 2}, "apply"); err != nil || j.Status != "success" {
+		t.Errorf("Job: %v, %v", j, err)
 	}
 	if ms, err := p.MergeRequestsOf(ctx, "b"); err != nil || len(ms) != 1 || ms[0].Number != 4 || ms[0].UpdatedAt.IsZero() || ms[0].MergeUser.Username != "owner" {
 		t.Errorf("MergeRequestsOf: %v, %v", ms, err)
@@ -381,13 +381,13 @@ func TestMemory(t *testing.T) {
 			fmt.Fprint(w, `{"id":"x"}`)
 			return
 		}
-		fmt.Fprintf(w, `[{"name":"apply","status":%q}]`, status)
+		fmt.Fprintf(w, `[{"name":"apply","status":%q,"started_at":"2026-12-24T10:00:00.123Z","finished_at":null}]`, status)
 	})
 	job := func(want int, wanted string, of Pipeline, name string) {
 		t.Helper()
 		calls = 0
-		if got, err := p.JobStatus(t.Context(), of, name); err != nil || got != wanted || calls != want {
-			t.Errorf("%s of %v: %q after %d calls, %v", name, of, got, calls, err)
+		if got, err := p.Job(t.Context(), of, name); err != nil || got.Status != wanted || wanted != "" && got.Started.IsZero() || calls != want {
+			t.Errorf("%s of %v: %v after %d calls, %v", name, of, got, calls, err)
 		}
 	}
 	at := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)

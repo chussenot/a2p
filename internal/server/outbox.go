@@ -80,7 +80,7 @@ func (s *Server) deliverNext(ctx context.Context) (found bool) {
 	// From before the lease, so that the work ends before the lease does.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.requestLimit)
 	defer cancel()
-	r, err := store.Lease(ctx, s.database, int64(s.config.GitLab.ProjectID), "")
+	r, err := store.Lease(ctx, s.database, int64(s.config.GitLab.ProjectID), "", s.modules.Formats())
 	if err != nil {
 		log.Warn("upstream", "error", databaseError(err).Error())
 	}
@@ -236,15 +236,16 @@ func (s *Server) written(r *store.Request) (capacity.Record, gitlab.Commit, erro
 	if k == nil {
 		return record, gitlab.Commit{}, errUnknownKind(r.Kind)
 	}
+	module, order := s.modules.Named(r.Module), runplane.Order{Kind: k, Name: r.Name, Format: r.Format, Owner: r.AgentID, Parameters: r.Parameters}
 	commit := gitlab.Commit{
 		Branch: r.Branch, Message: record.CommitMessage(), AuthorName: author, AuthorEmail: email,
 		Action: map[string]string{capacity.Create: "create", capacity.Change: "update", capacity.Release: "delete"}[r.Action],
-		Path:   s.modules.File(k, r.Name),
+		Path:   module.File(order),
 	}
 	if r.Action == capacity.Release {
 		return record, commit, nil
 	}
-	content, err := s.modules.For(k.Name).Render(runplane.Order{Kind: k, Name: r.Name, Owner: r.AgentID, Parameters: r.Parameters})
+	content, err := module.Render(order)
 	commit.Content = string(content)
 	return record, commit, err
 }
@@ -312,7 +313,10 @@ func (s *Server) commitOnMain(ctx context.Context, r *store.Request) (*gitlab.Li
 	if k == nil {
 		return nil, errUnknownKind(r.Kind)
 	}
-	commits, err := s.gitlab.FileCommits(ctx, s.modules.File(k, r.Name))
+	if !s.modules.Reads(r.Way) {
+		return nil, errUnreadable
+	}
+	commits, err := s.gitlab.FileCommits(ctx, s.modules.Named(r.Module).File(runplane.Order{Kind: k, Name: r.Name, Format: r.Format}))
 	for _, c := range commits {
 		if !capacity.IsCommitOf(c.Message, r.ID) {
 			continue

@@ -13,9 +13,9 @@ A strangler, not a rewrite: each step ships, and each can be the last one for a 
 | Phase | Change | What is different afterwards | Ends when |
 |---|---|---|---|
 | A | `separate-run-plane` | Nothing that can be seen. Engines are behind one contract; a kind is data | Golden files identical, no assertion of a test changed, every scenario of `scripts/e2e.sh all` has passed on the merged commit |
-| B | `record-executions` | The module, format and placement of each Capacity are recorded; an execution has an id, a revision and times; evidence has its own age | `terraform`, `crossplane`, `argocd`, `observe`, `recovery` pass; a database of the former version migrates with its Capacities |
-| B | `add-offerings-and-placements` | An operator declares offerings and placements; policies open them | A second placement on the local cluster is refused to one agent and given to another |
-| B | `run-terraform-per-capacity` | Terraform keeps one state per Capacity and publishes evidence; a branch can run no code | On the local cluster, for new namespaces: two agents apply at once, one fails, the other does not notice; the document and Kubernetes agree |
+| B | `record-executions` | The module and the format of each Capacity are recorded; an execution has an id, a revision and times | `terraform`, `crossplane`, `argocd`, `observe`, `recovery` pass; a database of the former version migrates with its Capacities |
+| B | `add-offerings-and-placements` | An operator declares offerings and placements; policies open them; the placement of each Capacity is recorded | A second placement on the local cluster is refused to one agent and given to another |
+| B | `run-terraform-per-capacity` | Terraform keeps one state per Capacity and publishes evidence, which has its own age; a branch can run no code | On the local cluster, for new namespaces: two agents apply at once, one fails, the other does not notice; the document and Kubernetes agree |
 | B | `add-engine-neutral-capability` | The next version of the capability, without the engine; closes `a2p-xrn` | Clients of the three versions side by side |
 | C | `add-object-storage-on-aws` | The kinds `object-storage` and `access`, by Terraform | [Real proof](#proof) in an AWS account for tests |
 | C | `run-crossplane-on-aws` | The same kinds by Crossplane, which then makes new ones | The same steps with each engine give the same answers |
@@ -43,9 +43,9 @@ state, in format 1, as long as it lives. New ones get a state of their own, in f
 | Policies | A policy without `placements` has `local` |
 | Commands | None changes its arguments or its output, apart from additions |
 | Catalog `v1` and Backstage | Unchanged; what is new is `v2`, when somebody needs it |
-| Database | Migrations only add, with a value for each existing row, and take no right away. So the server of the version before goes on working while the new ones start. One that needs a newer schema refuses an older one, as today |
+| Database | Migrations only add, and take no right away. A new column may be empty: the former server does not fill it, and the program says what that means. So the server of the version before goes on working while the new ones start. One that needs a newer schema refuses an older one, as today |
 
-**Way back.** Phase A: the former binary, as nothing else changed. From `record-executions` on: the former binary too, because it works on the new schema, as long as no Capacity is in a module, format or placement that it does not know; otherwise the backup taken before. An offering: remove the line. What was made by it goes on, nothing new is made. A placement or a module cannot be removed while Capacities use it.
+**Way back.** Phase A: the former binary, as nothing else changed. From `record-executions` on: the former binary too, because it works on the new schema, as long as no Capacity is in a module, format or placement that it does not know; otherwise the backup taken before. What the former server concludes has no execution of its own in the record: while both run, and after a way back, `a2p capacity show` can name an earlier execution of such a request, or one without an end. Nothing repairs this afterwards; the pipeline of the history is right. An offering: remove the line. What was made by it goes on, nothing new is made. A placement or a module cannot be removed while Capacities use it.
 
 ## Proof
 

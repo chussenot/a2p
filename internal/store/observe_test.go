@@ -16,7 +16,7 @@ import (
 
 func (t *requestTest) take(server *pgxpool.Pool) *store.Observed {
 	t.Helper()
-	o, err := store.LeaseObservation(t.Context(), server)
+	o, err := store.LeaseObservation(t.Context(), server, formats)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func (t *requestTest) due() {
 func sight(f capacity.Facts) *store.Sight {
 	f.ExecutionSource, f.AvailableSource = "gitlab", "kubernetes"
 	s, _ := capacity.Decide(f)
-	return &store.Sight{Phase: s.Phase, Reason: s.Reason, PipelineID: 12, PipelineURL: "https://gitlab.example/12", Observation: store.Observation{
+	return &store.Sight{Phase: s.Phase, Reason: s.Reason, PipelineID: 12, Run: store.Run{RunID: "12", RunURL: "https://gitlab.example/12", RunRevision: "c12"}, Observation: store.Observation{
 		OnMain: f.OnMain, Conditions: s.Conditions, Resources: append([]capacity.Resource{}, f.Resources...), Commit: "c1",
 	}}
 }

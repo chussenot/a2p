@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/chussenot/a2p/internal/capacity"
-	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/store"
 	"github.com/chussenot/a2p/internal/ucp"
 	"github.com/chussenot/a2p/internal/upstream"
@@ -223,7 +222,7 @@ func (s *Server) submit(ctx context.Context, w *write) (*store.Request, bool, er
 // complete makes an attempt for a request that is still queued, once nobody else is at it.
 func (s *Server) complete(ctx context.Context, w *write, r *store.Request) {
 	for r.Status == store.Queued {
-		leased, err := store.Lease(ctx, s.database, int64(s.config.GitLab.ProjectID), r.ID)
+		leased, err := store.Lease(ctx, s.database, int64(s.config.GitLab.ProjectID), r.ID, s.modules.Formats())
 		if err != nil {
 			w.log.Warn("upstream", "error", databaseError(err).Error())
 			return
@@ -341,7 +340,15 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 		Agent: w.agent, Kind: w.kind.Name, Name: w.name, Action: w.action, Parameters: w.parameters,
 		Keys: w.digests(), Fingerprint: w.fingerprint, CorrelationID: w.call.id, ProjectID: int64(s.config.GitLab.ProjectID), Seen: latest,
 	}
-	if t := targetOf(w.kind, w.name, latest); t.state != capacity.Open { // the store refuses an open one, whatever main has
+	t := targetOf(w.kind, w.name, latest)
+	if latest != nil && !s.modules.Reads(t.way) { // also for a creation: whether the name is free, nobody can say here
+		return nil, false, errUnreadable
+	}
+	if w.action == capacity.Create {
+		t.way = s.modules.Way(w.kind.Name)
+		a.Way = t.way
+	}
+	if t.state != capacity.Open { // the store refuses an open one, whatever main has
 		if err := s.readFile(ctx, w.log, t); err != nil {
 			return nil, false, err
 		}
@@ -365,17 +372,19 @@ func (s *Server) check(ctx context.Context, w *write) (*store.Request, bool, err
 // transaction. The first refusal alone is reported.
 func (s *Server) checkReferences(ctx context.Context, w *write) error {
 	for _, reference := range w.kind.References(w.parameters) {
-		content, there, err := s.gitlab.File(ctx, s.modules.File(reference.Kind, reference.Name))
+		latest, err := store.LatestRequest(ctx, s.database, reference.Kind.Name, reference.Name)
 		if err != nil {
+			return databaseError(err)
+		}
+		t := targetOf(reference.Kind, reference.Name, latest)
+		if latest == nil {
+			t.way = s.modules.Way(reference.Kind.Name)
+		}
+		// A file that is not one of a Capacity has no owner.
+		if err := s.readFile(ctx, w.log, t); err != nil {
 			return err
 		}
-		owner := ""
-		if there {
-			// A file that is not one of a Capacity has no owner.
-			found, _ := s.modules.For(reference.Kind.Name).Parse(runplane.Order{Kind: reference.Kind, Name: reference.Name}, content)
-			owner = found.Owner
-		}
-		if owner != w.agent.ID {
+		if t.owner != w.agent.ID {
 			return notYours(reference.Parameter)
 		}
 	}

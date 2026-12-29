@@ -136,6 +136,21 @@ go run ./cmd/a2p database migrate --database ~/.config/a2p/database/admin.url
 Migrate before you start a newer server: it refuses an older schema. The server that runs meanwhile
 works on the schema of the next release.
 
+**To go back**, stop the newer servers and start the former program. The schema stays as it is, and you need no restore: a migration only adds,
+and the former program ignores what it does not know. It cannot work on a Capacity whose module or format it does not have, and does not start
+while one lives:
+
+```text
+a2p: living Capacities that need the module terraform and its format 2, which this program does not have: 1
+```
+
+Then start the newer program again, and have these Capacities released first. A program that needs a schema older than version 9 knows format 1
+only and does not check: before you start one, make sure that this prints nothing.
+
+```bash
+go run ./cmd/a2p capacity list --json --database ~/.config/a2p/database/admin.url | jq -c 'select(.format > 1) | {id, module, format}'
+```
+
 ## Bump PostgreSQL
 
 The tag is in `platform/a2p-database/postgresql.yaml` and in `scripts/with-postgres.sh`, which the

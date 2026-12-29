@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/chussenot/a2p/internal/runplane"
 	"github.com/chussenot/a2p/internal/server"
 	"github.com/chussenot/a2p/internal/store"
 )
@@ -163,6 +164,9 @@ func serveFrom(ctx context.Context, path string, logs io.Writer) error {
 	if err := store.CheckSchema(ctx, pool); err != nil {
 		return err
 	}
+	if err := checkCapacities(ctx, pool, registry); err != nil {
+		return err
+	}
 	project := config.Project()
 	cluster, err := config.Cluster()
 	if err != nil {
@@ -172,6 +176,20 @@ func serveFrom(ctx context.Context, path string, logs io.Writer) error {
 		return err
 	}
 	return server.New(config, project, cluster, registry, pool, logs).Run(ctx)
+}
+
+// checkCapacities refuses a program that lacks the module, or the format, of a Capacity that lives: it could
+// neither show nor release it.
+func checkCapacities(ctx context.Context, pool *pgxpool.Pool, modules *runplane.Registry) error {
+	unread, err := store.Unreadable(ctx, pool, modules.Formats())
+	if err != nil {
+		return err
+	}
+	var faults []error
+	for _, u := range unread {
+		faults = append(faults, fmt.Errorf("living Capacities that need the module %s and its format %d, which this program does not have: %d", u.Module, u.Format, u.Capacities))
+	}
+	return errors.Join(faults...)
 }
 
 func database(args []string, stdout, stderr io.Writer) int {
@@ -229,6 +247,9 @@ func registry(args []string, stdout, stderr io.Writer) int {
 		project := config.Project()
 		modules, err := modules(project, nil) // nothing is observed
 		if err != nil {
+			return err
+		}
+		if err := checkCapacities(ctx, pool, modules); err != nil {
 			return err
 		}
 		taken, err := server.Import(ctx, config, project, modules, pool, named, *apply)

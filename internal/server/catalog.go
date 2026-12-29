@@ -37,7 +37,8 @@ type catalog struct {
 // spoken is what the registry of modules says without a call.
 type spoken interface {
 	Describe(kind string) runplane.Description
-	Connection(runplane.Order) any
+	Engine(module string) string
+	Connection(module string, o runplane.Order) any
 }
 
 // catalogTurns leaves most connections of the pool to the agents, whatever readers ask.
@@ -209,8 +210,8 @@ func (c *catalog) entryOf(o *store.Observed) (catalogEntry, bool) {
 		return catalogEntry{}, false
 	}
 	e := catalogEntry{
-		ID: capacity.ID(k.Name, o.Name), Kind: k.Name, Name: o.Name, Owner: catalogOwner{o.AgentID, o.AgentName}, Provisioner: c.modules.Describe(k.Name).Engine,
-		Parameters: parameters, OnMain: onMain, Connection: c.modules.Connection(runplane.Order{Kind: k, Name: o.Name, Owner: o.AgentID, Parameters: parameters}), DependsOn: []string{},
+		ID: capacity.ID(k.Name, o.Name), Kind: k.Name, Name: o.Name, Owner: catalogOwner{o.AgentID, o.AgentName}, Provisioner: c.modules.Engine(o.Module),
+		Parameters: parameters, OnMain: onMain, Connection: c.modules.Connection(o.Module, runplane.Order{Kind: k, Name: o.Name, Format: o.Format, Owner: o.AgentID, Parameters: parameters}), DependsOn: []string{},
 		MergeRequest: o.Latest().MergeRequestURL,
 	}
 	e.Phase, e.Reason = phaseOf(o)

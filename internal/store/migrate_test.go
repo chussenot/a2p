@@ -343,7 +343,7 @@ func TestMigrationWithLivingCapacities(t *testing.T) {
 	migrate(t, admin, all)
 	server := open(t, d.ServerFile)
 	for i := range statuses {
-		o, err := store.LeaseObservation(t.Context(), server)
+		o, err := store.LeaseObservation(t.Context(), server, formats)
 		if err != nil || o == nil {
 			t.Fatalf("%d are due: %v", i, err)
 		}
@@ -352,5 +352,100 @@ func TestMigrationWithLivingCapacities(t *testing.T) {
 		if err := store.RecordObservation(t.Context(), server, o, s); err != nil {
 			t.Errorf("%s: %v", o.Name, err)
 		}
+	}
+}
+
+// A database of the version before the execution records, with a Capacity of each module, one that ended and a
+// request with a pipeline. The former server goes on working on it, and this program reads what it writes.
+func TestMigrationOfWays(t *testing.T) {
+	d := storetest.New(t)
+	admin := openAdmin(t, d.AdminFile)
+	all, before := with(t), fstest.MapFS{}
+	for name, file := range all {
+		if name < "migrations/0009" {
+			before[name] = file
+		}
+	}
+	migrate(t, admin, before)
+	create(t, admin, "alice")
+	server := open(t, d.ServerFile)
+	// The statements of the former server, with its role.
+	former := func(n int, kind string) {
+		t.Helper()
+		for _, sql := range []string{
+			`INSERT INTO capacity (uid, kind, name, agent_id) SELECT 'cap-%[1]d', '%[2]s', 'x%[1]d', id FROM agent`,
+			`INSERT INTO request (id, capacity_uid, agent_id, actor_id, action, parameters, policy_version, status, project_id, branch, attempts)
+				SELECT 'req-%[1]d', 'cap-%[1]d', id, id, 'create', '{"size": 1}', 1, 'queued', 7, 'b%[1]d', 0 FROM agent`,
+			`UPDATE request r SET status = 'submitted', merge_request = %[1]d, submitted_at = now(), pipeline_id = %[1]d, pipeline_url = 'https://gitlab.example/%[1]d', updated_at = now()
+				FROM capacity c, agent a WHERE c.uid = r.capacity_uid AND a.id = r.agent_id AND r.id = 'req-%[1]d'`,
+		} {
+			if _, err := server.Exec(t.Context(), fmt.Sprintf(sql, n, kind)); err != nil {
+				t.Fatalf("%s: %v", sql, err)
+			}
+		}
+	}
+	for i, kind := range []string{"namespace", "gitlab-group", "cache", "redis"} {
+		former(i+1, kind)
+	}
+	former(5, "gitlab-group")
+	if _, err := server.Exec(t.Context(), "UPDATE capacity SET ended_at = now() WHERE uid = 'cap-5'"); err != nil {
+		t.Fatal(err)
+	}
+	migrate(t, admin, all)
+	former(6, "postgresql") // while the rollout is not over
+
+	for name, want := range map[string]string{"x1": "terraform", "x2": "crossplane", "x3": "argocd", "x4": "argocd", "x6": "argocd"} {
+		kind := value(t, admin, "SELECT kind FROM capacity WHERE name = $1", name)
+		if r, err := store.LatestRequest(t.Context(), server, kind, name); err != nil || r.Way != (capacity.Way{Module: want, Format: 1}) || r.PipelineURL != "https://gitlab.example/"+name[1:] {
+			t.Errorf("%s %s: %+v, %v", kind, name, r, err)
+		}
+	}
+	unreadable := func(formats map[string]int, want ...store.Unread) {
+		t.Helper()
+		if got, err := store.Unreadable(t.Context(), server, formats); err != nil || !slices.Equal(got, want) {
+			t.Errorf("with %v: %v, %v", formats, got, err)
+		}
+	}
+	unreadable(formats)
+	unreadable(map[string]int{"argocd": 1, "terraform": 1}, store.Unread{Way: capacity.Way{Module: "crossplane", Format: 1}, Capacities: 1})
+	if _, err := admin.Exec(t.Context(), "UPDATE capacity SET ended_at = now() WHERE kind = 'gitlab-group' AND ended_at IS NULL"); err != nil {
+		t.Fatal(err)
+	}
+	unreadable(map[string]int{"argocd": 1, "terraform": 1}) // the last one was released
+	if _, err := admin.Exec(t.Context(), "UPDATE capacity SET module = 'argocd', format = 3 WHERE kind IN ('cache', 'redis')"); err != nil {
+		t.Fatal(err)
+	}
+	unreadable(formats, store.Unread{Way: capacity.Way{Module: "argocd", Format: 3}, Capacities: 2})
+}
+
+// The list of the kinds from before the record is that of the migration's time: it does not follow the modules.
+func TestFormerModules(t *testing.T) {
+	d := storetest.New(t)
+	admin := openAdmin(t, d.AdminFile)
+	migrate(t, admin, with(t))
+	create(t, admin, "alice")
+	want := map[string]string{}
+	for _, k := range capacity.Kinds() {
+		want[k.Name] = "argocd"
+		if _, err := admin.Exec(t.Context(), "INSERT INTO capacity (uid, kind, name, agent_id) SELECT 'cap-' || $1, $1, 'x', id FROM agent", k.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want["namespace"], want["gitlab-group"] = "terraform", "crossplane"
+	got, err := store.Unreadable(t.Context(), admin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, module := range want {
+		counts[module]++
+	}
+	for _, u := range got {
+		if u.Capacities != counts[u.Module] {
+			t.Errorf("%d Capacities of %s, want %d", u.Capacities, u.Module, counts[u.Module])
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("the modules are %v", got)
 	}
 }
