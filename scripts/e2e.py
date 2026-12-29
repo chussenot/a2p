@@ -662,6 +662,13 @@ class Stage:
 
         # Longer than the retries of an attachment that failed.
         until("Argo CD has removed what the run requested", lambda names: not names, left, 420)
+        # A namespace with a state of its own outlives its file: a job removes only what main had, and this main had none.
+        for one in kubectl("get", "namespaces", "-o", "name").split():
+            if one.startswith("namespace/a2p-ns-e2e-"):
+                made = json.loads(kubectl("get", one, "-o", "json"))["metadata"].get("annotations", {}).get("a2p.chussenot.github.io/uid")
+                if made:
+                    kubectl("delete", one, "--timeout=120s")
+                    kubectl("delete", "secret", f"tfstate-default-{made}-state", "-n", "terraform", "--ignore-not-found")
         self.api("POST", f"projects/{first['id']}/pipeline", {"ref": "main"})
         status = Owner(self.api, first["id"]).wait_for_main()
         self.renamed = False
