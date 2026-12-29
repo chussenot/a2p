@@ -1006,6 +1006,8 @@ def states(stage):
         owner.merge(changed(p, 10))
         stage.reaches(p, "provisioning (awaiting_execution)")
         twenty = changed(p, 20)
+        # Before its plan has begun, GitLab skips the plan for these words, and then refuses the merge.
+        until("its plan has begun", bool, lambda: stage.api("GET", f"{project}/merge_requests/{twenty}")["head_pipeline"], 60)
         stage.api("PUT", f"{project}/merge_requests/{twenty}", {"title": "chore: twenty pods [skip ci]"})  # no word of a request keeps it from its apply
         owner.merge(twenty)
         owner.merge(stage.submit("alice", "POST", path, namespace("e2e-r")))
