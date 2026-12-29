@@ -49,8 +49,10 @@ and cannot get around it. In a checkout:
    charts. The cluster refuses every Application that has no such line ([why](../explanation/control-plane.md#what-a-merged-file-can-do)).
 
    ```yaml
-   parent.a2p-placement-local-c: a2p-local-c http://gitlab.gitlab.svc/root/a2p.git main redis postgresql mysql rabbitmq kafka attachment
+   parent.a2p-placement-local-c: a2p-local-c http://gitlab.gitlab.svc/root/a2p.git 3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b redis postgresql mysql rabbitmq kafka attachment
    ```
+
+   The revision is a commit of `main`, so that a later change of a chart reaches nobody [without a rollout](roll-out-a-version.md).
 
 5. Check it, then [commit and send it](run-platform.md#change-what-runs):
 
@@ -67,7 +69,11 @@ Go on when `kubectl --context kind-a2p -n argocd get application a2p-placement-l
    ```json
    "placements": [
      {"name": "local-b", "provider": "kubernetes", "environment": "development",
-      "argocd": {"project": "a2p-local-b", "repository": "http://gitlab.gitlab.svc/root/a2p.git", "revision": "main"}}
+      "argocd": {"project": "a2p-local-b", "repository": "http://gitlab.gitlab.svc/root/a2p.git",
+                 "revision": "3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b"}},
+     {"name": "local", "provider": "kubernetes", "environment": "development",
+      "argocd": {"project": "default", "repository": "http://gitlab.gitlab.svc/root/a2p.git",
+                 "revision": "3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b"}}
    ],
    "offerings": [
      {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local-b", "local"],
@@ -76,6 +82,7 @@ Go on when `kubectl --context kind-a2p -n argocd get application a2p-placement-l
    ]
    ```
 
+   - The project, the repository and the revision are those of a line of the ConfigMap `a2p-applications`.
    - The order of `placements` is that of preference: a new Capacity goes to the first one that the agent's policy lists.
    - Agents read the `description`: do not name a placement in it.
    - A placement with a service needs an `attachment` too. For `local`, a2p has it.
@@ -147,17 +154,18 @@ ConfigMap `a2p-applications`.
 
 | To change | Do | What exists already |
 |---|---|---|
-| The settings or the description | Edit the offering, and restart every server | Keeps its settings, also when its agent changes it later, and so does a request that was accepted. There is no command yet that gives it the new ones |
+| The settings or the description | Edit the offering, and restart every server | Keeps its settings, also when its agent changes it later, and so does a request that was accepted. [`scripts/rollout.sh`](roll-out-a-version.md#the-settings-of-an-offering) gives it the new ones |
 | Where it can be made | The same, with `placements` of the offering | Stays where it is |
-| The project, the repository or the revision of the charts | First add a line for the new source to the ConfigMap, below, and send it. Then edit the placement, and restart every server | Keeps the former source |
+| The revision of the charts | [Roll it out](roll-out-a-version.md#a-chart) | Keeps the former one until a rollout |
+| The project or the repository of the charts | First add a line for the new source to the ConfigMap, below, and send it. Then edit the placement, and restart every server | Keeps the former source |
 | Who can have it | [The policy](manage-agents.md#change-what-an-agent-may-request) of the agent | Stays, and its agent can still change and release it |
 
 An entry of the ConfigMap has one line for each source. Keep the former line while a Capacity has that source: without it Argo CD can install no change of that Capacity.
 
 ```yaml
 parent.a2p-placement-local-b: |-
-  a2p-local-b http://gitlab.gitlab.svc/root/a2p.git main redis postgresql mysql rabbitmq kafka attachment
-  a2p-local-b http://gitlab.gitlab.svc/root/a2p.git v2 redis postgresql mysql rabbitmq kafka attachment
+  a2p-local-b http://gitlab.gitlab.svc/root/a2p.git 3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b redis postgresql mysql rabbitmq kafka attachment
+  a2p-local-b http://gitlab.example.com/platform/charts.git 0123456789abcdef0123456789abcdef01234567 redis postgresql mysql rabbitmq kafka attachment
 ```
 
 The name of a placement stands for one provider, account and region for ever. Another place needs another name.

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -20,17 +21,22 @@ import (
 	"github.com/chussenot/a2p/internal/capacity"
 	"github.com/chussenot/a2p/internal/gitlab"
 	"github.com/chussenot/a2p/internal/kube"
+	"github.com/chussenot/a2p/internal/ucp"
 )
 
 // Config is the configuration file. docs/reference/cli.md describes it.
 type Config struct {
-	Listen     string     `json:"listen"`
-	PublicURL  string     `json:"public_url"`
-	TLS        *TLS       `json:"tls"`
-	GitLab     GitLab     `json:"gitlab"`
-	Kubernetes Kubernetes `json:"kubernetes"`
-	Database   Database   `json:"database"`
-	LogLevel   slog.Level `json:"log_level"`
+	Listen string `json:"listen"`
+	// AgentProfileNetworks are the networks that are not public and from which profiles of agents are fetched.
+	AgentProfileNetworks []netip.Prefix `json:"agent_profile_networks"`
+	// MetricsListen is where /metrics is, in plain HTTP. Without it the server has none.
+	MetricsListen string     `json:"metrics_listen"`
+	PublicURL     string     `json:"public_url"`
+	TLS           *TLS       `json:"tls"`
+	GitLab        GitLab     `json:"gitlab"`
+	Kubernetes    Kubernetes `json:"kubernetes"`
+	Database      Database   `json:"database"`
+	LogLevel      slog.Level `json:"log_level"`
 
 	// Placements and Offerings add to what the code offers. The registry of modules checks them.
 	Placements []capacity.Placement `json:"placements"`
@@ -52,6 +58,9 @@ type GitLab struct {
 	ProjectID int    `json:"project_id"`
 	Username  string `json:"username"`
 	TokenFile string `json:"token_file"`
+	// TokenExpiresFile has the day on which the token ends, written by whoever made it: a token with the
+	// rights of the server cannot read its own.
+	TokenExpiresFile string `json:"token_expires_file"`
 }
 
 // Kubernetes is the cluster the server reads.
@@ -103,11 +112,24 @@ func (c *Config) check() error {
 	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	if c.MetricsListen != "" {
+		if _, _, err := net.SplitHostPort(c.MetricsListen); err != nil {
+			return fmt.Errorf("metrics_listen: %w", err)
+		}
+		if c.MetricsListen == c.Listen {
+			return errors.New("metrics_listen is the address of agents, who may not read metrics")
+		}
+	}
 	if c.TLS == nil && !c.loopback() {
 		return fmt.Errorf("listen: %s is not loopback, so tls is required", c.Listen)
 	}
 	if c.TLS != nil && (c.TLS.CertificateFile == "" || c.TLS.KeyFile == "") {
 		return errors.New("tls needs certificate_file and key_file")
+	}
+	for _, network := range c.AgentProfileNetworks {
+		if !network.IsValid() || network != network.Masked() || ucp.NeverAllowed(network) {
+			return fmt.Errorf("agent_profile_networks: %s is not a network, or contains addresses of this machine or of its link", network)
+		}
 	}
 	if err := checkURL(c.PublicURL, "https"); err != nil {
 		return fmt.Errorf("public_url: %w", err)
@@ -123,6 +145,11 @@ func (c *Config) check() error {
 			return err
 		} else if len(bytes.TrimSpace(content)) == 0 {
 			return fmt.Errorf("%s is empty", file)
+		}
+	}
+	if file := c.GitLab.TokenExpiresFile; file != "" {
+		if _, err := dayIn(file); err != nil {
+			return fmt.Errorf("gitlab.token_expires_file: %w", err)
 		}
 	}
 	return nil

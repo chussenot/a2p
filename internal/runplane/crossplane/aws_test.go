@@ -349,8 +349,9 @@ func TestReleaseOnAWS(t *testing.T) {
 
 func TestOfferingOnAWS(t *testing.T) {
 	where := capacity.Placement{Name: "aws-eu", Provider: "aws", Account: "123456789012", Region: "eu-west-1", Modules: map[string]json.RawMessage{"crossplane-aws": json.RawMessage(place)}}
-	bare := where
+	bare, branch := where, where
 	bare.Modules = nil
+	where.Modules = map[string]json.RawMessage{"crossplane-aws": json.RawMessage(strings.Replace(place, `"main"`, `"`+strings.Repeat("a", 40)+`"`, 1))}
 	for name, tt := range map[string]struct {
 		kind     string
 		settings capacity.Parameters
@@ -364,6 +365,7 @@ func TestOfferingOnAWS(t *testing.T) {
 		"days of an access":  {"access", capacity.Parameters{expiry: 30}, where, "no setting expire_noncurrent_days for the kind access"},
 		"a role to be taken": {storages, capacity.Parameters{expiry: 30, "role_arn": "arn"}, where, "no setting role_arn"},
 		"nothing of a place": {"access", nil, bare, "the member crossplane-aws of the placement aws-eu"},
+		"a branch":           {"access", nil, branch, "revision must be a commit"},
 	} {
 		faults := ""
 		for _, err := range NewAWS(nil, nil).CheckOffering(capacity.Offering{Kind: tt.kind, Settings: tt.settings}, []capacity.Placement{tt.at}) {

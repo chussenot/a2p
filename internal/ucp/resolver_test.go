@@ -254,6 +254,17 @@ func TestSpecialUseAddress(t *testing.T) {
 			t.Errorf("%s: %v, want a refusal of the address", address, err)
 		}
 	}
+	// A network of the configuration, and nothing beside it.
+	listed := NewResolver(false, netip.MustParsePrefix("127.0.0.0/31"))
+	listed.client.Transport.(*http.Transport).TLSClientConfig = r.client.Transport.(*http.Transport).TLSClientConfig
+	if _, err := listed.Negotiate(t.Context(), url); err != nil {
+		t.Errorf("an address in a network of the configuration: %v", err)
+	}
+	for _, address := range []string{"https://127.0.0.2" + port, "https://10.0.0.1/"} {
+		if _, err := listed.Negotiate(t.Context(), address); err == nil || !strings.Contains(err.Error(), "special-use") {
+			t.Errorf("%s, in no network of the configuration: %v", address, err)
+		}
+	}
 	if r.client.Transport.(*http.Transport).Proxy != nil {
 		t.Error("the resolver uses a proxy, whose address would be checked instead of the profile's")
 	}

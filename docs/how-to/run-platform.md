@@ -148,7 +148,7 @@ scripts/gitlab.sh push        # or: mise run gitlab -- push
 ```
 
 It makes an administrator token of `root` and the private project `root/a2p` if they are missing. It sends the current branch, GitHub's `main`
-(as `origin` has it: `git fetch origin` first) and, to the branch `pipelines`, the pipeline of what `main` becomes. GitHub
+(as `origin` has it: `git fetch origin` first) and, to the branch `pipelines`, the pipeline of what `main` becomes and [a2p itself](run-a2p-in-the-cluster.md). GitHub
 stays `origin`, and is where this repository's pull requests are merged.
 
 - GitLab's `main` keeps what it has of its own: when both sides moved, `push` makes a merge commit in GitLab.

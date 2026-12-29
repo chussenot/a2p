@@ -28,6 +28,7 @@ var placeForms = map[string]*regexp.Regexp{
 	"revision":   regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`),
 }
 
+// check looks at the form only. A file can name a branch, from before a configuration had to name a commit.
 func (p place) check() (faults []error) {
 	for _, name := range slices.Sorted(maps.Keys(placeForms)) {
 		if value := map[string]string{"project": p.Project, "repository": p.Repository, "revision": p.Revision}[name]; !placeForms[name].MatchString(value) {
@@ -37,7 +38,7 @@ func (p place) check() (faults []error) {
 	return faults
 }
 
-// placeOf reads what was decided for a Capacity. Local need not say anything.
+// placeOf reads what was decided for a Capacity. For one in Local, a former configuration need not have said anything.
 func placeOf(s *capacity.Settings) (p place, err error) {
 	if s == nil {
 		return p, errors.New("a file of format 2 needs the settings that were decided")
@@ -87,14 +88,15 @@ func (module) CheckOffering(o capacity.Offering, places []capacity.Placement) (f
 func CheckPlaces(module string, places []capacity.Placement) (faults []error) {
 	for _, placed := range places {
 		said := placed.Modules[module]
-		if said == nil && placed.Name == capacity.Local {
-			continue
-		}
 		p, err := place{}, errors.New("there is none")
 		if said != nil {
 			p, err = placeOf(&capacity.Settings{Placement: said})
 		}
 		reasons := p.check()
+		if len(reasons) == 0 && !commitPattern.MatchString(p.Revision) {
+			// A branch would give each Capacity the newest chart at once, and nothing would say which one it had.
+			reasons = []error{fmt.Errorf("revision must be a commit, with its 40 digits: %q", p.Revision)}
+		}
 		if err != nil {
 			reasons = []error{err}
 		}

@@ -68,6 +68,7 @@ const (
 	InUse             = "in_use"
 	InvalidParameters = "invalid_parameters"
 	TooManyChanges    = "too_many_changes"
+	LimitExceeded     = "limit_exceeded" // the number of Capacities of the kind
 )
 
 func (r *Refused) Error() string { return "refused: " + r.Reason }
@@ -319,6 +320,16 @@ func (a *Acceptance) capacity(ctx context.Context, tx pgx.Tx) (string, error) {
 	if last != nil {
 		if err := last.end(ctx, tx, nameFree); err != nil {
 			return "", err
+		}
+	}
+	// Under the lock of the agent, so that two at once cannot both take the last place.
+	if most := a.Agent.Policy.Kinds[a.Kind].MaxCapacities; most != nil {
+		var living int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM capacity WHERE agent_id = $1 AND kind = $2 AND ended_at IS NULL", a.Agent.ID, a.Kind).Scan(&living); err != nil {
+			return "", err
+		}
+		if living >= *most {
+			return "", &Refused{Reason: LimitExceeded}
 		}
 	}
 	uid := newID(capacityPrefix)

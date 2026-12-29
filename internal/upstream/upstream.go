@@ -42,6 +42,7 @@ func (e *Error) Unwrap() error { return e.Err }
 
 // Client calls one system.
 type Client struct {
+	System    string // as the metrics call it
 	URL       string // without a final slash
 	TokenFile string // read at each call: a rotation needs no restart
 	Header    string // the header that carries the token
@@ -77,7 +78,8 @@ func (c *Client) Post(ctx context.Context, path string, body any) ([]byte, error
 	return answer, err
 }
 
-func (c *Client) do(ctx context.Context, method, path string, query url.Values, body []byte) ([]byte, http.Header, error) {
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, body []byte) (_ []byte, _ http.Header, err error) {
+	defer func(began time.Time) { Observe(c.System, began, err) }(time.Now())
 	fail := func(status int, err error) error { return &Error{method, path, status, err} }
 	token, err := os.ReadFile(c.TokenFile)
 	if err != nil {

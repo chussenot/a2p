@@ -2,6 +2,9 @@
 # Writes the files that the platform needs so that Crossplane makes Capacities in one account of AWS
 # (docs/how-to/make-with-crossplane-on-aws.md). It asks nobody and commits nothing: review them, then merge.
 #
+# Run it twice, with a commit after each. The first time it writes the issuer into the chart of an access. The second
+# time it writes the placement, which has the charts of that commit and not those of a branch (scripts/rollout.sh).
+#
 #   scripts/placement.sh crossplane-aws NAME ACCOUNT ISSUER
 #
 #   NAME      of the placement, as the configuration of a2p has it: lower-case letters, digits and hyphens
@@ -12,7 +15,7 @@ cd "${A2P_ROOT:-$(dirname "$0")/..}" # the first is for scripts/platform_test.sh
 fail() { echo "placement: $*" >&2; exit 1; }
 
 if [ $# != 4 ] || [ "$1" != crossplane-aws ]; then
-  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 fi
 name="$2" account="$3" issuer="$4"
@@ -22,6 +25,15 @@ name="$2" account="$3" issuer="$4"
 applications=platform/a2p/applications.yaml
 if [ -e "platform/apps/a2p-placement-$name.yaml" ] || grep -q "^  parent\.a2p-placement-$name:" "$applications"; then
   fail "there is a placement $name already: a name means one place for ever"
+fi
+
+charts="platform/object-storage-aws platform/access-aws" issuers=platform/access-aws/files/issuers/$name
+# shellcheck disable=SC2086 # two paths
+commit="$(git log -1 --format=%H -- $charts)"
+if [ "$(git show "$commit:$issuers" 2>/dev/null)" != "$issuer" ]; then
+  echo "$issuer" >"$issuers"
+  echo "$issuers is written: commit it, and run the same command again"
+  exit
 fi
 
 # application NAME PATH ABOUT: one of the platform, for the whole cluster.
@@ -64,9 +76,8 @@ sed -i "s|^    path: platform/placement-aws\$|&\n    helm:\n      valuesObject:\
 # What agents request there is applied like what they request in the placement local.
 sed "s/a2p-placement-local\$/a2p-placement-$name/; s/placement local,/placement $name,/; s,capacity/argocd/local\>,capacity/crossplane-aws/$name," \
   platform/apps/a2p-placement-local.yaml >"platform/apps/a2p-placement-$name.yaml"
-sed -i "0,/^  # For each chart of platform/s|^  # For each chart of platform/|  parent.a2p-placement-$name: a2p-$name http://gitlab.gitlab.svc/root/a2p.git main object-storage-aws access-aws\n&|" "$applications"
+sed -i "0,/^  # For each chart of platform/s|^  # For each chart of platform/|  parent.a2p-placement-$name: a2p-$name http://gitlab.gitlab.svc/root/a2p.git $commit object-storage-aws access-aws\n&|" "$applications"
 grep -q "^  parent\.a2p-placement-$name: " "$applications" || fail "$applications has no longer the line before which a placement goes"
-echo "$issuer" >"platform/access-aws/files/issuers/$name"
 mkdir -p "capacity/crossplane-aws/$name"
 cat >"capacity/crossplane-aws/$name/README.md" <<MD
 # Requested in the placement $name

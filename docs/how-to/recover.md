@@ -22,12 +22,14 @@ scripts/gitlab.sh backup main.bundle       # what must exist
 
 Take both together, in this order, regularly, and keep them elsewhere: what was merged in between is then on `main`, from where the import takes it. `scripts/platform.sh down` takes both; `scripts/kind.sh down` takes none.
 
+The cluster also saves the database [every night](run-the-database.md#back-up-and-restore), beside it: `scripts/database.sh fetch FILE`.
+
 ## Which one is lost
 
 | Lost | Do |
 |---|---|
 | The server | Start it again. It finishes what it had begun |
-| Its GitLab or Kubernetes token | [`scripts/a2p.sh setup`](run-the-server.md#rotate-the-tokens) |
+| Its GitLab or Kubernetes token | [`scripts/a2p.sh setup`](run-the-server.md#rotate-the-tokens); for the servers in the cluster [`scripts/a2p.sh cluster`](run-a2p-in-the-cluster.md#renew-the-credentials) |
 | An agent's token | [`a2p agent rotate-token`](manage-agents.md#replace-a-token) |
 | A reader's token, as Backstage's | [`a2p reader rotate-token`](manage-readers.md#replace-the-token) |
 | Argo CD's or Crossplane's token | [Renew it](run-platform.md#renew-the-tokens) |
@@ -48,7 +50,7 @@ Take both together, in this order, regularly, and keep them elsewhere: what was 
    GITLAB_MAIN=main.bundle scripts/platform.sh up
    ```
 
-2. Bring the records back, before a server starts:
+2. Bring the records back, before a server starts. [Stop those in the cluster](run-a2p-in-the-cluster.md#stop-them), then:
 
    ```bash
    scripts/database.sh setup

@@ -11,7 +11,9 @@ metadata:
   namespace: argocd
 data:
   # For each Application that applies files of agents: the project, the repository and the revision that they name,
-  # then the charts. One line for each source that is allowed, as two during a rollout.
+  # then the charts. One line for each source that is allowed, as two during a rollout. A placement has the charts of a
+  # commit, so that a new chart reaches a Capacity only when its file says so (scripts/rollout.sh). Those of the first
+  # format, which a2p-placement-* do not have, follow main.
   parent.a2p-caches: default http://gitlab.gitlab.svc/root/a2p.git main cache
   parent.a2p-redis: default http://gitlab.gitlab.svc/root/a2p.git main redis
   parent.a2p-postgresql: default http://gitlab.gitlab.svc/root/a2p.git main postgresql
@@ -19,8 +21,8 @@ data:
   parent.a2p-rabbitmq: default http://gitlab.gitlab.svc/root/a2p.git main rabbitmq
   parent.a2p-kafka: default http://gitlab.gitlab.svc/root/a2p.git main kafka
   parent.a2p-attachments: default http://gitlab.gitlab.svc/root/a2p.git main attachment
-  parent.a2p-placement-local: default http://gitlab.gitlab.svc/root/a2p.git main redis postgresql mysql rabbitmq kafka attachment
-  parent.a2p-placement-local-b: a2p-local-b http://gitlab.gitlab.svc/root/a2p.git main redis postgresql mysql rabbitmq kafka attachment
+  parent.a2p-placement-local: default http://gitlab.gitlab.svc/root/a2p.git 3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b redis postgresql mysql rabbitmq kafka attachment
+  parent.a2p-placement-local-b: a2p-local-b http://gitlab.gitlab.svc/root/a2p.git 3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b redis postgresql mysql rabbitmq kafka attachment
   # For each chart of platform/: how the names of its Applications begin, then the values that a2p gives it. No other
   # one, such as the image, is for a file to say.
   chart.cache: a2p-cache- name owner memoryMiB

@@ -488,6 +488,8 @@ func (w *write) refusal(r *store.Refused) error {
 	switch r.Reason {
 	case store.NameUnavailable:
 		return refuse(r.Reason, "The name %s is in use, or not yet free again.", w.name)
+	case store.LimitExceeded:
+		return refuse(r.Reason, "You may have %d of the kind %s at a time. One that you release counts until it is released.", *w.agent.Policy.Kinds[w.kind.Name].MaxCapacities, w.kind.Name)
 	case store.TooManyChanges:
 		return refuse(r.Reason, "You have %d open changes, and may have %d.", len(r.Open), w.agent.Policy.MaxOpenChanges)
 	case store.ChangeInProgress:

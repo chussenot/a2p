@@ -1,0 +1,109 @@
+# promtool test rules. Each alert has a time at which it fires and one at which it does not.
+rule_files: [a2p.yaml]
+evaluation_interval: 1m
+fuzzy_compare: true
+tests:
+  # GitLab does not answer for 11 minutes and comes back.
+  - interval: 1m
+    input_series:
+      - {series: 'a2p_delivery_oldest_seconds{instance="one"}', values: '0+60x11 0x10'}
+      - {series: 'a2p_delivery_oldest_seconds{instance="two"}', values: '0+60x11 0x10'}
+      - {series: 'a2p_deliveries_waiting{instance="one"}', values: '1x11 0x10'}
+    promql_expr_test:
+      - {expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 10m, exp_samples: [{labels: '{}', value: 0}]}
+      - {expr: 'count(ALERTS{alertstate="firing"}) by (alertname)', eval_time: 11m, exp_samples: [{labels: '{alertname="A2pDeliveryStandsStill"}', value: 1}]}
+      - {expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 12m, exp_samples: [{labels: '{}', value: 0}]}
+
+  # The modules are apart: argocd is looked at every minute, and terraform once after the servers were stopped.
+  - interval: 1m
+    input_series:
+      - {series: 'a2p_observation_age_seconds{module="terraform"}', values: '900 0+60x10'}
+      - {series: 'a2p_observation_age_seconds{module="argocd"}', values: '60x10'}
+      - {series: 'a2p_deliveries_waiting', values: '0x10'}
+    alert_rule_test:
+      - {alertname: A2pObservationStandsStill, eval_time: 0m, exp_alerts: []}
+      - {alertname: A2pObservationStandsStill, eval_time: 7m, exp_alerts: []}
+      - alertname: A2pObservationStandsStill
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels: {severity: page, module: terraform}
+            exp_annotations:
+              summary: Nobody looked at a Capacity of the module terraform for 7m 0s.
+              page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pobservationstandsstill
+
+  # Each placement has its own age: that of cloud allows a week, that of local 26 hours.
+  - interval: 1h
+    input_series:
+      - {series: 'a2p_evidence_age_seconds{module="terraform", placement="local"}', values: '0+3600x30'}
+      - {series: 'a2p_evidence_age_seconds{module="terraform", placement="cloud"}', values: '0+3600x30'}
+      - {series: 'a2p_evidence_max_age_seconds{placement="local"}', values: '93600x30'}
+      - {series: 'a2p_evidence_max_age_seconds{placement="cloud"}', values: '604800x30'}
+    alert_rule_test:
+      - {alertname: A2pEvidenceGetsOld, eval_time: 20h, exp_alerts: []}
+      - alertname: A2pEvidenceGetsOld
+        eval_time: 21h
+        exp_alerts:
+          - exp_labels: {severity: ticket, module: terraform, placement: local}
+            exp_annotations:
+              summary: The evidence about a Capacity of terraform in local is 21h 0m 0s old. Its phase becomes unknown soon.
+              page: https://chussenot.github.io/a2p/how-to/answer-an-alert/#a2pevidencegetsold
+
+  # An owner may take days to merge, and an agent may leave a failure as it is.
+  - interval: 1h
+    input_series:
+      - {series: 'a2p_oldest_seconds{kind="redis", module="argocd", placement="local", phase="provisioning"}', values: '0+3600x30'}
+      - {series: 'a2p_oldest_seconds{kind="redis", module="argocd", placement="local", phase="releasing"}', values: '0+3600x30'}
+      - {series: 'a2p_oldest_seconds{kind="redis", module="argocd", placement="local", phase="requested"}', values: '0+3600x30'}
+      - {series: 'a2p_oldest_seconds{kind="redis", module="argocd", placement="local", phase="failed"}', values: '0+3600x30'}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertname="A2pCapacityIsStuck"}', eval_time: 1h, exp_samples: []}
+      - expr: count(ALERTS{alertname="A2pCapacityIsStuck"}) by (phase)
+        eval_time: 2h
+        exp_samples: [{labels: '{phase="provisioning"}', value: 1}]
+      - expr: count(ALERTS{alertname="A2pCapacityIsStuck"}) by (phase)
+        eval_time: 24h
+        exp_samples: [{labels: '{phase="provisioning"}', value: 1}]
+      - expr: count(ALERTS{alertname="A2pCapacityIsStuck"}) by (phase)
+        eval_time: 25h
+        exp_samples: [{labels: '{phase="provisioning"}', value: 1}, {labels: '{phase="releasing"}', value: 1}]
+
+  # A projected token has an hour at most, and is not renewed 7 days before.
+  - interval: 1m
+    input_series:
+      - {series: 'a2p_credential_expires_seconds{credential="gitlab"}', values: '604920-60x10'}
+      - {series: 'a2p_credential_expires_seconds{credential="database"}', values: '2592000x10'}
+      - {series: 'a2p_credential_expires_seconds{credential="kubernetes"}', values: '960-60x10'}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertname="A2pCredentialEnds"}', eval_time: 2m, exp_samples: []}
+      - expr: count(ALERTS{alertname="A2pCredentialEnds"}) by (credential)
+        eval_time: 3m
+        exp_samples: [{labels: '{credential="gitlab"}', value: 1}]
+      - expr: count(ALERTS{alertname="A2pCredentialEnds"}) by (credential)
+        eval_time: 6m
+        exp_samples: [{labels: '{credential="gitlab"}', value: 1}]
+      - expr: count(ALERTS{alertname="A2pCredentialEnds"}) by (credential)
+        eval_time: 7m
+        exp_samples: [{labels: '{credential="gitlab"}', value: 1}, {labels: '{credential="kubernetes"}', value: 1}]
+
+  # Refused from 5:00 to 7:00, the most that a renewal takes, and then from 15:00 on.
+  - interval: 15s
+    input_series:
+      - {series: 'a2p_upstream_call_duration_seconds_count{system="gitlab", result="refused"}', values: '0x19 0+1x8 8x30 9+1x40'}
+      - {series: 'a2p_upstream_call_duration_seconds_count{system="gitlab", result="ok"}', values: '0+5x100'}
+      - {series: 'a2p_upstream_call_duration_seconds_count{system="database", result="refused"}', values: '0+1x100'}
+    promql_expr_test:
+      - {expr: 'count_over_time(ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing"}[19m])', eval_time: 19m, exp_samples: []}
+      - expr: ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing"}
+        eval_time: 21m
+        exp_samples: [{labels: 'ALERTS{alertname="A2pCredentialIsRefused", alertstate="firing", severity="page", system="gitlab"}', value: 1}]
+
+  # Every server is gone from the fourth minute on.
+  - interval: 1m
+    input_series:
+      - {series: 'a2p_deliveries_waiting{instance="one"}', values: '0x3 stale'}
+      - {series: 'a2p_deliveries_waiting{instance="two"}', values: '0x2 stale'}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertname="A2pGivesNoNumbers", alertstate="firing"}', eval_time: 8m, exp_samples: []}
+      - expr: ALERTS{alertname="A2pGivesNoNumbers", alertstate="firing"}
+        eval_time: 9m
+        exp_samples: [{labels: 'ALERTS{alertname="A2pGivesNoNumbers", alertstate="firing", severity="page"}', value: 1}]

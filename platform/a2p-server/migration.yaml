@@ -1,0 +1,47 @@
+# Before each delivery, as an administrator: the server's login cannot change the schema. The servers of before go on
+# meanwhile, as a migration only adds. When it fails, nothing is delivered.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: a2p-migrate
+  # Its login is a Secret of this namespace, where nothing of the server runs.
+  namespace: a2p-database
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: a2p/a2p:unbuilt
+          imagePullPolicy: IfNotPresent
+          args: [database, migrate, --database, /run/a2p/database/url]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: database, mountPath: /run/a2p/database, readOnly: true}
+      volumes:
+        - name: database
+          secret:
+            secretName: a2p-migration
+            defaultMode: 0440

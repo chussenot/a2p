@@ -100,7 +100,9 @@ func TestNoLibraryOfACloud(t *testing.T) {
 			}
 			packages++
 			for _, path := range p.Imports {
-				if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") && !strings.HasPrefix(path, a2p) && !strings.HasPrefix(path, "github.com/jackc/pgx/v5") {
+				first, _, _ := strings.Cut(path, "/")
+				if known := []string{a2p, "github.com/jackc/pgx/v5", "github.com/prometheus/client_golang/"}; strings.Contains(first, ".") &&
+					!slices.ContainsFunc(known, func(prefix string) bool { return strings.HasPrefix(path, prefix) }) {
 					t.Errorf("%s imports %s", dir, path)
 				}
 			}

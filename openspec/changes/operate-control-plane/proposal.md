@@ -25,6 +25,7 @@ needed before anyone relies on a2p.
 - `agent-access`: a limit on the number of Capacities.
 - `run-plane`: how a new version of what an engine runs reaches Capacities.
 - `serve-command`: a check for a balancer.
+- `ucp-discovery`: an operator can allow networks for the profiles of agents.
 
 ## Scope
 

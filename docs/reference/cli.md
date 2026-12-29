@@ -49,7 +49,7 @@ A policy is a JSON object. An unknown field, kind or parameter is refused, and s
 |---|---|
 | `max_open_changes` | Most open merge requests at a time, 5 by default |
 | `placements` | The names of the [placements](#placements) where the agent can get something new. Without it, `local` only |
-| `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies. `{"redis": {"values": {"plan": ["small"]}}}` allows only these values of a parameter that lists its values; without `values`, all that a2p has itself |
+| `kinds` | The kinds the agent may request. `{"namespace": {"max": {"cpu_millicores": 1000}}}` also limits a number; without `max`, the range of the kind applies. `{"redis": {"values": {"plan": ["small"]}}}` allows only these values of a parameter that lists its values; without `values`, all that a2p has itself. `{"postgresql": {"max_capacities": 3}}` limits how many the agent can have at a time |
 
 - **A plan of an [offering](#offerings) must be named** in `values`. No policy without that list has it.
 - Everything that a2p offers itself is in `local`. A policy with `placements` and without `local` closes all of it.
@@ -57,6 +57,8 @@ A policy is a JSON object. An unknown field, kind or parameter is refused, and s
 - `placements` and the values of `plan` are names of the configuration of a server, which these commands do not read. They check the form only. A name that no server has
   opens nothing.
 - The policy decides on what is new. A change and a release of what the agent has need neither the plan nor the placement in it.
+- For `max_capacities`, from 1 on, each counts that is not `released` or `rejected`, a request that waits for its merge too. One that is below what the agent has ends nothing. Without it there is no
+  limit. Replace every server before you use it: an older one does not know it, and accepts more.
 
 ## `a2p reader`
 
@@ -129,12 +131,15 @@ nothing. `scripts/a2p.sh setup` writes a first one ([how](../how-to/run-the-serv
 | Field | Value |
 |---|---|
 | `listen` | Address and port, such as `127.0.0.1:8443`. Without `tls` it must be loopback |
+| `agent_profile_networks` | Networks, such as `["10.20.0.0/16"]`, from which profiles of agents are fetched besides public addresses. Empty by default. One that contains loopback, a link-local address or the address where AWS or Google Cloud gives credentials is refused |
+| `metrics_listen` | Address and port of the [metrics](metrics.md), such as `127.0.0.1:9443`: plain HTTP, without a credential. Optional: without it there are none |
 | `public_url` | `https://host[:port]`, without a path: what the profile announces |
 | `tls.certificate_file`, `tls.key_file` | PEM files. TLS 1.3 only. Optional on loopback, for development |
 | `gitlab.url` | `http[s]://host[:port]`, also the start of the addresses given to agents |
 | `gitlab.project_id` | The project that gets the merge requests |
 | `gitlab.username` | The server's own account. Merge requests of others are ignored |
 | `gitlab.token_file` | Its [token](#the-token-for-gitlab), read at each call: a rotation needs no restart |
+| `gitlab.token_expires_file` | The day on which that token ends, such as `2027-01-31`, for [the metric](metrics.md#what-the-database-says) and its alert. Optional. Whoever makes the token writes it: the token has no right to read its own end |
 | `database.url_file` | The [connection string](#connection-to-the-database) of the server's role, read at each new connection |
 | `kubernetes.url`, `kubernetes.ca_file` | The API server and its authority |
 | `kubernetes.token_file` | The token of the read-only service account, read at each call |
@@ -153,7 +158,11 @@ An example of both lists. `local-b` is an example too: its part of the platform 
 {
   "placements": [
     {"name": "local-b", "provider": "kubernetes", "environment": "development",
-     "argocd": {"project": "a2p-local-b", "repository": "http://gitlab.gitlab.svc/root/a2p.git", "revision": "main"}}
+     "argocd": {"project": "a2p-local-b", "repository": "http://gitlab.gitlab.svc/root/a2p.git",
+                "revision": "3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b"}},
+    {"name": "local", "provider": "kubernetes", "environment": "development",
+     "argocd": {"project": "default", "repository": "http://gitlab.gitlab.svc/root/a2p.git",
+                "revision": "3641bdfe3f2c1eac7e86cfc02887af7c6d932a8b"}}
   ],
   "offerings": [
     {"kind": "redis", "plan": "tiny", "module": "argocd", "placements": ["local-b", "local"],
@@ -191,21 +200,22 @@ hyphens, starts with a letter and does not end with a hyphen.
 | `account` | For `aws`, 12 digits. For `gcp`, the id of a project: 6 to 30 lower-case letters, digits and hyphens. Refused for `kubernetes` |
 | `region`, `residency` | A word each, for `aws` and `gcp`. Refused for `kubernetes`. Of a placement, [agents read](capacity-api.md#a-kind) these two only, with each plan that they would get there |
 | `evidence_max_age` | How old the word of a job may be about what a2p cannot read itself: from `10m` to `168h`, `26h` by default. An older one makes the phase `unknown`, with the reason [`evidence_stale`](capacity-api.md#phases) |
-| The name of a module | What that module needs to know of the place. Only `argocd` reads its own |
+| The name of a module | What that module needs to know of the place. Only `argocd` and `crossplane-aws` read their own |
 
-The member `argocd` is needed for a placement that an offering of the module `argocd` or `crossplane-aws` names, except `local`. It says what a2p writes into each Application, and has all three:
+The member `argocd` is needed for a placement that an offering of the module `argocd` names, `local` too, and the member `crossplane-aws` for one that an offering of that module names. It says what a2p
+writes into each Application, and has all three:
 
-| Member of `argocd` | Value |
+| Member of `argocd` or `crossplane-aws` | Value |
 |---|---|
 | `project` | The `AppProject` of the Applications |
 | `repository` | The `http` or `https` address of the repository with the charts, without a user or a password |
-| `revision` | The branch, the tag or the commit of the charts: 1 to 200 letters, digits, `.`, `_`, `/` and `-` |
+| `revision` | The commit of the charts, with its 40 digits. New Capacities get it, and those that exist [keep theirs](../how-to/roll-out-a-version.md) |
 
 - **There is one cluster.** Every placement of the provider `kubernetes` is in the cluster of `kubernetes.url`, and no member names another one.
 - **What is made in `aws` is unproven.** The modules `terraform-aws` and `crossplane-aws` can be configured, and no account of AWS has seen what they make. Nothing can be made in `gcp` yet: an offering that names such a
   placement is refused.
-- `local` is always there. Declare it, with the provider `kubernetes`, only to give it another `argocd`; without that it has the project `default`, this repository in the
-  cluster's GitLab, and `main`.
+- `local` is always there. Declare it, with the provider `kubernetes`, only to give it an `argocd`. What a2p offers itself does not use that: it has the project `default`, this
+  repository in the cluster's GitLab, and `main`.
 - A name stands for one place for ever. a2p records provider, account and region with the first Capacity in it, and does not start when the name gets others later, also when
   no Capacity is left there. The rest can change.
 
@@ -246,7 +256,8 @@ They are whole numbers. These limits only stop a typing error: whether a service
 | Path | Answer |
 |---|---|
 | `GET /healthz` | 200 while the process serves |
-| `GET /readyz` | 200 when the database, GitLab and Kubernetes accept the server's credentials, else 503 with the one that does not. A result is reused for 5 seconds |
+| `GET /servez` | 200 while agents can be served: the server can write to its database, and does not stop. Else 503. For a balancer, since agents can read and get receipts while GitLab is away. A result is reused for a second |
+| `GET /readyz` | For people and monitoring. 200 when the database, GitLab and Kubernetes accept the server's credentials, else 503 with the one that does not. A result is reused for 5 seconds |
 
 ## Logs
 

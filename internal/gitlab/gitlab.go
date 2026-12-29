@@ -67,7 +67,7 @@ func (m *memory[K, V]) put(k K, v V) {
 func New(address string, projectID int, username, tokenFile string) *Project {
 	return &Project{
 		client: upstream.Client{
-			URL: address, TokenFile: tokenFile, Header: "PRIVATE-TOKEN",
+			System: "gitlab", URL: address, TokenFile: tokenFile, Header: "PRIVATE-TOKEN",
 			HTTP: upstream.HTTPClient(callLimit, http.DefaultTransport.(*http.Transport).Clone()),
 		},
 		path:     fmt.Sprintf("/api/v4/projects/%d", projectID),

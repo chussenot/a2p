@@ -1,0 +1,11 @@
+# a2p in the cluster: two servers, the job that migrates the database before them, and the one that renews their
+# token for GitLab. The Application a2p-server reads this from the branch `pipelines`, which only a Maintainer writes:
+# scripts/gitlab.sh writes there what depends on the installation (render). scripts/a2p.sh cluster makes the Secrets.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [migration.yaml, server.yaml, renew.yaml]
+# Its name has a hash of what it says: another configuration means new servers, and the way back is a commit too.
+configMapGenerator:
+  - name: a2p-server
+    namespace: a2p
+    files: [config.json]

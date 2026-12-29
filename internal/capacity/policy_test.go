@@ -6,8 +6,8 @@ import (
 )
 
 func TestParsePolicy(t *testing.T) {
-	p, err := ParsePolicy([]byte(`{"kinds": {"namespace": {"max": {"cpu_millicores": 1000}}, "cache": {}}}`))
-	if err != nil || p.MaxOpenChanges != DefaultOpenChanges || p.Kinds["namespace"].Max["cpu_millicores"] != 1000 {
+	p, err := ParsePolicy([]byte(`{"kinds": {"namespace": {"max": {"cpu_millicores": 1000}}, "cache": {"max_capacities": 3}}}`))
+	if err != nil || p.Kinds["namespace"].MaxCapacities != nil || *p.Kinds["cache"].MaxCapacities != 3 || p.MaxOpenChanges != DefaultOpenChanges || p.Kinds["namespace"].Max["cpu_millicores"] != 1000 {
 		t.Errorf("policy = %+v, %v", p, err)
 	}
 	for content, want := range map[string]string{
@@ -15,6 +15,9 @@ func TestParsePolicy(t *testing.T) {
 		`{"kinds": {"namespace": {"Max": {"cpu_millicores": 1000}}}}`: "Max",
 		`{"kinds": {"namespace": {"max": {"cpu_millicores": 1}}}}`:    "below its minimum",
 		`{"kinds": {"gitlab-group": {"max": {"description": 5}}}}`:    "description",
+		`{"kinds": {"cache": {"max_capacities": 0}}}`:                 "cache: max_capacities",
+		`{"kinds": {"cache": {"max_capacities": "3"}}}`:               "max_capacities",
+		`{"kinds": {"cache": {"max_capacity": 3}}}`:                   "max_capacity",
 		`{"kinds": {"namespaces": {}}}`:                               "namespaces",
 		`{"kinds": {"cache": {}}, "max_open_change": 3}`:              "max_open_change",
 		`{"kinds": {"cache": {}}, "max_open_changes": 0}`:             "max_open_changes",

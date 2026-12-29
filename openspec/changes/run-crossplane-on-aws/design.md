@@ -101,7 +101,7 @@ A full bucket keeps `Bucket` in deletion with `Synced=False`. That is a refusal 
 
 ## A placement
 
-`scripts/placement.sh crossplane-aws NAME ACCOUNT ISSUER` writes its files, and refuses a name that exists: a name means one place for ever. They are reviewed and merged like any change.
+`scripts/placement.sh crossplane-aws NAME ACCOUNT ISSUER` writes its files, and refuses a name that exists: a name means one place for ever. They are reviewed and merged like any change. It is run twice, with a commit after each: a placement has the charts of a commit (`operate-control-plane`), and that commit must have the issuer already, because the chart of an access reads it from its own files.
 
 | File | What it is |
 |---|---|

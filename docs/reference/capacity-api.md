@@ -473,7 +473,7 @@ A request that was understood and cannot be satisfied is answered with **200**, 
 | Code | Means |
 |---|---|
 | `invalid_parameters` | A field is unknown, missing, of another type, out of range or not a value that the kind lists, or a change would change a parameter that is `immutable`, or an attachment names what is not a merged Capacity of the agent, or an alias that another of its attachments has in the namespace. `path` names it |
-| `limit_exceeded` | Above this agent's limit, or a value that its policy does not list. The content states the limit or the allowed values |
+| `limit_exceeded` | Above this agent's limit, or a value that its policy does not list, or one more of a kind than it may have at a time. The content states the limit or the allowed values |
 | `change_in_progress` | The Capacity has an open merge request |
 | `too_many_changes` | The agent has too many open merge requests |
 | `no_change` | The parameters are already those of `main` |

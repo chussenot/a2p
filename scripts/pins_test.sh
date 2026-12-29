@@ -22,5 +22,6 @@ mapfile -t with_mise < <(grep -l 'jdx/mise-action' .github/workflows/*.yml)
 same "mise version" '(min_version|MISE_VERSION)[:= ]+"[0-9.]+"' \
   mise.toml .claude/hooks/session-start.sh "${with_mise[@]}"
 same "Ponytail tag" '(ponytail#|"ref": ")v[0-9.]+' .claude/hooks/session-start.sh .claude/settings.json
-same "PostgreSQL image" 'postgres:[0-9.]+-alpine( |$)' scripts/with-postgres.sh platform/a2p-database/postgresql.yaml
+same "PostgreSQL image" 'postgres:[0-9.]+-alpine( |$)' scripts/with-postgres.sh platform/a2p-database/postgresql.yaml \
+  platform/a2p-database/backup.yaml scripts/database.sh
 echo "pins_test: ok"

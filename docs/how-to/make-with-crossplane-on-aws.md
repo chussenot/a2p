@@ -20,19 +20,21 @@ otherwise take Terraform, which shows a plan before the merge ([the comparison](
 
 ## Add the placement
 
-1. In a checkout, write its files: the name of the placement, the account, and the issuer of the ServiceAccounts whose pods will use the buckets.
+1. In a checkout, on a branch, name the placement, the account, and the issuer of the ServiceAccounts whose pods will use the buckets:
 
    ```bash
    scripts/placement.sh crossplane-aws aws-dev-eu 111122223333 https://oidc.example.com/id/a2p
    ```
 
-2. Read them with `git status` and `git diff`, and check them:
+   This writes the issuer into the chart of an access, where no request can change it. Commit that.
+
+2. Run the same command again. It writes the placement, which has the charts of the last commit. Read the files with `git status` and `git diff`, commit them, and check them:
 
    ```bash
    scripts/platform_test.sh && scripts/placement_test.sh
    ```
 
-3. [Commit and send them](run-platform.md#change-what-runs). The packages are loaded with the push. Go on when these three are `Synced` and `Healthy`:
+3. [Merge and send them](run-platform.md#change-what-runs). The packages are loaded with the push. Go on when these three are `Synced` and `Healthy`:
 
    ```bash
    kubectl --context kind-a2p -n argocd get applications aws-provider placement-aws-dev-eu a2p-placement-aws-dev-eu
@@ -42,12 +44,12 @@ A name means one place for ever: the script refuses one that exists.
 
 ## Offer it
 
-In the [configuration](../reference/cli.md#offerings) of every server. The three members of `argocd` are those of the line that the script added to `platform/a2p/applications.yaml`.
+In the [configuration](../reference/cli.md#offerings) of every server. The three members of `crossplane-aws` are those of the line that the script added to `platform/a2p/applications.yaml`, here with the commit `3f9a…`.
 
 ```json
 "placements": [
   {"name": "aws-dev-eu", "provider": "aws", "account": "111122223333", "region": "eu-west-1", "residency": "eu", "environment": "development",
-   "argocd": {"project": "a2p-aws-dev-eu", "repository": "http://gitlab.gitlab.svc/root/a2p.git", "revision": "main"}}
+   "crossplane-aws": {"project": "a2p-aws-dev-eu", "repository": "http://gitlab.gitlab.svc/root/a2p.git", "revision": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f0a9b8c7"}}
 ],
 "offerings": [
   {"kind": "object-storage", "plan": "standard", "module": "crossplane-aws", "placements": ["aws-dev-eu"],
@@ -57,6 +59,8 @@ In the [configuration](../reference/cli.md#offerings) of every server. The three
 ```
 
 Then [open both kinds to an agent](offer-a-plan.md#open-it-to-an-agent).
+
+A later chart reaches the Capacities that exist [when you give it to them](roll-out-a-version.md#a-chart), and so do other settings.
 
 An offering has one module. When you change it from `terraform-aws`, new Capacities are made by Crossplane, and those that exist stay with Terraform until they are released.
 

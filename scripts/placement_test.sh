@@ -245,8 +245,15 @@ if ! compgen -G 'platform/apps/placement-*.yaml' >/dev/null && [[ "$(scripts/pla
 copy="$tmp/copy"
 mkdir "$copy"
 cp -R platform scripts capacity "$copy"
-A2P_ROOT="$copy" scripts/placement.sh crossplane-aws of-the-test 123456789012 https://oidc.example.com/id/a2p >/dev/null || fail "scripts/placement.sh fails"
-grep -qx "  parent.a2p-placement-of-the-test: a2p-of-the-test http://gitlab.gitlab.svc/root/a2p.git main object-storage-aws access-aws" "$copy/platform/a2p/applications.yaml" ||
+commit() { git -C "$copy" add -A && git -C "$copy" -c user.name=test -c user.email=test@example.com commit --quiet --no-verify -m "$1"; }
+git -C "$copy" init --quiet
+commit before
+placement() { A2P_ROOT="$copy" scripts/placement.sh crossplane-aws of-the-test 123456789012 https://oidc.example.com/id/a2p >/dev/null || fail "scripts/placement.sh fails"; }
+placement
+[ "$(git -C "$copy" status --porcelain)" = "?? platform/access-aws/files/issuers/of-the-test" ] || fail "scripts/placement.sh writes a placement before a commit has its issuer: $(git -C "$copy" status --porcelain)"
+commit issuer
+placement
+grep -qx "  parent.a2p-placement-of-the-test: a2p-of-the-test http://gitlab.gitlab.svc/root/a2p.git $(git -C "$copy" rev-parse HEAD) object-storage-aws access-aws" "$copy/platform/a2p/applications.yaml" ||
   fail "the admission policy does not know the new placement"
 KUBECONFIG=/dev/null kubectl annotate --local -f "$copy/platform/a2p/applications.yaml" -f "$copy/platform/apps" test=1 -o json | jq -s -e '
   def app($name): map(select(.kind == "Application" and .metadata.name == $name))[0].spec;
