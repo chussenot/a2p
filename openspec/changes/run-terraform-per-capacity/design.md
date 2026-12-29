@@ -222,5 +222,6 @@ The program with real Terraform, the real provider for Kubernetes and the real r
 3. A creation and its release are merged before the first job runs; a state is deleted before a release; a job is killed after it made the namespace. Each Capacity ends as `released`, or becomes `ready`, without a person doing more than starting a job.
 4. A branch of a2p's account with another `.gitlab-ci.yml`, and an `external` data source both beside a request and in `terraform/platform`: nothing of it runs. Its merge request has the pipeline of the pipelines project.
 5. A quota edited by hand is `different` in the next refresh's document, and for a2p at once.
-6. The refresh is stopped: after the maximum age a namespace *whose live reading was switched off by the test's configuration* is `unknown` with `evidence_stale`.
+6. Evidence that got too old is `unknown` with `evidence_stale`. Not on the cluster: a2p reads every namespace itself, so its evidence never gets old, and a switch for a test alone would be
+   a way to make a2p blind. The tests of the server prove it with a module whose evidence has a time, and `add-object-storage-on-aws` proves it with the first Capacity that a2p cannot read.
 7. A namespace of format 1 from before lives, is changed and released beside all this.

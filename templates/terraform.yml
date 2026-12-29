@@ -81,7 +81,8 @@ spec:
     name: $[[ inputs.directory ]]
   interruptible: false
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    # In a scheduled pipeline everything counts as changed.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       changes: *changes
   script:
     - cd "$[[ inputs.directory ]]"

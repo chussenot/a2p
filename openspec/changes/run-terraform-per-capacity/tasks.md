@@ -41,7 +41,7 @@ Each numbered section is one bead. "Proof" is the command that must succeed befo
 
 ## 5. Proof on the cluster (a2p-3u7.5)
 
-- [ ] 5.1 The scenario `terraform` extended by the seven points of the design's acceptance; its former checks for format 1 stay
+- [ ] 5.1 The scenario `terraform` extended by the points of the design's acceptance, all but the sixth; its former checks for format 1 stay
 - [ ] 5.2 A job's pod killed during a creation and during a release; two merges within a second
 - Files: `scripts/e2e.py`
 - Requirements: terraform-execution: all; capacity-namespace: all; capacity-lifecycle: all; capacity-observation: Age is visible; agent-access: all
